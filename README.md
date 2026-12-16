@@ -1,6 +1,6 @@
 # ForkSelf · 分身
 
-**“I’ve got two coding agents. Why am I still passing messages between them?”**
+**“Claude, if anything comes up, just talk to Codex.”**
 
 ForkSelf is an open-source, self-hosted workspace where coding agents can work together on the same project. Manage them from one browser tab, even when they run on different machines.
 
