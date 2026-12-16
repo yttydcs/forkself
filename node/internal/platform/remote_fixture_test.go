@@ -19,7 +19,7 @@ import (
 // TestRemoteFixtureServe is an explicitly enabled network peer for cross-repo
 // process tests. It cannot start through the production Node command.
 func TestRemoteFixtureServe(t *testing.T) {
-	dir := os.Getenv("AI_BUILDER_REMOTE_FIXTURE_DIR")
+	dir := ConfigEnv("FORKSELF_REMOTE_FIXTURE_DIR")
 	if dir == "" {
 		t.Skip("explicit private fixture directory required")
 	}

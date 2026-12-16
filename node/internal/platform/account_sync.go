@@ -38,7 +38,7 @@ func NewAccountSync(statePath string) (*AccountSync, error) {
 	if !filepath.IsAbs(statePath) {
 		return nil, errors.New("account sync requires an absolute private state path")
 	}
-	s := &AccountSync{dir: statePath + ".account-sync", getenv: os.Getenv, keyring: defaultAccountKeyring(), inspectCodex: inspectCodexAccount, now: time.Now}
+	s := &AccountSync{dir: statePath + ".account-sync", getenv: ConfigEnv, keyring: defaultAccountKeyring(), inspectCodex: inspectCodexAccount, now: time.Now}
 	s.inspectAntigravity = s.inspectAntigravityQuota
 	s.inspectCodexQuota = func(ctx context.Context, p HarnessConfig, cwd string) (InspectionResult, error) {
 		return inspectCodexAccountMode(ctx, p, cwd, true)

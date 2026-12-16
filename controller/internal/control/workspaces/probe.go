@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 func scopeProbe(w Record, kind Kind, windows bool, payload map[string]any) error {

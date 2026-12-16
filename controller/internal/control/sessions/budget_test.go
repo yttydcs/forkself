@@ -230,7 +230,7 @@ func TestInboxBudgetPG(t *testing.T) {
 func TestWorkInboxAttributionPG(t *testing.T) {
 	ctx := t.Context()
 	r := budgetFixture(t)
-	const prompt = "项目 Case fake 有新的协作待办。请执行 aib case work fake"
+	const prompt = "项目 Case fake 有新的协作待办。请执行 forkself case work fake"
 	enqueue := func(session, source string) string {
 		t.Helper()
 		var entry InboxEntry

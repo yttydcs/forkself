@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/testkit"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestAppPostgresUpstreamNodeRelease(t *testing.T) {
 	const version = "v1.2.3"
 	const signature = "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
 	binaries := map[string][]byte{
-		"linux-amd64":       bytes.Repeat([]byte("controller OTA"), 100000),
-		"linux-arm64":       []byte("ARM64 fixture"),
-		"windows-amd64.exe": []byte("Windows fixture"),
+		"linux-amd64":                       bytes.Repeat([]byte("controller OTA"), 100000),
+		"forkself-node-linux-arm64":         []byte("ARM64 fixture"),
+		"ai-builder-node-windows-amd64.exe": []byte("Windows fixture"),
 	}
 	var checksums strings.Builder
 	for name, binary := range binaries {
@@ -45,7 +45,7 @@ func TestAppPostgresUpstreamNodeRelease(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			if name == "linux-arm64" && corrupt.Load() {
+			if name == "forkself-node-linux-arm64" && corrupt.Load() {
 				body = []byte("damaged fixture")
 			}
 			_, _ = w.Write(body)

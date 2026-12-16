@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/testkit"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 )

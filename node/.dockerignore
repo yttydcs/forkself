@@ -8,6 +8,11 @@
 node-config.json
 node-config.local.json
 .agent-platform
+.forkself
+forkself
+forkself.exe
+forkself-node
+forkself-node.exe
 *.state.json*
 node-state.json*
 **/*.state.json*

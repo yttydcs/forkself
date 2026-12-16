@@ -233,7 +233,7 @@ const dingTalkBotTopic = "/v1.0/im/bot/messages/get"
 
 func (s *Store) receiveDingTalkStream(ctx context.Context, c MessageChannel, cfg ChannelConfig) error {
 	open := map[string]any{"clientId": cfg.AppID, "clientSecret": cfg.AppSecret,
-		"subscriptions": []map[string]string{{"type": "CALLBACK", "topic": dingTalkBotTopic}}, "ua": "ai-builder-controller"}
+		"subscriptions": []map[string]string{{"type": "CALLBACK", "topic": dingTalkBotTopic}}, "ua": "forkself-controller"}
 	raw, err := s.PostChannelJSON(ctx, "https://api.dingtalk.com/v1.0/gateway/connections/open", nil, open)
 	if err != nil {
 		return err

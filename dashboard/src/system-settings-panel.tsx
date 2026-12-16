@@ -780,7 +780,7 @@ function SystemSettingsContent({
                       id={`${formId}-release-source`}
                       className="font-mono text-xs"
                       type="text"
-                      placeholder="https://api.github.com/repos/yttydcs/ai-builder-node/releases"
+                      placeholder="https://api.github.com/repos/yttydcs/forkself/releases"
                       value={draft.releaseSourceUrl}
                       disabled={busy || !settings}
                       onChange={event => setDraft(current => ({ ...current, releaseSourceUrl: event.target.value }))}
@@ -796,7 +796,7 @@ function SystemSettingsContent({
                       id={`${formId}-worker-image`}
                       className="font-mono text-xs"
                       type="text"
-                      placeholder="例如 ghcr.io/org/ai-builder-node:latest"
+                      placeholder="例如 ghcr.io/yttydcs/forkself/worker:latest"
                       value={draft.defaultWorkerImage}
                       disabled={busy || !settings}
                       onChange={event => setDraft(current => ({ ...current, defaultWorkerImage: event.target.value }))}
@@ -964,7 +964,7 @@ function SystemSettingsContent({
                   id={`${formId}-sync-source`}
                   className="font-mono"
                   type="text"
-                  placeholder={draft.releaseSourceUrl || 'https://api.github.com/repos/yttydcs/ai-builder-node/releases'}
+                  placeholder={draft.releaseSourceUrl || 'https://api.github.com/repos/yttydcs/forkself/releases'}
                   value={syncSourceUrl}
                   disabled={syncBusy}
                   onChange={event => setSyncSourceUrl(event.target.value)}

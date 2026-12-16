@@ -33,7 +33,7 @@ type wrappedMasterKey struct {
 }
 
 // MasterKeyring holds a randomly generated Master DEK wrapped with a KEK derived
-// from AI_BUILDER_ADMIN_TOKEN via HKDF-SHA256. Each subsystem derives its own
+// from FORKSELF_ADMIN_TOKEN via HKDF-SHA256. Each subsystem derives its own
 // domain-separated AES-256-GCM key while preserving transparent decryption of
 // legacy SHA-256(domain + adminToken) ciphertexts and zero-downtime token rotation.
 type MasterKeyring struct {

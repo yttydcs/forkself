@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 // WaitCommands registers before reading the queue, so committed commands

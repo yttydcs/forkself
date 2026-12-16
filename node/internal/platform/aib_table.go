@@ -14,7 +14,7 @@ import (
 )
 
 func runAIBTable(ctx context.Context, action string, args []string, in io.Reader, out io.Writer) error {
-	f := flag.NewFlagSet("aib table "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself table "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
 	var id, rowID, project, name, desc, primary, file, data, filter, sortJSON, colsCSV, cursor, key, claimToken string
@@ -68,10 +68,10 @@ func runAIBTable(ctx context.Context, action string, args []string, in io.Reader
 	case "release", "delete-rows":
 		f.Func("row", "row ID (repeatable)", func(id string) error { rowIDs = append(rowIDs, id); return nil })
 		if action == "release" {
-			f.StringVar(&claimToken, "claim-token", "", "claim token from aib table claim")
+			f.StringVar(&claimToken, "claim-token", "", "claim token from forkself table claim")
 		}
 	default:
-		return errors.New("unknown table subcommand; run aib table --help")
+		return errors.New("unknown table subcommand; run forkself table --help")
 	}
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

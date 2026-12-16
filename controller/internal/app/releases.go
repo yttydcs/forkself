@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/identity"
-	"github.com/ai-builder/controller/internal/netpolicy"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/identity"
+	"github.com/yttydcs/forkself/controller/internal/netpolicy"
 )
 
 const releaseTimeout = 10 * time.Minute

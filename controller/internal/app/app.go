@@ -11,26 +11,26 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/api/storagehttp"
-	"github.com/ai-builder/controller/internal/buildinfo"
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/capabilities/resources"
-	"github.com/ai-builder/controller/internal/capabilities/tables"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/identity"
-	"github.com/ai-builder/controller/internal/control/remote"
-	"github.com/ai-builder/controller/internal/control/schema"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/control/workspaces"
-	"github.com/ai-builder/controller/internal/crypto"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/api/storagehttp"
+	"github.com/yttydcs/forkself/controller/internal/buildinfo"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/identity"
+	"github.com/yttydcs/forkself/controller/internal/control/remote"
+	"github.com/yttydcs/forkself/controller/internal/control/schema"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
+	"github.com/yttydcs/forkself/controller/internal/crypto"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 type App struct {
@@ -264,7 +264,7 @@ func (a *App) Close() {
 
 func health(w http.ResponseWriter, unhealthy bool) {
 	status := 200
-	data := map[string]any{"status": "ok", "product": "ai-builder-agent-platform", "version": "1", "buildVersion": buildinfo.BuildVersion, "channel": buildinfo.BuildChannel}
+	data := map[string]any{"status": "ok", "product": "forkself", "version": "1", "buildVersion": buildinfo.BuildVersion, "channel": buildinfo.BuildChannel}
 	if unhealthy {
 		status = 503
 		data["status"] = "unhealthy"

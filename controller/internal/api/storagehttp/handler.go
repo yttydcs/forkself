@@ -12,10 +12,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/capabilities/resources"
-	"github.com/ai-builder/controller/internal/capabilities/storage"
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/storage"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Control struct {

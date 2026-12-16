@@ -3,6 +3,9 @@ import { parseLibraryLimits, ResourceContractError } from './resource-contract'
 import { parseNativeAccountQuota } from './native-account-contract'
 import type { NativeAccountQuota } from './native-account-contract'
 
+export const DEFAULT_K8S_NAMESPACE = 'forkself-agents'
+export const DEFAULT_WORKER_IMAGE = 'forkself-node-worker:latest'
+
 export const deviceTypes = ['ssh', 'kubernetes', 'docker', 'http', 'other'] as const
 export type DeviceType = typeof deviceTypes[number]
 export const deviceTypeLabels: Record<DeviceType, string> = { ssh: 'SSH', kubernetes: 'Kubernetes', docker: 'Docker', http: 'HTTP', other: '其他连接' }

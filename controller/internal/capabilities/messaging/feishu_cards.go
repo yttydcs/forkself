@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/jackc/pgx/v5"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 var feishuMarkdownEscapes = strings.NewReplacer(

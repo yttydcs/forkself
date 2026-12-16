@@ -72,7 +72,7 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 				break
 			}
 		}
-		if !overridden && !strings.HasPrefix(strings.ToUpper(key), "AI_BUILDER_") && !strings.HasPrefix(strings.ToUpper(key), "AIB_") {
+		if !overridden && !reservedPlatformEnv(key) {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}

@@ -260,7 +260,12 @@ func TestReviewInvalidation(t *testing.T) {
 }
 
 func TestRepoAndSchemaTargets(t *testing.T) {
-	for _, p := range []string{".ai-builder/protocols/a/b.json", ".ai-builder/protocols/../a.json", "/etc/config.json"} {
+	for _, p := range []string{".forkself/protocols/valid.json", ".ai-builder/protocols/valid.json"} {
+		if !importPath.MatchString(p) {
+			t.Fatal(p)
+		}
+	}
+	for _, p := range []string{".forkself/protocols/a/b.json", ".forkself/protocols/../a.json", ".ai-builder/protocols/a/b.json", ".ai-builder/protocols/../a.json", "/etc/config.json"} {
 		if importPath.MatchString(p) {
 			t.Fatal(p)
 		}

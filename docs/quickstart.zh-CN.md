@@ -4,12 +4,14 @@
 
 在仓库根目录运行以下命令。先用 Docker 和支持 [`up --wait`](https://docs.docker.com/reference/cli/docker/compose/up/) 的 Compose 启动 PostgreSQL 16、Controller 和 Dashboard。接入本机 Node 时再安装 Go 1.26 或更高版本。
 
+已有部署请先看[已有安装](#已有安装)。如果要试用 `$case-drive`，可在首次启动前[启用官方技能](#官方技能)。
+
 ## 1. 启动工作台
 
 首次启动前，用 Python 3 创建私有的 `.env`。命令遇到已有文件会停止。在 Windows 上可将 `python3` 换成 `py -3`。请先检查终端中是否已设置同名变量，它们会覆盖 `.env` 中的值。
 
 ```sh
-python3 -c "import os,secrets; os.umask(0o077); f=open('.env','x'); print('POSTGRES_PASSWORD='+secrets.token_hex(32), 'AI_BUILDER_ADMIN_TOKEN='+secrets.token_hex(32), sep='\n', file=f); f.close()"
+python3 -c "import os,secrets; os.umask(0o077); f=open('.env','x'); print('POSTGRES_PASSWORD='+secrets.token_hex(32), 'FORKSELF_ADMIN_TOKEN='+secrets.token_hex(32), sep='\n', file=f); f.close()"
 ```
 
 也可复制 [`.env.example`](../.env.example) 为 `.env`，用密码管理器为两项分别生成 64 位随机十六进制字符串。请私下备份 `.env`，不要提交或随意重新生成。Controller 用管理令牌保护存储的密钥，已有数据库的密码也不会随文件自动更新。
@@ -21,49 +23,73 @@ docker compose up --build -d --wait
 
 打开 [http://127.0.0.1:24002](http://127.0.0.1:24002)。请保持地址中的 `127.0.0.1`，浏览器来源校验会区分它和 `localhost`。
 
-1. 将 `.env` 中 `AI_BUILDER_ADMIN_TOKEN` 等号右侧的值粘贴到「现有管理令牌」。
+1. 将 `.env` 中 `FORKSELF_ADMIN_TOKEN` 等号右侧的值粘贴到「现有管理令牌」。
 2. 填写显示名称、邮箱和 15 至 128 个字符的独立登录密码，点击「完成初始化并进入」。以后用邮箱和密码登录。
 
 Dashboard 自带的 Nginx 在同一地址转发 API 和 WebSocket。Controller 也在本机 `24000` 端口接受 Node 连接。数据库不向宿主机发布端口。此配置仅供本机使用，未启用需要 Elasticsearch 的数据表。
 
 ## 2. 接入本机 Node
 
-在「设备 → 添加设备 → 接入 Node 机器」选择「接入物理 / 虚拟机」，输入 `local-node`，点击「生成接入令牌」。令牌只可使用一次，15 分钟内有效。以下命令在宿主机运行，提示时粘贴接入令牌。Node 检测到 Codex、Antigravity 或 Pi 时，会尝试将内置的 `ai-builder` 技能写入相应用户目录。
+在「设备 → 添加设备 → 接入 Node 机器」选择「接入物理 / 虚拟机」，输入 `local-node`，点击「生成接入令牌」。令牌只可使用一次，15 分钟内有效。以下命令在宿主机运行，提示时粘贴接入令牌。Node 检测到 Codex、Antigravity 或 Pi 时，会尝试将内置的 `$forkself` 技能写入相应用户目录。
 
 **Linux 或 macOS（Bash）**
 
 ```bash
-node_dir="$HOME/.ai-builder-local"
+node_dir="$HOME/.forkself"
 mkdir -p -m 700 "$node_dir"
-go -C node build -o "$node_dir/ai-builder-node" ./cmd/node
-export AI_BUILDER_NODE_CONFIG="$PWD/deploy/node.local.json"
-export AI_BUILDER_NODE_STATE="$node_dir/state.json"
+go -C node build -o "$node_dir/forkself-node" ./cmd/node
+export FORKSELF_NODE_CONFIG="$PWD/deploy/node.local.json"
+export FORKSELF_NODE_STATE="$node_dir/node-state.json"
 (
   read -rsp '一次性接入令牌: ' token
   echo
-  AI_BUILDER_ENROLLMENT_TOKEN="$token" "$node_dir/ai-builder-node"
+  FORKSELF_ENROLLMENT_TOKEN="$token" "$node_dir/forkself-node"
 )
 ```
 
 **Windows（PowerShell 7.1+）**
 
 ```powershell
-$nodeDir = Join-Path $HOME '.ai-builder-local'
+$nodeDir = Join-Path $HOME '.forkself'
 New-Item -ItemType Directory -Path $nodeDir -Force | Out-Null
-go -C node build -o "$nodeDir/ai-builder-node.exe" ./cmd/node
-$env:AI_BUILDER_NODE_CONFIG = (Resolve-Path './deploy/node.local.json').Path
-$env:AI_BUILDER_NODE_STATE = "$nodeDir/state.json"
-$env:AI_BUILDER_ENROLLMENT_TOKEN = Read-Host '一次性接入令牌' -MaskInput
+go -C node build -o "$nodeDir/forkself-node.exe" ./cmd/node
+$env:FORKSELF_NODE_CONFIG = (Resolve-Path './deploy/node.local.json').Path
+$env:FORKSELF_NODE_STATE = "$nodeDir/node-state.json"
+$env:FORKSELF_ENROLLMENT_TOKEN = Read-Host '一次性接入令牌' -MaskInput
 try {
-    & "$nodeDir/ai-builder-node.exe"
+    & "$nodeDir/forkself-node.exe"
 } finally {
-    Remove-Item Env:AI_BUILDER_ENROLLMENT_TOKEN
+    Remove-Item Env:FORKSELF_ENROLLMENT_TOKEN
 }
 ```
 
-保持进程运行，在「设备」中确认 `local-node` 在线。[示例配置](../deploy/node.local.json) 使用新建的 `~/.ai-builder-local/state.json.data/workspaces` 作为工作区。要使用现有项目，可在仓库外复制一份配置，为 `roots` 填入允许访问的现有目录绝对路径数组，再将 `AI_BUILDER_NODE_CONFIG` 指向该副本。请将包含机器凭据的状态文件留在这些目录之外。
+保持进程运行，在「设备」中确认 `local-node` 在线。[示例配置](../deploy/node.local.json) 使用新建的 `~/.forkself/node-state.json.data/workspaces` 作为工作区。要使用现有项目，可在仓库外复制一份配置，为 `roots` 填入允许访问的现有目录绝对路径数组，再将 `FORKSELF_NODE_CONFIG` 指向该副本。请将包含机器凭据的状态文件留在这些目录之外。
 
 发起对话前，在 Node 所在系统用同一用户安装并登录至少一个支持的 Agent（例如 Codex）。Node 会检测可执行文件。设备在线仅表示与 Controller 连通。
+
+## 官方技能
+
+要使用 `$case-drive` 和 `$kb-curator`，请在 `.env` 中加入以下配置并重新运行启动命令。Controller 会先加载随附的技能，再定期从 GitHub 检查更新。未配置时不启用此来源。
+
+```dotenv
+FORKSELF_OFFICIAL_SKILLS_REPO=https://github.com/yttydcs/forkself-skills
+```
+
+Node 在受支持的编程会话中提供 `forkself` 命令。你可以让会话运行 `forkself status` 确认项目身份。普通终端里可用 `forkself-node forkself --help` 查看命令。访问项目还需要有效身份。
+
+## 已有安装
+
+1. 保留原来的管理令牌、数据库、存储卷和 Compose 项目名。先备份再升级。命令 `aib` 仍然可用。将提示词里的 `$ai-builder` 改为 `$forkself`。Node 只清理能够确认由它安装且未被修改的旧技能。请单独核对自定义过的技能。
+2. 继续指向原有的配置文件和状态文件，包括旧的 `~/.ai-builder-local/state.json`。不要用新目录覆盖设备身份，也不需要重新接入。更新服务启动命令时，请使用实际下载的可执行文件路径。
+3. 可选：将 `AI_BUILDER_*` 改为 `FORKSELF_*`。新键优先，即使显式留空也不会回退。以下命令依次预览、另存并验证配置。
+
+```sh
+python3 deploy/migrate_env.py .env
+python3 deploy/migrate_env.py .env --output .env.forkself
+docker compose --env-file .env.forkself config --quiet
+```
+
+工具只更改单行赋值的键名，不打印配置值，也不会覆盖已有文件。遇到键名冲突、跨行值或旧变量引用时会提示手动处理。核对路径和技能仓地址后，启动时继续指定 `--env-file .env.forkself`。回退时用原文件和对应版本的程序。两份配置均需保密。
 
 ## 停止、重启和排查
 

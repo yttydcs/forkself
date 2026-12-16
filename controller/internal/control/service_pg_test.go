@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/identity"
-	"github.com/ai-builder/controller/internal/control/remote"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/control/workspaces"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yttydcs/forkself/controller/internal/control"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/identity"
+	"github.com/yttydcs/forkself/controller/internal/control/remote"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
 )
 
 func controlFor(t *testing.T, pool *pgxpool.Pool, relay control.RemoteExecution) *control.Service {

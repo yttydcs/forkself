@@ -3,7 +3,7 @@ package control
 import (
 	"sync"
 
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type WakeKey struct {

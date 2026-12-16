@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/pgutil"
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestAppPostgresInboxManagement(t *testing.T) {

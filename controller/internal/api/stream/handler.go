@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/coder/websocket"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Authenticate func(*http.Request) (Actor, error)

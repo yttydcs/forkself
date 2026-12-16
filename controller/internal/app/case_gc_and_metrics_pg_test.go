@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/testkit"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestAppPostgresCaseWorktreeGCAndTreeMetrics(t *testing.T) {

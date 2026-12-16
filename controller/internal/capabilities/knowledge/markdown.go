@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 const (

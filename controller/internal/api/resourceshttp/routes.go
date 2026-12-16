@@ -3,7 +3,7 @@ package resourceshttp
 import (
 	"net/http"
 
-	"github.com/ai-builder/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/api"
 )
 
 type Routes struct {

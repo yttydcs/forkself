@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type RepoImport struct {
@@ -352,7 +352,7 @@ func (s *Store) check(ctx context.Context, tx pgx.Tx, a Actor, c candidate, summ
 	return nil
 }
 
-var importPath = regexp.MustCompile(`^\.ai-builder/protocols/[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$`)
+var importPath = regexp.MustCompile(`^\.(?:forkself|ai-builder)/protocols/[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$`)
 
 func (s *Store) build(ctx context.Context, tx pgx.Tx, a Actor, in DraftInput) (candidate, SummaryCard, error) {
 	r := in.Scope

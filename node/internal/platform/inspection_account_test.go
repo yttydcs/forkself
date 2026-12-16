@@ -360,7 +360,7 @@ func TestNativeAccountUnsupportedResultPersistsWithoutCatalogCache(t *testing.T)
 // Opt-in export lets a separate Controller test consume actual bounded Node
 // results and durable ACK bytes without adding a cross-repository dependency.
 func TestNativeAccountExportContractResults(t *testing.T) {
-	directory := os.Getenv("AI_BUILDER_ACCOUNT_CONTRACT_EXPORT")
+	directory := ConfigEnv("FORKSELF_ACCOUNT_CONTRACT_EXPORT")
 	if directory == "" {
 		t.Skip("contract export was not requested")
 	}

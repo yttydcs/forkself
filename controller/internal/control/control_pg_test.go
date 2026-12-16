@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/identity"
-	"github.com/ai-builder/controller/internal/control/remote"
-	"github.com/ai-builder/controller/internal/control/schema"
-	"github.com/ai-builder/controller/internal/control/workspaces"
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/identity"
+	"github.com/yttydcs/forkself/controller/internal/control/remote"
+	"github.com/yttydcs/forkself/controller/internal/control/schema"
+	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 var now = time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
@@ -85,8 +85,20 @@ func TestControlSchemaPG(t *testing.T) {
 		}
 		settings, err := identity.New(pool).Settings(t.Context())
 		must(t, err)
-		if settings.Version != 1 || !settings.NodeUpdate.RequireIdle || settings.NodeUpdate.CheckIntervalMinutes != 30 {
+		if settings.Version != 1 || settings.NodeUpdate.ReleaseSourceURL != "https://api.github.com/repos/yttydcs/forkself/releases" || !settings.NodeUpdate.RequireIdle || settings.NodeUpdate.CheckIntervalMinutes != 30 {
 			t.Fatalf("settings %#v", settings)
+		}
+	})
+	t.Run("existing release source is never reset", func(t *testing.T) {
+		pool := fresh(t)
+		for _, url := range []string{"https://api.github.com/repos/yttydcs/ai-builder-node/releases", "https://mirror.example/releases"} {
+			exec(t, pool, `UPDATE aib_cp_system_settings SET node_update = jsonb_set(node_update, '{releaseSourceUrl}', to_jsonb($1::text)) WHERE id=1`, url)
+			must(t, schema.Migrate(t.Context(), pool))
+			settings, err := identity.New(pool).Settings(t.Context())
+			must(t, err)
+			if settings.NodeUpdate.ReleaseSourceURL != url {
+				t.Fatalf("release source changed on restart: %s", settings.NodeUpdate.ReleaseSourceURL)
+			}
 		}
 	})
 	t.Run("postgres upgrade preserves records", func(t *testing.T) {
@@ -116,7 +128,7 @@ func TestControlSchemaPG(t *testing.T) {
 		must(t, err)
 		devices, err := accounts.DeviceBindings(ctx, cookie, "p", now)
 		must(t, err)
-		if cfg.Version != 5 || cfg.NodeUpdate.Channel != "beta" || project.MyRole != identity.Owner ||
+		if cfg.Version != 5 || cfg.NodeUpdate.ReleaseSourceURL != "https://api.github.com/repos/yttydcs/ai-builder-node/releases" || cfg.NodeUpdate.Channel != "beta" || project.MyRole != identity.Owner ||
 			len(devices) != 1 || devices[0].Mode != "ask" {
 			t.Fatal("settings, membership or binding lost")
 		}

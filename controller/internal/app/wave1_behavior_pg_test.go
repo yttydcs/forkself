@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func waitNodeCommand(t *testing.T, n *client, base, token, kind string) map[string]any {
@@ -398,7 +398,7 @@ func TestAppPostgresElasticsearchMessageTableReference(t *testing.T) {
 	message := owner.account("/api/v1/sessions/"+projectSession+"/messages", body, 202)["commandId"].(string)
 	cmd := waitNodeCommand(t, node, base, token, "message")
 	prompt := cmd["payload"].(map[string]any)["text"].(string)
-	if cmd["id"] != message || !strings.Contains(prompt, "Fixture detail (text)") || !strings.Contains(prompt, "aib table query "+table) {
+	if cmd["id"] != message || !strings.Contains(prompt, "Fixture detail (text)") || !strings.Contains(prompt, "forkself table query "+table) {
 		t.Fatal(cmd)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/tables"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
 )
 
 func TablesUnconfigured() error {

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/tables"
 	"github.com/coder/websocket"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
 )
 
 type tableCollabHello struct {

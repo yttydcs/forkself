@@ -4,9 +4,9 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/capabilities/scripts"
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/scripts"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Control struct {

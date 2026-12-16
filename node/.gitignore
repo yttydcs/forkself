@@ -18,6 +18,11 @@ node-config.json
 node-config.local.json
 /node
 /node.exe
+/forkself
+/forkself.exe
+/forkself-node
+/forkself-node.exe
+.forkself/
 
 # Editor/system files
 .DS_Store

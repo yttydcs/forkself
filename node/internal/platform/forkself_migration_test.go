@@ -1,0 +1,126 @@
+package platform
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestForkSelfConfigEnv(t *testing.T) {
+	t.Setenv("AI_BUILDER_TEST_MIGRATION", "legacy")
+	t.Setenv("FORKSELF_TEST_MIGRATION", "current")
+	if got := ConfigEnv("FORKSELF_TEST_MIGRATION"); got != "current" {
+		t.Fatal(got)
+	}
+	t.Setenv("FORKSELF_TEST_MIGRATION", "")
+	if got := ConfigEnv("FORKSELF_TEST_MIGRATION"); got != "" {
+		t.Fatal("explicit empty must override a legacy variable")
+	}
+	if err := os.Unsetenv("FORKSELF_TEST_MIGRATION"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ConfigEnv("FORKSELF_TEST_MIGRATION"); got != "legacy" {
+		t.Fatal(got)
+	}
+}
+
+func TestForkSelfCredentialPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	legacy := filepath.Join(home, ".aib", "credentials.json")
+	current := filepath.Join(home, ".forkself", "credentials.json")
+	if path, err := aibCredentialPath(); err != nil || path != current {
+		t.Fatal(path, err)
+	}
+	if err := syncAtomic(legacy, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := aibCredentialPath(); err != nil || path != legacy {
+		t.Fatal(path, err)
+	}
+	if err := syncAtomic(current, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aibCredentialPath(); err == nil {
+		t.Fatal("ambiguous credentials should fail before login or logout")
+	}
+}
+
+func TestForkSelfCLIAliases(t *testing.T) {
+	path, err := prepareAIB(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	if filepath.Base(path) != "forkself"+suffix {
+		t.Fatal(path)
+	}
+	for _, name := range []string{"forkself", "aib"} {
+		if info, err := os.Stat(filepath.Join(filepath.Dir(path), name+suffix)); err != nil || !info.Mode().IsRegular() {
+			t.Fatal(name, err)
+		}
+	}
+}
+
+func TestForkSelfSkillMigration(t *testing.T) {
+	for _, mode := range []string{"managed", "modified", "extra-files", "unmanaged", "custom-target"} {
+		t.Run(mode, func(t *testing.T) {
+			s, err := OpenStore(filepath.Join(t.TempDir(), "state.json"), "http://localhost")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			root := t.TempDir()
+			oldPath := filepath.Join(root, "ai-builder", "SKILL.md")
+			newPath := filepath.Join(root, "forkself", "SKILL.md")
+			original := []byte("name: ai-builder")
+			if mode != "unmanaged" {
+				s.data.BuiltinSkillHashes = map[string]string{oldPath: syncHash(original)}
+			}
+			if mode == "modified" {
+				original = append(original, []byte(" (edited)")...)
+			}
+			if err := syncAtomic(oldPath, original); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "extra-files" {
+				if err := syncAtomic(filepath.Join(filepath.Dir(oldPath), "support.md"), []byte("extra")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := builtinForkSelfSkill
+			if !strings.Contains(want, "name: forkself") || !strings.Contains(want, "forkself status") {
+				t.Fatal("incorrect built-in CLI or skill name")
+			}
+			if mode == "custom-target" {
+				want = "custom forkself"
+				if err := syncAtomic(newPath, []byte(want)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if err := s.provisionBuiltinSkill(newPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if raw, err := os.ReadFile(newPath); err != nil || string(raw) != want {
+				t.Fatal("unexpected new skill", err)
+			}
+			raw, err := os.ReadFile(oldPath)
+			if mode == "managed" {
+				if !errors.Is(err, os.ErrNotExist) || s.data.BuiltinSkillHashes[oldPath] != "" {
+					t.Fatal("legacy managed skill remains")
+				}
+			} else if err != nil || string(raw) != string(original) {
+				t.Fatal("changed a user-owned skill", err)
+			}
+		})
+	}
+}

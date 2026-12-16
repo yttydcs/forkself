@@ -5,14 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/ai-builder/controller/internal/pgutil"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 	"net/http"
 	"time"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/capabilities/tables"
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Control struct {

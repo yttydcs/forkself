@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/testkit"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestProjectTemplatesValidateAndSchema(t *testing.T) {

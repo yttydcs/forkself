@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/netpolicy"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/netpolicy"
 )
 
 func publicMessageIP(ip netip.Addr) bool {

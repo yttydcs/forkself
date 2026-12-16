@@ -12,7 +12,23 @@ func TestAIBExecutableAndSubcommandModes(t *testing.T) {
 	t.Cleanup(func() { os.Args, os.Stdout = originalArgs, originalOut })
 	t.Setenv("AI_BUILDER_NODE_CONFIG", "")
 	t.Setenv("AI_BUILDER_NODE_STATE", "")
-	for _, args := range [][]string{{"aib", "--help"}, {"aib.exe", "--help"}, {"ai-builder-node", "aib", "--help"}} {
+	for _, tc := range []struct {
+		args          []string
+		versionPrefix string
+	}{
+		{[]string{"forkself", "--help"}, ""},
+		{[]string{"forkself.exe", "--help"}, ""},
+		{[]string{"forkself-node", "forkself", "--help"}, ""},
+		{[]string{"aib", "--help"}, ""},
+		{[]string{"aib.exe", "--help"}, ""},
+		{[]string{"ai-builder-node", "aib", "--help"}, ""},
+		{[]string{"forkself", "--version"}, "forkself "},
+		{[]string{"forkself-node", "forkself", "--version"}, "forkself "},
+		{[]string{"ai-builder-node", "aib", "-v"}, "forkself "},
+		{[]string{"forkself-node", "--version"}, "forkself-node "},
+		{[]string{"forkself-node.update.tmp", "--version"}, "forkself-node "},
+	} {
+		args := tc.args
 		read, write, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)
@@ -32,7 +48,16 @@ func TestAIBExecutableAndSubcommandModes(t *testing.T) {
 		out := <-done
 		read.Close()
 		os.Stdout = originalOut
-		if err != nil || out.err != nil || !strings.Contains(string(out.raw), "aib session send") || !strings.Contains(string(out.raw), "aib workspace") {
+		if err != nil || out.err != nil {
+			t.Fatal(args, err, out.err)
+		}
+		if tc.versionPrefix != "" {
+			if !strings.HasPrefix(string(out.raw), tc.versionPrefix+buildVersion+" ") {
+				t.Fatal(args, string(out.raw))
+			}
+			continue
+		}
+		if !strings.Contains(string(out.raw), "forkself session send") || !strings.Contains(string(out.raw), "forkself workspace") {
 			t.Fatal(args, err, out.err, string(out.raw))
 		}
 	}

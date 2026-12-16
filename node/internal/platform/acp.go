@@ -103,7 +103,7 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 	}
 	a.wire = w
 	close(ready)
-	initialized, err := w.Call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": map[string]any{"name": "ai-builder-node", "version": "1"}})
+	initialized, err := w.Call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": map[string]any{"name": "forkself-node", "version": "1"}})
 	if err != nil {
 		_ = a.Close()
 		return "", Capabilities{}, fmt.Errorf("ACP initialization (check local CLI startup, ACP flag and login): %w", err)

@@ -71,7 +71,7 @@ func googleStorageDriver() builtinStorageDriver {
 		StorageDriverField{Key: "rcloneTokenJson", Label: "rclone token JSON", Type: "password", Secret: true},
 		StorageDriverField{Key: "accessToken", Label: "OAuth access token", Type: "password", Secret: true},
 		StorageDriverField{Key: "tokenExpiry", Label: "OAuth token expiry", Type: "password", Secret: true},
-		StorageDriverField{Key: "rootFolderPath", Label: "Drive root", Type: "text", DefaultValue: "/AIBuilder-Storage"},
+		StorageDriverField{Key: "rootFolderPath", Label: "Drive root", Type: "text", DefaultValue: "/ForkSelf-Storage"},
 		StorageDriverField{Key: "qpsLimit", Label: "Requests per second", Type: "number", DefaultValue: 2})
 	d.Capabilities.QuotaReport = true
 	d.Capabilities.OAuthProvider = "google_drive"

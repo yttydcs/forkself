@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/ai-builder/controller/internal/capabilities/tables"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
 )
 
 type publicTableInput struct {

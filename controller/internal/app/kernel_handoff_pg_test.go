@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ai-builder/controller/internal/control"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/testkit"
+	"github.com/yttydcs/forkself/controller/internal/control"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 const milestoneProtocol = `{"schemaVersion":1,"id":"milestone/v1","entry":"integrated","maxLoops":0,"wakeBudgetPerHour":1,"judgePaths":[],"observe":{"seconds":0,"onRegression":"fail"},"autonomy":"L0","nodes":{"integrated":{"kind":"gate","mode":"rule","checks":[{"kind":"childrenIntegrated"}],"next":{"pass":"$succeeded","fail":"$failed"}}}}`

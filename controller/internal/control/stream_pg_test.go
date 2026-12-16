@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/api/stream"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/identity"
-	"github.com/ai-builder/controller/internal/control/remote"
-	"github.com/ai-builder/controller/internal/control/sessions"
 	"github.com/coder/websocket"
+	"github.com/yttydcs/forkself/controller/internal/api/stream"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/identity"
+	"github.com/yttydcs/forkself/controller/internal/control/remote"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 type snapshotBarrier struct {

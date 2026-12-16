@@ -1,2 +1,3 @@
 scripts/*.sh text eol=lf
+internal/platform/forkself_skill.md text eol=lf
 Dockerfile.agent-worker text eol=lf

@@ -1,4 +1,4 @@
-module github.com/ai-builder/node
+module github.com/yttydcs/forkself/node
 
 go 1.26.0
 

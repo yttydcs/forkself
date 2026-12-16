@@ -28,7 +28,7 @@ func (o *aibOptions) Set(value string) error {
 }
 
 func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Reader, out io.Writer) error {
-	f := flag.NewFlagSet("aib session "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself session "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
 	var id, machine, harness, inspect, cwd, title, model, prompt, promptFile, request, option string
@@ -66,10 +66,10 @@ func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Re
 			f.StringVar(&option, "option", "", "native permission option ID")
 		}
 	default:
-		return errors.New("unknown session subcommand; run aib session --help")
+		return errors.New("unknown session subcommand; run forkself session --help")
 	}
 	f.Usage = func() {
-		usage := "aib session " + action
+		usage := "forkself session " + action
 		if action != "targets" && action != "start" {
 			usage += " ID"
 		}

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/control/remote"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/control/remote"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 type relayFrame struct {

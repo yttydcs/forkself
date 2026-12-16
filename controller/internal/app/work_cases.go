@@ -10,11 +10,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func (p *casePorts) AuthorizeWorkTx(ctx context.Context, tx pgx.Tx, a kernel.Actor, project string, write bool) (bool, error) {
@@ -125,16 +125,16 @@ func workNoticeReceipt(key workNoticeKey) string {
 
 func workNoticeText(caseID, kind, task, submission string) string {
 	if kind == "task_turn_failed" {
-		return fmt.Sprintf("任务 %s 的执行会话在工具失败后结束了本轮，尚未提交成果。请以负责人身份先执行 aib case work %s 核对最新进展，确认仍需协助后判断如何继续。不要重放失败的操作、绕过权限或代为审批。", task, caseID)
+		return fmt.Sprintf("任务 %s 的执行会话在工具失败后结束了本轮，尚未提交成果。请以负责人身份先执行 forkself case work %s 核对最新进展，确认仍需协助后判断如何继续。不要重放失败的操作、绕过权限或代为审批。", task, caseID) + legacyCLIHint
 	}
-	text := fmt.Sprintf("项目 Case %s 有新的协作待办（%s）。请先执行 aib case work %s 读取当前有效的任务、成果和复查分配。仅处理仍分配给本会话的工作，过期或暂停的任务不要执行。", caseID, kind, caseID)
+	text := fmt.Sprintf("项目 Case %s 有新的协作待办（%s）。请先执行 forkself case work %s 读取当前有效的任务、成果和复查分配。仅处理仍分配给本会话的工作，过期或暂停的任务不要执行。", caseID, kind, caseID)
 	if task != "" {
 		text += " 任务 " + task + "。"
 	}
 	if submission != "" {
 		text += " 提交 " + submission + "。"
 	}
-	return text
+	return text + legacyCLIHint
 }
 
 func (p *casePorts) queueWorkNotice(ctx context.Context, tx pgx.Tx, key workNoticeKey) error {

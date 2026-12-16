@@ -18,10 +18,10 @@ import (
 	_ "time/tzdata"
 	"unicode/utf8"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
 	"github.com/robfig/cron/v3"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 var scriptCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
@@ -122,8 +122,8 @@ func (s *Store) scriptEnvironment(owner string, existing []Env, entries []script
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		key := strings.ToUpper(entry.Name)
-		if !scriptEnvName.MatchString(entry.Name) || strings.HasPrefix(key, "AIB_") || strings.HasPrefix(key, "AI_BUILDER_") || seen[key] {
-			return nil, invalid("Use distinct environment names and reserve AIB_ and AI_BUILDER_ names for the runtime.")
+		if !scriptEnvName.MatchString(entry.Name) || strings.HasPrefix(key, "AIB_") || strings.HasPrefix(key, "FORKSELF_") || strings.HasPrefix(key, "AI_BUILDER_") || seen[key] {
+			return nil, invalid("Use distinct environment names and reserve FORKSELF_, AIB_ and AI_BUILDER_ names for the runtime.")
 		}
 		seen[key] = true
 		if entry.Value != nil && strings.ContainsRune(*entry.Value, 0) {

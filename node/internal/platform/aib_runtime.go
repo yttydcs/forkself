@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-//go:embed ai_builder_skill.md
-var builtinAIBuilderSkill string
+//go:embed forkself_skill.md
+var builtinForkSelfSkill string
 
 func prepareAIB(statePath string) (string, error) {
 	dir := statePath + ".bin"
@@ -22,25 +22,38 @@ func prepareAIB(statePath string) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	name := "aib"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	target := filepath.Join(dir, name)
 	executable, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	if same, err := os.Stat(target); err == nil {
-		source, err := os.Stat(executable)
-		if err == nil && os.SameFile(source, same) {
-			return target, nil
-		}
+	primary, err := installCLI(dir, executable, "forkself")
+	if err != nil {
+		return "", err
 	}
+	// Keep installed skills and scripts from previous releases working.
+	if _, err := installCLI(dir, primary, "aib"); err != nil {
+		return "", err
+	}
+	return primary, nil
+}
+
+func installCLI(dir, executable, name string) (string, error) {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	target := filepath.Join(dir, name)
 	if err := syncCheckPath(target); err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(target); runtime.GOOS != "windows" && errors.Is(err, os.ErrNotExist) {
+	if existing, err := os.Stat(target); err == nil {
+		source, err := os.Stat(executable)
+		if err == nil && os.SameFile(source, existing) {
+			return target, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	} else if runtime.GOOS != "windows" || filepath.Dir(executable) == dir {
+		// Windows keeps the running Node locked. Only link its private CLI copy.
 		if err := os.Link(executable, target); err == nil {
 			return target, nil
 		}
@@ -50,7 +63,7 @@ func prepareAIB(statePath string) (string, error) {
 		return "", err
 	}
 	defer source.Close()
-	tmp, err := os.CreateTemp(dir, ".aib-*")
+	tmp, err := os.CreateTemp(dir, ".forkself-*")
 	if err != nil {
 		return "", err
 	}
@@ -119,7 +132,7 @@ func builtinSkillPath(harness string) (string, error) {
 	default:
 		return "", nil
 	}
-	return filepath.Join(root, "ai-builder", "SKILL.md"), nil
+	return filepath.Join(root, "forkself", "SKILL.md"), nil
 }
 func (r *Runtime) provisionBuiltinSkill(harness string) error {
 	p, err := builtinSkillPath(harness)
@@ -128,48 +141,68 @@ func (r *Runtime) provisionBuiltinSkill(harness string) error {
 	}
 	return r.store.provisionBuiltinSkill(p)
 }
-func retireLegacyBuiltinSkill(skillsRoot string) {
-	legacyDir := filepath.Join(skillsRoot, "ai-builder-memory")
-	legacyFile := filepath.Join(legacyDir, "SKILL.md")
-	if syncCheckPath(legacyFile) != nil {
-		return
+
+// Never retire an untracked skill or a directory containing user additions.
+// Persisting a path alone is insufficient proof that we still manage its content.
+func (s *Store) retireManagedSkill(root, name string) error {
+	dir := filepath.Join(root, name)
+	path := filepath.Join(dir, "SKILL.md")
+	expected := s.data.BuiltinSkillHashes[path]
+	if expected == "" {
+		return nil
 	}
-	raw, err := os.ReadFile(legacyFile)
+	_, hash, err := syncRead(path, false)
 	if err != nil {
-		return
+		return err
 	}
-	content := string(raw)
-	if !strings.Contains(content, "name: ai-builder-memory") || !strings.Contains(content, "# 共享记忆（AI Builder）") {
-		return
+	if hash == "absent" {
+		delete(s.data.BuiltinSkillHashes, path)
+		return nil
 	}
-	entries, err := os.ReadDir(legacyDir)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "SKILL.md" {
-		return
+	if hash != expected {
+		return nil
 	}
-	_ = os.Remove(legacyFile)
-	_ = os.Remove(legacyDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 || entries[0].Name() != "SKILL.md" {
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	delete(s.data.BuiltinSkillHashes, path)
+	return os.Remove(dir)
 }
+
 func (s *Store) provisionBuiltinSkill(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := syncCheckPath(path); err != nil {
 		return err
 	}
-	retireLegacyBuiltinSkill(filepath.Dir(filepath.Dir(path)))
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	hash := syncHash([]byte(builtinAIBuilderSkill))
+	hash := syncHash([]byte(builtinForkSelfSkill))
 	if err == nil && syncHash(old) != hash && syncHash(old) != s.data.BuiltinSkillHashes[path] {
 		return nil
 	}
 	if err != nil || syncHash(old) != hash {
-		if err := syncAtomic(path, []byte(builtinAIBuilderSkill)); err != nil {
+		if err := syncAtomic(path, []byte(builtinForkSelfSkill)); err != nil {
 			return err
 		}
 	}
-	if s.data.BuiltinSkillHashes[path] == hash {
+	// The replacement is in place before older managed installs can be retired.
+	before := len(s.data.BuiltinSkillHashes)
+	for _, name := range []string{"ai-builder", "ai-builder-memory"} {
+		if err := s.retireManagedSkill(filepath.Dir(filepath.Dir(path)), name); err != nil {
+			return err
+		}
+	}
+	if before == len(s.data.BuiltinSkillHashes) && s.data.BuiltinSkillHashes[path] == hash {
 		return nil
 	}
 	if s.data.BuiltinSkillHashes == nil {

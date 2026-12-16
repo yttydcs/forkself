@@ -12,11 +12,11 @@
 
 </div>
 
-**ForkSelf 的跨平台机器执行端（Windows / Linux / Kubernetes Worker + `aib` CLI）。** 每台机器只需运行一个轻量 Go 二进制，自动发现本机已安装的编码 Agent，并通过其**官方公开 stdio 协议**（ACP v1、Codex App Server、Pi RPC）驱动会话。绝不抓屏、绝不注入桌面应用、绝不偷读私有数据库；工作区代码与本地登录态留在执行环境中，启用多机号池同步时由自有 Controller 以信封加密方式仅向已授权的受信 Node 下发凭据。
+**ForkSelf 的跨平台机器执行端（Windows / Linux / Kubernetes Worker + `forkself` CLI）。** 每台机器只需运行一个轻量 Go 二进制，自动发现本机已安装的编码 Agent，并通过其**官方公开 stdio 协议**（ACP v1、Codex App Server、Pi RPC）驱动会话。绝不抓屏、绝不注入桌面应用、绝不偷读私有数据库；工作区代码与本地登录态留在执行环境中，启用多机号池同步时由自有 Controller 以信封加密方式仅向已授权的受信 Node 下发凭据。
 
 | 模块 | 核心职责 |
 | --- | --- |
-| **Node** | 设备注册、Harness 子进程托管、持久化 Outbox 结果投递、进程树生命周期管理与 `aib` CLI |
+| **Node** | 设备注册、Harness 子进程托管、持久化 Outbox 结果投递、进程树生命周期管理与 `forkself` CLI |
 | [**Controller**](../controller/README.zh-CN.md) | 账号与项目作用域、命令队列、持久化会话历史、数据表与统一存储 |
 | [**Dashboard**](../dashboard/README.zh-CN.md) | 设备管理、原生模型/技能目录、拖拽停靠工作台与会话控制 |
 
@@ -40,6 +40,10 @@ flowchart LR
 
 先启动 Controller 并初始化首个管理员账号，在 Dashboard 的 **设备（Devices）** 页面生成一次性设备注册令牌（Enrollment Token）。
 
+新安装请使用 `FORKSELF_*`。只有在新变量未设置时才读取对应的 `AI_BUILDER_*`。显式空值也优先。升级时请**沿用原配置、私有状态路径和存储卷**。Worker 会沿用已有的 `~/.ai-builder/node-state.json`。如果新旧状态文件都存在，请明确设置 `FORKSELF_NODE_STATE`。
+
+新命令是 `forkself`，原 `aib` 与 `forkself-node aib` 仍可用。平台主技能改为 `$forkself`，下发成功后仅清理未修改且只有 `SKILL.md` 的受管旧技能，保留用户自定义内容。原有 CLI 凭据继续使用 `~/.aib/credentials.json`，新登录使用 `~/.forkself/credentials.json`。若两份文件都存在，请先将不用的那份移至其他安全位置。
+
 ### Docker（Worker 镜像）
 
 ```sh
@@ -47,25 +51,34 @@ docker build --platform linux/amd64 -f Dockerfile.agent-worker \
   --build-arg INSTALL_CLAUDE=0 --build-arg INSTALL_ANTIGRAVITY=0 \
   --build-arg INSTALL_OPENCODE=0 --build-arg INSTALL_COPILOT=0 \
   --build-arg INSTALL_QWEN=0 --build-arg INSTALL_PI=0 \
-  -t ai-builder-worker:local .
+  -t forkself-node-worker:local .
 ```
 
-连接到 Controller 示例网络并完成注册：
+连接到 Controller 示例网络并按提示输入一次性令牌。首次注册后复用两个卷，后续启动移除 `--entrypoint /bin/sh` 和镜像名后的额外参数。
 
 ```sh
-docker run --rm -it --name ai-builder-worker --platform linux/amd64 \
-  --network ai-builder-demo \
-  -e AI_BUILDER_CONTROLLER_URL=http://ai-builder-controller:24000 \
-  -e AI_BUILDER_WORKER_NAME=docker-worker \
-  -v ai-builder-worker-home:/home/aibworker \
-  -v ai-builder-worker-state:/var/lib/ai-builder-worker \
-  -v ai-builder-worker-workspaces:/workspaces \
-  ai-builder-worker:local
+worker_image=forkself-node-worker:local
+
+docker run --rm -it --name forkself-worker --platform linux/amd64 \
+  --network forkself-demo \
+  -e FORKSELF_CONTROLLER_URL=http://forkself-controller:24000 \
+  -e FORKSELF_WORKER_NAME=docker-worker \
+  -v forkself-worker-home:/home/aibworker \
+  -v forkself-worker-workspace:/workspace \
+  --entrypoint /bin/sh "$worker_image" -ec '
+    printf "Device enrollment token: " >&2
+    stty -echo
+    IFS= read -r FORKSELF_ENROLLMENT_TOKEN
+    stty echo
+    printf "\n" >&2
+    export FORKSELF_ENROLLMENT_TOKEN
+    exec /usr/local/bin/forkself-worker-entrypoint.sh
+  '
 ```
 
 ### 源码启动（Go 1.26+）
 
-在本地创建 `node-config.json`（省略 `harnesses` 时自动启用内置 7 大预设）：
+在用户目录下创建 `.forkself/node.json`（省略 `harnesses` 时自动启用内置 7 大预设）：
 
 ```json
 {
@@ -79,24 +92,27 @@ docker run --rm -it --name ai-builder-worker --platform linux/amd64 \
 Linux / macOS：
 
 ```sh
-go build -o ai-builder-node ./cmd/node
-export AI_BUILDER_NODE_CONFIG="$HOME/.config/ai-builder/node-config.json"
-export AI_BUILDER_NODE_STATE="$HOME/.local/state/ai-builder/node-state.json"
-export AI_BUILDER_ENROLLMENT_TOKEN="<从 Dashboard 获取的一次性令牌>"
-./ai-builder-node
+go build -o forkself-node ./cmd/node
+export FORKSELF_NODE_CONFIG="$HOME/.forkself/node.json"
+export FORKSELF_NODE_STATE="$HOME/.forkself/node-state.json"
+read -rsp "设备注册令牌 " FORKSELF_ENROLLMENT_TOKEN
+printf "\n"
+export FORKSELF_ENROLLMENT_TOKEN
+./forkself-node
 ```
 
 Windows PowerShell：
 
 ```powershell
-go build -o ai-builder-node.exe ./cmd/node
-$env:AI_BUILDER_NODE_CONFIG = "$env:LOCALAPPDATA\AIBuilder\node-config.json"
-$env:AI_BUILDER_NODE_STATE = "$env:LOCALAPPDATA\AIBuilder\private\node-state.json"
-$env:AI_BUILDER_ENROLLMENT_TOKEN = "<从 Dashboard 获取的一次性令牌>"
-.\ai-builder-node.exe
+go build -o forkself-node.exe ./cmd/node
+$env:FORKSELF_NODE_CONFIG = "$env:USERPROFILE\.forkself\node.json"
+$env:FORKSELF_NODE_STATE = "$env:USERPROFILE\.forkself\node-state.json"
+$enrollment = Read-Host '设备注册令牌' -AsSecureString
+$env:FORKSELF_ENROLLMENT_TOKEN = [System.Net.NetworkCredential]::new('', $enrollment).Password
+.\forkself-node.exe
 ```
 
-> 首次注册完成后，Node 会将凭据持久化到 `AI_BUILDER_NODE_STATE`（文件权限限制仅本用户可读），后续启动请移除 `AI_BUILDER_ENROLLMENT_TOKEN`。
+> 首次注册完成后，Node 会将凭据持久化到 `FORKSELF_NODE_STATE`（文件权限限制仅本用户可读），后续启动请移除 `FORKSELF_ENROLLMENT_TOKEN`。
 
 ## 支持的原生 Harness 与协议
 
@@ -116,9 +132,9 @@ $env:AI_BUILDER_ENROLLMENT_TOKEN = "<从 Dashboard 获取的一次性令牌>"
 - **操作系统级进程树清理**：Windows 使用 `Job Object (KILL_ON_JOB_CLOSE)` 托管子进程与 `.cmd` 派生树，Linux 使用独立进程组，节点退出时不遗留孤儿进程。
 - **路径边界与符号链接校验**：所有会话与项目 `scopeCwd` 均解析真实规范路径并校验位于配置的 `roots` 之下，拒绝 UNC 与设备路径。
 - **个人资源与 Skills/MCP 安全同步**：参见 [RESOURCE_SYNC.md](RESOURCE_SYNC.md)，支持哈希校验、备份与显式回滚，Skills/MCP 配置同步从不改写本地 CLI 登录凭据（多机号池凭据同步仅在显式启用账号托管时生效）。
-- **OTA 自更新与签名诚实性**：`binary` 模式自更新在替换前强制校验体积、SHA-256 与最小环境 `--version` 自检；支持下载前离线 Ed25519 验签（编译期 `ReleasePublicKeyHex` 优先于 `AI_BUILDER_OTA_PUBLIC_KEY`，`AI_BUILDER_REQUIRE_SIGNED_OTA=true` 在未配有效公钥时 fail-closed），且心跳 `signedSelfUpdate` 仅在实际配置有效公钥时上报 `true`。
-- **子进程最小凭据暴露**：`state.json`（含 `nodeToken`）强制仅本用户可读（Unix `0600` / Windows 受保护 DACL）；Harness、托管脚本、Git 与自检子进程剥离 `AI_BUILDER_*` 且绝不注入 `nodeToken`，仅按需注入作用域受限的 `AIB_SESSION_TOKEN` 供 `aib` CLI 调用并对输出做密钥脱敏。
-- **内置 `aib` CLI**：同一二进制兼具 `aib` 命令行入口，支持项目记忆、会话与平台资源操作。
+- **OTA 自更新与签名诚实性**：`binary` 模式自更新在替换前强制校验体积、SHA-256 与最小环境 `--version` 自检；支持下载前离线 Ed25519 验签（编译期 `ReleasePublicKeyHex` 优先于 `FORKSELF_OTA_PUBLIC_KEY`，`FORKSELF_REQUIRE_SIGNED_OTA=true` 在未配有效公钥时 fail-closed），且心跳 `signedSelfUpdate` 仅在实际配置有效公钥时上报 `true`。
+- **子进程最小凭据暴露**：`state.json`（含 `nodeToken`）强制仅本用户可读（Unix `0600` / Windows 受保护 DACL）；Harness、托管脚本、Git 与自检子进程剥离 `FORKSELF_*` 且绝不注入 `nodeToken`，仅按需注入作用域受限的 `AIB_SESSION_TOKEN` 供 `forkself` CLI 调用并对输出做密钥脱敏。
+- **内置 `forkself` CLI**：同一二进制兼具 `forkself` 命令行入口，支持项目记忆、会话与平台资源操作。
 
 ## 开发与验证
 

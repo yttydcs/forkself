@@ -10,13 +10,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/identity"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/crypto"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/identity"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/crypto"
 )
 
 func (a *App) modules(ctx, workers context.Context, c Config, keyring *crypto.MasterKeyring, h *controlhttp.Handler, r api.Registrar) error {

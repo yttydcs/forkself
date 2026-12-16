@@ -193,8 +193,7 @@ func nonPlatformHostEnv() []string {
 	env := []string{}
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		name := strings.ToUpper(key)
-		if !strings.HasPrefix(name, "AI_BUILDER_") && !strings.HasPrefix(name, "AIB_") {
+		if !reservedPlatformEnv(key) {
 			env = append(env, entry)
 		}
 	}

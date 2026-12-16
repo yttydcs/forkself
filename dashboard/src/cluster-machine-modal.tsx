@@ -5,7 +5,7 @@ import type { PlatformApi } from './api'
 import { accountPoolStrategyLabels } from './account-sync-contract'
 import type { AccountPool } from './account-sync-contract'
 import { DeviceIcon } from './device-icon'
-import { subscriptionProviderLabels } from './device-resource-contract'
+import { DEFAULT_K8S_NAMESPACE, DEFAULT_WORKER_IMAGE, subscriptionProviderLabels } from './device-resource-contract'
 import type { DeviceProfile, SubscriptionProvider } from './device-resource-contract'
 import { FormField } from './form-controls'
 import { HarnessIcon } from './harness-icon'
@@ -53,8 +53,8 @@ function createInitialDraft(apiOrigin: string, machine?: Machine): ClusterMachin
     name: machine?.name ?? '',
     description: machine?.description ?? '',
     deviceResourceId: cfg?.deviceResourceId ?? '',
-    namespace: cfg?.namespace ?? 'ai-builder-agents',
-    image: cfg?.image ?? '127.0.0.1:30500/ai-builder-agent-worker:latest',
+    namespace: cfg?.namespace ?? DEFAULT_K8S_NAMESPACE,
+    image: cfg?.image ?? DEFAULT_WORKER_IMAGE,
     imagePullPolicy: cfg?.imagePullPolicy ?? 'IfNotPresent',
     controllerUrl: cfg?.controllerUrl ?? (apiOrigin || window.location.origin),
     envRows: envMapToRows(cfg?.env),
@@ -152,7 +152,7 @@ export function ClusterMachineForm({
           const defaultWorkerImage = res.settings.nodeUpdate.defaultWorkerImage.trim()
           if (!defaultWorkerImage || controller.signal.aborted || !mountedRef.current || api.identityKey !== expectedIdentity) return
           const patchImage = (prev: ClusterMachineDraft): ClusterMachineDraft =>
-            prev.image === '127.0.0.1:30500/ai-builder-agent-worker:latest' ? { ...prev, image: defaultWorkerImage } : prev
+            prev.image === DEFAULT_WORKER_IMAGE ? { ...prev, image: defaultWorkerImage } : prev
           setInitialDraft(patchImage)
           setDraft(patchImage)
         })
@@ -446,7 +446,7 @@ export function ClusterMachineForm({
               id={`${formId}-namespace`}
               className="mono"
               maxLength={120}
-              placeholder="ai-builder-agents"
+              placeholder={DEFAULT_K8S_NAMESPACE}
               value={draft.namespace}
               onChange={event => {
                 setDraft(cur => ({ ...cur, namespace: event.target.value }))
@@ -490,7 +490,7 @@ export function ClusterMachineForm({
               id={`${formId}-image`}
               className="mono"
               maxLength={256}
-              placeholder="ai-builder-agent-worker:latest"
+              placeholder={DEFAULT_WORKER_IMAGE}
               value={draft.image}
               onChange={event => {
                 setDraft(cur => ({ ...cur, image: event.target.value }))

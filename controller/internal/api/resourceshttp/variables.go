@@ -5,7 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ai-builder/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
 )
 
 type VariableScope struct {

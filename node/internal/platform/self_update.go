@@ -45,7 +45,7 @@ func detectSelfUpdateMode(override string, container bool) string {
 
 func localSelfUpdateMode() string {
 	_, err := os.Stat("/.dockerenv")
-	return detectSelfUpdateMode(os.Getenv("AI_BUILDER_SELF_UPDATE"), err == nil || os.Getenv("KUBERNETES_SERVICE_HOST") != "")
+	return detectSelfUpdateMode(ConfigEnv("FORKSELF_SELF_UPDATE"), err == nil || os.Getenv("KUBERNETES_SERVICE_HOST") != "")
 }
 
 type selfUpdatePayload struct {
@@ -96,7 +96,7 @@ func configuredOTAPublicKeyHex() string {
 	if pubHex := strings.ToLower(strings.TrimSpace(ReleasePublicKeyHex)); pubHex != "" {
 		return pubHex
 	}
-	return strings.ToLower(strings.TrimSpace(os.Getenv("AI_BUILDER_OTA_PUBLIC_KEY")))
+	return strings.ToLower(strings.TrimSpace(ConfigEnv("FORKSELF_OTA_PUBLIC_KEY")))
 }
 
 func resolveOTAPublicKey() (ed25519.PublicKey, bool, error) {
@@ -121,7 +121,7 @@ func verifyNodeUpdateSignature(update selfUpdatePayload) error {
 	if err != nil {
 		return err
 	}
-	requireSigned := strings.EqualFold(strings.TrimSpace(os.Getenv("AI_BUILDER_REQUIRE_SIGNED_OTA")), "true") || configured
+	requireSigned := strings.EqualFold(strings.TrimSpace(ConfigEnv("FORKSELF_REQUIRE_SIGNED_OTA")), "true") || configured
 	if !requireSigned {
 		return nil
 	}

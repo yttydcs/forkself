@@ -14,11 +14,11 @@
 
 **The machine-side half of ForkSelf.** One Go binary per Windows/Linux machine (or Kubernetes worker) that discovers your installed coding agents and drives them over their **documented stdio protocols** (ACP v1, Codex App Server, Pi RPC). It never scrapes TUIs, injects into desktop apps, or reads private databases. Workspaces and local provider sign-ins stay with the execution environment; when multi-machine Account Pool sync is enabled, the Controller delivers envelope-encrypted credentials only to authorized trusted Nodes.
 
-**中文简介** · Windows／Linux 原生编程 Agent 执行端，支持 Kubernetes Worker 与 `aib` CLI。通过公开协议启动和管理会话，具备持久化 Outbox 与进程树生命周期管理，网络恢复后继续投递结果。
+**中文简介** · Windows／Linux 原生编程 Agent 执行端，支持 Kubernetes Worker 与 `forkself` CLI。通过公开协议启动和管理会话，具备持久化 Outbox 与进程树生命周期管理，网络恢复后继续投递结果。
 
 | Component | Responsibility |
 | --- | --- |
-| **Node** | Device enrollment, Harness subprocesses, durable result delivery, OS process-tree ownership, and `aib` CLI |
+| **Node** | Device enrollment, Harness subprocesses, durable result delivery, OS process-tree ownership, and `forkself` CLI |
 | [**Controller**](../controller/README.md) | Account and project scope, queued commands, persistent session history, data tables, and storage |
 | [**Dashboard**](../dashboard/README.md) | Device enrollment, native catalogs, dockable workspace, and session controls |
 
@@ -42,37 +42,41 @@ Run each example from `node/` in the repository. For the complete stack, see [lo
 
 With the Controller running and the first owner account initialized, open **Devices (设备)** in the Dashboard and create a one-time device enrollment token. For a live turn, install and sign in to a supported Harness in the environment that runs the Node. The first build or provider sign-in can take longer. [Controller quick start](../controller/README.md)
 
+For new installs, use `FORKSELF_*`. Existing `AI_BUILDER_*` values still work if the corresponding new variable is unset. Keep the **same config, private state paths and mounted volumes** when upgrading. An empty new key takes priority over the old one. The Worker reuses `~/.ai-builder/node-state.json` when present. If both state files exist, explicitly select one with `FORKSELF_NODE_STATE`.
+
+The CLI is now `forkself`. The `aib` command and `forkself-node aib` remain aliases. Use `$forkself` for the built-in platform skill. Unmodified, managed `ai-builder` skill folders containing only `SKILL.md` are retired on provisioning. Custom files are left alone. Existing CLI credentials stay at `~/.aib/credentials.json`, and new logins use `~/.forkself/credentials.json`. If both files exist, move the unused one aside before using the CLI.
+
 ### Docker
 
-The worker image packages Harnesses and generates its Node config. This local example builds a Codex-only Linux/amd64 worker and connects it to the `ai-builder-demo` network created by the Controller Docker example.
+The worker image packages Harnesses and generates its Node config. This local example builds a Codex-only Linux/amd64 worker and connects it to the `forkself-demo` network created by the Controller Docker example.
 
 ```sh
 docker build --platform linux/amd64 -f Dockerfile.agent-worker \
   --build-arg INSTALL_CLAUDE=0 --build-arg INSTALL_ANTIGRAVITY=0 \
   --build-arg INSTALL_OPENCODE=0 --build-arg INSTALL_COPILOT=0 \
   --build-arg INSTALL_QWEN=0 --build-arg INSTALL_PI=0 \
-  -t ai-builder-worker:local .
+  -t forkself-node-worker:local .
 ```
 
-Paste the one-time token at the hidden prompt. In a second terminal, open `docker exec -it ai-builder-worker sh` and complete Codex sign-in as the worker user. The volumes retain the worker's identity, Harness home, and workspace.
+Paste the one-time token at the hidden prompt. In a second terminal, open `docker exec -it forkself-worker sh` and complete Codex sign-in as the worker user. The volumes retain the worker's identity, Harness home, and workspace.
 
 ```sh
-worker_image=ai-builder-worker:local
+worker_image=forkself-node-worker:local
 
-docker run --rm -it --name ai-builder-worker --platform linux/amd64 \
-  --network ai-builder-demo \
-  -e AI_BUILDER_CONTROLLER_URL=http://ai-builder-controller:24000 \
-  -e AI_BUILDER_WORKER_NAME=docker-worker \
-  -v ai-builder-worker-home:/home/aibworker \
-  -v ai-builder-worker-workspace:/workspace \
+docker run --rm -it --name forkself-worker --platform linux/amd64 \
+  --network forkself-demo \
+  -e FORKSELF_CONTROLLER_URL=http://forkself-controller:24000 \
+  -e FORKSELF_WORKER_NAME=docker-worker \
+  -v forkself-worker-home:/home/aibworker \
+  -v forkself-worker-workspace:/workspace \
   --entrypoint /bin/sh "$worker_image" -ec '
     printf "Device enrollment token: " >&2
     stty -echo
-    IFS= read -r AI_BUILDER_ENROLLMENT_TOKEN
+    IFS= read -r FORKSELF_ENROLLMENT_TOKEN
     stty echo
     printf "\n" >&2
-    export AI_BUILDER_ENROLLMENT_TOKEN
-    exec /usr/local/bin/ai-builder-worker-entrypoint.sh
+    export FORKSELF_ENROLLMENT_TOKEN
+    exec /usr/local/bin/forkself-worker-entrypoint.sh
   '
 ```
 
@@ -91,11 +95,11 @@ With Go 1.26+, Git, and Python 3, start an ordinary host process. The small conf
 
 ```bash
 umask 077
-install -d -m 700 "$HOME/.config/ai-builder" "$HOME/.local/state/ai-builder" "$HOME/ai-builder-workspace"
-export AI_BUILDER_NODE_CONFIG="$HOME/.config/ai-builder/node-config.json"
-export AI_BUILDER_NODE_STATE="$HOME/.local/state/ai-builder/node-state.json"
+install -d -m 700 "$HOME/.forkself" "$HOME/forkself-workspace"
+export FORKSELF_NODE_CONFIG="$HOME/.forkself/node.json"
+export FORKSELF_NODE_STATE="$HOME/.forkself/node-state.json"
 
-python3 - "$HOME/ai-builder-workspace" > "$AI_BUILDER_NODE_CONFIG" <<'PY'
+python3 - "$HOME/forkself-workspace" > "$FORKSELF_NODE_CONFIG" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -108,11 +112,11 @@ json.dump({
 }, sys.stdout)
 PY
 
-go build -o ai-builder-node ./cmd/node
-read -rsp "Device enrollment token: " AI_BUILDER_ENROLLMENT_TOKEN
+go build -o forkself-node ./cmd/node
+read -rsp "Device enrollment token: " FORKSELF_ENROLLMENT_TOKEN
 printf '\n'
-export AI_BUILDER_ENROLLMENT_TOKEN
-./ai-builder-node
+export FORKSELF_ENROLLMENT_TOKEN
+./forkself-node
 ```
 
 <details>
@@ -121,11 +125,11 @@ export AI_BUILDER_ENROLLMENT_TOKEN
 With Go 1.26+ and Git, run from the account that owns your Harness login. Store the config and state in that account's private profile directory.
 
 ```powershell
-$privateDir = Join-Path $env:LOCALAPPDATA 'AIBuilder'
-$workspace = Join-Path $env:USERPROFILE 'ai-builder-workspace'
+$privateDir = Join-Path $env:USERPROFILE '.forkself'
+$workspace = Join-Path $env:USERPROFILE 'forkself-workspace'
 New-Item -ItemType Directory -Path $privateDir, $workspace -Force | Out-Null
-$env:AI_BUILDER_NODE_CONFIG = Join-Path $privateDir 'node-config.json'
-$env:AI_BUILDER_NODE_STATE = Join-Path $privateDir 'node-state.json'
+$env:FORKSELF_NODE_CONFIG = Join-Path $privateDir 'node.json'
+$env:FORKSELF_NODE_STATE = Join-Path $privateDir 'node-state.json'
 
 $config = @{
   controllerUrl = 'http://127.0.0.1:24000'
@@ -133,17 +137,17 @@ $config = @{
   roots = @($workspace)
   capacity = 2
 } | ConvertTo-Json
-[IO.File]::WriteAllText($env:AI_BUILDER_NODE_CONFIG, $config)
+[IO.File]::WriteAllText($env:FORKSELF_NODE_CONFIG, $config)
 
-go build -o ai-builder-node.exe ./cmd/node
+go build -o forkself-node.exe ./cmd/node
 $enrollment = Read-Host 'Device enrollment token' -AsSecureString
-$env:AI_BUILDER_ENROLLMENT_TOKEN = [System.Net.NetworkCredential]::new('', $enrollment).Password
-.\ai-builder-node.exe
+$env:FORKSELF_ENROLLMENT_TOKEN = [System.Net.NetworkCredential]::new('', $enrollment).Password
+.\forkself-node.exe
 ```
 
 </details>
 
-Check that the device is online in the Dashboard. Select its workspace and a signed-in Harness, then start a conversation. On later launches, clear `AI_BUILDER_ENROLLMENT_TOKEN` and reuse the same private state file. See [release channels and OTA checksums](../docs/ci.md).
+Check that the device is online in the Dashboard. Select its workspace and a signed-in Harness, then start a conversation. On later launches, clear `FORKSELF_ENROLLMENT_TOKEN` and reuse the same private state file. See [release channels and OTA checksums](../docs/ci.md).
 
 ## Key engineering highlights
 
@@ -160,7 +164,7 @@ Configure additional ACP profiles with the local `harnesses` array. Discovery ch
 - **Outage-tolerant sessions.** Commands are journaled before execution. Results and event batches are persisted in an outbox and retried with stable IDs. Active Harnesses continue during transient Controller outages while their owning Node process remains alive.
 - **OS-native process ownership.** Windows creates owned Harnesses suspended and attaches a Job Object with `KILL_ON_JOB_CLOSE` before resuming them, including supported npm `.cmd` shims. Linux uses dedicated process groups for owned-process shutdown.
 - **Kubernetes execution.** Worker images run as a non-root user and enroll as Nodes. Configured cluster devices support Controller-driven worker pod reconciliation and optional persistent workspaces, within the configured namespace and Kubernetes permissions.
-- **One binary, two entry points.** Invoke `./ai-builder-node aib --help` or install the binary under the name `aib`. The CLI exposes scoped operations for sessions, memory, assets, tables, scripts, and devices according to the active identity.
+- **One binary, two entry points.** Invoke `./forkself-node forkself --help` or install the binary under the name `forkself`. The CLI exposes scoped operations for sessions, memory, assets, tables, scripts, and devices according to the active identity.
 
 ## Security and operational guarantees
 
@@ -171,8 +175,8 @@ Configure additional ACP profiles with the local `harnesses` array. Discovery ch
 | Enrollment and transport | Use a one-time enrollment token and keep the resulting machine identity and state private. The Node connects outbound to a Controller origin without `/api/v1`. HTTPS is the default requirement outside loopback. |
 | Native history and permissions | Public APIs and recorded profile, directory, and project bindings guard resume. Features such as ACP list/load, Pi enumeration, and permission prompts follow the negotiated adapter support. |
 | Delivery and recovery | A transient failure retries with the same IDs. A crash mid-command leaves the outcome explicitly unknown. A process restart creates a new Node instance and interrupts old active platform sessions. Permanent Controller rejections stop the Node and retain queued outbox data. |
-| OTA self-update | Binary updates enforce size limits, SHA-256 verification, and a 5-second `--version` self-test in a minimal isolated environment before atomic replacement. Optional offline Ed25519 signature verification runs before download: compile-time `ReleasePublicKeyHex` takes priority over `AI_BUILDER_OTA_PUBLIC_KEY`; `AI_BUILDER_REQUIRE_SIGNED_OTA=true` fails closed if no valid key is configured; heartbeats report `signedSelfUpdate: true` only when a valid verification key is actually active. |
-| Subprocess credentials | `state.json` (including `nodeToken`) is restricted to owner-only permissions (`0600` on Unix, owner-only protected DACL on Windows). `nodeToken` and `AI_BUILDER_*` platform variables are never injected into Harness, hosted script, Git, or self-test subprocesses; only scoped `AIB_SESSION_TOKEN` (`asess_*`/`asrun_*`) is injected where required for the `aib` CLI, and secrets are redacted from logs and stderr. |
+| OTA self-update | Binary updates enforce size limits, SHA-256 verification, and a 5-second `--version` self-test in a minimal isolated environment before atomic replacement. Optional offline Ed25519 signature verification runs before download: compile-time `ReleasePublicKeyHex` takes priority over `FORKSELF_OTA_PUBLIC_KEY`; `FORKSELF_REQUIRE_SIGNED_OTA=true` fails closed if no valid key is configured; heartbeats report `signedSelfUpdate: true` only when a valid verification key is actually active. |
+| Subprocess credentials | `state.json` (including `nodeToken`) is restricted to owner-only permissions (`0600` on Unix, owner-only protected DACL on Windows). `nodeToken` and `FORKSELF_*` platform variables are never injected into Harness, hosted script, Git, or self-test subprocesses; only scoped `AIB_SESSION_TOKEN` (`asess_*`/`asrun_*`) is injected where required for the `forkself` CLI, and secrets are redacted from logs and stderr. |
 
 <details>
 <summary>Native catalogs, resource sync, and runtime maintenance</summary>
@@ -192,7 +196,7 @@ Run each example from `node/` in the repository. For the complete stack, see [lo
 ```sh
 go test ./...
 go vet ./...
-go run ./cmd/node aib --help
+go run ./cmd/node forkself --help
 ```
 
 [Controller API](../controller/README.md) · [Dashboard workspace](../dashboard/README.md)

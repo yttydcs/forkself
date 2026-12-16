@@ -1,7 +1,7 @@
 package controlhttp
 
 import (
-	"github.com/ai-builder/controller/internal/control/remote"
+	"github.com/yttydcs/forkself/controller/internal/control/remote"
 	"strings"
 	"unicode/utf8"
 )

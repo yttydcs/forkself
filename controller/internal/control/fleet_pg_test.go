@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/crypto"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/crypto"
 )
 
 func fleetFor(t *testing.T, pool *pgxpool.Pool) *fleet.Repository {

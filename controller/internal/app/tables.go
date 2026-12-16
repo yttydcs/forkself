@@ -2,12 +2,12 @@ package app
 
 import (
 	"context"
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/api/tableshttp"
-	"github.com/ai-builder/controller/internal/capabilities/tables"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/crypto"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/api/tableshttp"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/crypto"
 	"net/http"
 )
 
@@ -36,7 +36,7 @@ func (a *App) tables(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Han
 			return roles, allowed
 		},
 	}
-	db, err := tables.Open(tables.Config{PostgresDSN: c.PostgresDSN, ElasticsearchURL: c.ElasticsearchURL, ElasticsearchUser: c.ElasticsearchUser, ElasticsearchPassword: c.ElasticsearchPassword, DisableTables: c.DisableTables, Now: c.Now, Shares: shares, Ledger: tableshttp.Ledger{}}, c.ElasticsearchIndex)
+	db, err := tables.Open(tables.Config{PostgresDSN: c.PostgresDSN, ElasticsearchURL: c.ElasticsearchURL, ElasticsearchUser: c.ElasticsearchUser, ElasticsearchPassword: c.ElasticsearchPassword, DisableTables: c.DisableTables, OutboxConcurrency: c.TableOutboxConcurrency, Now: c.Now, Shares: shares, Ledger: tableshttp.Ledger{}}, c.ElasticsearchIndex)
 	if err != nil {
 		return err
 	}

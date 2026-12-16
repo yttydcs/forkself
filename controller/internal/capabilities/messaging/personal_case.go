@@ -6,7 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"slices"
 
-	"github.com/ai-builder/controller/internal/pgutil"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 const personalCaseSource = "my_case_interactions"

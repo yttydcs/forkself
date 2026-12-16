@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestAppPostgresNodeArtifactsAndRemoteRelay(t *testing.T) {

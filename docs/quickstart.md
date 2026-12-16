@@ -4,12 +4,14 @@
 
 Run these commands from the repository root. You'll need Docker with a version of Compose that supports [`up --wait`](https://docs.docker.com/reference/cli/docker/compose/up/). Compose starts PostgreSQL 16, the Controller and the Dashboard. Install Go 1.26 or newer when you're ready to connect a local Node.
 
+Upgrading? Read [Existing installations](#existing-installations) first. To try `$case-drive`, you can [enable official skills](#official-skills) before the first start.
+
 ## 1. Start the Dashboard
 
 Use Python 3 to create a private `.env` file once. The command stops if the file already exists. On Windows you can replace `python3` with `py -3`. Check for variables with the same names in your shell, as they take precedence over the file.
 
 ```sh
-python3 -c "import os,secrets; os.umask(0o077); f=open('.env','x'); print('POSTGRES_PASSWORD='+secrets.token_hex(32), 'AI_BUILDER_ADMIN_TOKEN='+secrets.token_hex(32), sep='\n', file=f); f.close()"
+python3 -c "import os,secrets; os.umask(0o077); f=open('.env','x'); print('POSTGRES_PASSWORD='+secrets.token_hex(32), 'FORKSELF_ADMIN_TOKEN='+secrets.token_hex(32), sep='\n', file=f); f.close()"
 ```
 
 Alternatively, copy [`.env.example`](../.env.example) to `.env` and use a password manager to generate two independent random 64-character hex strings. Keep the file private and backed up. The Controller uses the admin token to protect stored encryption keys. Editing the file won't update the password of an existing database.
@@ -21,49 +23,73 @@ docker compose up --build -d --wait
 
 Open [http://127.0.0.1:24002](http://127.0.0.1:24002). Keep `127.0.0.1` in the URL because the Controller checks the browser origin and treats `localhost` as a different host.
 
-1. Paste the value of `AI_BUILDER_ADMIN_TOKEN` from `.env` into the admin token field (现有管理令牌).
+1. Paste the value of `FORKSELF_ADMIN_TOKEN` from `.env` into the admin token field (现有管理令牌).
 2. Enter a display name, email address and a separate password of 15–128 characters. Select **完成初始化并进入** to create your administrator account. Use your email and password for subsequent logins.
 
 The Dashboard's Nginx server proxies API and WebSocket requests on the same origin. The Controller also listens on loopback port `24000` for Node connections. PostgreSQL has no published port. This local setup leaves the Elasticsearch-backed tables feature disabled.
 
 ## 2. Connect a local Node
 
-In **Devices → Add device → Connect Node** (设备 → 添加设备 → 接入 Node 机器), select **接入物理 / 虚拟机**, enter `local-node` and click **生成接入令牌**. The one-time enrollment token expires after 15 minutes. Run the commands for your host OS and paste the token at the prompt. When the Node detects Codex, Antigravity or Pi, it tries to install the bundled `ai-builder` skill in the corresponding user directory.
+In **Devices → Add device → Connect Node** (设备 → 添加设备 → 接入 Node 机器), select **接入物理 / 虚拟机**, enter `local-node` and click **生成接入令牌**. The one-time enrollment token expires after 15 minutes. Run the commands for your host OS and paste the token at the prompt. When the Node detects Codex, Antigravity or Pi, it tries to install the bundled `$forkself` skill in the corresponding user directory.
 
 **Linux or macOS (Bash)**
 
 ```bash
-node_dir="$HOME/.ai-builder-local"
+node_dir="$HOME/.forkself"
 mkdir -p -m 700 "$node_dir"
-go -C node build -o "$node_dir/ai-builder-node" ./cmd/node
-export AI_BUILDER_NODE_CONFIG="$PWD/deploy/node.local.json"
-export AI_BUILDER_NODE_STATE="$node_dir/state.json"
+go -C node build -o "$node_dir/forkself-node" ./cmd/node
+export FORKSELF_NODE_CONFIG="$PWD/deploy/node.local.json"
+export FORKSELF_NODE_STATE="$node_dir/node-state.json"
 (
   read -rsp 'Enrollment token: ' token
   echo
-  AI_BUILDER_ENROLLMENT_TOKEN="$token" "$node_dir/ai-builder-node"
+  FORKSELF_ENROLLMENT_TOKEN="$token" "$node_dir/forkself-node"
 )
 ```
 
 **Windows (PowerShell 7.1+)**
 
 ```powershell
-$nodeDir = Join-Path $HOME '.ai-builder-local'
+$nodeDir = Join-Path $HOME '.forkself'
 New-Item -ItemType Directory -Path $nodeDir -Force | Out-Null
-go -C node build -o "$nodeDir/ai-builder-node.exe" ./cmd/node
-$env:AI_BUILDER_NODE_CONFIG = (Resolve-Path './deploy/node.local.json').Path
-$env:AI_BUILDER_NODE_STATE = "$nodeDir/state.json"
-$env:AI_BUILDER_ENROLLMENT_TOKEN = Read-Host 'Enrollment token' -MaskInput
+go -C node build -o "$nodeDir/forkself-node.exe" ./cmd/node
+$env:FORKSELF_NODE_CONFIG = (Resolve-Path './deploy/node.local.json').Path
+$env:FORKSELF_NODE_STATE = "$nodeDir/node-state.json"
+$env:FORKSELF_ENROLLMENT_TOKEN = Read-Host 'Enrollment token' -MaskInput
 try {
-    & "$nodeDir/ai-builder-node.exe"
+    & "$nodeDir/forkself-node.exe"
 } finally {
-    Remove-Item Env:AI_BUILDER_ENROLLMENT_TOKEN
+    Remove-Item Env:FORKSELF_ENROLLMENT_TOKEN
 }
 ```
 
-Keep the process running and check that `local-node` appears online in Devices. The [sample configuration](../deploy/node.local.json) creates a workspace under `~/.ai-builder-local/state.json.data/workspaces`. To use existing projects, copy the configuration outside the repository, set `roots` to an array of absolute paths to existing directories you want to allow, and point `AI_BUILDER_NODE_CONFIG` at your copy. Keep the state file containing machine credentials outside those directories.
+Keep the process running and check that `local-node` appears online in Devices. The [sample configuration](../deploy/node.local.json) creates a workspace under `~/.forkself/node-state.json.data/workspaces`. To use existing projects, copy the configuration outside the repository, set `roots` to an array of absolute paths to existing directories you want to allow, and point `FORKSELF_NODE_CONFIG` at your copy. Keep the state file containing machine credentials outside those directories.
 
 Before starting a conversation, install and sign in to a supported agent such as Codex under the same OS account as the Node. The Node detects installed executables. An online status confirms connectivity to the Controller only.
+
+## Official skills
+
+To use `$case-drive` and `$kb-curator`, add this setting to `.env` and rerun the startup command. The Controller loads its bundled skills and periodically checks GitHub for updates. Leaving this source unset keeps it disabled.
+
+```dotenv
+FORKSELF_OFFICIAL_SKILLS_REPO=https://github.com/yttydcs/forkself-skills
+```
+
+In a supported session, ask the agent to run `forkself status` to check its project identity. From a regular terminal, use `forkself-node forkself --help` to browse the commands. Project access requires authentication.
+
+## Existing installations
+
+1. Back up the original admin token, database and storage. Reuse the original Compose project name and volume mappings. The `aib` CLI still works. Update prompts from `$ai-builder` to `$forkself`. The Node retires only unmodified skills it can identify as managed. Review custom skills separately.
+2. Reuse the original Node configuration and state paths, including `~/.ai-builder-local/state.json` on older local installations. Do not enroll the same device again. If you update a service command, use the actual path of the downloaded binary.
+3. Optionally rename `AI_BUILDER_*` to `FORKSELF_*`. New keys take precedence, even when explicitly empty. Preview the changes, write a separate file and validate it.
+
+```sh
+python3 deploy/migrate_env.py .env
+python3 deploy/migrate_env.py .env --output .env.forkself
+docker compose --env-file .env.forkself config --quiet
+```
+
+The tool renames keys in single-line assignments without printing values or overwriting files. Resolve conflicting keys, multiline values and legacy variable references manually. Review paths and the skills URL, then use `--env-file .env.forkself` when starting Compose. Keep both files private. For rollback, use the previous file with its matching binaries.
 
 ## Stop, restart and troubleshoot
 

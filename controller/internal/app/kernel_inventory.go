@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
 
 	"github.com/jackc/pgx/v5"
 )

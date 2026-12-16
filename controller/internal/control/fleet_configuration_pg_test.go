@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/fleet"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
 )
 
 func TestFleetPGConfigurationPolicyAndNativeIntent(t *testing.T) {

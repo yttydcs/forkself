@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/workspaces"
+	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
 )
 
 func TestControlWorkspacePGCommandCASAndIsolation(t *testing.T) {

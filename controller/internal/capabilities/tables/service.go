@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/ai-builder/controller/internal/pgutil"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 	"net/url"
 	"sort"
 	"strings"
@@ -13,8 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type apiError = contract.Problem
@@ -30,6 +30,7 @@ func safeID(id string) bool         { return contract.EntityID(id).Valid() }
 type Config struct {
 	PostgresDSN, ElasticsearchURL, ElasticsearchUser, ElasticsearchPassword string
 	DisableTables                                                           bool
+	OutboxConcurrency                                                       int
 	Now                                                                     func() time.Time
 	Shares                                                                  ShareServices
 	Ledger                                                                  ReplayLedger

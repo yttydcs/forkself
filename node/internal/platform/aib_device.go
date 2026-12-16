@@ -12,13 +12,13 @@ import (
 
 func runAIBDevice(ctx context.Context, action string, args []string, out io.Writer) error {
 	if action != "list" && action != "query" && action != "logs" && action != "exec" {
-		return errors.New("unknown device subcommand; run aib device --help")
+		return errors.New("unknown device subcommand; run forkself device --help")
 	}
 	id := ""
 	if action != "list" && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		id, args = args[0], args[1:]
 	}
-	f := flag.NewFlagSet("aib device "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself device "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
 	var kind, namespace, pod, container, path, method, body, operation, workload, name, uid string

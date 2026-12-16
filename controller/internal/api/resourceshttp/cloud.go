@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
 )
 
 func (s *Handler) readSkillEntries(record resources.Record) ([]resources.SkillFileEntry, error) {

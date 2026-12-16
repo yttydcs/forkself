@@ -3,7 +3,7 @@ package resources
 import (
 	"fmt"
 
-	aibcrypto "github.com/ai-builder/controller/internal/crypto"
+	aibcrypto "github.com/yttydcs/forkself/controller/internal/crypto"
 )
 
 func (s *Store) RewrapCiphertexts() (int, error) {

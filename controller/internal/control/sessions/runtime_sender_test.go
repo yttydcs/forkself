@@ -6,7 +6,7 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 func TestRuntimeInboxReceiptCompatibility(t *testing.T) {

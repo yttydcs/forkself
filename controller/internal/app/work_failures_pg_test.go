@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 func TestWorkFailureOwnerNotice(t *testing.T) {

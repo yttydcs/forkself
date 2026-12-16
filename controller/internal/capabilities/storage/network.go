@@ -3,7 +3,7 @@ package storage
 import (
 	"net/http"
 
-	"github.com/ai-builder/controller/internal/netpolicy"
+	"github.com/yttydcs/forkself/controller/internal/netpolicy"
 )
 
 type Network struct {

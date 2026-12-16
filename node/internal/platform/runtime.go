@@ -129,7 +129,7 @@ func NewRuntime(cfg Config, statePath string) (*Runtime, error) {
 	aibPath, err := prepareAIB(statePath)
 	if err != nil {
 		s.Close()
-		return nil, fmt.Errorf("prepare aib CLI: %w", err)
+		return nil, fmt.Errorf("prepare forkself CLI: %w", err)
 	}
 	known := map[string]Capabilities{}
 	for _, p := range cfg.Harnesses {
@@ -194,7 +194,7 @@ func (r *Runtime) refreshProfile(profile HarnessConfig) {
 	r.discoveryMu.Unlock()
 	if found[0].Available {
 		if err := r.provisionBuiltinSkill(profile.ID); err != nil {
-			slog.Warn("built-in ai-builder skill provisioning failed", "harnessId", profile.ID, "error", err)
+			slog.Warn("built-in forkself skill provisioning failed", "harnessId", profile.ID, "error", err)
 		}
 	}
 }
@@ -234,7 +234,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 		payload := r.machinePayload()
 		delete(payload, "activeSessionIds")
-		if err := r.client.Enroll(ctx, payload, os.Getenv("AI_BUILDER_ENROLLMENT_TOKEN")); err != nil {
+		if err := r.client.Enroll(ctx, payload, ConfigEnv("FORKSELF_ENROLLMENT_TOKEN")); err != nil {
 			return err
 		}
 	}

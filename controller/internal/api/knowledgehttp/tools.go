@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ai-builder/controller/internal/capabilities/knowledge"
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 const (
@@ -138,7 +138,7 @@ func (s *Handler) memoryMCPHandle(access *knowledge.Access, request MCPRequest) 
 		return map[string]any{
 			"protocolVersion": protocol,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "ai-builder-memory", "version": "1.0.0"},
+			"serverInfo":      map[string]any{"name": "forkself-memory", "version": "1.0.0"},
 			"instructions":    "Use memory_list_scopes, then memory_tree to browse the hierarchy or memory_index (L0) for a compact catalog. Use memory_search (L1) for ranked snippets, optionally within a subtree or with linked items. Use memory_read (L2) for the IDs or section you need. Write with memory_save and archive with memory_delete.",
 		}, nil
 	case "ping":

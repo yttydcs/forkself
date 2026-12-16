@@ -5,12 +5,12 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func defaultCoordinatorID(project string) string { return "agt_case_default_" + project }

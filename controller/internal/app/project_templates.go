@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 var (
@@ -264,7 +264,7 @@ func BuildProjectTemplateChangeSet(templateID string, scope kernel.ScopeRef, lab
 			Entry:             "implement",
 			MaxLoops:          3,
 			WakeBudgetPerHour: 6,
-			JudgePaths:        []string{".ai-builder/judge/**"},
+			JudgePaths:        []string{".forkself/judge/**", ".ai-builder/judge/**"},
 			Observe:           kernel.Observe{Seconds: 0, OnRegression: "fail"},
 			Autonomy:          "L1",
 			Nodes: map[string]kernel.Node{
@@ -294,7 +294,7 @@ func BuildProjectTemplateChangeSet(templateID string, scope kernel.ScopeRef, lab
 			Entry:             "plan",
 			MaxLoops:          3,
 			WakeBudgetPerHour: 6,
-			JudgePaths:        []string{".ai-builder/judge/**"},
+			JudgePaths:        []string{".forkself/judge/**", ".ai-builder/judge/**"},
 			Observe:           kernel.Observe{Seconds: 0, OnRegression: "fail"},
 			Autonomy:          "L1",
 			Nodes: map[string]kernel.Node{
@@ -376,7 +376,7 @@ func BuildProjectTemplateChangeSet(templateID string, scope kernel.ScopeRef, lab
 			Entry:             "bringup",
 			MaxLoops:          3,
 			WakeBudgetPerHour: 4,
-			JudgePaths:        []string{".ai-builder/judge/**"},
+			JudgePaths:        []string{".forkself/judge/**", ".ai-builder/judge/**"},
 			Observe:           kernel.Observe{Seconds: 0, OnRegression: "fail"},
 			Autonomy:          "L1",
 			Nodes: map[string]kernel.Node{

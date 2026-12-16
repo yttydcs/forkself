@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -71,7 +70,7 @@ func (s *AccountSync) antigravityQuotaEndpoint() string {
 	if s.antigravityQuotaBaseURL != "" {
 		return strings.TrimRight(s.antigravityQuotaBaseURL, "/")
 	}
-	if s.getenv("AI_BUILDER_DISABLE_OS_KEYRING") == "1" || s.getenv("AI_BUILDER_DISABLE_ANTIGRAVITY_QUOTA") == "1" {
+	if s.getenv("FORKSELF_DISABLE_OS_KEYRING") == "1" || s.getenv("FORKSELF_DISABLE_ANTIGRAVITY_QUOTA") == "1" {
 		return ""
 	}
 	return defaultAntigravityQuotaBaseURL
@@ -548,7 +547,7 @@ func (s *AccountSync) queryAntigravityQuota(ctx context.Context, profile Harness
 	refreshed := false
 	isRealEndpoint := s.antigravityQuotaBaseURL == ""
 	tryRefresh := func() bool {
-		if !allowCLIRefresh || refreshed || !isRealEndpoint || refreshToken == "" || os.Getenv("AI_BUILDER_DISABLE_OS_KEYRING") == "1" {
+		if !allowCLIRefresh || refreshed || !isRealEndpoint || refreshToken == "" || ConfigEnv("FORKSELF_DISABLE_OS_KEYRING") == "1" {
 			return false
 		}
 		refreshed = true

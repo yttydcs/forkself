@@ -399,6 +399,7 @@ func TestNodeUpdatePublicKeyPriorityAndFailClosed(t *testing.T) {
 }
 
 func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
+	t.Setenv("FORKSELF_ENROLLMENT_TOKEN", "new-enroll-secret-value")
 	t.Setenv("AI_BUILDER_ENROLLMENT_TOKEN", "enroll-secret-value")
 	t.Setenv("AI_BUILDER_NODE_STATE", "/tmp/private-state.json")
 	t.Setenv("AIB_SESSION_TOKEN", "asess_inherited_secret")
@@ -418,7 +419,7 @@ func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
 
 	// 1. nonPlatformHostEnv strips AI_BUILDER_* and AIB_*.
 	hostEnv := nonPlatformHostEnv()
-	for _, forbidden := range []string{"AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY"} {
+	for _, forbidden := range []string{"FORKSELF_ENROLLMENT_TOKEN", "AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY"} {
 		if hasKey(hostEnv, forbidden) {
 			t.Fatalf("nonPlatformHostEnv leaked %s", forbidden)
 		}
@@ -426,7 +427,7 @@ func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
 
 	// 2. gitEnvironment strips GIT_*, AI_BUILDER_*, and AIB_*.
 	gitEnv := gitEnvironment()
-	for _, forbidden := range []string{"AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY", "GIT_SSH_COMMAND"} {
+	for _, forbidden := range []string{"FORKSELF_ENROLLMENT_TOKEN", "AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY", "GIT_SSH_COMMAND"} {
 		if hasKey(gitEnv, forbidden) {
 			t.Fatalf("gitEnvironment leaked %s", forbidden)
 		}
@@ -434,7 +435,7 @@ func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
 
 	// 3. nodeSelfTestEnv uses a minimal allowlist without platform or host secrets.
 	selfTestEnv := nodeSelfTestEnv()
-	for _, forbidden := range []string{"AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AIB_SESSION_TOKEN", "UNRELATED_HOST_SECRET"} {
+	for _, forbidden := range []string{"FORKSELF_ENROLLMENT_TOKEN", "AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AIB_SESSION_TOKEN", "UNRELATED_HOST_SECRET"} {
 		if hasKey(selfTestEnv, forbidden) {
 			t.Fatalf("nodeSelfTestEnv leaked %s", forbidden)
 		}
@@ -449,6 +450,7 @@ func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
 		RuntimeEndpoint: "http://127.0.0.1:24000",
 		Env: map[string]string{
 			"AI_BUILDER_OVERRIDE": "blocked",
+			"FORKSELF_OVERRIDE":   "blocked",
 			"AIB_FAKE":            "blocked",
 			"USER_PARAM":          "ok",
 		},
@@ -456,7 +458,7 @@ func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
 	if envErr != nil {
 		t.Fatal(envErr)
 	}
-	for _, forbidden := range []string{"AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AI_BUILDER_OVERRIDE", "AIB_FAKE", "AIB_RUNTIME_RELAY_KEY", "UNRELATED_HOST_SECRET"} {
+	for _, forbidden := range []string{"FORKSELF_ENROLLMENT_TOKEN", "AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AI_BUILDER_OVERRIDE", "FORKSELF_OVERRIDE", "AIB_FAKE", "AIB_RUNTIME_RELAY_KEY", "UNRELATED_HOST_SECRET"} {
 		if hasKey(scriptEnv, forbidden) {
 			t.Fatalf("scriptProcessEnv leaked %s", forbidden)
 		}

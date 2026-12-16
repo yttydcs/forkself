@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/crypto"
-	"github.com/ai-builder/controller/internal/pgutil"
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/yttydcs/forkself/controller/internal/crypto"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 const appAdmin = "app-test-bootstrap-owner-token-fixture"

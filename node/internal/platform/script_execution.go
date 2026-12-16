@@ -585,7 +585,7 @@ func (r *Runtime) scriptProcessEnv(in scriptLaunch, eventPath, private string) (
 	}
 	for key, value := range in.Env {
 		upper := strings.ToUpper(key)
-		if !strings.HasPrefix(upper, "AIB_") && !strings.HasPrefix(upper, "AI_BUILDER_") {
+		if !reservedPlatformEnv(upper) {
 			if runtime.GOOS == "windows" {
 				key = upper
 			}

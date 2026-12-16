@@ -92,7 +92,7 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	c.wire = w
 	c.mu.Unlock()
 	fail := func(err error) (string, Capabilities, error) { return "", Capabilities{}, errors.Join(err, c.Close()) }
-	if _, err = w.Call(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "ai_builder_agent_platform", "title": "ForkSelf", "version": "1"}}); err != nil {
+	if _, err = w.Call(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "forkself", "title": "ForkSelf", "version": "1"}}); err != nil {
 		return fail(err)
 	}
 	if err = w.Send(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {

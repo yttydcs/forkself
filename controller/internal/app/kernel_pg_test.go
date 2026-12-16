@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 const reviewProtocol = `{"schemaVersion":1,"id":"review/v1","entry":"review","maxLoops":0,"wakeBudgetPerHour":1,"judgePaths":[],"observe":{"seconds":0,"onRegression":"fail"},"autonomy":"L0","nodes":{"review":{"kind":"gate","mode":"human","prompt":"Approve?","next":{"approve":"$succeeded","reject":"$failed"}}}}`
@@ -220,7 +220,7 @@ func TestAppPostgresCasePreparation(t *testing.T) {
 		for i := 0; i < 2; i++ {
 			msg := waitNodeCommand(t, node, base, token, "message")
 			text := msg["payload"].(map[string]any)["text"].(string)
-			if !strings.Contains(text, "aib case report --summary") || !strings.Contains(text, id) {
+			if !strings.Contains(text, "forkself case report --summary") || !strings.Contains(text, id) {
 				t.Fatal(text)
 			}
 			ack(msg, `{"ok":true}`)

@@ -39,25 +39,25 @@ flowchart LR
 
 每组命令都从仓库根目录的 `dashboard/` 运行。完整部署见[本机启动](../docs/quickstart.zh-CN.md)。
 
-请先启动 [Controller](../controller/README.zh-CN.md) 并将 `AI_BUILDER_PUBLIC_ORIGIN` / `AI_BUILDER_ALLOWED_ORIGINS` 设为 `http://127.0.0.1:24002`。
+请先启动 [Controller](../controller/README.zh-CN.md) 并将 `FORKSELF_PUBLIC_ORIGIN` / `FORKSELF_ALLOWED_ORIGINS` 设为 `http://127.0.0.1:24002`。
 
 ### Docker 启动
 
 ```sh
-docker build -t ai-builder-dashboard:local .
-docker run -d --name ai-builder-dashboard --network ai-builder-demo ai-builder-dashboard:local
+docker build -t forkself-dashboard:local .
+docker run -d --name forkself-dashboard --network forkself-demo forkself-dashboard:local
 ```
 
-使用 Caddy（或任意反向代理）在 `:24002` 同源转发 `/api/*`、`/dav/*`、`/mirrors/*` 到 `ai-builder-controller:24000`，其余路由转发到 `ai-builder-dashboard:24002` 即可通过 `http://127.0.0.1:24002` 访问。
+使用 Caddy（或任意反向代理）在 `:24002` 同源转发 `/api/*`、`/dav/*`、`/mirrors/*` 到 `forkself-controller:24000`，其余路由转发到 `forkself-dashboard:24002` 即可通过 `http://127.0.0.1:24002` 访问。
 
 ### 本地源码开发（Node.js 22+）
 
 ```sh
 npm ci
-AI_BUILDER_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev
+FORKSELF_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev
 ```
 
-打开 Vite 输出的地址（默认 `http://127.0.0.1:24002`）。
+打开 Vite 输出的地址（默认 `http://127.0.0.1:24002`）。旧配置中的 `AI_BUILDER_CONTROLLER_URL` 仍可使用。两者同时存在时以 `FORKSELF_CONTROLLER_URL` 为准，显式设为空值可关闭开发代理。
 
 ## 核心功能亮点
 

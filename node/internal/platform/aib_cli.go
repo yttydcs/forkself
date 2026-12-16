@@ -19,105 +19,105 @@ import (
 	"unicode/utf8"
 )
 
-const aibHelp = `aib — ForkSelf project runtime
+const aibHelp = `forkself — ForkSelf project runtime
 Usage:
-  aib status [--format compact|json]
-  aib workspace info|diff [--format compact|json]
-  aib workspace fork --name NAME [--branch BRANCH] [--format compact|json]
-  aib memory index [--project ID | --library ID | --global]
-  aib memory tree [--project ID | --library ID | --global] [--root ID] [--depth N] [--tag TAG] [--headings]
-  aib memory search --query TEXT [--project ID | --library ID | --global] [--subtree ID] [--expand-links 0|1]
-  aib memory read ID [--section TEXT] [--with-sources]
-  aib memory save --title TEXT --summary TEXT --content-file PATH [--id ID --expected-version N] [--project ID | --library ID | --global]
+  forkself status [--format compact|json]
+  forkself workspace info|diff [--format compact|json]
+  forkself workspace fork --name NAME [--branch BRANCH] [--format compact|json]
+  forkself memory index [--project ID | --library ID | --global]
+  forkself memory tree [--project ID | --library ID | --global] [--root ID] [--depth N] [--tag TAG] [--headings]
+  forkself memory search --query TEXT [--project ID | --library ID | --global] [--subtree ID] [--expand-links 0|1]
+  forkself memory read ID [--section TEXT] [--with-sources]
+  forkself memory save --title TEXT --summary TEXT --content-file PATH [--id ID --expected-version N] [--project ID | --library ID | --global]
       [--parent ID | --clear-parent] [--aliases a,b,c] [--order N] [--source kind:path[|label]]... [--sources-file PATH] [--clear-sources]
-  aib memory archive ID --expected-version N [--permanent]
-  aib session read ID [--view turns|result|events] [--from N --to M] [--full]
-  aib session send ID --message TEXT
-  aib session targets [--machine ID] [--inspect HARNESS]
-  aib session start --harness ID (--prompt TEXT | --prompt-file PATH) [--title TEXT] [--machine ID] [--cwd DIR] [--model ID] [--option key=val]... [--watch=true|false] [--task-key KEY]
+  forkself memory archive ID --expected-version N [--permanent]
+  forkself session read ID [--view turns|result|events] [--from N --to M] [--full]
+  forkself session send ID --message TEXT
+  forkself session targets [--machine ID] [--inspect HARNESS]
+  forkself session start --harness ID (--prompt TEXT | --prompt-file PATH) [--title TEXT] [--machine ID] [--cwd DIR] [--model ID] [--option key=val]... [--watch=true|false] [--task-key KEY]
       If queued=true, read hint and end this turn to release capacity. With watching=true,
       the parent resumes on a child event. Otherwise register a watch first if needed.
-  aib session watch ID
-  aib session wait ID [--timeout 20s]
-  aib session answer ID --request ID --option ID
-  aib session cancel ID
-  aib case list [--project ID] [--status STATUS] [--query TEXT]
-  aib case budget [--project ID] (read only; change user and project limits in the Dashboard)
-  aib case create --title TEXT (--objective TEXT | --objective-file PATH) [--project ID] [--workspace ID]
+  forkself session watch ID
+  forkself session wait ID [--timeout 20s]
+  forkself session answer ID --request ID --option ID
+  forkself session cancel ID
+  forkself case list [--project ID] [--status STATUS] [--query TEXT]
+  forkself case budget [--project ID] (read only; change user and project limits in the Dashboard)
+  forkself case create --title TEXT (--objective TEXT | --objective-file PATH) [--project ID] [--workspace ID]
       [--owner-session ID] [--parent-case ID] [--priority P0..P3] [--max-sessions 0..128]
-  aib case show|work CASE_ID
-  aib case ask CASE_ID --text QUESTION
-  aib case answer INTERACTION_ID --text ANSWER
-  aib case escalate INTERACTION_ID --text REASON
+  forkself case show|work CASE_ID
+  forkself case ask CASE_ID --text QUESTION
+  forkself case answer INTERACTION_ID --text ANSWER
+  forkself case escalate INTERACTION_ID --text REASON
       Only the current delegate can answer or escalate an intr_ business question.
       Permission requests require the user's own approval.
-  aib case configure CASE_ID [--priority P0..P3] [--max-sessions 0..128]
+  forkself case configure CASE_ID [--priority P0..P3] [--max-sessions 0..128]
       User and project limits default to 0 (unlimited). New Cases default to 5.
       Set 0 to remove the Case cap. Any configured user and project limits still apply.
-  aib case join|pause|resume|cancel|finalize CASE_ID [--reason TEXT]
-  aib case add-session|assign-owner CASE_ID --session ID [--reason TEXT]
-  aib task create --case ID --title TEXT [--acceptance TEXT] [--assign ID] [--depends-on T1,T2]
+  forkself case join|pause|resume|cancel|finalize CASE_ID [--reason TEXT]
+  forkself case add-session|assign-owner CASE_ID --session ID [--reason TEXT]
+  forkself task create --case ID --title TEXT [--acceptance TEXT] [--assign ID] [--depends-on T1,T2]
       [--review SESSION] [--test SESSION] [--reviewer KEY=SESSION]...
-  aib task claim|cancel TASK_ID --case ID [--reason TEXT]
-  aib task assign TASK_ID --case ID --session ID [--reason TEXT]
-  aib task submit TASK_ID --case ID --artifact-ref REF --summary TEXT [--resolves T1,T2]
-  aib review approve|request-changes REVIEW_ID --case ID --submission ID --assignment-rev N --summary TEXT
+  forkself task claim|cancel TASK_ID --case ID [--reason TEXT]
+  forkself task assign TASK_ID --case ID --session ID [--reason TEXT]
+  forkself task submit TASK_ID --case ID --artifact-ref REF --summary TEXT [--resolves T1,T2]
+  forkself review approve|request-changes REVIEW_ID --case ID --submission ID --assignment-rev N --summary TEXT
       [--findings-file PATH] (request-changes only)
-  aib review reassign REVIEW_ID --case ID --assignment-rev N --session ID --reason TEXT
+  forkself review reassign REVIEW_ID --case ID --assignment-rev N --session ID --reason TEXT
   Case project defaults to AIB_PROJECT_ID. Use --case from the work notice for tasks and reviews.
   AIB_CASE_ID is optional and is not set automatically in shared project sessions.
   Manage and submit read the current version automatically. Task submit generates a
   request key and retries a lost response once without changing the task version.
-  aib automation discover [--project ID | --personal | --system] [--kind KIND] [--cursor CURSOR] [--limit N]
-  aib automation validate|dry-run|apply --file JSON_OR_STDIN
-  aib automation rollback --target-version N --expected-version M [--project ID | --personal | --system]
-  aib skill list
-  aib skill pull SLUG_OR_ID [--dest DIR]
-  aib file list [--project ID | --personal]
-  aib file upload PATH [--name NAME] [--project ID | --personal]
-  aib file download ID --out PATH
-  aib file delete ID [--expected-version N]
-  aib file volumes
-  aib file ls VOLUME_ID_OR_SLUG [PATH]
-  aib file pull VOLUME_ID_OR_SLUG REMOTE_PATH --out LOCAL_PATH
-  aib file push LOCAL_PATH VOLUME_ID_OR_SLUG REMOTE_PATH [--overwrite]
-  aib table list [--project ID | --personal]
-  aib table create NAME [--project ID | --personal]
-  aib table delete ID [--format compact|json]
-  aib table schema ID
-  aib table query ID [--filter JSON] [--sort JSON] [--cursor CURSOR] [--min-revision N]
-  aib table get ID ROW_ID
-  aib table append|upsert|patch ID --file PATH
-  aib table claim ID [--limit N] [--lease-seconds N]
-  aib table release ID --claim-token TOKEN
-  aib table delete-rows ID --row ROW_ID
-  aib script list [--project ID | --personal]
-  aib script show ID
-  aib script save --name NAME --runtime python|node|shell --code-file PATH [--milestones JSON | --milestones-file PATH]
-  aib script run ID [--input-file PATH] [--wait]
-  aib script status RUN_ID
-  aib script progress [--run RUN_ID] [--step ID] [--status STATUS] [--percent N]
-  aib script logs RUN_ID [--follow]
-  aib script cancel RUN_ID
-  aib event sources [--project ID | --personal]
-  aib event create-source --name NAME [--project ID | --personal]
-  aib event emit SOURCE_ID --summary TEXT [--payload-file PATH] [--dedup-key KEY] [--severity warning|error|critical]
-  aib event route --key KEY --title TEXT --summary TEXT [--severity warning|error|critical] [--details-file PATH]
-  aib event read EVENT_ID
-  aib event subscribe SOURCE_ID --target-kind KIND --target ID [--config-file PATH]
-  aib event deliveries [--source ID] [--event ID] [--subscription ID]
-  aib event replay DELIVERY_ID
-  aib message channels [--project ID | --personal]
-  aib message send CHANNEL_ID --text TEXT [--title SUBJECT] [--to RECIPIENT] [--payload-file PATH]
-  aib device list
-  aib device query ID [--kind namespaces|workloads|pods|services|nodes] [--namespace NS] [--limit N] [--path /api/...]
-  aib device logs ID [--namespace NS --pod POD --container C | --path /var/log/...] [--tail 200]
-  aib device exec ID [--namespace NS --pod POD --container C] [--action restart|scale --workload-kind K --name N --uid U --replicas R] [--method M --path /... --body TEXT] [--timeout 30s] [-- COMMAND...]
-  aib auth login --endpoint URL [--email EMAIL --password-stdin | --token-stdin]
-  aib auth status
-  aib auth logout
+  forkself automation discover [--project ID | --personal | --system] [--kind KIND] [--cursor CURSOR] [--limit N]
+  forkself automation validate|dry-run|apply --file JSON_OR_STDIN
+  forkself automation rollback --target-version N --expected-version M [--project ID | --personal | --system]
+  forkself skill list
+  forkself skill pull SLUG_OR_ID [--dest DIR]
+  forkself file list [--project ID | --personal]
+  forkself file upload PATH [--name NAME] [--project ID | --personal]
+  forkself file download ID --out PATH
+  forkself file delete ID [--expected-version N]
+  forkself file volumes
+  forkself file ls VOLUME_ID_OR_SLUG [PATH]
+  forkself file pull VOLUME_ID_OR_SLUG REMOTE_PATH --out LOCAL_PATH
+  forkself file push LOCAL_PATH VOLUME_ID_OR_SLUG REMOTE_PATH [--overwrite]
+  forkself table list [--project ID | --personal]
+  forkself table create NAME [--project ID | --personal]
+  forkself table delete ID [--format compact|json]
+  forkself table schema ID
+  forkself table query ID [--filter JSON] [--sort JSON] [--cursor CURSOR] [--min-revision N]
+  forkself table get ID ROW_ID
+  forkself table append|upsert|patch ID --file PATH
+  forkself table claim ID [--limit N] [--lease-seconds N]
+  forkself table release ID --claim-token TOKEN
+  forkself table delete-rows ID --row ROW_ID
+  forkself script list [--project ID | --personal]
+  forkself script show ID
+  forkself script save --name NAME --runtime python|node|shell --code-file PATH [--milestones JSON | --milestones-file PATH]
+  forkself script run ID [--input-file PATH] [--wait]
+  forkself script status RUN_ID
+  forkself script progress [--run RUN_ID] [--step ID] [--status STATUS] [--percent N]
+  forkself script logs RUN_ID [--follow]
+  forkself script cancel RUN_ID
+  forkself event sources [--project ID | --personal]
+  forkself event create-source --name NAME [--project ID | --personal]
+  forkself event emit SOURCE_ID --summary TEXT [--payload-file PATH] [--dedup-key KEY] [--severity warning|error|critical]
+  forkself event route --key KEY --title TEXT --summary TEXT [--severity warning|error|critical] [--details-file PATH]
+  forkself event read EVENT_ID
+  forkself event subscribe SOURCE_ID --target-kind KIND --target ID [--config-file PATH]
+  forkself event deliveries [--source ID] [--event ID] [--subscription ID]
+  forkself event replay DELIVERY_ID
+  forkself message channels [--project ID | --personal]
+  forkself message send CHANNEL_ID --text TEXT [--title SUBJECT] [--to RECIPIENT] [--payload-file PATH]
+  forkself device list
+  forkself device query ID [--kind namespaces|workloads|pods|services|nodes] [--namespace NS] [--limit N] [--path /api/...]
+  forkself device logs ID [--namespace NS --pod POD --container C | --path /var/log/...] [--tail 200]
+  forkself device exec ID [--namespace NS --pod POD --container C] [--action restart|scale --workload-kind K --name N --uid U --replicas R] [--method M --path /... --body TEXT] [--timeout 30s] [-- COMMAND...]
+  forkself auth login --endpoint URL [--email EMAIL --password-stdin | --token-stdin]
+  forkself auth status
+  forkself auth logout
 All data commands accept --format compact|json. Memory, file, table, script, event source and channel scope default to AIB_PROJECT_ID.
-Use --help on a command for its flags. Credentials live in ~/.aib/credentials.json.
+Use --help on a command for its flags. New credentials live in ~/.forkself/credentials.json. Existing ~/.aib/credentials.json files remain in use.
 `
 
 type aibCredentials struct {
@@ -188,7 +188,20 @@ func aibCredentialPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".aib", "credentials.json"), nil
+	current := filepath.Join(home, ".forkself", "credentials.json")
+	legacy := filepath.Join(home, ".aib", "credentials.json")
+	if _, err := os.Lstat(legacy); errors.Is(err, os.ErrNotExist) {
+		return current, nil
+	} else if err != nil {
+		return "", err
+	}
+	// Do not silently switch identities, including after logout.
+	if _, err := os.Lstat(current); errors.Is(err, os.ErrNotExist) {
+		return legacy, nil
+	} else if err != nil {
+		return "", err
+	}
+	return "", errors.New("both ~/.aib/credentials.json and ~/.forkself/credentials.json exist; move the unused file aside before continuing")
 }
 func injectedAIBCredentials() (aibCredentials, bool) {
 	endpoint := os.Getenv("AIB_RUNTIME_ENDPOINT")
@@ -215,7 +228,7 @@ func loadAIBCredentials() (aibCredentials, error) {
 	}
 	info, err := os.Lstat(p)
 	if err != nil {
-		return c, fmt.Errorf("sign in with aib auth login: %w", err)
+		return c, fmt.Errorf("sign in with forkself auth login: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return c, errors.New("credentials must be a regular private file")
@@ -238,7 +251,7 @@ func newAIBClient(c aibCredentials) (*aibClient, error) {
 		return nil, err
 	}
 	if c.Token == "" && c.Cookie == "" {
-		return nil, errors.New("no credential; run aib auth login")
+		return nil, errors.New("no credential; run forkself auth login")
 	}
 	return &aibClient{credentials: c, http: &http.Client{Timeout: 70 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("API redirects are not allowed") }}}, nil
 }
@@ -360,7 +373,7 @@ func printAIB(out io.Writer, raw json.RawMessage, format string) error {
 	return encoder.Encode(value)
 }
 
-// RunAIB is shared by the executable alias and the `ai-builder-node aib` mode.
+// RunAIB is shared by the executable alias and the `forkself-node forkself` mode.
 func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		_, err := io.WriteString(out, aibHelp)
@@ -377,7 +390,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	action := ""
 	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" {
 		if len(args) == 0 {
-			return errors.New("missing subcommand; run aib --help")
+			return errors.New("missing subcommand; run forkself --help")
 		}
 		action = args[0]
 		args = args[1:]
@@ -413,7 +426,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	if domain == "session" && action != "read" && action != "send" {
 		return runAIBSessionM2(ctx, action, args, in, out)
 	}
-	f := flag.NewFlagSet("aib "+domain+" "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself "+domain+" "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
 	var library, project, scope, query, title, summary, contentFile, id, message, tags, endpoint, email, view string
@@ -467,11 +480,11 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 			f.StringVar(&sourcesFile, "sources-file", "", "JSON file containing an array of {kind,path,label} provenance sources")
 			f.BoolVar(&clearSources, "clear-sources", false, "clear all hidden provenance sources on update")
 		default:
-			return errors.New("unknown memory subcommand; run aib --help")
+			return errors.New("unknown memory subcommand; run forkself --help")
 		}
 	} else if domain == "session" {
 		if action != "read" && action != "send" {
-			return errors.New("unknown session subcommand; run aib --help")
+			return errors.New("unknown session subcommand; run forkself --help")
 		}
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 			id, args = args[0], args[1:]
@@ -486,7 +499,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 		}
 	} else if domain == "auth" {
 		if action != "login" && action != "status" && action != "logout" {
-			return errors.New("unknown auth subcommand; run aib --help")
+			return errors.New("unknown auth subcommand; run forkself --help")
 		}
 		if action == "login" {
 			f.StringVar(&endpoint, "endpoint", os.Getenv("AIB_RUNTIME_ENDPOINT"), "Controller HTTP(S) origin")
@@ -495,7 +508,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 			f.BoolVar(&tokenStdin, "token-stdin", false, "read an existing session token from stdin")
 		}
 	} else if domain != "status" {
-		return errors.New("unknown command; run aib --help")
+		return errors.New("unknown command; run forkself --help")
 	}
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

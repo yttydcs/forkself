@@ -71,7 +71,7 @@ func kubeRESTConfig(g RemoteGrant) (*rest.Config, error) {
 	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") {
 		return nil, remoteInvalid("Kubernetes HTTPS endpoint")
 	}
-	cfg := &rest.Config{Host: strings.TrimSuffix(g.Endpoint, "/"), UserAgent: "ai-builder-node/remote-v1", QPS: 20, Burst: 30, Timeout: 30 * time.Second, Proxy: func(*http.Request) (*url.URL, error) { return nil, nil }}
+	cfg := &rest.Config{Host: strings.TrimSuffix(g.Endpoint, "/"), UserAgent: "forkself-node/remote-v1", QPS: 20, Burst: 30, Timeout: 30 * time.Second, Proxy: func(*http.Request) (*url.URL, error) { return nil, nil }}
 	if len(g.Credential.Secret) > 2<<20 {
 		return nil, remoteError("INVALID_CREDENTIAL", "Kubernetes credential is too large")
 	}

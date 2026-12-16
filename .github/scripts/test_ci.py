@@ -9,6 +9,13 @@ import ci
 
 
 class PlanTests(unittest.TestCase):
+    def test_controller_and_node_distribute_the_same_platform_skill(self):
+        root = Path(__file__).resolve().parents[2]
+        controller = root / "controller/internal/capabilities/resources/forkself_skill.md"
+        node = root / "node/internal/platform/forkself_skill.md"
+        self.assertEqual(controller.read_bytes(), node.read_bytes())
+        self.assertIn("name: forkself", node.read_text(encoding="utf-8").splitlines()[:3])
+
     def test_select_paths(self):
         self.assertEqual(ci.select_components(["node/go.mod", "dashboard/src/api.ts"]), ("dashboard", "node"))
         self.assertEqual(ci.select_components(["README.md", "docs/ci.md"]), ())
@@ -45,7 +52,7 @@ class ReleaseTests(unittest.TestCase):
         self.source = Path(temp.name)
         self.output = self.source / "release"
         self.node = self.source / "node-binaries"
-        self.bundle(self.node, [f"ai-builder-node-{p}" for p in ci.PLATFORMS])
+        self.bundle(self.node, [f"forkself-node-{p}" for p in ci.PLATFORMS])
 
     def bundle(self, folder, files):
         folder.mkdir()
@@ -56,8 +63,8 @@ class ReleaseTests(unittest.TestCase):
         (folder / "SHA256SUMS").write_text("".join(lines), encoding="ascii")
 
     def test_product_manifest_includes_all_platforms_and_dashboard(self):
-        self.bundle(self.source / "controller-binaries", [f"ai-builder-controller-{p}" for p in ci.PLATFORMS])
-        self.bundle(self.source / "dashboard-dist", ["ai-builder-dashboard-dist.tar.gz"])
+        self.bundle(self.source / "controller-binaries", [f"forkself-controller-{p}" for p in ci.PLATFORMS])
+        self.bundle(self.source / "dashboard-dist", ["forkself-dashboard-dist.tar.gz"])
         ci.assemble(self.source, self.output, "stable")
         self.assertEqual(len(list(self.output.iterdir())), 8)
         manifest = (self.output / "SHA256SUMS").read_text(encoding="ascii").splitlines()
@@ -71,13 +78,13 @@ class ReleaseTests(unittest.TestCase):
         sums.write_text(sums.read_text(encoding="ascii").replace("  ", " *"), encoding="ascii")
         ci.assemble(self.source, self.output, "dev")
         self.assertEqual({file.name for file in self.output.iterdir()}, {
-            "ai-builder-node-linux-amd64", "ai-builder-node-linux-arm64",
-            "ai-builder-node-windows-amd64.exe", "SHA256SUMS",
+            "forkself-node-linux-amd64", "forkself-node-linux-arm64",
+            "forkself-node-windows-amd64.exe", "SHA256SUMS",
         })
 
     def test_modified_asset_or_missing_component_blocks_release(self):
         with self.assertRaises(FileNotFoundError):
             ci.assemble(self.source, self.output, "stable")
-        (self.node / "ai-builder-node-linux-amd64").write_bytes(b"wrong binary")
+        (self.node / "forkself-node-linux-amd64").write_bytes(b"wrong binary")
         with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
             ci.assemble(self.source, self.source / "bad", "dev")

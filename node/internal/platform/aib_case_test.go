@@ -275,7 +275,7 @@ func TestAIBCaseSubmitHandlesLostResponse(t *testing.T) {
 		wantErr string
 	}{
 		{"replay", 2, ""},
-		{"still lost", 2, "check aib case work C"},
+		{"still lost", 2, "check forkself case work C"},
 		{"conflict", 1, "409"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -363,7 +363,7 @@ func TestAIBCaseWebAndLargeDetail(t *testing.T) {
 func TestAIBCaseHelp(t *testing.T) {
 	for _, args := range []string{"case create", "case budget", "case ask", "case answer", "case escalate", "task submit", "review request-changes", "review reassign"} {
 		var out bytes.Buffer
-		if err := RunAIB(t.Context(), strings.Fields(args+" --help"), nil, &out); err != nil || !strings.Contains(out.String(), "aib "+args) {
+		if err := RunAIB(t.Context(), strings.Fields(args+" --help"), nil, &out); err != nil || !strings.Contains(out.String(), "forkself "+args) {
 			t.Errorf("%s: %v %s", args, err, out.String())
 		}
 	}

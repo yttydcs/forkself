@@ -73,6 +73,14 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, extensions ...func(context
 		if version > len(migrations) {
 			return fmt.Errorf("control schema version %d is newer than supported version %d", version, len(migrations))
 		}
+		// Legacy layouts can predate the migration ledger. Never replace an
+		// existing site's release source, even if it matches the old default.
+		var fresh bool
+		if version == 0 {
+			if err := tx.QueryRow(ctx, `SELECT to_regclass(format('%I.aib_cp_meta', current_schema())) IS NULL`).Scan(&fresh); err != nil {
+				return fmt.Errorf("identify new control schema: %w", err)
+			}
+		}
 		for _, sql := range migrations[version:] {
 			version++
 			if _, err := tx.Exec(ctx, sql); err != nil {
@@ -80,6 +88,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, extensions ...func(context
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_schema_migrations(version) VALUES ($1)`, version); err != nil {
 				return fmt.Errorf("record control migration %d: %w", version, err)
+			}
+		}
+		if fresh {
+			if _, err := tx.Exec(ctx, `UPDATE aib_cp_system_settings
+                SET node_update = jsonb_set(node_update, '{releaseSourceUrl}', to_jsonb($1::text)) WHERE id=1`,
+				"https://api.github.com/repos/yttydcs/forkself/releases"); err != nil {
+				return fmt.Errorf("set initial Node release source: %w", err)
 			}
 		}
 		// Case cutover has its own ledger so the destructive retirement runs once.

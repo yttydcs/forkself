@@ -6,10 +6,10 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
 )
 
 func (h *Handler) registerClusters(r api.Registrar) {
@@ -71,6 +71,30 @@ func authorizeKubernetesDevice(ctx context.Context, tx pgx.Tx, owner, deviceID s
 	return err
 }
 
+// A device can be pinned to a specific namespace, including a pre-ForkSelf one.
+// Keep the device's scope when creating a machine with no namespace specified.
+func (h *Handler) defaultMachineNamespace(ctx context.Context, owner string, m fleet.ManagedMachine) error {
+	var device string
+	var namespace *string
+	if m.Node != nil {
+		device, namespace = m.Node.DeviceResourceID, &m.Node.Namespace
+	} else {
+		device, namespace = m.Cluster.DeviceResourceID, &m.Cluster.Namespace
+	}
+	if *namespace != "" {
+		return nil
+	}
+	profile, err := h.Remote.Inventory(ctx, owner, device, false)
+	if err != nil {
+		return err
+	}
+	*namespace = profile.Namespace
+	if *namespace == "" {
+		*namespace = "forkself-agents"
+	}
+	return nil
+}
+
 func (h *Handler) managedMachine(node, patch bool) Endpoint {
 	return func(req *http.Request, a Actor, raw []byte) (int, any, error) {
 		var in struct {
@@ -113,11 +137,11 @@ func (h *Handler) managedMachine(node, patch bool) Endpoint {
 		}
 		image := settings.NodeUpdate.DefaultWorkerImage
 		if image == "" {
-			image = "ai-builder-agent-worker:latest"
+			image = "forkself-node-worker:latest"
 		}
 		if node {
 			if !patch {
-				m.Node = &fleet.K8sNodeConfig{Namespace: "ai-builder-agents", Image: image, ImagePullPolicy: "IfNotPresent", Capacity: 6, StorageSizeGiB: 20}
+				m.Node = &fleet.K8sNodeConfig{Image: image, ImagePullPolicy: "IfNotPresent", Capacity: 6, StorageSizeGiB: 20}
 			}
 			if len(in.Node) != 0 {
 				if err := decode(in.Node, m.Node); err != nil {
@@ -128,7 +152,7 @@ func (h *Handler) managedMachine(node, patch bool) Endpoint {
 			}
 		} else {
 			if !patch {
-				m.Cluster = &fleet.ClusterConfig{Namespace: "ai-builder-agents", Image: image, ImagePullPolicy: "IfNotPresent", IdleTTLSeconds: 600, WorkspaceStorage: "platform"}
+				m.Cluster = &fleet.ClusterConfig{Image: image, ImagePullPolicy: "IfNotPresent", IdleTTLSeconds: 600, WorkspaceStorage: "platform"}
 			}
 			if len(in.Cluster) != 0 {
 				if err := decode(in.Cluster, m.Cluster); err != nil {
@@ -144,6 +168,11 @@ func (h *Handler) managedMachine(node, patch bool) Endpoint {
 				if m.Cluster.StorageSizeGiB == 0 {
 					m.Cluster.StorageSizeGiB = 20
 				}
+			}
+		}
+		if !patch {
+			if err := h.defaultMachineNamespace(ctx, owner, m); err != nil {
+				return 0, nil, err
 			}
 		}
 		value, changes, err := h.Control.Fleet.PutManagedMachine(ctx, owner, m, authorizeKubernetesDevice, h.now())

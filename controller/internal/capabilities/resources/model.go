@@ -3,7 +3,7 @@ package resources
 import (
 	"encoding/json"
 	"errors"
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 	"net/http"
 	"slices"
 	"strings"

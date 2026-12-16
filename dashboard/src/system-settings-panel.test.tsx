@@ -125,6 +125,9 @@ describe('SystemSettingsPanel', () => {
 
     const targetInput = await screen.findByLabelText('目标版本') as HTMLInputElement
     expect(targetInput.value).toBe('dev-21-2b4851b')
+    const source = screen.getByLabelText('更新源地址') as HTMLInputElement
+    expect(source.placeholder).toBe('https://api.github.com/repos/yttydcs/forkself/releases')
+    expect(source.value).toBe(initialSettings.nodeUpdate.releaseSourceUrl)
     expect(screen.getAllByText('linux/amd64', { selector: '.system-artifact-platform' }).length).toBe(2)
     expect(screen.getByText('linux/arm64')).toBeTruthy()
     expect(screen.getByText('windows/amd64')).toBeTruthy()
@@ -144,6 +147,7 @@ describe('SystemSettingsPanel', () => {
       expectedVersion: 2,
       nodeUpdate: expect.objectContaining({
         targetVersion: 'dev-22-9f0a11c',
+        releaseSourceUrl: initialSettings.nodeUpdate.releaseSourceUrl,
         requireIdle: false,
       }),
     }))

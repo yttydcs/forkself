@@ -35,7 +35,7 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 	case "volumes", "ls", "pull", "push":
 		return runAIBDrive(ctx, action, args, out)
 	}
-	f := flag.NewFlagSet("aib file "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself file "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
 	var subject, name, project, destination string
@@ -44,7 +44,7 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 	switch action {
 	case "list", "upload", "download", "delete":
 	default:
-		return errors.New("unknown file subcommand; run aib file --help")
+		return errors.New("unknown file subcommand; run forkself file --help")
 	}
 	if action != "list" && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		subject, args = args[0], args[1:]
@@ -275,7 +275,7 @@ func (c *aibClient) driveJSON(ctx context.Context, endpoint string, value any) e
 }
 
 func runAIBDrive(ctx context.Context, action string, args []string, out io.Writer) error {
-	f := flag.NewFlagSet("aib file "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself file "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
 	var destination string
@@ -308,7 +308,7 @@ func runAIBDrive(ctx context.Context, action string, args []string, out io.Write
 		}
 	case "ls":
 		if len(positional) < 1 || len(positional) > 2 {
-			return errors.New("usage: aib file ls VOLUME_ID_OR_SLUG [PATH]")
+			return errors.New("usage: forkself file ls VOLUME_ID_OR_SLUG [PATH]")
 		}
 		volume, remotePath = positional[0], "/"
 		if len(positional) == 2 {
@@ -316,12 +316,12 @@ func runAIBDrive(ctx context.Context, action string, args []string, out io.Write
 		}
 	case "pull":
 		if len(positional) != 2 || destination == "" {
-			return errors.New("usage: aib file pull VOLUME_ID_OR_SLUG REMOTE_PATH --out LOCAL_PATH")
+			return errors.New("usage: forkself file pull VOLUME_ID_OR_SLUG REMOTE_PATH --out LOCAL_PATH")
 		}
 		volume, remotePath = positional[0], positional[1]
 	case "push":
 		if len(positional) != 3 {
-			return errors.New("usage: aib file push LOCAL_PATH VOLUME_ID_OR_SLUG REMOTE_PATH")
+			return errors.New("usage: forkself file push LOCAL_PATH VOLUME_ID_OR_SLUG REMOTE_PATH")
 		}
 		source, volume, remotePath = positional[0], positional[1], positional[2]
 	}

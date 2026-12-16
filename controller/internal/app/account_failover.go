@@ -5,12 +5,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/resources"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 const continueAfterAccountSwitch = "刚才执行途中因上游账号配额或认证限制中断，平台已自动切换新账号并恢复当前原生线程。请结合当前线程上下文与工作区实际状态，直接继续完成刚才未收尾的任务，不要重复已完成的操作。"

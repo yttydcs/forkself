@@ -192,9 +192,11 @@ func TestRemoteKubernetesClusterResources(t *testing.T) {
 	}
 
 	badSpec := *spec
-	badSpec.Env = map[string]string{"AI_BUILDER_CONTROLLER_URL": "http://evil"}
-	if _, err := runKubernetesClusterOperation(context.Background(), RemoteRequest{RemoteGrant: grant, Kind: "kubernetes_cluster_ensure_pod", ClusterPod: &badSpec}); err == nil {
-		t.Fatal("expected reserved AI_BUILDER_ env key to be rejected")
+	for _, prefix := range []string{"AI_BUILDER_", "FORKSELF_", "AIB_"} {
+		badSpec.Env = map[string]string{prefix + "CONTROLLER_URL": "http://evil"}
+		if _, err := runKubernetesClusterOperation(context.Background(), RemoteRequest{RemoteGrant: grant, Kind: "kubernetes_cluster_ensure_pod", ClusterPod: &badSpec}); err == nil {
+			t.Fatalf("expected reserved %s env key to be rejected", prefix)
+		}
 	}
 
 	request.Kind = "kubernetes_cluster_delete_pod"

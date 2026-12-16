@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/ai-builder/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
 )
 
 // Provision across separate store transactions; no store locks may be nested here.

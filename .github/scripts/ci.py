@@ -77,10 +77,10 @@ def assemble(source, output, channel):
     for component in components:
         if component == "dashboard":
             folder = source / "dashboard-dist"
-            names = ["ai-builder-dashboard-dist.tar.gz"]
+            names = ["forkself-dashboard-dist.tar.gz"]
         else:
             folder = source / f"{component}-binaries"
-            names = [f"ai-builder-{component}-{platform}" for platform in PLATFORMS]
+            names = [f"forkself-{component}-{platform}" for platform in PLATFORMS]
         lines = (folder / "SHA256SUMS").read_text(encoding="ascii").splitlines()
         # sha256sum uses a binary marker on Windows and a space on Linux.
         expected = [line.replace(" *", "  ", 1) for line in lines]

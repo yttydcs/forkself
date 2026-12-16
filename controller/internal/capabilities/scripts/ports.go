@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Activity func(ScriptRun, string, string, bool)

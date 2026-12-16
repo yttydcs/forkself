@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
 )
 
 func TestRoutes(t *testing.T) {

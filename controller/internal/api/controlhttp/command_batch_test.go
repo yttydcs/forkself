@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ai-builder/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 func TestCommandBatchWireSize(t *testing.T) {

@@ -88,7 +88,7 @@ describe('ConnectionDialog', () => {
       />,
     )
     const tokenInput = screen.getByLabelText(/管理令牌/) as HTMLInputElement
-    expect(tokenInput.placeholder).not.toContain('AI_BUILDER_ADMIN_TOKEN')
+    expect(tokenInput.placeholder).toBe('输入管理令牌')
 
     fireEvent.click(screen.getByRole('button', { name: '断开连接' }))
     const confirmDialog = screen.getByRole('dialog', { name: '断开直连连接？' })
@@ -131,6 +131,12 @@ describe('EnrollmentDialog', () => {
     expect(screen.getByText(/allowInsecureHTTP 设为 true/)).toBeTruthy()
     expect(screen.getByRole('button', { name: '完成' }).className).toContain('button-primary')
 
+    const windowsGuide = screen.getByRole('tabpanel').textContent
+    expect(windowsGuide).toContain('$env:FORKSELF_NODE_CONFIG = "$HOME\\.forkself\\node.json"')
+    expect(windowsGuide).toContain('$env:FORKSELF_NODE_STATE = "$HOME\\.forkself\\node-state.json"')
+    expect(windowsGuide).toContain('$env:FORKSELF_ENROLLMENT_TOKEN = Read-Host')
+    expect(windowsGuide).toContain('.\\forkself-node.exe')
+
     const linuxTab = screen.getByRole('tab', { name: 'Linux' })
     fireEvent.keyDown(screen.getByRole('tab', { name: 'Windows' }), { key: 'ArrowRight' })
     expect(linuxTab.getAttribute('aria-selected')).toBe('true')
@@ -145,7 +151,12 @@ describe('EnrollmentDialog', () => {
     await screen.findByText('已复制 node.json 配置')
 
     fireEvent.click(screen.getByRole('button', { name: '复制启动命令' }))
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('ai-builder-node')))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('./forkself-node')))
+    const bash = writeText.mock.calls.at(-1)?.[0]
+    expect(bash).toContain('export FORKSELF_NODE_CONFIG="$HOME/.forkself/node.json"')
+    expect(bash).toContain('export FORKSELF_NODE_STATE="$HOME/.forkself/node-state.json"')
+    expect(bash).toContain('export FORKSELF_ENROLLMENT_TOKEN')
+    expect(bash).not.toContain('enroll-secret-token')
     await screen.findByText('已复制启动命令')
 
     view.unmount()

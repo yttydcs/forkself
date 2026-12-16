@@ -16,7 +16,7 @@ import (
 var aibRouteKey = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,120}$`)
 
 func runAIBEvent(ctx context.Context, domain, action string, args []string, in io.Reader, out io.Writer) error {
-	fs := flag.NewFlagSet("aib "+domain+" "+action, flag.ContinueOnError)
+	fs := flag.NewFlagSet("forkself "+domain+" "+action, flag.ContinueOnError)
 	fs.SetOutput(out)
 	format := fs.String("format", "compact", "compact or json output")
 	var id, project, name, description, summary, sender, eventType, dedup, payload, kind, target, options, keyword, text, subject, to, source, event, subscription string
@@ -71,7 +71,7 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 		fs.StringVar(&to, "to", "", "recipient")
 		fs.StringVar(&payload, "payload-file", "", "JSON payload file or - for stdin")
 	default:
-		return errors.New("unknown subcommand; run aib " + domain + " --help")
+		return errors.New("unknown subcommand; run forkself " + domain + " --help")
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

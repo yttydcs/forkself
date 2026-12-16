@@ -16,7 +16,7 @@ import (
 )
 
 func runAIBSkill(ctx context.Context, action string, args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("aib skill "+action, flag.ContinueOnError)
+	flags := flag.NewFlagSet("forkself skill "+action, flag.ContinueOnError)
 	flags.SetOutput(out)
 	format := flags.String("format", "compact", "compact or json output")
 	var selector, dest string
@@ -28,7 +28,7 @@ func runAIBSkill(ctx context.Context, action string, args []string, out io.Write
 			selector, args = args[0], args[1:]
 		}
 	default:
-		return errors.New("unknown skill subcommand; run aib skill --help")
+		return errors.New("unknown skill subcommand; run forkself skill --help")
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -37,7 +37,7 @@ func runAIBSkill(ctx context.Context, action string, args []string, out io.Write
 		return err
 	}
 	if flags.NArg() != 0 || action == "pull" && (!safeID.MatchString(selector) || selector == "." || selector == "..") {
-		return errors.New("usage: aib skill list | aib skill pull <slug-or-id> [--dest <dir>]")
+		return errors.New("usage: forkself skill list | forkself skill pull <slug-or-id> [--dest <dir>]")
 	}
 	if *format != "compact" && *format != "json" {
 		return errors.New("--format must be compact or json")
@@ -47,7 +47,7 @@ func runAIBSkill(ctx context.Context, action string, args []string, out io.Write
 		return err
 	}
 	if !strings.HasPrefix(credentials.Token, "asess_") {
-		return errors.New("aib skill requires an ForkSelf session runtime credential")
+		return errors.New("forkself skill requires a ForkSelf session runtime credential")
 	}
 	client, err := newAIBClient(credentials)
 	if err != nil {

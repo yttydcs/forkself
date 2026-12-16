@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main' && vars.AIB_PRODUCTION_DEPLOY == 'true'
+    if: github.ref == 'refs/heads/main' && (vars.FORKSELF_PRODUCTION_DEPLOY || vars.AIB_PRODUCTION_DEPLOY) == 'true'
     runs-on: ubuntu-latest
     environment: production
     defaults:
@@ -57,7 +57,7 @@ jobs:
           fi
           if [[ -n "$ACR_REGISTRY$ACR_NAMESPACE" ]]; then
             : "${ACR_REGISTRY:?Missing ACR_REGISTRY}" "${ACR_NAMESPACE:?Missing ACR_NAMESPACE}"
-            echo "REMOTE_IMAGE=$ACR_REGISTRY/$ACR_NAMESPACE/ai-builder-$SERVICE:$IMAGE_TAG" >> "$GITHUB_ENV"
+            echo "REMOTE_IMAGE=$ACR_REGISTRY/$ACR_NAMESPACE/forkself-$SERVICE:$IMAGE_TAG" >> "$GITHUB_ENV"
             echo "USE_ACR=true" >> "$GITHUB_ENV"
           else
             echo "REMOTE_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/$SERVICE:$IMAGE_TAG" >> "$GITHUB_ENV"
@@ -97,6 +97,6 @@ jobs:
           fi
           {
             printf 'SERVICE=%q\nROLLBACK=%q\nUSE_ACR=%q\n' "$SERVICE" "$ROLLBACK" "${USE_ACR:-false}"
-            printf 'REMOTE_IMAGE=%q\nHEALTH_URL=%q\nDEPLOY_DIR=%q\n' "${REMOTE_IMAGE:-}" "$health" "${DEPLOY_DIR:-/opt/ai-builder}"
+            printf 'REMOTE_IMAGE=%q\nHEALTH_URL=%q\nDEPLOY_DIR=%q\n' "${REMOTE_IMAGE:-}" "$health" "${DEPLOY_DIR:-/opt/forkself}"
             cat .github/scripts/deploy.sh
           } | ssh "${opts[@]}" "$target" 'bash -s'

@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 env:
-  PUBLISH: ${{ github.event_name == 'push' && github.event.deleted != true && vars.AIB_PUBLISH == 'true' }}
+  PUBLISH: ${{ github.event_name == 'push' && github.event.deleted != true && (vars.FORKSELF_PUBLISH || vars.AIB_PUBLISH) == 'true' }}
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.component || 'all' }}
@@ -227,7 +227,7 @@ jobs:
           printf '{"version":"%s","channel":"%s","commit":"%s","buildTime":"%s"}\n' \
             "$VITE_APP_VERSION" "$VITE_APP_CHANNEL" "$VITE_APP_COMMIT" "$BUILD_TIME" > dist/version.json
           mkdir dist-bundle
-          tar -czf dist-bundle/ai-builder-dashboard-dist.tar.gz -C dist .
+          tar -czf dist-bundle/forkself-dashboard-dist.tar.gz -C dist .
           (cd dist-bundle && sha256sum *.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
@@ -275,7 +275,7 @@ jobs:
             : "${ACR_USERNAME:?Missing ACR_USERNAME}" "${ACR_PASSWORD:?Missing ACR_PASSWORD}"
             suffix="$IMAGE"
             if [[ "$IMAGE" == worker ]]; then suffix=node-worker; fi
-            base+=$'\n'"$ACR_REGISTRY/$ACR_NAMESPACE/ai-builder-$suffix"
+            base+=$'\n'"$ACR_REGISTRY/$ACR_NAMESPACE/forkself-$suffix"
             echo "ACR_ENABLED=true" >> "$GITHUB_ENV"
           fi
           printf 'IMAGES<<END\n%s\nEND\n' "$base" >> "$GITHUB_ENV"
@@ -303,8 +303,8 @@ jobs:
             type=raw,value=stable,enable=${{ env.APP_CHANNEL == 'stable' }}
           labels: |
             org.opencontainers.image.version=${{ env.APP_VERSION }}
-            org.ai-builder.version=${{ env.APP_VERSION }}
-            org.ai-builder.channel=${{ env.APP_CHANNEL }}
+            org.forkself.version=${{ env.APP_VERSION }}
+            org.forkself.channel=${{ env.APP_CHANNEL }}
       - uses: docker/build-push-action@v6
         with:
           context: ./${{ env.COMPONENT }}
@@ -330,7 +330,7 @@ jobs:
     needs: [plan, images]
     if: >-
       !cancelled() && !failure() && needs.images.result == 'success' &&
-      github.event_name == 'push' && vars.AIB_PUBLISH == 'true' &&
+      github.event_name == 'push' && (vars.FORKSELF_PUBLISH || vars.AIB_PUBLISH) == 'true' &&
       needs.plan.outputs.node == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -373,7 +373,7 @@ jobs:
     needs: [plan, images, release]
     if: >-
       !cancelled() && !failure() && needs.images.result == 'success' &&
-      github.event_name == 'push' && vars.AIB_PUBLISH == 'true' && vars.AIB_RELEASE_CARDS == 'true' &&
+      github.event_name == 'push' && (vars.FORKSELF_PUBLISH || vars.AIB_PUBLISH) == 'true' && (vars.FORKSELF_RELEASE_CARDS || vars.AIB_RELEASE_CARDS) == 'true' &&
       (needs.plan.outputs.controller == 'true' || needs.plan.outputs.dashboard == 'true') &&
       (needs.plan.outputs.channel == 'stable' || vars.FEISHU_SEND_DEV_APPROVAL_CARD == 'true')
     runs-on: ubuntu-latest

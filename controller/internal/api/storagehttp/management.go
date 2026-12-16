@@ -3,7 +3,7 @@ package storagehttp
 import (
 	"context"
 	"encoding/json"
-	"github.com/ai-builder/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/api"
 	"net/http"
 	"net/url"
 	"path"
@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/storage"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/storage"
 )
 
 func (s *Handler) Management(w http.ResponseWriter, r *http.Request) {

@@ -10,7 +10,7 @@ ForkSelf（分身）是一个开源、可自托管的 AI 编程工作台。打�
 
 ## 从一次对话开始
 
-小改动直接在项目里聊就行。想让几个会话一起做，可以这样开头。
+小改动直接在项目里聊就行。想让几个会话一起做，[启用官方技能](docs/quickstart.zh-CN.md#官方技能)后，可以这样开头。
 
 > `$case-drive` 给游戏加个「继续游戏」按钮。让一个会话实现，另一个会话测试。我打到第三关，只剩 1 点血，背包里还有两瓶药。退出再进，这些都得原样保留。
 
@@ -35,13 +35,13 @@ cd forkself
 | --- | --- |
 | [Dashboard](dashboard/README.zh-CN.md) | React 工作台，管理对话、项目和 Case 看板 |
 | [Controller](controller/README.zh-CN.md) | Go 服务，负责权限、会话调度、事件持久化和共享资源 |
-| [Node](node/README.zh-CN.md) | Windows 与 Linux 执行端、Worker 镜像和 `aib` 命令行工具 |
+| [Node](node/README.zh-CN.md) | Windows 与 Linux 执行端、Worker 镜像和 `forkself` 命令行工具 |
 
-三个组件可以独立构建。[官方技能](https://github.com/yttydcs/ai-builder-skills)仍然单独维护。使用中遇到问题，直接在[这里反馈](https://github.com/yttydcs/forkself/issues)，无需先判断属于哪个组件。
+三个组件可以独立构建。[官方技能](https://github.com/yttydcs/forkself-skills)仍然单独维护。使用中遇到问题，直接在[这里反馈](https://github.com/yttydcs/forkself/issues)，无需先判断属于哪个组件。
 
 ## 已经在用 AI Builder？
 
-AI Builder 已更名为 ForkSelf，三个组件的源码现已合并到这个仓库。`aib` 命令、环境变量、数据路径、Go 模块名和已有 Node 的更新设置保持不变。切换 Node 更新源前先阅读[发布说明](docs/ci.md)。
+Node 提供 `forkself` 命令和 `$forkself` 技能。原有 `aib` 命令和 `AI_BUILDER_*` 配置仍可用，新配置 `FORKSELF_*` 优先。调整设备配置前请看[已有安装的升级步骤](docs/quickstart.zh-CN.md#已有安装)，切换 Node 更新源前请看[发布说明](docs/ci.md)。
 
 保留原来的 `.env`、存储配置和备份。更换目录后，Compose 可能根据新目录名创建项目并挂载空卷。启动前用 `docker compose ls` 查看原项目名，将 `COMPOSE_PROJECT_NAME` 设为原项目的实际名称，并核对新旧配置的存储卷映射。如果已经初始化过的工作台再次要求创建首个管理员，请先停下来检查数据库连接和存储卷。
 

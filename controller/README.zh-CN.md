@@ -83,36 +83,38 @@ flowchart LR
 
 以下示例单独启动控制面。启动前请配置 PostgreSQL 连接，关闭数据表时可不使用 Elasticsearch。
 
+升级时请沿用原数据库、管理令牌和存储目录。旧的 `AI_BUILDER_*` 变量仍可用，同名的 `FORKSELF_*` 变量优先，即使显式设为空值也不会回退。
+
 ### Docker 启动
 
 ```sh
-docker build -t ai-builder-controller:local .
+docker build -t forkself-controller:local .
 ```
 
 生成一次性管理员根令牌并启动容器：
 
 ```sh
 umask 077
-install -d -m 700 "$HOME/.config/ai-builder"
-token_file="$HOME/.config/ai-builder/owner-token"
+install -d -m 700 "$HOME/.config/forkself"
+token_file="$HOME/.config/forkself/owner-token"
 test -s "$token_file" || openssl rand -hex 32 > "$token_file"
-export AI_BUILDER_ADMIN_TOKEN="$(cat "$token_file")"
+export FORKSELF_ADMIN_TOKEN="$(cat "$token_file")"
 
-docker network inspect ai-builder-demo >/dev/null 2>&1 || docker network create ai-builder-demo
-docker volume create ai-builder-controller-data
-docker run --rm -v ai-builder-controller-data:/data alpine:3.22 \
+docker network inspect forkself-demo >/dev/null 2>&1 || docker network create forkself-demo
+docker volume create forkself-controller-data
+docker run --rm -v forkself-controller-data:/data alpine:3.22 \
   sh -c 'chown 65532:65532 /data && chmod 0700 /data'
 
 # 先配置容器可访问的 PostgreSQL DSN。
-: "\${AI_BUILDER_POSTGRES_DSN:?请先配置 PostgreSQL}"
+: "\${FORKSELF_POSTGRES_DSN:?请先配置 PostgreSQL}"
 
-docker run -d --name ai-builder-controller --network ai-builder-demo \
+docker run -d --name forkself-controller --network forkself-demo \
   -p 127.0.0.1:24000:24000 \
-  -v ai-builder-controller-data:/data \
-  -e AI_BUILDER_ADMIN_TOKEN -e AI_BUILDER_POSTGRES_DSN \
-  -e AI_BUILDER_PUBLIC_ORIGIN=http://127.0.0.1:24002 \
-  -e AI_BUILDER_ALLOWED_ORIGINS=http://127.0.0.1:24002 \
-  ai-builder-controller:local
+  -v forkself-controller-data:/data \
+  -e FORKSELF_ADMIN_TOKEN -e FORKSELF_POSTGRES_DSN \
+  -e FORKSELF_PUBLIC_ORIGIN=http://127.0.0.1:24002 \
+  -e FORKSELF_ALLOWED_ORIGINS=http://127.0.0.1:24002 \
+  forkself-controller:local
 
 curl --fail http://127.0.0.1:24000/healthz
 ```
@@ -121,15 +123,15 @@ curl --fail http://127.0.0.1:24000/healthz
 
 ```sh
 umask 077
-install -d -m 700 "$HOME/.config/ai-builder" "$HOME/.local/state/ai-builder"
-token_file="$HOME/.config/ai-builder/owner-token"
+install -d -m 700 "$HOME/.config/forkself" "$HOME/.local/state/forkself"
+token_file="$HOME/.config/forkself/owner-token"
 test -s "$token_file" || openssl rand -hex 32 > "$token_file"
-export AI_BUILDER_ADMIN_TOKEN="$(cat "$token_file")"
-export AI_BUILDER_POSTGRES_DSN='postgres://controller@127.0.0.1:5432/ai_builder'
-export AI_BUILDER_STORAGE_DIR="$HOME/.local/state/ai-builder/storage"
-export AI_BUILDER_HTTP_ADDR=127.0.0.1:24000
-export AI_BUILDER_PUBLIC_ORIGIN=http://127.0.0.1:24002
-export AI_BUILDER_ALLOWED_ORIGINS=http://127.0.0.1:24002
+export FORKSELF_ADMIN_TOKEN="$(cat "$token_file")"
+export FORKSELF_POSTGRES_DSN='postgres://controller@127.0.0.1:5432/forkself'
+export FORKSELF_STORAGE_DIR="$HOME/.local/state/forkself/storage"
+export FORKSELF_HTTP_ADDR=127.0.0.1:24000
+export FORKSELF_PUBLIC_ORIGIN=http://127.0.0.1:24002
+export FORKSELF_ALLOWED_ORIGINS=http://127.0.0.1:24002
 go run ./cmd/controller
 ```
 
@@ -142,7 +144,7 @@ go run ./cmd/controller
 - **统一存储 VFS**：基于 Go `os.Root` 加固的本地卷、通过已注册 Node 中继的远端存储、WebDAV 与 HTTP 自动索引镜像站，权限与发布边界清晰显式。
 - **版本化 Skills 与 MCP 安全同步**：个人云端资源采用 AES-GCM 静态加密，下发至设备原生目标时强制校验云端版本与本地文件哈希，支持预览、备份与一键回滚。
 
-Controller 启动必须提供显式 PostgreSQL DSN。控制面数据、加密会话归档和已发布 Node 制品保存在 PostgreSQL。存储目录用于本地卷用户文件。配置 `AI_BUILDER_ELASTICSEARCH_URL` 时默认启用 Tables，显式设为 `AI_BUILDER_CAP_TABLES=true` 时必须提供该 URL。Messaging、Knowledge 和 Storage 分别可用 `AI_BUILDER_CAP_MESSAGING`、`AI_BUILDER_CAP_KNOWLEDGE`、`AI_BUILDER_CAP_STORAGE` 设为 `false` 关闭。ES 认证通过 `AI_BUILDER_ELASTICSEARCH_USER` 与 `AI_BUILDER_ELASTICSEARCH_PASSWORD` 配置。
+Controller 启动必须提供显式 PostgreSQL DSN。控制面数据、加密会话归档和已发布 Node 制品保存在 PostgreSQL。存储目录用于本地卷用户文件。配置 `FORKSELF_ELASTICSEARCH_URL` 时默认启用 Tables，显式设为 `FORKSELF_CAP_TABLES=true` 时必须提供该 URL。Messaging、Knowledge 和 Storage 分别可用 `FORKSELF_CAP_MESSAGING`、`FORKSELF_CAP_KNOWLEDGE`、`FORKSELF_CAP_STORAGE` 设为 `false` 关闭。ES 认证通过 `FORKSELF_ELASTICSEARCH_USER` 与 `FORKSELF_ELASTICSEARCH_PASSWORD` 配置。
 
 ## 安全与运行保障
 
@@ -153,8 +155,8 @@ Controller 启动必须提供显式 PostgreSQL DSN。控制面数据、加密会
 | 浏览器写保护 | 严格校验 `Origin`、`X-CSRF-Token`、稳定 UUID `Idempotency-Key` 与 `X-AIBuilder-Request: 1`，可选 `X-AIBuilder-Expected-Actor` 防切号误写 |
 | 项目权限边界 | `owner` 管理成员与邀请，`editor` 发起并控制项目会话，`viewer` 只读共享历史；项目授权不是操作系统沙箱，强隔离请使用独立 OS 账户或容器 |
 | 节点注册与投递 | 注册令牌单次有效（默认 15 分钟过期）；Node 令牌仅限本机作用域；有序命令持续重试直至 ACK，重复投递安全幂等，内容冲突返回 `409` |
-| 凭据托管边界 | 未启用号池同步时模型登录态仅留在执行节点；启用多机号池同步时采用信封加密（随机 32 字节 Master DEK + `HKDF-SHA256(AI_BUILDER_ADMIN_TOKEN)` + AES-256-GCM，支持 `AI_BUILDER_PREVIOUS_ADMIN_TOKEN` 无损轮换）托管并仅下发至已授权的受信 Node |
-| 远端出网 SSRF 防护 | 消息渠道与远端存储驱动（WebDAV、S3、Google Drive）统一执行拨号期 IP 校验，默认拦截私网、环回、链路本地/云元数据与 CGNAT 地址并禁用重定向；设置 `AI_BUILDER_ALLOW_PRIVATE_STORAGE_ENDPOINTS=true`（默认关闭）时**仅**放行站点管理员托管的 `global` 局域网存储（如 NAS/MinIO），普通成员 `personal` 设备始终受拦 |
+| 凭据托管边界 | 未启用号池同步时模型登录态仅留在执行节点；启用多机号池同步时采用信封加密（随机 32 字节 Master DEK + `HKDF-SHA256(FORKSELF_ADMIN_TOKEN)` + AES-256-GCM，支持 `FORKSELF_PREVIOUS_ADMIN_TOKEN` 无损轮换）托管并仅下发至已授权的受信 Node |
+| 远端出网 SSRF 防护 | 消息渠道与远端存储驱动（WebDAV、S3、Google Drive）统一执行拨号期 IP 校验，默认拦截私网、环回、链路本地/云元数据与 CGNAT 地址并禁用重定向；设置 `FORKSELF_ALLOW_PRIVATE_STORAGE_ENDPOINTS=true`（默认关闭）时**仅**放行站点管理员托管的 `global` 局域网存储（如 NAS/MinIO），普通成员 `personal` 设备始终受拦 |
 | Node OTA 分发 | 托管发布包强制校验 SHA-256，支持可选离线 Ed25519 签名；Controller 仅向实际启用有效验签公钥并诚实上报 `signedSelfUpdate: true` 的 Node 下发 `signature` |
 
 ## 开发与验证

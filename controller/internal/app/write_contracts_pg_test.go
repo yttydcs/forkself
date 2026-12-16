@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/testkit"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestAppPostgresInvitationContracts(t *testing.T) {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
 import { Conversation } from './conversation'
 import { EnrollmentDialog } from './dialogs'
+import { validateAndBuildEnvMap } from './k8s-env-editor'
 import { MachineView } from './machine-view'
 import { NewConversationPage } from './new-conversation'
 import type { AccountPool } from './account-sync-contract'
@@ -159,6 +160,12 @@ afterEach(() => {
 })
 
 describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
+  it.each(['FORKSELF_NODE_STATE', 'forkself_controller_url', 'AI_BUILDER_NODE_CONFIG', 'aib_session_id'])('blocks runtime environment overrides for %s', key => {
+    const result = validateAndBuildEnvMap([{ id: 'one', key, value: 'override' }])
+    expect(result.error).toContain('保留变量')
+    expect(result.env).toEqual({})
+  })
+
   it('switches EnrollmentDialog to 创建 K8s 弹性计划, inserts platform variables into env, and submits createClusterMachine with zero native title attrs', async () => {
     const api = makeApi()
     vi.spyOn(api, 'deviceResources').mockResolvedValue({ entries: [kubeDevice, sshDevice], limits })
@@ -194,6 +201,8 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
     fireEvent.change(within(dialog).getByLabelText(/集群节点名称/), { target: { value: 'NAS · k3s 弹性集群' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '插入平台变量' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: /\{\{secret\.deploy_token\}\}/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '插入平台变量' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /\{\{platform\.origin\}\}/ }))
     fireEvent.change(within(dialog).getByLabelText(/最大并发 Pod/), { target: { value: '6' } })
     fireEvent.click(within(dialog).getByRole('button', { name: /^Codex 集群账号池/ }))
     fireEvent.click(await within(dialog).findByRole('option', { name: /Codex 研发主力池/ }))
@@ -210,10 +219,10 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
           clusterConfig: expect.objectContaining({
             deviceResourceId: 'dev_k3s_nas',
             namespace: 'ai-builder-agents',
-            image: '127.0.0.1:30500/ai-builder-agent-worker:latest',
+            image: 'forkself-node-worker:latest',
             imagePullPolicy: 'IfNotPresent',
             controllerUrl: 'http://192.168.1.10:24000',
-            env: { DEPLOY_TOKEN: '{{secret.deploy_token}}' },
+            env: { DEPLOY_TOKEN: '{{secret.deploy_token}}', PLATFORM_ORIGIN: '{{platform.origin}}' },
             minReplicas: 0,
             maxReplicas: 6,
             idleTtlSeconds: 600,
@@ -230,7 +239,7 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
 
   it('switches EnrollmentDialog to 创建 K8s 常用节点 and submits createK8sNodeMachine as a stateful workstation', async () => {
     const api = makeApi()
-    vi.spyOn(api, 'deviceResources').mockResolvedValue({ entries: [kubeDevice], limits })
+    vi.spyOn(api, 'deviceResources').mockResolvedValue({ entries: [{ ...kubeDevice, namespace: undefined }], limits })
     vi.spyOn(api, 'configurationVariables').mockResolvedValue({
       version: 1,
       variables: [{ name: 'node_role', secret: false, value: 'devbox' }],
@@ -253,8 +262,8 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
       revoked: false,
       k8sNodeConfig: {
         deviceResourceId: 'dev_k3s_nas',
-        namespace: 'ai-builder-agents',
-        image: '127.0.0.1:30500/ai-builder-agent-worker:latest',
+        namespace: 'forkself-agents',
+        image: 'forkself-node-worker:latest',
         imagePullPolicy: 'IfNotPresent',
         controllerUrl: 'http://192.168.1.10:24000',
         capacity: 6,
@@ -296,7 +305,8 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
           name: 'NAS · 主力开发节点',
           k8sNodeConfig: expect.objectContaining({
             deviceResourceId: 'dev_k3s_nas',
-            namespace: 'ai-builder-agents',
+            namespace: 'forkself-agents',
+            image: 'forkself-node-worker:latest',
             capacity: 6,
             storageSizeGiB: 30,
             env: { NODE_ROLE: '{{var.node_role}}' },
@@ -380,6 +390,8 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
         expect.objectContaining({
           name: 'NAS · k3s 弹性集群',
           clusterConfig: expect.objectContaining({
+            namespace: 'ai-builder-agents',
+            image: 'ai-builder-agent-worker:latest',
             maxReplicas: 8,
             idleTtlSeconds: 900,
           }),

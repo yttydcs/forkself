@@ -37,7 +37,7 @@ type caseCommand struct {
 
 func runAIBCase(ctx context.Context, domain, action string, args []string, in io.Reader, out io.Writer) error {
 	cmd := caseCommand{body: make(map[string]any)}
-	f := flag.NewFlagSet("aib "+domain+" "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself "+domain+" "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
 	op := domain + " " + action
@@ -131,7 +131,7 @@ func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, ne
 		f.StringVar(&cmd.query, "query", "", "search case ID, title or objective")
 	case "case budget":
 		f.Usage = func() {
-			fmt.Fprintln(f.Output(), "Usage: aib case budget [--project ID] [--format compact|json]")
+			fmt.Fprintln(f.Output(), "Usage: forkself case budget [--project ID] [--format compact|json]")
 			fmt.Fprintln(f.Output(), budgetReadOnly)
 		}
 	case "case create":
@@ -181,7 +181,7 @@ func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, ne
 		session()
 		field("reason", "reason", "required reassignment reason", false, true)
 	default:
-		return fmt.Errorf("unknown %s subcommand; run aib --help", domain)
+		return fmt.Errorf("unknown %s subcommand; run forkself --help", domain)
 	}
 	if cmd.versioned {
 		f.Int64Var(&cmd.version, "expected-version", 0, "expected "+domain+" version (default: read current version)")
@@ -410,7 +410,7 @@ func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out 
 		// without re-reading the task or superseding a newer review.
 		raw, _, err = client.requestWithLimit(ctx, method, prefix+cmd.path, body, caseResponseLimit)
 		if submissionResponseLost(err) {
-			return fmt.Errorf("submission outcome unknown; check aib case work %s before resubmitting: %w", cmd.caseID, err)
+			return fmt.Errorf("submission outcome unknown; check forkself case work %s before resubmitting: %w", cmd.caseID, err)
 		}
 	}
 	if err != nil {

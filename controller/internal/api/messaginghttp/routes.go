@@ -2,9 +2,9 @@ package messaginghttp
 
 import (
 	"errors"
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 	"net/http"
 	"strings"
 )

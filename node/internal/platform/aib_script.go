@@ -19,7 +19,7 @@ func aibScriptID(id, prefix string) bool {
 }
 
 func runAIBScript(ctx context.Context, action string, args []string, in io.Reader, out io.Writer) error {
-	fs := flag.NewFlagSet("aib script "+action, flag.ContinueOnError)
+	fs := flag.NewFlagSet("forkself script "+action, flag.ContinueOnError)
 	fs.SetOutput(out)
 	format := fs.String("format", "compact", "compact or json output")
 	var id, project, name, description, kind, mode, codePath, envPath, branch, machine, policy, cronExpr, zone, inputPath, failureSource string
@@ -77,7 +77,7 @@ func runAIBScript(ctx context.Context, action string, args []string, in io.Reade
 		fs.BoolVar(&follow, "follow", false, "follow new output until the run finishes")
 		fs.IntVar(&after, "after-seq", 0, "start after the specified log sequence")
 	default:
-		return errors.New("unknown script subcommand; run aib script --help")
+		return errors.New("unknown script subcommand; run forkself script --help")
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

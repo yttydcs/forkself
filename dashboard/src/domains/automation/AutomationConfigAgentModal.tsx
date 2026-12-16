@@ -24,7 +24,7 @@ const DEFAULT_MODEL = '__default__'
 const PREFERRED_HARNESSES = ['codex', 'antigravity', 'claude'] as const
 const DEFAULT_PROMPT = '帮我规划并起草一条新的自动化协议，梳理触发条件、执行节点与验收标准。'
 const AUTOMATION_AGENT_GUIDE =
-  '请先用 `aib automation discover` 查看当前可用资源，再起草并通过 `validate`/`dry-run`/`apply` 提交配置草案。'
+  '请先用 `forkself automation discover` 查看当前可用资源，再起草并通过 `validate`/`dry-run`/`apply` 提交配置草案。'
 
 type DiscoveredModelOption = {
   id: string

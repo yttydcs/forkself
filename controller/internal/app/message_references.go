@@ -14,16 +14,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/api/storagehttp"
-	"github.com/ai-builder/controller/internal/capabilities/knowledge"
-	"github.com/ai-builder/controller/internal/capabilities/resources"
-	"github.com/ai-builder/controller/internal/capabilities/storage"
-	"github.com/ai-builder/controller/internal/capabilities/tables"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/api/storagehttp"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/storage"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 type memoryReference func(context.Context, string, string) (knowledge.MemoryItemSummary, string, error)
@@ -105,6 +105,7 @@ func (a *App) resolveMessageReferences(ctx context.Context, v sessions.Session, 
 	budget := 8192
 	seen := map[controlhttp.Reference]bool{}
 	var prompt strings.Builder
+	var hasCommand bool
 	prompt.WriteString("<referenced_resources>\n")
 	for _, in := range inputs {
 		ref := controlhttp.Reference{Kind: in.Kind, ID: in.ID}
@@ -141,6 +142,7 @@ func (a *App) resolveMessageReferences(ctx context.Context, v sessions.Session, 
 			}
 		}
 		out.References = append(out.References, ref)
+		hasCommand = hasCommand || entry["shellCommand"] != nil
 		line, err := json.Marshal(entry)
 		if err != nil {
 			return out, err
@@ -149,6 +151,9 @@ func (a *App) resolveMessageReferences(ctx context.Context, v sessions.Session, 
 		prompt.WriteByte('\n')
 	}
 	prompt.WriteString("</referenced_resources>\n\n")
+	if hasCommand {
+		prompt.WriteString(legacyCLIHint + "\n\n")
+	}
 	out.Prompt = prompt.String()
 	return out, nil
 }
@@ -212,7 +217,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 			return ref, nil, false, err
 		}
 		ref.Label, ref.Sublabel = source.Title, source.HarnessID
-		entry["status"], entry["shellCommand"] = source.Status, "aib session read "+ref.ID
+		entry["status"], entry["shellCommand"] = source.Status, "forkself session read "+ref.ID
 		total, turn, err := a.control.Sessions.LatestReferenceTurn(ctx, source)
 		if err != nil {
 			return ref, nil, false, err
@@ -246,7 +251,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 			return ref, nil, false, err
 		}
 		ref.Label, ref.Sublabel = m.Name, m.OS
-		entry["shellCommand"] = "aib status"
+		entry["shellCommand"] = "forkself status"
 	case "memory":
 		if a.memoryReference == nil {
 			return ref, nil, false, unavailable()
@@ -260,7 +265,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 			entry["content"] = body
 			*budget -= len(body)
 		} else {
-			entry["shellCommand"] = "aib memory read " + ref.ID
+			entry["shellCommand"] = "forkself memory read " + ref.ID
 		}
 	case "table":
 		if a.tableStore == nil {
@@ -291,7 +296,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 			labels = append(labels, col.Name+" ("+col.Type+")")
 		}
 		ref.Label, ref.Sublabel = table.Name, boundedUTF8(strings.Join(labels, ", "), 1024)
-		entry["shellCommand"] = "aib table query " + ref.ID
+		entry["shellCommand"] = "forkself table query " + ref.ID
 	case "event":
 		if a.messageStore == nil {
 			return ref, nil, false, unavailable()
@@ -317,7 +322,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 			}
 		}
 		ref.Label, ref.Sublabel = e.Summary, e.SourceName
-		entry["shellCommand"] = "aib event read " + ref.ID
+		entry["shellCommand"] = "forkself event read " + ref.ID
 	case "device":
 		var owner string
 		var bound bool
@@ -332,7 +337,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 			return ref, nil, false, err
 		}
 		temporary = !bound
-		entry["shellCommand"] = "aib device list"
+		entry["shellCommand"] = "forkself device list"
 	default:
 		return ref, nil, false, referenceInvalid("Reference kind must be session, memory, device, machine, file, drive_file, table or event.")
 	}
@@ -361,7 +366,7 @@ func readDriveReference(ctx context.Context, st *storage.Store, volume storage.S
 	}
 	out := map[string]any{"kind": "drive_file", "id": id + ":" + file, "path": e.Path, "label": e.Name, "size": e.Size,
 		"mediaType": e.MediaType, "downloadPath": storagehttp.Prefix + "/volumes/" + id + "/content?" + url.Values{"path": {e.Path}}.Encode(),
-		"shellCommand": "aib file pull " + id + " " + quoteDrivePath(e.Path) + " --out " + quoteDrivePath("./"+e.Name)}
+		"shellCommand": "forkself file pull " + id + " " + quoteDrivePath(e.Path) + " --out " + quoteDrivePath("./"+e.Name)}
 	if budget <= 0 || e.Size <= 0 || !e.EditableText {
 		return out, nil
 	}

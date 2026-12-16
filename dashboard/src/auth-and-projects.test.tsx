@@ -107,7 +107,7 @@ describe('invite fragment scrubbing and auth entry', () => {
     expect(onPreviewInvite).not.toHaveBeenCalled()
 
     const ownerProofInput = screen.getByLabelText(/^现有管理令牌/) as HTMLInputElement
-    expect(ownerProofInput.placeholder).not.toContain('AI_BUILDER_ADMIN_TOKEN')
+    expect(ownerProofInput.placeholder).not.toMatch(/(?:AI_BUILDER|FORKSELF)_ADMIN_TOKEN/)
 
     const bootstrapPasswordInput = screen.getByLabelText(/^密码/) as HTMLInputElement
     const confirmInput = screen.getByLabelText(/^确认密码/) as HTMLInputElement
@@ -169,7 +169,7 @@ describe('invite fragment scrubbing and auth entry', () => {
     expect(screen.queryByLabelText(/^Controller 地址/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '高级连接设置' }))
     const connectDialog = screen.getByRole('dialog', { name: '高级连接设置' })
-    expect((within(connectDialog).getByLabelText(/^管理令牌/) as HTMLInputElement).placeholder).not.toContain('AI_BUILDER_ADMIN_TOKEN')
+    expect((within(connectDialog).getByLabelText(/^管理令牌/) as HTMLInputElement).placeholder).not.toMatch(/(?:AI_BUILDER|FORKSELF)_ADMIN_TOKEN/)
     expect(within(connectDialog).queryByRole('button', { name: '断开连接' })).toBeNull()
     fireEvent.click(within(connectDialog).getByRole('button', { name: '取消' }))
     expect(screen.queryByRole('dialog', { name: '高级连接设置' })).toBeNull()

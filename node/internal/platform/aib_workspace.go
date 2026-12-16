@@ -82,7 +82,7 @@ func (r *Runtime) configureWorkspaceProfile(profile *HarnessConfig, c Command, c
 	if w.Kind == "branch" {
 		lineage += fmt.Sprintf(" Branch %q was forked from workspace %q at %q. Baseline %q.", w.BranchName, w.ParentWorkspaceID, w.OriginPath, w.BaseRef)
 	}
-	return lineage + " " + workspaceGuidance + " Run aib workspace info for the live workspace details and active collaborators.", nil
+	return lineage + " " + workspaceGuidance + " Run forkself workspace info for the live workspace details and active collaborators.", nil
 }
 
 func aibWorkspaceMetadata(ctx context.Context) (json.RawMessage, error) {
@@ -136,10 +136,10 @@ func decodeAIBWorkspace(raw []byte) (workspaceDisk, error) {
 
 func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("use aib workspace info, diff or fork")
+		return errors.New("use forkself workspace info, diff or fork")
 	}
 	action, args := args[0], args[1:]
-	flags := flag.NewFlagSet("aib workspace "+action, flag.ContinueOnError)
+	flags := flag.NewFlagSet("forkself workspace "+action, flag.ContinueOnError)
 	flags.SetOutput(out)
 	format := flags.String("format", "compact", "compact or json")
 	name, branch := "", ""
@@ -246,13 +246,13 @@ func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 		_, err = io.WriteString(out, text.String())
 		return err
 	default:
-		return errors.New("use aib workspace info, diff or fork")
+		return errors.New("use forkself workspace info, diff or fork")
 	}
 }
 
 func runAIBGitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 {
-		return errors.New("use aib git-credential get|store|erase")
+		return errors.New("use forkself git-credential get|store|erase")
 	}
 	switch args[0] {
 	case "store", "erase":
@@ -261,7 +261,7 @@ func runAIBGitCredential(ctx context.Context, args []string, in io.Reader, out i
 		return nil
 	case "get":
 	default:
-		return errors.New("use aib git-credential get|store|erase")
+		return errors.New("use forkself git-credential get|store|erase")
 	}
 	fields := map[string]string{}
 	scanner := bufio.NewScanner(io.LimitReader(in, 64<<10))

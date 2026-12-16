@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/control"
-	"github.com/ai-builder/controller/internal/control/schema"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/control"
+	"github.com/yttydcs/forkself/controller/internal/control/schema"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestAppPostgresPermissionPreviewOutbox(t *testing.T) {

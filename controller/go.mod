@@ -1,4 +1,4 @@
-module github.com/ai-builder/controller
+module github.com/yttydcs/forkself/controller
 
 go 1.25.0
 

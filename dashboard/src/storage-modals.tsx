@@ -96,7 +96,7 @@ const FALLBACK_DRIVERS: StorageDriverDescriptor[] = [
       { key: 'clientSecret', label: 'OAuth Client Secret', type: 'password', secret: true, placeholder: 'GOCSPX-...' },
       { key: 'refreshToken', label: 'Refresh Token', type: 'password', secret: true, placeholder: '通过上方授权向导自动获取，或手动粘贴' },
       { key: 'rcloneTokenJson', label: 'rclone Token JSON', type: 'password', secret: true, placeholder: '{"access_token":"...","refresh_token":"..."}' },
-      { key: 'rootFolderPath', label: '网盘隔离目录', type: 'text', defaultValue: '/AIBuilder-Storage', placeholder: '/AIBuilder-Storage', helpText: '所有平台文件将隔离存放在此目录下，不触碰网盘内其他资料。' },
+      { key: 'rootFolderPath', label: '网盘隔离目录', type: 'text', defaultValue: '/ForkSelf-Storage', placeholder: '/ForkSelf-Storage', helpText: '所有平台文件将隔离存放在此目录下，不触碰网盘内其他资料。' },
       { key: 'qpsLimit', label: '请求速率上限 (QPS)', type: 'number', defaultValue: 2, helpText: '限制每秒 API 调用次数，避免触发 Google 限流。' },
     ],
   },
@@ -112,7 +112,7 @@ const FALLBACK_DRIVERS: StorageDriverDescriptor[] = [
       { key: 'region', label: '区域 (Region)', type: 'text', defaultValue: 'us-east-1', placeholder: 'us-east-1' },
       { key: 'accessKeyId', label: 'Access Key ID', type: 'text', required: true, placeholder: '访问密钥 ID' },
       { key: 'secretAccessKey', label: 'Secret Access Key', type: 'password', secret: true, required: true, placeholder: '访问密钥 Secret' },
-      { key: 'rootPrefix', label: '目录前缀', type: 'text', placeholder: '可选，例如 ai-builder/' },
+      { key: 'rootPrefix', label: '目录前缀', type: 'text', placeholder: '可选，例如 forkself/' },
       { key: 'forcePathStyle', label: '使用 Path-Style 路径风格', type: 'boolean', defaultValue: true, helpText: '自建 MinIO 通常需要开启此项。' },
       { key: 'transferMode', label: '下载传输模式', type: 'select', defaultValue: 'proxy', options: [{ value: 'proxy', label: '经平台代理流式传输（兼容性最好）' }, { value: 'redirect', label: '预签名直链重定向（减轻平台带宽）' }] },
     ],
@@ -620,7 +620,7 @@ export function StorageDeviceModal({
             <div className="storage-section-head">
               <div className="storage-chip-row">
                 <span className="storage-pill is-accent"><ShieldCheck size={12} aria-hidden="true" />独立目录隔离</span>
-                <span className="storage-card-subtitle">文件仅存放在网盘的 /AIBuilder-Storage 目录，不会触碰个人资料与相册。</span>
+                <span className="storage-card-subtitle">文件仅存放在指定的隔离目录内，不会触碰个人资料与相册。</span>
               </div>
               <div className="storage-scope-switch" role="group" aria-label="Google Drive 认证方式">
                 <button
@@ -2140,7 +2140,7 @@ export function WebDavMountModal({
     }
   }
 
-  const rcloneSnippet = `rclone config create aibuilder webdav url=${volumeUrl} vendor=other user=<你的邮箱> pass=<个人访问令牌>\nrclone mount aibuilder: ./aibuilder-drive --vfs-cache-mode writes`
+  const rcloneSnippet = `rclone config create forkself webdav url=${volumeUrl} vendor=other user=<你的邮箱> pass=<个人访问令牌>\nrclone mount forkself: ./forkself-drive --vfs-cache-mode writes`
 
   return (
     <Modal title={`挂载与外部访问 · ${volume.name}`} wide dismissOnBackdrop close={onClose}>

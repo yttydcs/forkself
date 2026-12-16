@@ -8,12 +8,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/api/knowledgehttp"
-	"github.com/ai-builder/controller/internal/capabilities/knowledge"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/crypto"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/api/knowledgehttp"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/crypto"
 )
 
 func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Handler, r api.Registrar) error {

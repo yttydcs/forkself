@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { DeviceIcon } from './device-icon'
+import { DEFAULT_K8S_NAMESPACE, DEFAULT_WORKER_IMAGE } from './device-resource-contract'
 import type { DeviceProfile } from './device-resource-contract'
 import { FormField } from './form-controls'
 import { K8sEnvEditor, envMapToRows, normalizeEnvRows, validateAndBuildEnvMap } from './k8s-env-editor'
@@ -34,8 +35,8 @@ function createInitialK8sNodeDraft(apiOrigin: string, machine?: Machine): K8sNod
     name: machine?.name ?? '',
     description: machine?.description ?? '',
     deviceResourceId: cfg?.deviceResourceId ?? '',
-    namespace: cfg?.namespace ?? 'ai-builder-agents',
-    image: cfg?.image ?? '127.0.0.1:30500/ai-builder-agent-worker:latest',
+    namespace: cfg?.namespace ?? DEFAULT_K8S_NAMESPACE,
+    image: cfg?.image ?? DEFAULT_WORKER_IMAGE,
     imagePullPolicy: cfg?.imagePullPolicy ?? 'IfNotPresent',
     controllerUrl: cfg?.controllerUrl ?? (apiOrigin || window.location.origin),
     capacity: String(cfg?.capacity ?? 6),
@@ -116,7 +117,7 @@ export function K8sNodeForm({
           const defaultWorkerImage = res.settings.nodeUpdate.defaultWorkerImage.trim()
           if (!defaultWorkerImage || controller.signal.aborted || !mountedRef.current || api.identityKey !== expectedIdentity) return
           const patchImage = (prev: K8sNodeDraft): K8sNodeDraft =>
-            prev.image === '127.0.0.1:30500/ai-builder-agent-worker:latest' ? { ...prev, image: defaultWorkerImage } : prev
+            prev.image === DEFAULT_WORKER_IMAGE ? { ...prev, image: defaultWorkerImage } : prev
           setInitialDraft(patchImage)
           setDraft(patchImage)
         })
@@ -348,7 +349,7 @@ export function K8sNodeForm({
               className="mono"
               maxLength={120}
               disabled={mode === 'edit'}
-              placeholder="ai-builder-agents"
+              placeholder={DEFAULT_K8S_NAMESPACE}
               value={draft.namespace}
               onChange={event => {
                 setDraft(cur => ({ ...cur, namespace: event.target.value }))
@@ -382,7 +383,7 @@ export function K8sNodeForm({
               id={`${formId}-image`}
               className="mono"
               maxLength={256}
-              placeholder="127.0.0.1:30500/ai-builder-agent-worker:latest"
+              placeholder={DEFAULT_WORKER_IMAGE}
               value={draft.image}
               onChange={event => {
                 setDraft(cur => ({ ...cur, image: event.target.value }))

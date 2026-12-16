@@ -15,6 +15,11 @@ export type K8sEnvRow = {
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const RESERVED_ENV_KEYS = new Set(['HOME', 'PATH', 'USER', 'LOGNAME', 'PWD', 'SHLVL', '_'])
 
+function isReservedEnvKey(key: string): boolean {
+  const upper = key.toUpperCase()
+  return upper.startsWith('FORKSELF_') || upper.startsWith('AI_BUILDER_') || upper.startsWith('AIB_') || RESERVED_ENV_KEYS.has(upper)
+}
+
 let nextRowSeq = 1
 function makeRowId(): string {
   nextRowSeq += 1
@@ -49,8 +54,7 @@ export function validateAndBuildEnvMap(rows: readonly K8sEnvRow[]): { env: Recor
     if (!ENV_KEY_PATTERN.test(key)) {
       return { env: {}, error: `环境变量名「${key}」格式无效（仅允许字母、数字与下划线，且不能以数字开头）。` }
     }
-    const upper = key.toUpperCase()
-    if (upper.startsWith('AI_BUILDER_') || upper.startsWith('AIB_') || RESERVED_ENV_KEYS.has(upper)) {
+    if (isReservedEnvKey(key)) {
       return { env: {}, error: `环境变量名「${key}」为容器运行时保留变量，请更换名称。` }
     }
     if (Object.prototype.hasOwnProperty.call(result, key)) {
@@ -66,10 +70,10 @@ export function validateAndBuildEnvMap(rows: readonly K8sEnvRow[]): { env: Recor
 
 function suggestEnvKeyFromVariable(name: string): string {
   const cleaned = name
-    .replace(/^platform\./, 'AIB_')
     .replace(/[^A-Za-z0-9_]/g, '_')
     .toUpperCase()
   if (!cleaned) return 'CUSTOM_VAR'
+  if (isReservedEnvKey(cleaned)) return `APP_${cleaned}`
   return /^[0-9]/.test(cleaned) ? `VAR_${cleaned}` : cleaned
 }
 
@@ -147,7 +151,7 @@ export function K8sEnvEditor({
   return (
     <FormField
       label="容器环境变量（可选）"
-      hint="集群出网代理等物理网络环境请在目标 Namespace 的 ai-builder-cluster-env ConfigMap 中自管；此处用于注入业务环境变量，支持引用平台变量（如 {{var.NAME}}、{{secret.TOKEN}}、{{platform.origin}}）。"
+      hint="可引用 {{var.NAME}}、{{secret.TOKEN}} 或 {{platform.origin}}。FORKSELF_、AI_BUILDER_ 和 AIB_ 前缀由平台保留。出网代理请在目标 Namespace 的 ai-builder-cluster-env ConfigMap 中配置。"
     >
       <div className="k8s-env-editor">
         {rows.length > 0 ? (

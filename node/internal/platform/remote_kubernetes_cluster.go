@@ -36,8 +36,8 @@ func validateClusterEnv(env map[string]string) error {
 			return remoteInvalid("cluster environment variable key")
 		}
 		upper := strings.ToUpper(k)
-		if strings.HasPrefix(upper, "AI_BUILDER_") || strings.HasPrefix(upper, "AIB_") {
-			return remoteInvalid("reserved AI_BUILDER_ or AIB_ environment variable")
+		if reservedPlatformEnv(upper) {
+			return remoteInvalid("reserved FORKSELF_, AI_BUILDER_ or AIB_ environment variable")
 		}
 		switch upper {
 		case "HOME", "PATH", "USER", "LOGNAME", "PWD", "SHLVL", "_":

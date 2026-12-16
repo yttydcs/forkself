@@ -10,7 +10,7 @@ Say Codex adds a save feature to your game. Claude Code tests it and finds that 
 
 ## Try a project
 
-For small changes, start a chat in your project. To get a few sessions working together, try a prompt like this.
+For small changes, start a chat in your project. With [official skills enabled](docs/quickstart.md#official-skills), try a prompt like this to get a few sessions working together.
 
 > `$case-drive` Add a Continue button to the game. Have one session build it and another test it. If I quit on level 3 with 1 HP and two potions in my bag, that's exactly where I want to pick up.
 
@@ -35,13 +35,13 @@ Follow the [local setup guide](docs/quickstart.md) to generate private settings,
 | --- | --- |
 | [Dashboard](dashboard/README.md) | A React workspace for conversations, projects and Case boards |
 | [Controller](controller/README.md) | The Go service for authorization, session coordination, persistent events and shared resources |
-| [Node](node/README.md) | The Windows and Linux runtime, worker image and `aib` CLI for local coding tools |
+| [Node](node/README.md) | The Windows and Linux runtime, worker image and `forkself` CLI for local coding tools |
 
-The components build separately. [Official skills](https://github.com/yttydcs/ai-builder-skills) have their own update cycle. File [issues](https://github.com/yttydcs/forkself/issues) here even if you are unsure which component is responsible.
+The components build separately. [Official skills](https://github.com/yttydcs/forkself-skills) have their own update cycle. File [issues](https://github.com/yttydcs/forkself/issues) here even if you are unsure which component is responsible.
 
 ## Upgrading from AI Builder
 
-AI Builder was renamed ForkSelf, and all three components now share this repository. The command `aib`, configuration keys, paths, Go module names and existing Node update settings are unchanged. See [builds and releases](docs/ci.md) before switching the Node update source.
+The Node provides the `forkself` CLI and `$forkself` skill. The old `aib` command and `AI_BUILDER_*` settings still work. New settings use `FORKSELF_*` and take precedence. Follow the [upgrade steps](docs/quickstart.md#existing-installations) before changing a Node's configuration. See [builds and releases](docs/ci.md) before switching the update source.
 
 Keep your existing `.env`, storage settings and backups. Compose may derive a different project name from the new checkout directory and create empty volumes. Check the original project with `docker compose ls`, set `COMPOSE_PROJECT_NAME` to its actual name and compare the volume mappings with the existing installation before starting. If a previously configured installation asks you to create the first administrator again, stop and check the database connection and volumes.
 

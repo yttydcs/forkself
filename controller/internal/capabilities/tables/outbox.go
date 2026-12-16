@@ -6,14 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ai-builder/controller/internal/pgutil"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -38,12 +35,6 @@ func Open(cfg Config, index string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	outboxParallel := 2
-	if rawParallel := strings.TrimSpace(os.Getenv("AI_BUILDER_TABLE_OUTBOX_CONCURRENCY")); rawParallel != "" {
-		if parsed, parseErr := strconv.Atoi(rawParallel); parseErr == nil {
-			outboxParallel = max(1, min(3, parsed))
-		}
-	}
 	ctx, stop := context.WithCancel(context.Background())
 	patchCtx, stopPatches := context.WithCancel(context.Background())
 	now := cfg.Now
@@ -51,7 +42,7 @@ func Open(cfg Config, index string) (*Store, error) {
 		now = time.Now
 	}
 	d := &Store{Pg: pg, Search: search, shares: cfg.Shares, ledger: cfg.Ledger,
-		outboxBulkParallel: outboxParallel,
+		outboxBulkParallel: cfg.OutboxConcurrency,
 		PatchCtx:           patchCtx, patchCancel: stopPatches,
 		heavySearchSem: make(chan struct{}, 4),
 		outboxAckAt:    map[string]time.Time{}, outboxAckRevision: map[string]int64{},

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 func TestCaseInteractionRoutes(t *testing.T) {
@@ -98,8 +98,8 @@ func exerciseCaseInteractionRoute(t *testing.T, defaults bool) {
 		t.Helper()
 		prompt := waitNodeCommand(t, node, base, token, "message")
 		text := fmt.Sprint(prompt["payload"].(map[string]any)["text"])
-		if prompt["sessionId"] != session || !strings.Contains(text, "aib case answer "+intr) ||
-			!strings.Contains(text, "aib case escalate "+intr) || !strings.Contains(text, "Which format?") ||
+		if prompt["sessionId"] != session || !strings.Contains(text, "forkself case answer "+intr) ||
+			!strings.Contains(text, "forkself case escalate "+intr) || !strings.Contains(text, "Which format?") ||
 			reason != "" && !strings.Contains(text, reason) {
 			t.Fatalf("expected actionable question %s for %s, got %s: %s", intr, session, prompt["sessionId"], text)
 		}

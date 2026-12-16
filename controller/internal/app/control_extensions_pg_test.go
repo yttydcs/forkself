@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func extensionNode(t *testing.T, owner *client) (*client, string, string) {
@@ -295,6 +295,9 @@ func TestAppPostgresKubernetesReconcile(t *testing.T) {
 	}
 	request := frame["request"].(map[string]any)
 	spec := request["clusterNode"].(map[string]any)
+	if spec["namespace"] != "ai-builder-agents" || spec["image"] != "forkself-node-worker:latest" {
+		t.Fatal("managed workload did not use the device namespace and current default image")
+	}
 	if request["kind"] != "kubernetes_node_ensure" || spec["machineId"] != m["id"] || spec["enrollmentToken"] == "" {
 		t.Fatal("unexpected managed workload request")
 	}

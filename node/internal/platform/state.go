@@ -69,7 +69,7 @@ func randomID() string {
 
 func OpenStore(path, controller string) (*Store, error) {
 	if !filepath.IsAbs(path) {
-		return nil, errors.New("AI_BUILDER_NODE_STATE must be an absolute private state path")
+		return nil, errors.New("FORKSELF_NODE_STATE must be an absolute private state path")
 	}
 	s := &Store{path: path, data: diskState{Version: 2, ControllerURL: controller, Commands: map[string]CommandRecord{}, Outbox: []Outgoing{}, ActiveSessions: map[string]bool{}, Profiles: map[string]SavedCapabilities{}, NativeBindings: map[string]NativeBinding{}}}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {

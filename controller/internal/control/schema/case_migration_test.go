@@ -3,8 +3,8 @@ package schema
 import (
 	"testing"
 
-	"github.com/ai-builder/controller/internal/testkit"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestCaseMigrationPG(t *testing.T) {

@@ -189,7 +189,7 @@ func FetchOfficialSkills(ctx context.Context, rawBase string, client *http.Clien
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", "ai-builder-controller/official-skills")
+		req.Header.Set("User-Agent", "forkself-controller/official-skills")
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err

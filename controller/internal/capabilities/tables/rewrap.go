@@ -5,7 +5,7 @@ import (
 	"crypto/cipher"
 	"encoding/base64"
 	"fmt"
-	aibcrypto "github.com/ai-builder/controller/internal/crypto"
+	aibcrypto "github.com/yttydcs/forkself/controller/internal/crypto"
 )
 
 func (d *Store) RewrapShareTokens(ctx context.Context, ciphertext cipher.AEAD) (int, error) {

@@ -45,26 +45,26 @@ Start the Controller first and set its allowed and public browser origin to `htt
 
 ### Docker
 
-This runs the Dashboard's Nginx image behind Caddy on the Controller example's `ai-builder-demo` network. Caddy forwards the API, WebDAV, and mirror routes at the browser origin and handles WebSocket upgrades. The images serve UI and API on separate internal addresses. [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
+This runs the Dashboard's Nginx image behind Caddy on the Controller example's `forkself-demo` network. Caddy forwards the API, WebDAV, and mirror routes at the browser origin and handles WebSocket upgrades. The images serve UI and API on separate internal addresses. [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
 
 ```sh
-docker build -t ai-builder-dashboard:local .
+docker build -t forkself-dashboard:local .
 ```
 
 
 ```sh
-dashboard_image=ai-builder-dashboard:local
-docker run -d --name ai-builder-dashboard --network ai-builder-demo "$dashboard_image"
+dashboard_image=forkself-dashboard:local
+docker run -d --name forkself-dashboard --network forkself-demo "$dashboard_image"
 
 cat > Caddyfile <<'CADDY'
 :24002 {
     @controller path /api /api/* /dav /dav/* /mirrors /mirrors/*
-    reverse_proxy @controller ai-builder-controller:24000
-    reverse_proxy ai-builder-dashboard:24002
+    reverse_proxy @controller forkself-controller:24000
+    reverse_proxy forkself-dashboard:24002
 }
 CADDY
 
-docker run -d --name ai-builder-proxy --network ai-builder-demo \
+docker run -d --name forkself-proxy --network forkself-demo \
   -p 127.0.0.1:24002:24002 \
   --mount "type=bind,src=$PWD/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
   caddy:2-alpine
@@ -75,14 +75,14 @@ curl --fail http://127.0.0.1:24002/version.json
 
 ### From source
 
-Use Node.js 22.12+ and npm. If you use this route after the Docker example, stop `ai-builder-proxy` first so Vite can bind port 24002.
+Use Node.js 22.12+ and npm. If you use this route after the Docker example, stop `forkself-proxy` first so Vite can bind port 24002.
 
 ```sh
 npm ci
-AI_BUILDER_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev -- --strictPort
+FORKSELF_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev -- --strictPort
 ```
 
-In PowerShell, set `$env:AI_BUILDER_CONTROLLER_URL = 'http://127.0.0.1:24000'` before running `npm run dev -- --strictPort`. This variable is the Controller's root origin and drives Vite's same-origin proxy.
+In PowerShell, set `$env:FORKSELF_CONTROLLER_URL = 'http://127.0.0.1:24000'` before running `npm run dev -- --strictPort`. This variable is the Controller's root origin and drives Vite's same-origin proxy. Older installations may still use `AI_BUILDER_CONTROLLER_URL`. If both variables are set, `FORKSELF_CONTROLLER_URL` takes precedence, including an empty value to disable the proxy.
 
 Open `http://127.0.0.1:24002`. Choose first-account setup, enter the Controller owner proof token, and set your email identifier, display name, and password. Then enroll a Node, open **New conversation (新对话)**, and pick a machine, directory, and Harness. [Node quick start](../node/README.md)
 

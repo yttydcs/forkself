@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func (r *Repository) QueueGitDiff(ctx context.Context, owner string, target Instance, cwd string, judge map[string]any, now time.Time) (Command, contract.CommittedChanges, error) {

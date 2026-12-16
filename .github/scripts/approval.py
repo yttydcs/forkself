@@ -64,7 +64,7 @@ card = {
                     f"**版本号**：`{tag}`\n"
                     f"**仓库**：`{repo}` (`{ref_name}`)\n"
                     f"**提交**：`{sha}` · {commit_title}（{actor}）\n"
-                    f"**镜像**：`ai-builder-{service}:{tag}`（已推至 ACR）\n"
+                    f"**镜像**：`forkself-{service}:{tag}`（已推至 ACR）\n"
                     f"**CI 记录**：[查看 GitHub Actions]({run_url})"
                 ),
             },
@@ -95,7 +95,7 @@ card = {
         },
         {
             "tag": "note",
-            "elements": [{"tag": "plain_text", "content": "点击发布后由独立服务 aib-release-bot 拉取镜像、锁定不可变版本并校验 /healthz（失败自动回滚）"}],
+            "elements": [{"tag": "plain_text", "content": "点击发布后由独立发版服务 拉取镜像、锁定不可变版本并校验 /healthz（失败自动回滚）"}],
         },
     ],
 }

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 case "$1" in
-  controller) prefix=github.com/ai-builder/controller/internal/buildinfo.Build ;;
+  controller) prefix=github.com/yttydcs/forkself/controller/internal/buildinfo.Build ;;
   node) prefix=main.build ;;
   *) echo "Expected controller or node" >&2; exit 1 ;;
 esac
@@ -13,6 +13,6 @@ export CGO_ENABLED=0 GOAMD64=v1
 for target in linux-amd64 linux-arm64 windows-amd64.exe; do
   arch="${target#*-}"
   GOOS="${target%-*}" GOARCH="${arch%.exe}" go build -trimpath -ldflags "$flags" \
-    -o "dist-bin/ai-builder-$1-$target" "./cmd/$1"
+    -o "dist-bin/forkself-$1-$target" "./cmd/$1"
 done
-(cd dist-bin && sha256sum ai-builder-* > SHA256SUMS)
+(cd dist-bin && sha256sum forkself-* > SHA256SUMS)

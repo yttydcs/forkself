@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/capabilities/resources"
-	"github.com/ai-builder/controller/internal/capabilities/tables"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func (m *messagePorts) saveMailAssets(channel messaging.MessageChannel, key string, assets []messaging.MailAsset) ([]messaging.Attachment, error) {

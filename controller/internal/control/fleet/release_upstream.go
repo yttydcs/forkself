@@ -13,8 +13,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Upstream struct {
@@ -84,11 +84,8 @@ func (r *Repository) SyncRelease(ctx context.Context, u Upstream, input ReleaseS
 	}
 	inputs := make(map[string]ArtifactInput, len(binaryNames))
 	for platform, name := range binaryNames {
-		upstreamName := name
-		if sums[upstreamName] == "" {
-			upstreamName = "ai-builder-node-" + name
-		}
-		if sums[upstreamName] == "" || assets[upstreamName] == "" {
+		upstreamName := nodeAssetName(name, sums, assets)
+		if upstreamName == "" {
 			return Release{}, nil, problem(502, "NODE_RELEASE_SOURCE", "Missing checksum or asset for "+name+".")
 		}
 		res, err := u.get(ctx, assets[upstreamName])
@@ -183,7 +180,7 @@ func (u Upstream) get(ctx context.Context, rawURL string) (*http.Response, error
 
 func setNodeUpstreamHeaders(req *http.Request, token string) {
 	host := strings.ToLower(req.URL.Hostname())
-	req.Header.Set("User-Agent", "ai-builder-controller")
+	req.Header.Set("User-Agent", "forkself-controller")
 	req.Header.Del("Accept")
 	if host == "api.github.com" {
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -289,12 +286,26 @@ func (u Upstream) resolve(ctx context.Context, source *url.URL, version, channel
 	return release, []map[string]string{assets}, nil
 }
 
+// Keep the asset URL and its checksum tied to exactly the same filename.
+func nodeAssetNames(platform string) [3]string {
+	return [3]string{"forkself-node-" + platform, platform, "ai-builder-node-" + platform}
+}
+
+func nodeAssetName(platform string, sums, assets map[string]string) string {
+	for _, name := range nodeAssetNames(platform) {
+		if sums[name] != "" && assets[name] != "" {
+			return name
+		}
+	}
+	return ""
+}
+
 func nodeMirrorAssets(base *url.URL) map[string]string {
 	assets := map[string]string{"SHA256SUMS": base.JoinPath("SHA256SUMS").String()}
-	for _, name := range binaryNames {
-		assets[name] = base.JoinPath(name).String()
-		fullName := "ai-builder-node-" + name
-		assets[fullName] = base.JoinPath(fullName).String()
+	for _, platform := range binaryNames {
+		for _, name := range nodeAssetNames(platform) {
+			assets[name] = base.JoinPath(name).String()
+		}
 	}
 	return assets
 }

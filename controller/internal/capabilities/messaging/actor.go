@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/url"
 
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Request struct {

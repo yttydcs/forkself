@@ -22,7 +22,7 @@ func startInspectionWire(ctx context.Context, profile HarnessConfig, cwd string,
 		return nil, nil, err
 	}
 	close(ready)
-	params := map[string]any{"clientInfo": map[string]any{"name": "ai_builder_inspector", "version": "2"}}
+	params := map[string]any{"clientInfo": map[string]any{"name": "forkself_inspector", "version": "2"}}
 	if acp {
 		params["protocolVersion"] = 1
 		params["clientCapabilities"] = map[string]any{"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false}

@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/identity"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/identity"
 )
 
 type ReleaseSync func(context.Context, fleet.ReleaseSource, identity.NodeUpdateSettings, func(context.Context, pgx.Tx) error) (fleet.Release, error)

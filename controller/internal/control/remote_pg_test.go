@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-builder/controller/internal/control/remote"
+	"github.com/yttydcs/forkself/controller/internal/control/remote"
 )
 
 func TestControlRemotePGEpochTombstoneAndRecovery(t *testing.T) {

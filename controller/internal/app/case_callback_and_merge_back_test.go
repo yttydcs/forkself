@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/control/workspaces"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/testkit"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestCaseCallbackFormattingAndReceipt(t *testing.T) {
@@ -41,7 +41,7 @@ func TestCaseCallbackFormattingAndReceipt(t *testing.T) {
 		t.Fatalf("unexpected receipt: %q %v", receipt, ok)
 	}
 	text := formatCaseCallback(rootCode)
-	for _, want := range []string{"修复登录态刷新", "aib/case-case_abc123", "aib case merge-back case_abc123", "ORIGIN_DIRTY", "MERGE_CONFLICT", "已完成 2/2"} {
+	for _, want := range []string{"修复登录态刷新", "aib/case-case_abc123", "forkself case merge-back case_abc123", "ORIGIN_DIRTY", "MERGE_CONFLICT", "已完成 2/2"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("callback text missing %q:\n%s", want, text)
 		}
@@ -61,7 +61,7 @@ func TestCaseCallbackFormattingAndReceipt(t *testing.T) {
 	// Already merged back should not tell agent to run merge-back again.
 	alreadyMerged := rootCode
 	alreadyMerged.MergedBackCommit = strings.Repeat("b", 40)
-	if strings.Contains(formatCaseCallback(alreadyMerged), "aib case merge-back") {
+	if strings.Contains(formatCaseCallback(alreadyMerged), "forkself case merge-back") {
 		t.Fatalf("already-merged callback should not suggest merge-back: %s", formatCaseCallback(alreadyMerged))
 	}
 

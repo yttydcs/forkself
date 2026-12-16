@@ -8,13 +8,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/api/kernelhttp"
-	"github.com/ai-builder/controller/internal/capabilities/scripts"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/fleet"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/api/kernelhttp"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/scripts"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
 
 	"github.com/jackc/pgx/v5"
 )

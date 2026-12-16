@@ -82,8 +82,10 @@ func decodeSyncMCP(raw []byte, vendor string) (syncMCPConfig, error) {
 		return config, errors.New("HTTP MCP url cannot have an empty port")
 	}
 	if config.BearerTokenEnvVar != "" {
-		if !syncMCPEnv.MatchString(config.BearerTokenEnvVar) || strings.HasPrefix(strings.ToUpper(config.BearerTokenEnvVar), "AI_BUILDER_") {
-			return config, errors.New("bearerTokenEnvVar must name a dedicated environment variable outside the reserved AI_BUILDER_ prefix")
+		upper := strings.ToUpper(config.BearerTokenEnvVar)
+		// The original shared-memory MCP uses a dedicated key under the runtime prefix.
+		if !syncMCPEnv.MatchString(config.BearerTokenEnvVar) || (reservedPlatformEnv(upper) && upper != "AIB_MEMORY_MCP_TOKEN") {
+			return config, errors.New("bearerTokenEnvVar must name a dedicated environment variable outside the reserved FORKSELF_, AI_BUILDER_ and AIB_ prefixes, except AIB_MEMORY_MCP_TOKEN")
 		}
 		if vendor == "antigravity" {
 			return config, errors.New("this Node cannot synchronize Antigravity bearer environment references; use a server without this reference or configure authentication in the native Agent")

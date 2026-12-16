@@ -1233,7 +1233,7 @@ export function MessagesRoutesView({
                     <input
                       aria-label={`消息源 ${idx + 1} 路由分发标签`}
                       className="mono"
-                      placeholder="路由分发标签 routeKey（如 frontend / ops，匹配 aib event route --key）"
+                      placeholder="路由分发标签 routeKey（如 frontend / ops，匹配 forkself event route --key）"
                       value={src.routeKey}
                       disabled={saving}
                       onChange={(event) =>

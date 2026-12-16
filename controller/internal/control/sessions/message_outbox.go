@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 func queueMessageChange(ctx context.Context, tx pgx.Tx, s Session, key, kind string, details map[string]any, now time.Time) error {

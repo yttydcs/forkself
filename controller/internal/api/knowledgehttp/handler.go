@@ -1,8 +1,8 @@
 package knowledgehttp
 
 import (
-	"github.com/ai-builder/controller/internal/capabilities/knowledge"
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 type Handler struct{ service *knowledge.Service }

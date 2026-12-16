@@ -6,13 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 	"io"
 	"net/http"
 	"time"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
 )
 
 func serveHook(s *messaging.Store, w http.ResponseWriter, r *http.Request) {

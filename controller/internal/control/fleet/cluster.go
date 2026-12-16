@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 type ClusterConfig struct {
@@ -64,7 +64,7 @@ func validateKubernetes(device, namespace, image, policy, controller string, env
 	}
 	for k, v := range env {
 		upper := strings.ToUpper(k)
-		if !envKey.MatchString(k) || strings.HasPrefix(upper, "AI_BUILDER_") || strings.HasPrefix(upper, "AIB_") ||
+		if !envKey.MatchString(k) || strings.HasPrefix(upper, "FORKSELF_") || strings.HasPrefix(upper, "AI_BUILDER_") || strings.HasPrefix(upper, "AIB_") ||
 			len(v) > 4096 || strings.ContainsRune(v, 0) {
 			return invalid("Invalid or reserved container environment variable.")
 		}

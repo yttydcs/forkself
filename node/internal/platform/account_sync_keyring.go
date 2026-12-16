@@ -27,7 +27,7 @@ func headlessAntigravityForceFileStorage() bool {
 }
 
 func defaultAccountKeyring() accountKeyring {
-	if os.Getenv("AI_BUILDER_DISABLE_OS_KEYRING") == "1" {
+	if ConfigEnv("FORKSELF_DISABLE_OS_KEYRING") == "1" {
 		return disabledAccountKeyring{}
 	}
 	return newOSKeyring()

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func (r *Repository) QueueWorktreeCleanup(ctx context.Context, owner, id string, force bool, now time.Time) (Operation, Command, contract.CommittedChanges, error) {

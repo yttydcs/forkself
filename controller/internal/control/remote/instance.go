@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func (b *Broker) RetireInstance(ctx context.Context, machine, instance string, now time.Time) error {

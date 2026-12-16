@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ai-builder/node/internal/platform"
+	"github.com/yttydcs/forkself/node/internal/platform"
 )
 
 var (
@@ -21,27 +21,35 @@ var (
 )
 
 func main() {
-	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
-		fmt.Printf("ai-builder-node %s (channel=%s commit=%s built=%s)\n", buildVersion, buildChannel, buildCommit, buildTime)
-		return
-	}
 	if err := run(); err != nil {
 		slog.Error("node stopped", "error", err)
 		os.Exit(1)
 	}
 }
+
 func run() error {
-	name := strings.ToLower(filepath.Base(os.Args[0]))
-	if name == "aib" || name == "aib.exe" {
-		return platform.RunAIB(context.Background(), os.Args[1:], os.Stdin, os.Stdout)
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe")
+	args := os.Args[1:]
+	cli := name == "forkself" || name == "aib"
+	if !cli && len(args) > 0 && (args[0] == "forkself" || args[0] == "aib") {
+		cli = true
+		args = args[1:]
 	}
-	if len(os.Args) > 1 && os.Args[1] == "aib" {
-		return platform.RunAIB(context.Background(), os.Args[2:], os.Stdin, os.Stdout)
+	if len(args) > 0 && (args[0] == "--version" || args[0] == "-v") {
+		product := "forkself-node"
+		if cli {
+			product = "forkself"
+		}
+		fmt.Printf("%s %s (channel=%s commit=%s built=%s)\n", product, buildVersion, buildChannel, buildCommit, buildTime)
+		return nil
 	}
-	configPath := os.Getenv("AI_BUILDER_NODE_CONFIG")
-	statePath := os.Getenv("AI_BUILDER_NODE_STATE")
+	if cli {
+		return platform.RunAIB(context.Background(), args, os.Stdin, os.Stdout)
+	}
+	configPath := platform.ConfigEnv("FORKSELF_NODE_CONFIG")
+	statePath := platform.ConfigEnv("FORKSELF_NODE_STATE")
 	if configPath == "" || statePath == "" {
-		return fmt.Errorf("set AI_BUILDER_NODE_CONFIG and AI_BUILDER_NODE_STATE to separate local JSON configuration/private state paths")
+		return fmt.Errorf("set FORKSELF_NODE_CONFIG and FORKSELF_NODE_STATE to separate local JSON configuration/private state paths")
 	}
 	cfg, err := platform.LoadConfig(configPath)
 	if err != nil {

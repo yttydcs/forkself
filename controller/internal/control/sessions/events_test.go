@@ -3,7 +3,7 @@ package sessions
 import (
 	"testing"
 
-	"github.com/ai-builder/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 func TestPrepareEventsStripsNULFromTextOnly(t *testing.T) {

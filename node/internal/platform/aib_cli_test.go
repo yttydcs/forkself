@@ -242,7 +242,7 @@ func TestAIBAuthPrivateCredentialsAndLogout(t *testing.T) {
 	if err := RunAIB(context.Background(), []string{"auth", "login", "--endpoint", server.URL, "--email", "test@example.test", "--password-stdin"}, strings.NewReader("password\n"), io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(home, ".aib", "credentials.json")
+	p := filepath.Join(home, ".forkself", "credentials.json")
 	info, err := os.Stat(p)
 	if err != nil {
 		t.Fatal(err)
@@ -269,12 +269,12 @@ func TestAIBSkillProvisionPreservesEditsAndUpgrades(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	p := filepath.Join(t.TempDir(), "skills", "ai-builder", "SKILL.md")
+	p := filepath.Join(t.TempDir(), "skills", "forkself", "SKILL.md")
 	if err := s.provisionBuiltinSkill(p); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(p)
-	if err != nil || string(raw) != builtinAIBuilderSkill {
+	if err != nil || string(raw) != builtinForkSelfSkill {
 		t.Fatal(err, string(raw))
 	}
 	if err := os.WriteFile(p, []byte("user edited"), 0600); err != nil {
@@ -292,7 +292,7 @@ func TestAIBSkillProvisionPreservesEditsAndUpgrades(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ = os.ReadFile(p)
-	if string(raw) != builtinAIBuilderSkill {
+	if string(raw) != builtinForkSelfSkill {
 		t.Fatal("did not upgrade previous built-in")
 	}
 }
@@ -362,14 +362,14 @@ func TestAIBSkillPathsForDiscoveredHarnesses(t *testing.T) {
 	}
 	defer s.Close()
 	r := &Runtime{store: s, discovered: map[string]Harness{}, probe: func(profiles []HarnessConfig) []Harness { return []Harness{{ID: profiles[0].ID, Available: true}} }}
-	for harness, want := range map[string]string{"codex": filepath.Join(home, ".agents", "skills", "ai-builder", "SKILL.md"), "antigravity": filepath.Join(home, ".gemini", "config", "skills", "ai-builder", "SKILL.md"), "pi": filepath.Join(home, "pi", "skills", "ai-builder", "SKILL.md")} {
+	for harness, want := range map[string]string{"codex": filepath.Join(home, ".agents", "skills", "forkself", "SKILL.md"), "antigravity": filepath.Join(home, ".gemini", "config", "skills", "forkself", "SKILL.md"), "pi": filepath.Join(home, "pi", "skills", "forkself", "SKILL.md")} {
 		got, err := builtinSkillPath(harness)
 		if err != nil || got != want {
 			t.Fatal(harness, got, want, err)
 		}
 		r.refreshProfile(HarnessConfig{ID: harness})
 		raw, err := os.ReadFile(want)
-		if err != nil || string(raw) != builtinAIBuilderSkill {
+		if err != nil || string(raw) != builtinForkSelfSkill {
 			t.Fatal("discovery did not provision skill", harness, err)
 		}
 	}

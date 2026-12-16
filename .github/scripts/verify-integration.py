@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def verify(events):
-    app = "github.com/ai-builder/controller/internal/app"
+    app = "github.com/yttydcs/forkself/controller/internal/app"
     pg_ready = "testkit: PostgreSQL schema ready"
     es_ready = "testkit: Elasticsearch endpoint ready"
     required = {
@@ -28,8 +28,8 @@ def verify(events):
         (app, "TestAppPostgresElasticsearchMessageTableReference"): {pg_ready, es_ready},
         (app, "TestAppPostgresElasticsearchMessagingBatch"): {pg_ready, es_ready},
         (app, "TestNodeAccountAcknowledgementsThroughControllerHTTP"): {pg_ready},
-        ("github.com/ai-builder/controller/internal/integration/controllerpeer", "TestClusterControllerPeer"): {pg_ready},
-        ("github.com/ai-builder/controller/internal/capabilities/storage", "TestStorageDriversRejectLoopbackAtDial"): {pg_ready},
+        ("github.com/yttydcs/forkself/controller/internal/integration/controllerpeer", "TestClusterControllerPeer"): {pg_ready},
+        ("github.com/yttydcs/forkself/controller/internal/capabilities/storage", "TestStorageDriversRejectLoopbackAtDial"): {pg_ready},
     }
     output = defaultdict(set)
     passed = set()

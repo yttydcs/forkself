@@ -3,9 +3,9 @@ package app
 import (
 	"context"
 
-	"github.com/ai-builder/controller/internal/api/controlhttp"
-	"github.com/ai-builder/controller/internal/control/sessions"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 func (a *App) runtimeDevices(ctx context.Context, user string, source *sessions.Session) ([]controlhttp.RuntimeDevice, error) {

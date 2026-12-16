@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ai-builder/controller/internal/capabilities/messaging"
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/control/sessions"
-	"github.com/ai-builder/controller/internal/kernel"
-	"github.com/ai-builder/controller/internal/pgutil"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -163,7 +163,7 @@ func formatCaseCallback(c kernel.Case) string {
 			if branch == "" {
 				branch = "aib/case-" + c.ID
 			}
-			lines = append(lines, fmt.Sprintf("请核对验收结果后执行 `aib case merge-back %s` 将候选提交合回目标工作区；若返回 `ORIGIN_DIRTY`，切勿覆盖未提交改动，请直接告知用户处理；若返回 `MERGE_CONFLICT`，请基于 `%s` 解决冲突、完成验证后再向用户汇报。", c.ID, branch))
+			lines = append(lines, fmt.Sprintf("请核对验收结果后执行 `forkself case merge-back %s` 将候选提交合回目标工作区；若返回 `ORIGIN_DIRTY`，切勿覆盖未提交改动，请直接告知用户处理；若返回 `MERGE_CONFLICT`，请基于 `%s` 解决冲突、完成验证后再向用户汇报。", c.ID, branch)+legacyCLIHint)
 		} else {
 			lines = append(lines, "请向用户简明汇报后台事项的完成结果。")
 		}

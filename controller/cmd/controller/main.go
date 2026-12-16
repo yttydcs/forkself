@@ -12,13 +12,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ai-builder/controller/internal/app"
-	"github.com/ai-builder/controller/internal/buildinfo"
+	"github.com/yttydcs/forkself/controller/internal/app"
+	"github.com/yttydcs/forkself/controller/internal/buildinfo"
 )
 
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
-		fmt.Printf("ai-builder-controller %s (channel=%s commit=%s built=%s)\n",
+		fmt.Printf("forkself-controller %s (channel=%s commit=%s built=%s)\n",
 			buildinfo.BuildVersion, buildinfo.BuildChannel, buildinfo.BuildCommit, buildinfo.BuildTime)
 		return
 	}
@@ -31,7 +31,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	certFile, keyFile := os.Getenv("AI_BUILDER_TLS_CERT_FILE"), os.Getenv("AI_BUILDER_TLS_KEY_FILE")
+	certFile, keyFile := app.ControllerEnv("FORKSELF_TLS_CERT_FILE"), app.ControllerEnv("FORKSELF_TLS_KEY_FILE")
 	if err := validateTLSFiles(certFile, keyFile); err != nil {
 		return err
 	}
@@ -44,7 +44,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer platform.Close()
-	address := os.Getenv("AI_BUILDER_HTTP_ADDR")
+	address := app.ControllerEnv("FORKSELF_HTTP_ADDR")
 	if address == "" {
 		address = "127.0.0.1:24000"
 	}
@@ -79,7 +79,7 @@ func run(ctx context.Context) error {
 
 func validateTLSFiles(certFile, keyFile string) error {
 	if (certFile == "") != (keyFile == "") {
-		return errors.New("AI_BUILDER_TLS_CERT_FILE and AI_BUILDER_TLS_KEY_FILE must be provided together")
+		return errors.New("FORKSELF_TLS_CERT_FILE and FORKSELF_TLS_KEY_FILE must be provided together")
 	}
 	if certFile != "" {
 		if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {

@@ -3,7 +3,7 @@ package tableshttp
 import (
 	"net/http"
 
-	"github.com/ai-builder/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/api"
 )
 
 func ReadBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {

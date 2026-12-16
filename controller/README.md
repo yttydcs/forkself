@@ -85,37 +85,39 @@ Run each example from `controller/` in the repository. For the complete stack, s
 
 These examples start the Controller alone. Provide a PostgreSQL DSN. Elasticsearch is optional when data tables are disabled.
 
+Existing installations can continue using the `AI_BUILDER_*` configuration names. A `FORKSELF_*` variable takes precedence even when explicitly empty. Reuse your existing PostgreSQL database, admin token and storage location on upgrades.
+
 ### Docker
 
 Run in a POSIX shell with Git, Docker, and OpenSSL. The token is generated once and kept in a private file so it can be reused after a restart.
 
 ```sh
-docker build -t ai-builder-controller:local .
+docker build -t forkself-controller:local .
 ```
 
 
 ```sh
 umask 077
-install -d -m 700 "$HOME/.config/ai-builder"
-token_file="$HOME/.config/ai-builder/owner-token"
+install -d -m 700 "$HOME/.config/forkself"
+token_file="$HOME/.config/forkself/owner-token"
 test -s "$token_file" || openssl rand -hex 32 > "$token_file"
-export AI_BUILDER_ADMIN_TOKEN="$(cat "$token_file")"
+export FORKSELF_ADMIN_TOKEN="$(cat "$token_file")"
 
-controller_image=ai-builder-controller:local
-docker network inspect ai-builder-demo >/dev/null 2>&1 || docker network create ai-builder-demo
-docker volume create ai-builder-controller-data
-docker run --rm -v ai-builder-controller-data:/data alpine:3.22 \
+controller_image=forkself-controller:local
+docker network inspect forkself-demo >/dev/null 2>&1 || docker network create forkself-demo
+docker volume create forkself-controller-data
+docker run --rm -v forkself-controller-data:/data alpine:3.22 \
   sh -c 'chown 65532:65532 /data && chmod 0700 /data'
 
 # Supply a DSN for PostgreSQL reachable from the container.
-: "\${AI_BUILDER_POSTGRES_DSN:?configure PostgreSQL before starting Controller}"
+: "\${FORKSELF_POSTGRES_DSN:?configure PostgreSQL before starting Controller}"
 
-docker run -d --name ai-builder-controller --network ai-builder-demo \
+docker run -d --name forkself-controller --network forkself-demo \
   -p 127.0.0.1:24000:24000 \
-  -v ai-builder-controller-data:/data \
-  -e AI_BUILDER_ADMIN_TOKEN -e AI_BUILDER_POSTGRES_DSN \
-  -e AI_BUILDER_PUBLIC_ORIGIN=http://127.0.0.1:24002 \
-  -e AI_BUILDER_ALLOWED_ORIGINS=http://127.0.0.1:24002 \
+  -v forkself-controller-data:/data \
+  -e FORKSELF_ADMIN_TOKEN -e FORKSELF_POSTGRES_DSN \
+  -e FORKSELF_PUBLIC_ORIGIN=http://127.0.0.1:24002 \
+  -e FORKSELF_ALLOWED_ORIGINS=http://127.0.0.1:24002 \
   "$controller_image"
 
 curl --fail http://127.0.0.1:24000/healthz
@@ -127,15 +129,15 @@ Use Go 1.25+, Git and OpenSSL. Stop any Controller container on the same port fi
 
 ```sh
 umask 077
-install -d -m 700 "$HOME/.config/ai-builder" "$HOME/.local/state/ai-builder"
-token_file="$HOME/.config/ai-builder/owner-token"
+install -d -m 700 "$HOME/.config/forkself" "$HOME/.local/state/forkself"
+token_file="$HOME/.config/forkself/owner-token"
 test -s "$token_file" || openssl rand -hex 32 > "$token_file"
-export AI_BUILDER_ADMIN_TOKEN="$(cat "$token_file")"
-export AI_BUILDER_POSTGRES_DSN='postgres://controller@127.0.0.1:5432/ai_builder'
-export AI_BUILDER_STORAGE_DIR="$HOME/.local/state/ai-builder/storage"
-export AI_BUILDER_HTTP_ADDR=127.0.0.1:24000
-export AI_BUILDER_PUBLIC_ORIGIN=http://127.0.0.1:24002
-export AI_BUILDER_ALLOWED_ORIGINS=http://127.0.0.1:24002
+export FORKSELF_ADMIN_TOKEN="$(cat "$token_file")"
+export FORKSELF_POSTGRES_DSN='postgres://controller@127.0.0.1:5432/forkself'
+export FORKSELF_STORAGE_DIR="$HOME/.local/state/forkself/storage"
+export FORKSELF_HTTP_ADDR=127.0.0.1:24000
+export FORKSELF_PUBLIC_ORIGIN=http://127.0.0.1:24002
+export FORKSELF_ALLOWED_ORIGINS=http://127.0.0.1:24002
 go run ./cmd/controller
 ```
 
@@ -148,7 +150,7 @@ In a second terminal, run `curl --fail http://127.0.0.1:24000/healthz`. Start th
 - **Unified storage.** The VFS presents local volumes hardened with Go `os.Root`, storage relayed through enrolled nodes, WebDAV support, and HTTP autoindex mirrors. Resource ownership and storage publication are explicit.
 - **Versioned Skill and MCP delivery.** Account-private resources use AES-GCM encryption at rest. Supported native targets expose preview, apply, and rollback with cloud version and native-file hash checks. Optional per-resource policies reconcile delivery to selected owned devices or Harnesses.
 
-Controller requires an explicit PostgreSQL DSN. PostgreSQL stores control-plane data, encrypted session archives, and published Node releases. The local storage directory holds files for local volumes. Tables default to enabled when `AI_BUILDER_ELASTICSEARCH_URL` is configured. `AI_BUILDER_CAP_TABLES=true` requires that URL. Set `AI_BUILDER_CAP_MESSAGING`, `AI_BUILDER_CAP_KNOWLEDGE`, or `AI_BUILDER_CAP_STORAGE` to `false` to disable the corresponding capability. Use `AI_BUILDER_ELASTICSEARCH_USER` and `AI_BUILDER_ELASTICSEARCH_PASSWORD` for Elasticsearch authentication.
+Controller requires an explicit PostgreSQL DSN. PostgreSQL stores control-plane data, encrypted session archives, and published Node releases. The local storage directory holds files for local volumes. Tables default to enabled when `FORKSELF_ELASTICSEARCH_URL` is configured. `FORKSELF_CAP_TABLES=true` requires that URL. Set `FORKSELF_CAP_MESSAGING`, `FORKSELF_CAP_KNOWLEDGE`, or `FORKSELF_CAP_STORAGE` to `false` to disable the corresponding capability. Use `FORKSELF_ELASTICSEARCH_USER` and `FORKSELF_ELASTICSEARCH_PASSWORD` for Elasticsearch authentication.
 
 ## Security and operational guarantees
 
@@ -160,8 +162,8 @@ Controller requires an explicit PostgreSQL DSN. PostgreSQL stores control-plane 
 | Project scope | Owners manage memberships and invitations. Editors start and control project sessions. Viewers read shared history. Only a machine owner enrolls or revokes it and grants a directory. Project access grants trusted execution under that machine's OS/Harness account. Use separate OS accounts or containers for filesystem isolation. |
 | Native history | Owners can deliberately share a native thread into a project. Other members can access confirmed native IDs for that project, machine, and Harness. Directory grants and native-thread sharing are separate authorization checks. Imported threads share their continuing history. |
 | Enrollment and delivery | Enrollment tokens are single-use and expire after 15 minutes by default. A Node token is scoped to its own machine and loses access on revocation. Ordered commands redeliver until ACK. Stable command and event IDs make repeated deliveries safe and conflicting content returns `409`. |
-| Credential custody | Single-machine or local logins remain on the Node host. When multi-machine Account Pool sync is enabled, credentials are stored with envelope encryption (random 32-byte Master DEK wrapped via `HKDF-SHA256(AI_BUILDER_ADMIN_TOKEN)`, AES-256-GCM; lossless key rotation via `AI_BUILDER_PREVIOUS_ADMIN_TOKEN`) and delivered only to authorized trusted Nodes. |
-| Outbound SSRF protection | Message channels and remote storage drivers (WebDAV, S3, Google Drive) enforce dial-time IP validation blocking private, loopback, link-local/metadata, and CGNAT addresses with redirects disabled. Setting `AI_BUILDER_ALLOW_PRIVATE_STORAGE_ENDPOINTS=true` (off by default) allows private LAN storage (e.g., NAS/MinIO) **only** for site-admin `global` devices while keeping member `personal` devices blocked. |
+| Credential custody | Single-machine or local logins remain on the Node host. When multi-machine Account Pool sync is enabled, credentials are stored with envelope encryption (random 32-byte Master DEK wrapped via `HKDF-SHA256(FORKSELF_ADMIN_TOKEN)`, AES-256-GCM; lossless key rotation via `FORKSELF_PREVIOUS_ADMIN_TOKEN`) and delivered only to authorized trusted Nodes. |
+| Outbound SSRF protection | Message channels and remote storage drivers (WebDAV, S3, Google Drive) enforce dial-time IP validation blocking private, loopback, link-local/metadata, and CGNAT addresses with redirects disabled. Setting `FORKSELF_ALLOW_PRIVATE_STORAGE_ENDPOINTS=true` (off by default) allows private LAN storage (e.g., NAS/MinIO) **only** for site-admin `global` devices while keeping member `personal` devices blocked. |
 | Node OTA updates | Hosted Node releases verify SHA-256 checksums and support optional offline Ed25519 signatures. The Controller delivers the `signature` field only to Nodes that honestly report `signedSelfUpdate: true` (i.e., have a valid Ed25519 verification key active). |
 
 <details>

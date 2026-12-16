@@ -78,8 +78,8 @@ bearer reference is explicitly unsupported for that target. Existing Antigravity
 `url` aliases remain aliases when updated.
 
 The dedicated environment variable must be configured by the machine owner
-before starting the native Agent. The reserved `AI_BUILDER_` prefix is rejected
-because native subprocesses deliberately do not inherit it. This change does
+before starting the native Agent. Reserved prefixes `FORKSELF_`, `AI_BUILDER_` and `AIB_` are rejected (except the legacy `AIB_MEMORY_MCP_TOKEN`)
+because native subprocesses deliberately do not inherit these variables. This change does
 not relax that filter, copy the Controller token or add subprocess environment
 overrides. Authentication availability is not implied by successful file sync.
 
@@ -148,7 +148,7 @@ still match its applied hash. It restores byte-for-byte previous content or
 removes a file created from absence, and rejects newer external edits. It never
 selects an arbitrary path. Backups stay on this device with owner-only file
 permissions and are not uploaded. The private sidecar is
-`<AI_BUILDER_NODE_STATE>.resource-sync/`; the existing Node state format is not
+`<FORKSELF_NODE_STATE>.resource-sync/`; the existing Node state format is not
 changed. Protect and back it up with the matching Node state when needed.
 
 An interrupted durable intent is reconciled when that command is replayed:

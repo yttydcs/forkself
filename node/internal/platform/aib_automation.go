@@ -29,7 +29,7 @@ func requestObject(file string, in io.Reader) (map[string]any, error) {
 }
 
 func runAIBAutomation(ctx context.Context, action string, args []string, in io.Reader, out io.Writer) error {
-	f := flag.NewFlagSet("aib automation "+action, flag.ContinueOnError)
+	f := flag.NewFlagSet("forkself automation "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json")
 	var project, file, kind, cursor string

@@ -106,7 +106,7 @@ function ConnectionDialogInner({
               onChange={(event) => setToken(event.target.value)}
               required
               disabled={pending}
-              placeholder={hideAdminTokenPlaceholder ? '输入管理令牌' : 'AI_BUILDER_ADMIN_TOKEN'}
+              placeholder={hideAdminTokenPlaceholder ? '输入管理令牌' : 'FORKSELF_ADMIN_TOKEN'}
             />
           </FormField>
           {error ? <Notice tone="error">{error}</Notice> : null}
@@ -210,8 +210,8 @@ function EnrollmentDialogInner({
   )
 
   const startup = os === 'windows'
-    ? '$env:AI_BUILDER_NODE_CONFIG = "C:\\AIBuilder\\node.json"\n$env:AI_BUILDER_NODE_STATE = "C:\\AIBuilder\\node-state.json"\n$env:AI_BUILDER_ENROLLMENT_TOKEN = Read-Host "粘贴一次性接入令牌"\n.\\ai-builder-node.exe'
-    : 'export AI_BUILDER_NODE_CONFIG="$HOME/.config/ai-builder/node.json"\nexport AI_BUILDER_NODE_STATE="$HOME/.local/state/ai-builder/node-state.json"\nread -rsp "粘贴一次性接入令牌: " AI_BUILDER_ENROLLMENT_TOKEN\nexport AI_BUILDER_ENROLLMENT_TOKEN\n./ai-builder-node'
+    ? '$env:FORKSELF_NODE_CONFIG = "$HOME\\.forkself\\node.json"\n$env:FORKSELF_NODE_STATE = "$HOME\\.forkself\\node-state.json"\n$env:FORKSELF_ENROLLMENT_TOKEN = Read-Host "粘贴一次性接入令牌"\n.\\forkself-node.exe'
+    : 'export FORKSELF_NODE_CONFIG="$HOME/.forkself/node.json"\nexport FORKSELF_NODE_STATE="$HOME/.forkself/node-state.json"\nread -rsp "粘贴一次性接入令牌: " FORKSELF_ENROLLMENT_TOKEN\nexport FORKSELF_ENROLLMENT_TOKEN\n./forkself-node'
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -426,7 +426,7 @@ function EnrollmentDialogInner({
                 className="enrollment-guide"
               >
                 <div className="management-section-head">
-                  <span className="field-hint">保存为 node.json（按实际工作目录与 Harness 路径调整）：</span>
+                  <span className="field-hint">保存为 ~/.forkself/node.json，按实际工作目录与 Harness 路径调整。</span>
                   <Button
                     size="sm"
                     variant="quiet"
@@ -443,7 +443,7 @@ function EnrollmentDialogInner({
                 ) : null}
                 <div className="management-section-head">
                   <span className="field-hint">
-                    {os === 'windows' ? '在 PowerShell 中启动 Node：' : '在终端中启动 Node：'}
+                    {os === 'windows' ? '在 PowerShell 中启动 Node：' : '在 Bash 中启动 Node：'}
                   </span>
                   <Button
                     size="sm"
@@ -456,7 +456,7 @@ function EnrollmentDialogInner({
                   </Button>
                 </div>
                 <pre>{startup}</pre>
-                <p className="field-hint">首次登记完成后，后续重启继续使用同一个状态文件即可，无需重复传入接入令牌。</p>
+                <p className="field-hint">首次登记后，重启时继续使用原配置和状态文件，无需再次输入令牌。旧设备升级时请保留原路径。</p>
               </div>
             </div>
           </>

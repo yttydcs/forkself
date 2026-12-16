@@ -12,7 +12,7 @@ import (
 
 const peerPackage = "internal/integration/controllerpeer"
 
-const modulePath = "github.com/ai-builder/controller"
+const modulePath = "github.com/yttydcs/forkself/controller"
 
 // Package layers from docs/specs/v2-architecture.md, section 4.
 var packageLayers = map[string]int{

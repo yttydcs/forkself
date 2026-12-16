@@ -53,20 +53,20 @@ export const BUILTIN_PLATFORM_VARIABLES: readonly ConfigurationBuiltinVariable[]
 ]
 
 export const BUILTIN_MEMORY_MCP_TEMPLATE = JSON.stringify({
-  name: 'ai-builder-memory',
+  name: 'forkself-memory',
   transport: 'http',
   url: '{{platform.origin}}/api/v1/mcp/memory',
   bearerToken: '{{secret.memory_token}}',
 }, null, 2)
 
 export const BUILTIN_MEMORY_SKILL_TEMPLATE = `---
-name: ai-builder-memory
-description: Read and write shared global and project memories in ForkSelf using the ai-builder-memory MCP tools.
+name: forkself-memory
+description: Read and write shared global and project memories in ForkSelf using the forkself-memory MCP tools.
 ---
 
-# 共享记忆（AI Builder）
+# 共享记忆（ForkSelf）
 
-优先使用已接入的 \`ai-builder-memory\` MCP 工具读写全局与项目共享记忆。
+优先使用已接入的 \`forkself-memory\` MCP 工具读写全局与项目共享记忆。
 
 ## 工作流程
 1. \`memory_list_scopes\`：确认可用分区（全局与当前项目）及读写权限。
@@ -76,7 +76,7 @@ description: Read and write shared global and project memories in ForkSelf using
 5. \`memory_save\`：保存或更新记忆；更新已有条目时必须携带 \`expectedVersion\`。
 
 ## 约束
-- 优先直接调用 \`ai-builder-memory\` MCP 工具，无需硬编码平台地址。
+- 优先直接调用 \`forkself-memory\` MCP 工具，无需硬编码平台地址。
 - 若当前环境未接入该 MCP，可通过平台 HTTP 接口 \`{{platform.origin}}/api/v1/memory\` 访问，并从环境变量 \`AIB_MEMORY_MCP_TOKEN\` 读取 \`Bearer\` 令牌（不要将令牌写入仓库或日志）。
 - 写入前先检索避免重复；标题与简介保持一句话。
 - 项目记忆仅项目成员可见，全局记忆仅所属账户可见；遇到版本冲突时先重读最新版本再合并。`

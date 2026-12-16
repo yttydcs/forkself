@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ai-builder/controller/internal/api"
-	"github.com/ai-builder/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
 )
 
 const (
-	DefaultOfficialSkillsRepo          = "https://github.com/yttydcs/ai-builder-skills"
+	DefaultOfficialSkillsRepo          = "https://github.com/yttydcs/forkself-skills"
 	DefaultOfficialSkillsBranch        = "main"
 	DefaultOfficialSkillsCheckInterval = 6 * time.Hour
 )

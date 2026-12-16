@@ -144,7 +144,7 @@ func (c *Client) Enroll(ctx context.Context, payload any, token string) error {
 		NodeToken string `json:"nodeToken"`
 	}
 	if token == "" {
-		return errors.New("first enrollment requires AI_BUILDER_ENROLLMENT_TOKEN")
+		return errors.New("first enrollment requires FORKSELF_ENROLLMENT_TOKEN")
 	}
 	if err := c.request(ctx, http.MethodPost, "/machines/enroll", token, payload, &result); err != nil {
 		return err

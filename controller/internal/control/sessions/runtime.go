@@ -7,9 +7,9 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/ai-builder/controller/internal/contract"
-	"github.com/ai-builder/controller/internal/pgutil"
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func (r *Repository) setRuntimeToken(ctx context.Context, tx pgx.Tx, id, command, endpoint string) error {
