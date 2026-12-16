@@ -35,20 +35,39 @@ Usage:
   aib session send ID --message TEXT
   aib session targets [--machine ID] [--inspect HARNESS]
   aib session start --harness ID (--prompt TEXT | --prompt-file PATH) [--title TEXT] [--machine ID] [--cwd DIR] [--model ID] [--option key=val]... [--watch=true|false] [--task-key KEY]
+      If queued=true, read hint and end this turn to release capacity. With watching=true,
+      the parent resumes on a child event. Otherwise register a watch first if needed.
   aib session watch ID
   aib session wait ID [--timeout 20s]
   aib session answer ID --request ID --option ID
   aib session cancel ID
-  aib case list [--project ID | --personal] [--status STATUS] [--format compact|json]
-  aib case show CASE_ID [--format compact|json]
-  aib case events CASE --after-seq N
-  aib case child PARENT --file JSON
-  aib case delegate --project ID --file JSON
-  aib case report [--case CASE_ID] --summary TEXT [--commit SHA] [--findings-file JSON]
-  aib case protocols [--format json|text]
-  aib case handoff --title TEXT --objective TEXT --protocol ID [--workspace ID]
-  aib case handoff --file plan.json [--title TEXT] [--objective TEXT] [--protocol ID] [--workspace ID]
-  aib case merge-back CASE_ID [--strategy ff|merge] [--format text|json]
+  aib case list [--project ID] [--status STATUS] [--query TEXT]
+  aib case budget [--project ID] (read only; change user and project limits in the Dashboard)
+  aib case create --title TEXT (--objective TEXT | --objective-file PATH) [--project ID] [--workspace ID]
+      [--owner-session ID] [--parent-case ID] [--priority P0..P3] [--max-sessions 0..128]
+  aib case show|work CASE_ID
+  aib case ask CASE_ID --text QUESTION
+  aib case answer INTERACTION_ID --text ANSWER
+  aib case escalate INTERACTION_ID --text REASON
+      Only the current delegate can answer or escalate an intr_ business question.
+      Permission requests require the user's own approval.
+  aib case configure CASE_ID [--priority P0..P3] [--max-sessions 0..128]
+      User and project limits default to 0 (unlimited). New Cases default to 5.
+      Set 0 to remove the Case cap. Any configured user and project limits still apply.
+  aib case join|pause|resume|cancel|finalize CASE_ID [--reason TEXT]
+  aib case add-session|assign-owner CASE_ID --session ID [--reason TEXT]
+  aib task create --case ID --title TEXT [--acceptance TEXT] [--assign ID] [--depends-on T1,T2]
+      [--review SESSION] [--test SESSION] [--reviewer KEY=SESSION]...
+  aib task claim|cancel TASK_ID --case ID [--reason TEXT]
+  aib task assign TASK_ID --case ID --session ID [--reason TEXT]
+  aib task submit TASK_ID --case ID --artifact-ref REF --summary TEXT [--resolves T1,T2]
+  aib review approve|request-changes REVIEW_ID --case ID --submission ID --assignment-rev N --summary TEXT
+      [--findings-file PATH] (request-changes only)
+  aib review reassign REVIEW_ID --case ID --assignment-rev N --session ID --reason TEXT
+  Case project defaults to AIB_PROJECT_ID. Use --case from the work notice for tasks and reviews.
+  AIB_CASE_ID is optional and is not set automatically in shared project sessions.
+  Manage and submit read the current version automatically. Task submit generates a
+  request key and retries a lost response once without changing the task version.
   aib automation discover [--project ID | --personal | --system] [--kind KIND] [--cursor CURSOR] [--limit N]
   aib automation validate|dry-run|apply --file JSON_OR_STDIN
   aib automation rollback --target-version N --expected-version M [--project ID | --personal | --system]
@@ -152,8 +171,9 @@ func extractAIBConflictFiles(errorObj, topDetails map[string]any) []string {
 }
 
 type aibClient struct {
-	credentials aibCredentials
-	http        *http.Client
+	idempotencyKey string
+	credentials    aibCredentials
+	http           *http.Client
 }
 
 func aibEndpoint(endpoint string) error {
@@ -222,6 +242,9 @@ func newAIBClient(c aibCredentials) (*aibClient, error) {
 	}
 	return &aibClient{credentials: c, http: &http.Client{Timeout: 70 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("API redirects are not allowed") }}}, nil
 }
+
+var errAIBTransport = errors.New("AI Builder request failed; check the endpoint and connectivity")
+
 func (c *aibClient) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var raw []byte
 	var err error
@@ -256,11 +279,18 @@ func (c *aibClient) openBody(ctx context.Context, method, path, contentType stri
 			r.Header.Set("X-AIBuilder-Request", "1")
 			r.Header.Set("X-CSRF-Token", c.credentials.CSRF)
 		}
-		r.Header.Set("Idempotency-Key", randomID())
+		key := c.idempotencyKey
+		if key == "" {
+			key = randomID()
+		}
+		r.Header.Set("Idempotency-Key", key)
 	}
 	response, err := c.http.Do(r)
 	if err != nil {
-		return nil, errors.New("AI Builder request failed; check the endpoint and connectivity")
+		if response != nil {
+			return nil, errors.New("API redirects are not allowed")
+		}
+		return nil, errAIBTransport
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		defer response.Body.Close()
@@ -345,7 +375,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 		return runAIBGitCredential(ctx, args, in, out)
 	}
 	action := ""
-	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" {
+	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" {
 		if len(args) == 0 {
 			return errors.New("missing subcommand; run aib --help")
 		}
@@ -362,8 +392,8 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	if domain == "automation" {
 		return runAIBAutomation(ctx, action, args, in, out)
 	}
-	if domain == "case" {
-		return runAIBCase(ctx, action, args, in, out)
+	if domain == "case" || domain == "task" || domain == "review" {
+		return runAIBCase(ctx, domain, action, args, in, out)
 	}
 	if domain == "script" {
 		return runAIBScript(ctx, action, args, in, out)

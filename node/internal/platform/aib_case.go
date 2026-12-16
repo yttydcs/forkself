@@ -1,300 +1,492 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
+	"net"
 	"os"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
-func runAIBCase(ctx context.Context, action string, args []string, in io.Reader, out io.Writer) error {
-	f := flag.NewFlagSet("aib case "+action, flag.ContinueOnError)
+const budgetReadOnly = "Session budgets are read-only here. Use the Dashboard to change user or project limits."
+
+// Match the compact and hyphenated UUIDs accepted by the controller's ValidUUIDKey.
+var submissionKey = regexp.MustCompile(`(?i)^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$`)
+
+type caseCommand struct {
+	required                                  []string
+	objectiveFile, findingsFile, review, test string
+	reviewers                                 aibStringList
+	maxSessions                               int
+	assignmentRev                             int64
+
+	project, caseID, id   string
+	path, status, query   string
+	body                  map[string]any
+	budgetRead, versioned bool
+	version               int64
+	idempotencyKey        string
+}
+
+func runAIBCase(ctx context.Context, domain, action string, args []string, in io.Reader, out io.Writer) error {
+	cmd := caseCommand{body: make(map[string]any)}
+	f := flag.NewFlagSet("aib "+domain+" "+action, flag.ContinueOnError)
 	f.SetOutput(out)
-	defaultFormat, formats := "compact", "compact or json output"
-	if action == "protocols" || action == "merge-back" {
-		defaultFormat, formats = "text", "text or json output"
+	format := f.String("format", "compact", "compact or json output")
+	op := domain + " " + action
+	needsID := action != "create" && op != "case list" && op != "case budget"
+	if needsID && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		cmd.id, args = args[0], args[1:]
 	}
-	format := f.String("format", defaultFormat, formats)
-	var id, project, status, summary, commit, findings, file, strategy string
-	var personal bool
-	var after int64
-	switch action {
-	case "protocols":
-	case "list":
-		f.StringVar(&project, "project", "", "project ID")
-		f.BoolVar(&personal, "personal", false, "personal scope")
-		f.StringVar(&status, "status", "", "status")
-	case "show", "events", "child", "merge-back":
-		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-			id, args = args[0], args[1:]
-		}
-		if action == "events" {
-			f.Int64Var(&after, "after-seq", 0, "exclusive event cursor")
-		}
-		if action == "child" {
-			f.StringVar(&file, "file", "", "request JSON or -")
-		}
-		if action == "merge-back" {
-			f.StringVar(&strategy, "strategy", "", "merge strategy: ff or merge")
-		}
-	case "delegate":
-		f.StringVar(&project, "project", "", "project ID")
-		f.StringVar(&file, "file", "", "request JSON or -")
-	case "report":
-		f.StringVar(&id, "case", os.Getenv("AIB_CASE_ID"), "case ID")
-		f.StringVar(&summary, "summary", "", "claim summary")
-		f.StringVar(&commit, "commit", "", "candidate commit")
-		f.StringVar(&findings, "findings-file", "", "JSON findings array")
-	case "handoff":
-		f.StringVar(&file, "file", "", "handoff plan JSON or -")
-		f.String("title", "", "case title")
-		f.String("objective", "", "acceptance objective")
-		f.String("protocol", "", "published protocol ID")
-		f.String("workspace", "", "workspace ID")
-	default:
-		return errors.New("unknown case subcommand; run aib --help")
+	if err := cmd.registerFlags(f, domain, action, needsID); err != nil {
+		return err
 	}
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
+		if op == "case budget" {
+			return fmt.Errorf("%w. %s", err, budgetReadOnly)
+		}
 		return err
 	}
-	if action == "merge-back" && id == "" && f.NArg() == 1 {
-		id = f.Arg(0)
+	if needsID && cmd.id == "" && f.NArg() == 1 {
+		cmd.id = f.Arg(0)
 	} else if f.NArg() != 0 {
-		return errors.New("unexpected arguments or output format; use --help")
+		return errors.New("unexpected arguments; use --help")
 	}
-	if *format != defaultFormat && *format != "json" {
-		return errors.New("unexpected arguments or output format; use --help")
+	if *format != "compact" && *format != "json" {
+		return errors.New("--format must be compact or json")
 	}
-	path, method := "", "GET"
-	var body map[string]any
-	switch action {
-	case "protocols":
-		path = "/protocols"
-	case "list":
-		if personal && project != "" || project != "" && !safeID.MatchString(project) {
-			return errors.New("use --project ID or --personal")
-		}
-		q := url.Values{}
-		if personal {
-			q.Set("scope", "personal")
-		} else if project != "" {
-			q.Set("scope", "project")
-			q.Set("scopeId", project)
-		}
-		if status != "" {
-			q.Set("status", status)
-		}
-		if len(q) != 0 {
-			path += "?" + q.Encode()
-		}
-	case "show", "report", "events", "child", "merge-back":
-		if action == "report" && id == "" {
-			id = "current"
-		}
-		if !safeID.MatchString(id) || !strings.HasPrefix(id, "case_") && !(action == "report" && id == "current") {
-			return errors.New("a case ID is required")
-		}
-		path = "/" + id
-		switch action {
-		case "merge-back":
-			if strategy != "" && strategy != "ff" && strategy != "merge" {
-				return errors.New("--strategy must be ff or merge")
-			}
-			method, path, body = "POST", path+"/merge-back", map[string]any{}
-			if strategy != "" {
-				body["strategy"] = strategy
-			}
-		case "events":
-			if after < 0 || after > 1<<53-1 {
-				return errors.New("invalid --after-seq")
-			}
-			path += fmt.Sprintf("/events?afterSeq=%d", after)
-		case "child":
-			data, err := requestObject(file, in)
-			if err != nil {
-				return err
-			}
-			method, path, body = "POST", path+"/children", data
-		case "report":
-			if strings.TrimSpace(summary) == "" || commit != "" && !caseCommit(commit) {
-				return errors.New("provide --summary and optionally a full --commit SHA")
-			}
-			method, path, body = "POST", path+"/report", map[string]any{"summary": summary}
-			if commit != "" {
-				body["candidateCommit"] = commit
-			}
-			if findings != "" {
-				data, err := aibScriptFile(findings, in)
-				if err != nil {
-					return err
-				}
-				var items []struct {
-					Path    string
-					Line    *int
-					Message string
-				}
-				dec := json.NewDecoder(strings.NewReader(string(data)))
-				dec.DisallowUnknownFields()
-				if !json.Valid(data) || dec.Decode(&items) != nil || items == nil {
-					return errors.New("invalid findings array")
-				}
-				for _, v := range items {
-					if v.Path == "" || v.Message == "" || v.Line != nil && *v.Line < 1 {
-						return errors.New("invalid finding")
-					}
-				}
-				body["findings"] = json.RawMessage(data)
-			}
-		}
-	case "delegate":
-		if !safeID.MatchString(project) {
-			return errors.New("--project is required")
-		}
-		data, err := requestObject(file, in)
-		if err != nil {
-			return err
-		}
-		if p, ok := data["projectId"]; ok && p != project {
-			return errors.New("conflicting projectId")
-		}
-		method, body = "POST", data
-		body["projectId"] = project
-	case "handoff":
-		method, path, body = "POST", "/handoff", map[string]any{}
-		if file != "" {
-			data, err := requestObject(file, in)
-			if err != nil {
-				return err
-			}
-			body = data
-		}
-		f.Visit(func(opt *flag.Flag) {
-			switch opt.Name {
-			case "title", "objective":
-				body[opt.Name] = opt.Value.String()
-			case "protocol", "workspace":
-				body[opt.Name+"Id"] = opt.Value.String()
-			}
-		})
-		for _, key := range []string{"title", "objective", "protocolId"} {
-			if strings.TrimSpace(stringValue(body, key)) == "" {
-				return fmt.Errorf("handoff requires a non-empty %s in --file or via flags", key)
-			}
-		}
-		if _, ok := body["workspaceId"]; ok && !safeID.MatchString(stringValue(body, "workspaceId")) {
-			return errors.New("invalid workspaceId")
+	seen := map[string]bool{}
+	f.Visit(func(opt *flag.Flag) { seen[opt.Name] = true })
+	for _, name := range cmd.required {
+		if !seen[name] {
+			return fmt.Errorf("--%s is required", name)
 		}
 	}
-	credentials, err := loadAIBCredentials()
-	if err != nil {
+	if needsID && !safeID.MatchString(cmd.id) {
+		return fmt.Errorf("a valid %s ID is required", domain)
+	}
+	if domain == "case" {
+		cmd.caseID = cmd.id
+	} else if !safeID.MatchString(cmd.caseID) {
+		return errors.New("provide a valid --case or AIB_CASE_ID")
+	}
+	if (cmd.project != "" || seen["project"] || op == "case list" || op == "case budget") && !safeID.MatchString(cmd.project) {
+		return errors.New("provide a valid --project or AIB_PROJECT_ID")
+	}
+	if seen["expected-version"] && cmd.version < 1 {
+		return errors.New("--expected-version must be positive")
+	}
+	if seen["idempotency-key"] && (!submissionKey.MatchString(cmd.idempotencyKey) || !seen["expected-version"]) {
+		return errors.New("provide --idempotency-key UUID with --expected-version N and reuse both for identical retries")
+	}
+	if err := cmd.prepare(domain, op, seen, in); err != nil {
 		return err
 	}
-	client, err := newAIBClient(credentials)
-	if err != nil {
-		return err
-	}
-	base := "/cases"
-	if action == "delegate" {
-		base = "/my/case-delegations"
-	}
-	if strings.HasPrefix(credentials.Token, "asess_") {
-		base = "/runtime" + base
-	} else if action == "report" || action == "protocols" {
-		return fmt.Errorf("%s requires a session token", action)
-	} else if action == "handoff" {
-		if id := os.Getenv("AIB_SESSION_ID"); id != "" {
-			body["sessionId"] = id
-		}
-	}
-
-	limit := aibResponseLimit
-	if action == "show" {
-		limit = 8 << 20
-	}
-	raw, response, err := client.requestWithLimit(ctx, method, base+path, body, limit)
-	if err != nil {
-		return err
-	}
-	if action == "protocols" && *format == "text" {
-		return printCaseProtocols(out, raw)
-	}
-	if action == "merge-back" && *format == "text" {
-		return printCaseMergeBack(out, raw)
-	}
-	if action == "handoff" && response.StatusCode == http.StatusAccepted {
-		var proposal map[string]any
-		if json.Unmarshal(raw, &proposal) != nil || proposal["mode"] != "proposal_pending" {
-			return errors.New("unexpected handoff response: expected proposal_pending")
-		}
-		proposal["confirmationMessage"] = "Proposal card sent to the user in chat. Waiting for the user to click Confirm."
-		raw, err = json.Marshal(proposal)
-		if err != nil {
-			return err
-		}
-	}
-	return printAIB(out, raw, *format)
+	return cmd.execute(ctx, domain, *format, out)
 }
 
-func printCaseProtocols(out io.Writer, raw json.RawMessage) error {
-	var result struct {
-		Protocols []struct {
-			ID, Entry                                string
-			Autonomy, Nodes                          json.RawMessage
-			RequiresCode, SupportsPreplannedChildren bool
+func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, needsID bool) error {
+	op := domain + " " + action
+	field := func(name, key, usage string, id, requiredField bool) {
+		if requiredField {
+			cmd.required = append(cmd.required, name)
+		}
+		f.Func(name, usage, func(value string) error {
+			if strings.TrimSpace(value) == "" || !utf8.ValidString(value) || id && !safeID.MatchString(value) {
+				return fmt.Errorf("invalid %s", name)
+			}
+			if _, ok := cmd.body[key]; ok {
+				return fmt.Errorf("duplicate --%s", name)
+			}
+			cmd.body[key] = value
+			return nil
+		})
+	}
+	session := func() { field("session", "sessionId", "target session ID", true, true) }
+	if domain != "case" {
+		f.StringVar(&cmd.caseID, "case", os.Getenv("AIB_CASE_ID"), "case ID from the work notice (or explicit AIB_CASE_ID)")
+	} else if !needsID {
+		f.StringVar(&cmd.project, "project", os.Getenv("AIB_PROJECT_ID"), "project ID (defaults to AIB_PROJECT_ID)")
+	}
+	if op == "case create" || op == "case configure" {
+		field("priority", "priority", "P0, P1, P2 or P3", false, false)
+		f.IntVar(&cmd.maxSessions, "max-sessions", 0, "case session cap (0..128, 0 for unlimited, new cases default to 5)")
+	}
+	if domain == "review" {
+		f.Int64Var(&cmd.assignmentRev, "assignment-rev", 0, "required review assignment revision")
+	}
+	switch op {
+	case "case list":
+		f.StringVar(&cmd.status, "status", "", "open, active, paused, succeeded or canceled")
+		f.StringVar(&cmd.query, "query", "", "search case ID, title or objective")
+	case "case budget":
+		f.Usage = func() {
+			fmt.Fprintln(f.Output(), "Usage: aib case budget [--project ID] [--format compact|json]")
+			fmt.Fprintln(f.Output(), budgetReadOnly)
+		}
+	case "case create":
+		field("title", "title", "required case title", false, true)
+		field("objective", "objective", "objective text", false, false)
+		f.StringVar(&cmd.objectiveFile, "objective-file", "", "objective text file or -")
+		field("workspace", "workspaceId", "workspace ID", true, false)
+		field("owner-session", "ownerSessionId", "owner session ID", true, false)
+		field("parent-case", "parentCaseId", "parent case ID", true, false)
+	case "case ask":
+		field("text", "summary", "business question for the current Case owner", false, true)
+	case "case answer":
+		field("text", "answerText", "answer a delegated business question", false, true)
+	case "case escalate":
+		field("text", "reason", "reason the next decision maker must handle this business question", false, true)
+	case "case show", "case work":
+	case "case join", "case configure", "case pause", "case resume", "case cancel", "case finalize", "case add-session", "case assign-owner", "task claim", "task assign", "task cancel":
+		cmd.versioned = true
+		cmd.body["action"] = strings.ReplaceAll(action, "-", "_")
+		field("reason", "reason", "reason for the action", false, false)
+		if action == "add-session" || action == "assign-owner" || action == "assign" {
+			session()
+		}
+	case "task create":
+		field("title", "title", "required task title", false, true)
+		field("acceptance", "acceptance", "acceptance criteria", false, false)
+		field("assign", "assigneeSessionId", "assignee session ID", true, false)
+		f.StringVar(&cmd.review, "review", "", "code_review session ID")
+		f.StringVar(&cmd.test, "test", "", "functional_test session ID")
+		f.Var(&cmd.reviewers, "reviewer", "review key=session ID (repeatable)")
+		field("depends-on", "dependsOn", "comma-separated task IDs", false, false)
+	case "task submit":
+		cmd.versioned = true
+		field("artifact-ref", "artifactRef", "required immutable artifact reference (e.g. full commit SHA)", false, true)
+		field("summary", "summary", "required submission summary", false, true)
+		field("resolves", "resolves", "comma-separated resolved task IDs", false, false)
+		f.StringVar(&cmd.idempotencyKey, "idempotency-key", "", "optional UUID override for exact replay with --expected-version (default: generated automatically)")
+	case "review approve", "review request-changes":
+		cmd.body["decision"] = "approve"
+		field("submission", "submissionId", "required immutable submission ID", true, true)
+		field("summary", "summary", "required review summary", false, true)
+		if action == "request-changes" {
+			cmd.body["decision"] = "changes_requested"
+			f.StringVar(&cmd.findingsFile, "findings-file", "", "JSON array of {title, acceptance?, taskId?} or -")
+		}
+	case "review reassign":
+		session()
+		field("reason", "reason", "required reassignment reason", false, true)
+	default:
+		return fmt.Errorf("unknown %s subcommand; run aib --help", domain)
+	}
+	if cmd.versioned {
+		f.Int64Var(&cmd.version, "expected-version", 0, "expected "+domain+" version (default: read current version)")
+	}
+	return nil
+}
+
+func (cmd *caseCommand) prepare(domain, op string, seen map[string]bool, in io.Reader) error {
+	if domain == "review" {
+		if cmd.assignmentRev < 1 {
+			return errors.New("provide a positive --assignment-rev")
+		}
+		cmd.body["assignmentRev"] = cmd.assignmentRev
+	}
+	if seen["priority"] {
+		switch cmd.body["priority"] {
+		case "P0", "P1", "P2", "P3":
+		default:
+			return errors.New("--priority must be P0, P1, P2 or P3")
 		}
 	}
-	if json.Unmarshal(raw, &result) != nil || result.Protocols == nil {
-		return errors.New("expected a list of case protocols")
-	}
-	if len(result.Protocols) == 0 {
-		_, err := fmt.Fprintln(out, "No case protocols available.")
-		return err
-	}
-	for _, p := range result.Protocols {
-		if p.ID == "" {
-			return errors.New("case protocol missing ID")
+	if seen["max-sessions"] {
+		if cmd.maxSessions < 0 || cmd.maxSessions > 128 {
+			return errors.New("case --max-sessions must be 0..128, 0 for unlimited")
 		}
-		if _, err := fmt.Fprintf(out, "%s  autonomy=%s  requiresCode=%t  supportsPreplannedChildren=%t  entry=%s  nodes=%s\n", p.ID, p.Autonomy, p.RequiresCode, p.SupportsPreplannedChildren, p.Entry, p.Nodes); err != nil {
+		cmd.body["maxSessions"] = cmd.maxSessions
+	}
+	base := "/work-cases/" + cmd.caseID
+	switch op {
+	case "case list", "case budget":
+		cmd.path = "/projects/" + cmd.project + "/case-board"
+		if op == "case list" {
+			switch cmd.status {
+			case "", "open", "active", "paused", "succeeded", "canceled":
+			default:
+				return errors.New("invalid --status; use --help")
+			}
+		} else {
+			cmd.budgetRead = true
+		}
+	case "case create":
+		cmd.path = "/work-cases"
+		if cmd.project != "" {
+			cmd.body["projectId"] = cmd.project
+		}
+		if seen["objective"] == seen["objective-file"] {
+			return errors.New("provide exactly one of --objective or --objective-file")
+		}
+		if seen["objective-file"] {
+			data, err := aibScriptFile(cmd.objectiveFile, in)
+			if err != nil {
+				return err
+			}
+			if !utf8.Valid(data) || len(bytes.TrimSpace(data)) == 0 {
+				return errors.New("expected nonempty UTF-8 objective")
+			}
+			cmd.body["objective"] = string(data)
+		}
+	case "case ask", "case answer", "case escalate":
+		session := os.Getenv("AIB_SESSION_ID")
+		if !aibScriptID(session, "session_") {
+			return errors.New("run this command inside a Case session")
+		}
+		cmd.path = "/sessions/" + session + "/messages/"
+		if op == "case ask" {
+			cmd.path += "emit"
+			cmd.body["eventType"], cmd.body["title"] = "agent.question", "Case 业务决策"
+			cmd.body["workCaseId"], cmd.body["caseOwnerReply"] = cmd.id, true
+		} else {
+			if !aibScriptID(cmd.id, "intr_") {
+				return errors.New("provide a valid interaction ID")
+			}
+			cmd.path += strings.TrimPrefix(op, "case ")
+			cmd.body["interactionId"] = cmd.id
+		}
+	case "case show":
+		cmd.path = base
+	case "case work":
+		cmd.path = base + "/work"
+	case "task create":
+		cmd.path = base + "/tasks"
+		if seen["review"] {
+			cmd.reviewers = append(cmd.reviewers, "code_review="+cmd.review)
+		}
+		if seen["test"] {
+			cmd.reviewers = append(cmd.reviewers, "functional_test="+cmd.test)
+		}
+		if err := cmd.setReviewers(cmd.reviewers); err != nil {
 			return err
+		}
+	case "task submit":
+		cmd.path = base + "/tasks/" + cmd.id + "/submissions"
+		if strings.EqualFold(strings.TrimSpace(cmd.body["artifactRef"].(string)), "HEAD") {
+			return errors.New("--artifact-ref must identify an immutable artifact, not HEAD")
+		}
+		if cmd.idempotencyKey == "" {
+			cmd.idempotencyKey = randomID()
+		}
+	case "review approve", "review request-changes":
+		cmd.path = base + "/reviews/" + cmd.id + "/decisions"
+		if seen["findings-file"] {
+			findings, err := readCaseFindings(cmd.findingsFile, in)
+			if err != nil {
+				return err
+			}
+			cmd.body["findings"] = findings
+		}
+	case "review reassign":
+		cmd.path = base + "/reviews/" + cmd.id + "/reassign"
+	default:
+		if op == "case configure" && !seen["priority"] && !seen["max-sessions"] {
+			return errors.New("configure requires --priority or --max-sessions")
+		}
+		if domain == "task" {
+			base += "/tasks/" + cmd.id
+		}
+		cmd.path = base + "/manage"
+	}
+	for _, key := range []string{"resolves", "dependsOn"} {
+		if value, ok := cmd.body[key].(string); ok {
+			ids := strings.Split(value, ",")
+			used := map[string]bool{}
+			for i, id := range ids {
+				id = strings.TrimSpace(id)
+				if !safeID.MatchString(id) || used[id] {
+					return fmt.Errorf("invalid or duplicate task ID in %s", key)
+				}
+				used[id] = true
+				ids[i] = id
+			}
+			cmd.body[key] = ids
 		}
 	}
 	return nil
 }
 
-func printCaseMergeBack(out io.Writer, raw json.RawMessage) error {
-	var res caseMergeBackResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return errors.New("unexpected case merge-back response")
+func (cmd *caseCommand) setReviewers(specs []string) error {
+	if len(specs) == 0 {
+		return nil
 	}
-	if res.HeadCommit == "" && res.TargetBranch == "" && res.Strategy == "" {
-		var wrapped struct {
-			Result    *caseMergeBackResult `json:"result"`
-			MergeBack *caseMergeBackResult `json:"mergeBack"`
+	keys := map[string]bool{}
+	reviewers := make([]map[string]string, 0, len(specs))
+	for _, spec := range specs {
+		key, id, ok := strings.Cut(spec, "=")
+		if !ok || !safeID.MatchString(key) || !safeID.MatchString(id) || keys[key] {
+			return errors.New("expected unique reviewer key=session ID")
 		}
-		if json.Unmarshal(raw, &wrapped) == nil {
-			if wrapped.Result != nil {
-				res = *wrapped.Result
-			} else if wrapped.MergeBack != nil {
-				res = *wrapped.MergeBack
+		keys[key] = true
+		reviewers = append(reviewers, map[string]string{"key": key, "sessionId": id})
+	}
+	cmd.body["reviewers"] = reviewers
+	return nil
+}
+
+type reviewFinding struct {
+	Title      string `json:"title"`
+	Acceptance string `json:"acceptance,omitempty"`
+	TaskID     string `json:"taskId,omitempty"`
+}
+
+func readCaseFindings(file string, in io.Reader) ([]reviewFinding, error) {
+	data, err := aibScriptFile(file, in)
+	if err != nil {
+		return nil, err
+	}
+	var items []reviewFinding
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if !utf8.Valid(data) || !json.Valid(data) || dec.Decode(&items) != nil || len(items) == 0 {
+		return nil, errors.New("expected nonempty JSON findings array of {title, acceptance?, taskId?}")
+	}
+	for i, v := range items {
+		if strings.TrimSpace(v.Title) == "" || v.TaskID != "" && !safeID.MatchString(v.TaskID) {
+			return nil, fmt.Errorf("invalid finding %d: check title and taskId", i+1)
+		}
+	}
+	return items, nil
+}
+
+const caseResponseLimit = 8 << 20
+
+func submissionResponseLost(err error) bool {
+	var networkError net.Error
+	return errors.Is(err, errAIBTransport) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError)
+}
+
+func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out io.Writer) error {
+	cred, err := loadAIBCredentials()
+	if err != nil {
+		return err
+	}
+	client, err := newAIBClient(cred)
+	if err != nil {
+		return err
+	}
+	prefix := ""
+	if strings.HasPrefix(cmd.path, "/sessions/") {
+		if !strings.HasPrefix(cred.Token, "asess_") {
+			return errors.New("a session runtime credential is required")
+		}
+	} else if strings.HasPrefix(cred.Token, "asess_") {
+		prefix = "/runtime"
+	}
+	client.idempotencyKey = cmd.idempotencyKey
+	if cmd.versioned {
+		if cmd.version == 0 {
+			raw, _, err := client.requestWithLimit(ctx, "GET", prefix+"/work-cases/"+cmd.caseID, nil, caseResponseLimit)
+			if err != nil {
+				return err
+			}
+			cmd.version, err = cmd.currentVersion(domain, raw)
+			if err != nil {
+				return err
+			}
+		}
+		cmd.body["expectedVersion"] = cmd.version
+	}
+	method := "GET"
+	var body any
+	if len(cmd.body) > 0 {
+		method, body = "POST", cmd.body
+	}
+	raw, _, err := client.requestWithLimit(ctx, method, prefix+cmd.path, body, caseResponseLimit)
+	if cmd.idempotencyKey != "" && submissionResponseLost(err) && ctx.Err() == nil {
+		// The first submit may already have committed. Replay the exact request
+		// without re-reading the task or superseding a newer review.
+		raw, _, err = client.requestWithLimit(ctx, method, prefix+cmd.path, body, caseResponseLimit)
+		if submissionResponseLost(err) {
+			return fmt.Errorf("submission outcome unknown; check aib case work %s before resubmitting: %w", cmd.caseID, err)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if cmd.budgetRead || cmd.status != "" || cmd.query != "" {
+		raw, err = cmd.selectBoard(raw)
+		if err != nil {
+			return err
+		}
+	}
+	return printAIB(out, raw, format)
+}
+
+func (cmd *caseCommand) currentVersion(domain string, raw json.RawMessage) (int64, error) {
+	type item struct {
+		ID      string
+		Version int64
+	}
+	var detail struct {
+		Case  item
+		Tasks []item
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		return 0, err
+	}
+	if detail.Case.ID != cmd.caseID {
+		return 0, errors.New("unexpected case ID in board detail")
+	}
+	if domain == "case" && detail.Case.Version > 0 {
+		return detail.Case.Version, nil
+	}
+	if domain == "task" {
+		for _, task := range detail.Tasks {
+			if task.ID == cmd.id && task.Version > 0 {
+				return task.Version, nil
 			}
 		}
 	}
-	var line strings.Builder
-	fmt.Fprintf(&line, "merged=%t  alreadyMerged=%t  targetBranch=%s  headCommit=%s  strategy=%s",
-		res.Merged, res.AlreadyMerged, aibTerminalText(res.TargetBranch), aibTerminalText(res.HeadCommit), aibTerminalText(res.Strategy))
-	if res.Branch != "" {
-		fmt.Fprintf(&line, "  branch=%s", aibTerminalText(res.Branch))
+	return 0, fmt.Errorf("missing %s %s or invalid version", domain, cmd.id)
+}
+
+func (cmd *caseCommand) selectBoard(raw json.RawMessage) (json.RawMessage, error) {
+	var board map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &board); err != nil {
+		return nil, err
 	}
-	line.WriteByte('\n')
-	_, err := io.WriteString(out, line.String())
-	return err
+	if cmd.budgetRead {
+		budget := board["budget"]
+		if len(budget) == 0 || budget[0] != '{' {
+			return nil, errors.New("missing project board budget")
+		}
+		return budget, nil
+	}
+	var cases []json.RawMessage
+	if err := json.Unmarshal(board["cases"], &cases); err != nil {
+		return nil, fmt.Errorf("invalid board cases: %w", err)
+	}
+	matches := make([]json.RawMessage, 0, len(cases))
+	query := strings.ToLower(strings.TrimSpace(cmd.query))
+	for _, entry := range cases {
+		var c struct{ ID, Title, Objective, Status string }
+		if err := json.Unmarshal(entry, &c); err != nil {
+			return nil, err
+		}
+		if cmd.status != "" && c.Status != cmd.status {
+			continue
+		}
+		if query == "" || strings.Contains(strings.ToLower(c.ID+" "+c.Title+" "+c.Objective), query) {
+			matches = append(matches, entry)
+		}
+	}
+	filtered, err := json.Marshal(matches)
+	if err != nil {
+		return nil, err
+	}
+	board["cases"] = filtered
+	return json.Marshal(board)
 }
