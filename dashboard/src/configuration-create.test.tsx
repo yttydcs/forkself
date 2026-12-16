@@ -1,0 +1,181 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useEffect } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, PlatformApi } from './api'
+import { ConfigurationWorkspace } from './configuration-workspace'
+import type { Configuration, LibraryLimits } from './resource-contract'
+
+vi.mock('./configuration-content-editor', async () => ({ ConfigurationContentEditor: (await import('./configuration-library.test-helpers')).ConfigurationEditorFixture }))
+vi.mock('./resource-sync', () => ({ ResourceSync: ({ open, close, onPendingChange }: { open: boolean; close: () => void; onPendingChange: (pending: boolean) => void }) => {
+  useEffect(() => { onPendingChange(true); return () => onPendingChange(false) }, [onPendingChange])
+  return open ? <div role="dialog" aria-label="进行中的同步任务"><button onClick={close}>关闭同步窗口</button></div> : null
+} }))
+const limits: LibraryLimits = { maxAssetBytes: 16777216, maxConfigurationBytes: 262144, maxAccountBytes: 268435456, maxAssets: 1000, maxConfigurations: 1000 }
+const original: Configuration = { id: 'original', name: '原有 Skill', kind: 'skill', filename: 'SKILL.md', size: 12, version: 1, createdAt: 'now', updatedAt: 'now' }
+const created: Configuration = { ...original, id: 'created', name: '新 Skill' }
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+})
+afterEach(() => vi.restoreAllMocks())
+function fixture() {
+  const api = new PlatformApi()
+  vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ id: 'owner', name: 'Owner', email: 'owner@example.test' })
+  vi.spyOn(api, 'configurations').mockResolvedValue({ configurations: [original], limits })
+  vi.spyOn(api, 'configuration').mockImplementation(async id => ({ ...(id === created.id ? created : original), content: id === created.id ? 'New content' : 'Original content' }))
+  vi.spyOn(api, 'configurationSyncPolicy').mockImplementation(async id => ({ policy: { resourceId: id, version: 0, autoSync: false, scope: 'all', machineIds: [], harnesses: [] }, deployments: [] }))
+  const create = vi.spyOn(api, 'createConfiguration').mockResolvedValue(created)
+  const view = render(<ConfigurationWorkspace api={api} active machines={[]} sessions={[]} events={{}} onDirtyChange={() => {}} />)
+  return { ...view, api, create }
+}
+async function open() {
+  await waitFor(() => expect(screen.getByRole('button', { name: '新增Skill' }).hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: '新增Skill' }))
+  return screen.getByRole('dialog', { name: '新增Skill配置' })
+}
+function fill(dialog: HTMLElement) {
+  fireEvent.change(within(dialog).getByLabelText('配置名称'), { target: { value: created.name } })
+  fireEvent.input(within(dialog).getByRole('textbox', { name: '配置内容' }), { target: { textContent: 'New content' } })
+}
+describe('configuration creation modal', () => {
+  it.each(['cancel', 'escape', 'close'] as const)('shows no persistent creation form and dismisses a clean modal with %s', async method => {
+    fixture()
+    await screen.findByRole('treeitem', { name: original.name }, { timeout: 5000 })
+    expect(screen.queryByRole('form')).toBeNull()
+    const dialog = await open()
+    if (method === 'escape') fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    else fireEvent.click(within(dialog).getByRole('button', { name: method === 'cancel' ? '取消' : '关闭窗口' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Skill配置列表' })).toBeTruthy()
+  }, 15000)
+  it('confirms a dirty close, keeps the draft when continuing, and resets only after discard', async () => {
+    fixture()
+    const dialog = await open(); fill(dialog)
+    const editor = within(dialog).getByRole('textbox', { name: '配置内容' })
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '放弃未保存的配置？' })).getByRole('button', { name: '继续编辑' }))
+    expect((screen.getByLabelText('配置名称') as HTMLInputElement).value).toBe(created.name)
+    expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toBe('New content')
+    expect(screen.getByRole('textbox', { name: '配置内容' })).toBe(editor)
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const fresh = await open()
+    expect((within(fresh).getByLabelText('配置名称') as HTMLInputElement).value).toBe('')
+    expect(within(fresh).getByRole('textbox', { name: '配置内容' }).textContent).toBe('')
+  }, 15000)
+  it('closes directly when all changed fields have been restored to their initial values', async () => {
+    fixture()
+    const dialog = await open(); fill(dialog)
+    fireEvent.change(within(dialog).getByLabelText('配置名称'), { target: { value: '' } })
+    fireEvent.input(within(dialog).getByRole('textbox', { name: '配置内容' }), { target: { textContent: '' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }, 15000)
+  it('keeps a rejected draft actionable, then selects its persisted detail after retry succeeds', async () => {
+    const value = fixture()
+    value.create.mockRejectedValueOnce(new ApiError('配置创建失败，请重试。', 503, 'UNAVAILABLE'))
+    const dialog = await open(); fill(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存配置' }))
+    await within(dialog).findByText('配置创建失败，请重试。')
+    expect(within(dialog).getByRole('textbox', { name: '配置内容' }).textContent).toBe('New content')
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('treeitem', { name: created.name }).getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toBe('New content'))
+  }, 15000)
+  it('prevents close, duplicate submit and editing while creation is pending', async () => {
+    const value = fixture()
+    let resolve!: (entry: Configuration) => void
+    value.create.mockReturnValue(new Promise(done => { resolve = done }))
+    const dialog = await open(); fill(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(screen.getAllByRole('treeitem').every(item => item.hasAttribute('disabled'))).toBe(true))
+    expect(within(dialog).getByRole('textbox', { name: '配置内容' }).getAttribute('contenteditable')).toBe('false')
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭窗口' }))
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(screen.getByRole('dialog', { name: '新增Skill配置' })).toBeTruthy()
+    expect(value.create).toHaveBeenCalledTimes(1)
+    await act(async () => { resolve(created) })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  }, 15000)
+  it('preserves a dirty background detail after both cancelling and saving an independent new draft', async () => {
+    fixture()
+    fireEvent.click(await screen.findByRole('treeitem', { name: original.name }, { timeout: 5000 }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toBe('Original content'))
+    fireEvent.input(screen.getByRole('textbox', { name: '配置内容' }), { target: { textContent: 'Unsaved original edit' } })
+    let dialog = await open(); fill(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }))
+    expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toBe('Unsaved original edit')
+    dialog = await open(); fill(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('treeitem', { name: original.name }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('treeitem', { name: created.name })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toBe('Unsaved original edit')
+    expect(screen.getByRole('button', { name: '保存配置' }).hasAttribute('disabled')).toBe(false)
+    expect((await screen.findByRole('status')).textContent).toBe('已保存新配置，当前修改已保留。')
+  }, 15000)
+  it('keeps policy changes and the content draft mounted across detail tabs and an independent creation', async () => {
+    fixture()
+    fireEvent.click(await screen.findByRole('treeitem', { name: original.name }, { timeout: 5000 }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toBe('Original content'))
+    fireEvent.click(screen.getByRole('tab', { name: '同步设备' }))
+    fireEvent.click(await screen.findByRole('switch', { name: '自动同步此配置' }))
+    fireEvent.click(screen.getByRole('tab', { name: '内容' }))
+    fireEvent.click(screen.getByRole('tab', { name: /同步设备/ }))
+    expect((screen.getByRole('switch', { name: /自动同步此配置/ }) as HTMLInputElement).checked).toBe(true)
+    const dialog = await open(); fill(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('treeitem', { name: original.name }).getAttribute('aria-selected')).toBe('true')
+    expect((screen.getByRole('switch', { name: /自动同步此配置/ }) as HTMLInputElement).checked).toBe(true)
+  }, 15000)
+  it('keeps the current selection while a background sync transaction is still pending', async () => {
+    fixture()
+    fireEvent.click(await screen.findByRole('treeitem', { name: original.name }, { timeout: 5000 }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toBe('Original content'))
+    fireEvent.click(screen.getByRole('tab', { name: '同步设备' }))
+    fireEvent.click(screen.getByRole('button', { name: '手动同步' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭同步窗口' }))
+    const dialog = await open(); fill(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('treeitem', { name: original.name }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('treeitem', { name: created.name })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '查看同步任务' }).hasAttribute('disabled')).toBe(false)
+    expect((await screen.findByRole('status')).textContent).toBe('已保存新配置，当前同步任务继续保留。')
+  }, 15000)
+
+  it('switches default filenames across categories when toggling format and locks existing JSON MCP format', async () => {
+    const value = fixture()
+    const mcpJson: Configuration = { ...original, id: 'mcp-json', name: 'Cloud MCP', kind: 'json', category: 'mcp', filename: 'mcp.json' }
+    vi.spyOn(value.api, 'configurations').mockResolvedValue({ configurations: [mcpJson], limits })
+    vi.spyOn(value.api, 'configuration').mockResolvedValue({ ...mcpJson, content: '{"name":"docs","transport":"http","url":"https://docs.example/mcp"}' })
+    value.unmount()
+
+    render(<ConfigurationWorkspace api={value.api} active machines={[]} sessions={[]} events={{}} onDirtyChange={() => {}} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '指令' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '新增指令' }).hasAttribute('disabled')).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: '新增指令' }))
+    const dialog = screen.getByRole('dialog', { name: '新增指令配置' })
+    expect((within(dialog).getByLabelText('配置文件名') as HTMLInputElement).value).toBe('AGENTS.md')
+    fireEvent.click(within(dialog).getByRole('button', { name: /^配置类型/ }))
+    fireEvent.click(await screen.findByRole('option', { name: 'JSON' }))
+    expect((within(dialog).getByLabelText('配置文件名') as HTMLInputElement).value).toBe('AGENTS.json')
+    fireEvent.click(within(dialog).getByRole('button', { name: /^配置类型/ }))
+    fireEvent.click(await screen.findByRole('option', { name: '文本' }))
+    expect((within(dialog).getByLabelText('配置文件名') as HTMLInputElement).value).toBe('AGENTS.md')
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog', { name: '新增指令配置' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('treeitem', { name: 'MCP' }))
+    fireEvent.click(await screen.findByRole('treeitem', { name: mcpJson.name }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '配置内容' }).textContent).toContain('docs.example'))
+    expect(screen.queryByRole('button', { name: /^配置类型/ })).toBeNull()
+    expect(screen.queryByLabelText('配置文件名')).toBeNull()
+    expect(screen.getByText('HTTP MCP JSON')).toBeTruthy()
+    expect(screen.queryByText(/平台不分发令牌/)).toBeNull()
+  }, 15000)
+})

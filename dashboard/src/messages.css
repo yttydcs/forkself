@@ -1,0 +1,1569 @@
+/* ==========================================================================
+   Unified Messages Module: Overview, Inbox, M:N Routes, Sources, Channels & Runs
+   ========================================================================== */
+
+.messages-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+
+/* Unified 52px PageHeader (exact parity with Data Table & Scripts) */
+.messages-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  flex-wrap: wrap;
+  min-height: var(--page-header-height, 52px);
+  padding: 8px var(--space-5, 20px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.messages-toolbar .module-context-toggle {
+  display: none;
+  flex-shrink: 0;
+}
+
+.messages-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.messages-toolbar-left h1 {
+  margin: 0;
+  font-size: var(--text-title, 16px);
+  font-weight: 600;
+  line-height: var(--leading-title, 1.35);
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.messages-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.messages-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 max(28px, calc((100% - 920px) / 2 + 28px));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.messages-tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-base, 13px);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.messages-tabs button:hover {
+  color: var(--foreground);
+}
+
+.messages-tabs button[aria-selected='true'] {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.messages-tabs button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--foreground);
+}
+
+.messages-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 22px 28px 56px;
+}
+
+.messages-detail-inner {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.messages-detail-inner.is-narrow {
+  max-width: var(--measure-reading, 780px);
+}
+
+.messages-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.messages-form-grid > .messages-section > .messages-panel {
+  flex: 1;
+}
+
+.messages-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
+.messages-section-head h2 {
+  margin: 0;
+  font-size: var(--text-base, 13px);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.messages-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.messages-panel .msg-flow-shell {
+  padding: 16px 18px;
+}
+
+.messages-panel .msg-flow-viewport {
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  background: color-mix(in oklch, var(--surface-subtle) 65%, var(--surface));
+}
+
+.messages-panel-empty {
+  margin: 0;
+  padding: 20px 18px;
+  font-size: var(--text-base, 13px);
+  color: var(--muted-foreground);
+}
+
+.messages-empty-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 44px 24px;
+}
+
+.messages-empty-panel h2 {
+  margin: 4px 0 0;
+  font-size: var(--text-title, 16px);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.messages-empty-panel p {
+  margin: 0;
+  max-width: 440px;
+  font-size: var(--text-base, 13px);
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+
+.messages-divided-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.messages-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 13px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  min-width: 0;
+}
+
+.messages-list-row + .messages-list-row {
+  border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+}
+
+.messages-list-row.is-clickable {
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.messages-list-row.is-clickable:hover {
+  background: color-mix(in oklch, var(--surface-subtle) 75%, var(--surface));
+}
+
+/* Section cards */
+.messages-card {
+  display: grid;
+  gap: 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.messages-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.messages-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: var(--text-body, 14px);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.messages-card-actions-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.messages-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  min-width: 0;
+}
+
+.messages-form-grid .choice-picker,
+.messages-form-grid .choice-picker-trigger,
+.msg-writeback-grid .choice-picker,
+.msg-writeback-grid .choice-picker-trigger {
+  width: 100%;
+}
+
+.messages-form-grid .choice-picker-trigger,
+.msg-writeback-grid .choice-picker-trigger {
+  min-height: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: var(--text-base, 13px);
+}
+
+.messages-inline-empty {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px dashed var(--border);
+  background: color-mix(in oklch, var(--surface-subtle) 65%, var(--surface));
+  color: var(--muted-foreground);
+  font-size: var(--text-sm, 12px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.messages-span-full {
+  grid-column: 1 / -1;
+}
+
+.msg-inline-switch,
+.msg-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-base, 13px);
+  color: var(--foreground);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* Status dots (used in NavTree leaves & cards) */
+.msg-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 7px;
+  display: inline-block;
+  background: var(--muted-foreground);
+}
+
+.msg-status-dot.is-online {
+  background: var(--success);
+}
+
+.msg-status-dot.is-error {
+  background: var(--destructive);
+}
+
+.msg-status-dot.is-warning,
+.msg-status-dot.is-running {
+  background: var(--warning);
+}
+
+.msg-status-dot.is-outbound-only {
+  background: var(--accent);
+}
+
+.msg-status-dot.is-idle {
+  background: color-mix(in oklch, var(--muted-foreground) 50%, transparent);
+}
+
+.msg-tree-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: var(--text-xs, 11px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in oklch, var(--destructive) 14%, var(--surface));
+  color: var(--destructive);
+}
+
+/* Delivery class badges — restrained, token-driven */
+.msg-class-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: var(--text-xs, 11px);
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.msg-class-interaction {
+  background: color-mix(in oklch, var(--warning) 10%, var(--surface));
+  border-color: color-mix(in oklch, var(--warning) 30%, var(--border));
+  color: var(--warning);
+}
+
+.msg-class-bulk {
+  background: color-mix(in oklch, var(--accent) 10%, var(--surface));
+  border-color: color-mix(in oklch, var(--accent) 30%, var(--border));
+  color: var(--accent);
+}
+
+.msg-class-conversation {
+  background: color-mix(in oklch, var(--success) 10%, var(--surface));
+  border-color: color-mix(in oklch, var(--success) 30%, var(--border));
+  color: var(--success);
+}
+
+/* Pending banner & unified 4-cell KPI strip (Overview) */
+.msg-pending-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: var(--radius-lg, 12px);
+  border: 1px solid color-mix(in oklch, var(--warning) 36%, var(--border));
+  background: color-mix(in oklch, var(--warning) 8%, var(--surface));
+}
+
+.msg-pending-banner-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-base, 13px);
+  color: var(--foreground);
+}
+
+.msg-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.msg-kpi-cell {
+  display: grid;
+  gap: 4px;
+  padding: 14px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.msg-kpi-cell + .msg-kpi-cell {
+  border-left: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+}
+
+.msg-kpi-cell:hover {
+  background: color-mix(in oklch, var(--surface-subtle) 75%, var(--surface));
+}
+
+.msg-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+}
+
+.msg-kpi-cell strong {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+/* ==========================================================================
+   3-Column Fixed-Lane Flow Graph (Sources -> Routes -> Targets)
+   ========================================================================== */
+
+.msg-flow-shell {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.msg-flow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.msg-flow-lane-labels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 1;
+  gap: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.msg-flow-lane-labels span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.msg-flow-viewport {
+  position: relative;
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.msg-flow-svg {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+  pointer-events: none;
+}
+
+.msg-flow-edge {
+  fill: none;
+  stroke: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  stroke-width: 1.75;
+  transition: stroke 140ms ease, stroke-width 140ms ease, opacity 140ms ease;
+}
+
+.msg-flow-edge.is-legacy {
+  stroke-dasharray: 5 4;
+}
+
+.msg-flow-edge.is-disabled {
+  opacity: 0.35;
+}
+
+.msg-flow-edge.is-highlighted {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  opacity: 1;
+}
+
+.msg-flow-edge.is-dimmed {
+  opacity: 0.14;
+}
+
+.msg-flow-columns {
+  position: absolute;
+  inset: 0;
+  min-width: 720px;
+  pointer-events: none;
+}
+
+.msg-flow-col {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 26.05%;
+}
+
+.msg-flow-col[data-lane='source'] {
+  left: 1.86%;
+}
+
+.msg-flow-col[data-lane='route'] {
+  left: 36.98%;
+}
+
+.msg-flow-col[data-lane='target'] {
+  left: 72.09%;
+}
+
+.msg-flow-node {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 4%, transparent);
+  transition: border-color 140ms ease, opacity 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.msg-flow-node:hover,
+.msg-flow-node.is-highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 2px 8px color-mix(in oklab, var(--accent) 16%, transparent);
+}
+
+.msg-flow-node.is-legacy {
+  border-style: dashed;
+}
+
+.msg-flow-node.is-muted {
+  opacity: 0.65;
+}
+
+.msg-flow-node.is-warning {
+  border-color: color-mix(in oklab, #d97706 55%, var(--border));
+}
+
+.msg-flow-node.is-dimmed {
+  opacity: 0.28;
+}
+
+.msg-flow-node-icon {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  color: var(--muted-foreground);
+}
+
+.msg-flow-node.is-route .msg-flow-node-icon {
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+}
+
+.msg-flow-node-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.msg-flow-node-body strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-flow-node-body span {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-flow-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 18px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted-foreground);
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.msg-flow-empty p {
+  margin: 0;
+}
+
+/* ==========================================================================
+   M:N Route Editor (Flattened single-layer rhythm)
+   ========================================================================== */
+
+.msg-route-policy-box {
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md, 8px);
+  background: color-mix(in oklch, var(--surface-subtle) 65%, var(--surface));
+}
+
+.msg-route-policy-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.msg-route-policy-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-base, 13px);
+  color: var(--foreground);
+}
+
+.msg-policy-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.msg-policy-fixed-note {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+}
+
+.msg-route-mn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.msg-route-column {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 14px;
+  border-radius: var(--radius-md, 8px);
+  background: color-mix(in oklch, var(--surface-subtle) 65%, var(--surface));
+  min-width: 0;
+}
+
+.msg-route-column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-base, 13px);
+}
+
+.msg-route-entries {
+  display: grid;
+  gap: 10px;
+}
+
+.msg-route-entry-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface);
+}
+
+.msg-route-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.msg-route-entry-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-sm, 12px);
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.msg-route-entry-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.msg-route-entry-card input,
+.msg-route-entry-card select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-sm, 12px);
+}
+
+.msg-route-entry-card select {
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  cursor: pointer;
+}
+
+.msg-route-entry-card select:hover:not(:disabled),
+.msg-route-entry-card input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.msg-severity-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.msg-severity-label {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.msg-severity-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.msg-severity-pill:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+
+.msg-severity-pill.is-active.is-warning {
+  background: color-mix(in oklab, #d97706 13%, var(--surface));
+  border-color: color-mix(in oklab, #d97706 42%, var(--border));
+  color: #b45309;
+}
+
+.msg-severity-pill.is-active.is-error {
+  background: color-mix(in oklab, #dc2626 12%, var(--surface));
+  border-color: color-mix(in oklab, #dc2626 40%, var(--border));
+  color: #b91c1c;
+}
+
+.msg-severity-pill.is-active.is-critical {
+  background: color-mix(in oklab, #991b1b 16%, var(--surface));
+  border-color: color-mix(in oklab, #991b1b 48%, var(--border));
+  color: #991b1b;
+}
+
+.msg-cooldown-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.msg-cooldown-preset {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.msg-cooldown-preset:hover:not(:disabled) {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+}
+
+.msg-cooldown-preset.is-active {
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in oklab, var(--accent) 36%, var(--border));
+  color: var(--accent);
+}
+
+/* ==========================================================================
+   Pending Approvals Inbox
+   ========================================================================== */
+
+.msg-inbox-list {
+  display: grid;
+  gap: 12px;
+}
+
+.msg-inbox-card.is-open {
+  border-color: color-mix(in oklab, var(--accent) 30%, var(--border));
+}
+
+.msg-inbox-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--foreground);
+}
+
+.msg-inbox-details {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.msg-inbox-detail-row {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.msg-inbox-detail-row dt {
+  min-width: 84px;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+.msg-inbox-detail-row dd {
+  margin: 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.msg-inbox-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.msg-inbox-option-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.msg-inbox-hints {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.msg-web-only-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #b45309;
+}
+
+.msg-inbox-resolution {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #15803d;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in oklab, #16a34a 9%, var(--surface));
+}
+
+/* ==========================================================================
+   Event Trace Timeline Modal
+   ========================================================================== */
+
+.msg-trace-body {
+  display: grid;
+  gap: 14px;
+}
+
+.msg-trace-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.msg-trace-timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.msg-trace-stage {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+}
+
+.msg-trace-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.msg-trace-step-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--accent);
+}
+
+.msg-trace-items {
+  display: grid;
+  gap: 7px;
+}
+
+.msg-trace-item {
+  display: grid;
+  gap: 4px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.msg-trace-item-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.msg-trace-item-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.msg-trace-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.msg-trace-error {
+  margin: 0;
+  font-size: 12px;
+  color: #b91c1c;
+}
+
+/* ==========================================================================
+   Identity Binding inline form & Batch Runs
+   ========================================================================== */
+
+.msg-binding-form {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.3fr) minmax(140px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.msg-binding-form input {
+  height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.msg-writeback-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.msg-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--secondary);
+  overflow: hidden;
+}
+
+.msg-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 220ms ease;
+}
+
+.msg-run-stats {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.msg-run-stats.is-seven {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.msg-run-stat {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.msg-run-stat span {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.msg-run-stat strong {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-run-stat.is-succeeded strong {
+  color: #15803d;
+}
+
+.msg-run-stat.is-failed strong {
+  color: #b91c1c;
+}
+
+.msg-run-stat.is-conflict strong {
+  color: #b45309;
+}
+
+.msg-run-stat.is-running strong {
+  color: #b45309;
+}
+
+/* Read-only capabilities status bar, readonly policy chip, Feishu challenge box, free-text inbox form */
+.msg-capabilities-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.msg-policy-readonly {
+  height: 36px;
+  padding: 0 11px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: var(--text-base, 13px);
+}
+
+.msg-challenge-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+}
+
+.msg-challenge-code-panel {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--border));
+  background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+}
+
+.msg-challenge-code-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.msg-challenge-code {
+  font: 700 18px/1.2 ui-monospace, 'Cascadia Code', Consolas, monospace;
+  letter-spacing: 0.08em;
+  color: var(--foreground);
+}
+
+.msg-inbox-freetext-form {
+  display: grid;
+  gap: 8px;
+}
+
+.msg-workitems-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.msg-workitems-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.msg-workitems-table th,
+.msg-workitems-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.msg-workitems-table th {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  background: var(--surface-subtle);
+}
+
+.msg-workitem-output {
+  max-width: 340px;
+  overflow-wrap: anywhere;
+}
+
+/* Provider cards grid (4 channels) */
+.channel-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.channel-provider-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.channel-provider-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.channel-provider-card.is-selected {
+  border-color: var(--foreground);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 18%, transparent);
+  background: color-mix(in oklch, var(--foreground) 2.5%, var(--surface));
+}
+
+.channel-provider-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.channel-provider-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+/* Connection & delivery status badges */
+.msg-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.msg-status-connected,
+.msg-status-succeeded {
+  background: color-mix(in oklch, var(--success) 12%, var(--surface));
+  border-color: color-mix(in oklch, var(--success) 34%, var(--border));
+  color: var(--success);
+}
+
+.msg-status-error,
+.msg-status-failed,
+.msg-status-circuit {
+  background: color-mix(in oklch, var(--destructive) 11%, var(--surface));
+  border-color: color-mix(in oklch, var(--destructive) 34%, var(--border));
+  color: var(--destructive);
+}
+
+.msg-status-paused_auth,
+.msg-status-connecting,
+.msg-status-pending,
+.msg-status-running {
+  background: color-mix(in oklch, var(--warning) 11%, var(--surface));
+  border-color: color-mix(in oklch, var(--warning) 34%, var(--border));
+  color: var(--warning);
+}
+
+.msg-status-disconnected,
+.msg-status-idle,
+.msg-status-skipped {
+  background: var(--secondary);
+  border-color: var(--border);
+  color: var(--muted-foreground);
+}
+
+/* Event Stream + Payload Inspector */
+.messages-events-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 330px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+.messages-event-list {
+  display: grid;
+  gap: 6px;
+  max-height: 560px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.messages-event-row {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.messages-event-row:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.messages-event-row.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 7%, var(--surface));
+}
+
+.messages-event-summary {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.messages-event-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.messages-json-pre {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--foreground);
+  font: 12px/1.6 ui-monospace, 'Cascadia Code', Consolas, monospace;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Table column mapping rows inside AddSubscriptionModal */
+.messages-mapping-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.messages-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(130px, 1.1fr) minmax(110px, 0.9fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.messages-mapping-row input,
+.messages-mapping-row select {
+  min-width: 0;
+  height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 12.5px;
+}
+
+.messages-direction-toggles {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+/* Email Action Safe Confirm Landing Page */
+.email-action-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--surface-subtle);
+}
+
+.email-action-card {
+  width: 100%;
+  max-width: 520px;
+  display: grid;
+  gap: 16px;
+  padding: 26px 28px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 8px 30px color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+.email-action-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.email-action-card h1 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.email-action-summary {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--foreground);
+}
+
+.email-action-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--border));
+  background: color-mix(in oklab, var(--accent) 7%, var(--surface));
+  font-size: 13px;
+}
+
+.email-action-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1023px) {
+  .messages-toolbar .module-context-toggle {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 960px) {
+  .msg-policy-fields,
+  .msg-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .msg-kpi-strip .msg-kpi-cell:nth-child(3) {
+    border-left: 0;
+  }
+
+  .msg-kpi-strip .msg-kpi-cell:nth-child(n + 3) {
+    border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  }
+
+  .msg-route-mn-grid,
+  .msg-writeback-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .msg-run-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 820px) {
+  .messages-events-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .messages-event-list {
+    max-height: 220px;
+  }
+}
+
+@media (max-width: 767px) {
+  .messages-toolbar {
+    padding: 12px 16px;
+  }
+
+  .messages-tabs {
+    padding: 0 12px;
+    overflow-x: auto;
+  }
+
+  .messages-scroll {
+    padding: 16px 14px 32px;
+  }
+
+  .messages-card {
+    padding: 14px;
+  }
+
+  .messages-form-grid,
+  .channel-provider-grid,
+  .messages-mapping-row,
+  .msg-binding-form,
+  .msg-route-entry-row {
+    grid-template-columns: 1fr;
+  }
+}

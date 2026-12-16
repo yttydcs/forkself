@@ -1,0 +1,50 @@
+.remote-pane { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; height:100%; overflow:hidden }
+.remote-pane[hidden],.remote-resource-tree[hidden] { display:none }
+.remote-pane-header { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:nowrap; height:44px; min-height:44px; padding:0 14px; background:var(--surface); border-bottom:1px solid var(--border); min-width:0; max-width:100%; flex-shrink:0 }
+.workspace-pane-split .remote-pane-header { height:40px; min-height:40px; padding:0 12px; gap:8px; background:var(--chrome) }
+.workspace-pane-split.pane-focused .remote-pane-header { background:var(--surface) }
+.split-vertical .remote-pane-header { height:36px; min-height:36px; padding:0 10px; gap:6px }
+.remote-pane-title,.remote-pane-actions { display:flex; align-items:center; gap:8px; min-width:0 }
+.remote-pane-title { flex:1 1 auto; flex-wrap:nowrap }
+.remote-pane-title > svg { color:var(--muted-foreground); flex-shrink:0 }
+.remote-pane-title strong,.remote-pane-title h2 { margin:0; font-size:13.5px; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--foreground) }
+.workspace-pane-split:not(.pane-focused) .remote-pane-title strong,.workspace-pane-split:not(.pane-focused) .remote-pane-title h2 { font-weight:500; color:var(--muted-foreground) }
+.remote-pane-actions { gap:4px; flex:0 0 auto; flex-shrink:0 }
+.remote-pane-actions > .icon-button { width:28px; height:28px; min-height:28px }
+.workspace-pane-split .remote-pane-actions > .icon-button { width:26px; height:26px; min-height:26px }
+.remote-inline-actions { display:flex; align-items:center; padding-left:6px; margin-left:2px; border-left:1px solid var(--border) }
+.remote-inline-actions:first-child { padding-left:0; margin-left:0; border-left:0 }
+.remote-state { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:500; line-height:16px; white-space:nowrap; background:var(--muted); color:var(--muted-foreground) }
+.remote-state i { width:6px; height:6px; border-radius:50%; background:currentColor; flex-shrink:0 }
+.remote-state.remote-active { color:var(--success); background:color-mix(in oklab, var(--success) 10%, var(--surface)) }
+.remote-state.remote-connecting { color:var(--foreground); background:var(--accent-soft) }
+.remote-state.remote-failed,.remote-state.remote-lost { color:var(--destructive); background:color-mix(in oklab, var(--destructive) 10%, var(--surface)) }
+.remote-state.remote-closed { color:var(--muted-foreground); background:var(--muted) }
+.remote-terminal { flex:1; min-height:140px; min-width:0; overflow:hidden; padding:10px 12px; background:#141414 }
+.remote-terminal .xterm { height:100% }
+.remote-log-output { flex:1; min-height:0; overflow:auto; margin:0; padding:16px; font:12px/1.65 ui-monospace,Consolas,monospace; white-space:pre; background:var(--surface) }
+.remote-feedback { padding:8px 14px; display:flex; align-items:flex-start; gap:8px; min-width:0; overflow-wrap:anywhere }
+.remote-scope { color:var(--muted-foreground); font-size:11px; overflow-wrap:anywhere; padding:5px 12px }
+.remote-pane-title .remote-scope { padding:0 }
+.remote-kube-content { flex:1; min-height:0; overflow:auto; padding:20px max(24px, calc((100% - 960px) / 2 + 24px)) 28px; display:flex; flex-direction:column; gap:10px; min-width:0 }
+.remote-service-row { display:flex; align-items:center; gap:8px; min-width:0; min-height:34px; padding:0 8px; border-radius:6px; font-size:13px }
+.remote-service-row > svg { color:var(--muted-foreground); flex-shrink:0 }
+.remote-service-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.remote-service-row > small { color:var(--muted-foreground); font-size:11px; flex-shrink:0 }
+.remote-service-row > code { font-size:11px; overflow-wrap:anywhere; min-width:0 }
+.remote-tree-error { display:flex; align-items:center; flex-wrap:wrap; gap:6px; color:var(--destructive); font-size:12px; line-height:1.55; overflow-wrap:anywhere; padding:4px 8px; margin:0 }
+.remote-resource-tree { display:grid; gap:1px; min-width:0; margin-top:0 }
+.remote-resource-tree.is-collapsed { display:flex; flex-direction:column; align-items:center; gap:4px; width:100% }
+.remote-workload { border-bottom:1px solid var(--border); padding:4px 0; min-width:0 }
+.remote-pagination { display:flex; align-items:center; gap:8px; padding-top:4px }
+.remote-dot { width:6px; min-width:6px; max-width:6px; height:6px; border-radius:50%; background:var(--muted-foreground); flex:0 0 6px }
+.remote-dot.ready { background:var(--success) }.remote-dot.warning { background:var(--warning) }.remote-dot.unknown { opacity:.45 }
+.remote-dot.pending { width:10px; min-width:10px; max-width:10px; height:10px; flex:0 0 10px; border:1.5px solid var(--border); border-top-color:var(--foreground); background:transparent; animation:remote-spin .9s linear infinite }
+.remote-fingerprint { font-size:12px; line-height:1.7; overflow-wrap:anywhere; white-space:pre-wrap }
+.remote-confirm { display:flex; align-items:center; gap:8px; font-size:12px; line-height:1.7 }
+.remote-exact-target,.remote-counts { font-size:12px; overflow-wrap:anywhere; color:var(--muted-foreground) }
+@keyframes remote-spin { to { transform:rotate(360deg) } }
+@media(prefers-reduced-motion:reduce){ .remote-dot.pending { animation:none } }
+@media(max-width:767px){ .remote-pane-header { height:44px; min-height:44px; padding:0 12px; gap:6px; flex-wrap:nowrap }.remote-pane-title { gap:6px }.remote-pane-title > svg { display:none }.remote-pane-title .remote-state { font-size:11px; padding:1px 6px }.remote-pane-actions { gap:2px }.remote-inline-actions { padding-left:4px; margin-left:2px } }
+@media(max-width:600px){ .remote-kube-content { padding:12px }.remote-pane-actions .icon-button { min-height:40px; min-width:40px; width:40px; height:40px } }
+@media(pointer:coarse){ .remote-pane-actions .icon-button { min-height:44px; min-width:44px; width:44px; height:44px } }

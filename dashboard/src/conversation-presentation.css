@@ -1,0 +1,93 @@
+.transcript .message-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-left: auto;
+}
+
+.transcript .message-user .message-meta {
+  justify-content: flex-end;
+}
+
+.transcript .message-user .message-avatar { order: 2 }
+.transcript .message-user .message-meta time { margin-left: 0 }
+
+.transcript .message-user .message-content {
+  margin-left: 0;
+  max-width: min(85%, 680px);
+  border-radius: 12px 4px 12px 12px;
+  text-align: left;
+}
+
+.streaming-text-chunk { animation: conversation-text-enter 220ms ease-out both }
+@keyframes conversation-text-enter { from { opacity: .25 } to { opacity: 1 } }
+
+.conversation-activity { display: flex; align-items: center; gap: 7px; min-height: 28px; margin: 6px 0 18px 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.5 }
+.conversation-activity > svg { flex-shrink: 0 }
+.conversation-activity-label { white-space: nowrap }
+.conversation-activity-live .conversation-activity-label { font-size: 12.5px; font-weight: 500 }
+.conversation-activity-detail { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8 }
+.conversation-activity-elapsed { flex-shrink: 0; color: var(--muted-foreground); opacity: .65; font-size: 11px; font-variant-numeric: tabular-nums }
+
+.tool-call-card {
+  margin: 0 0 12px 0;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.tool-call-details { margin: 0; border: 0; background: transparent }
+.tool-call-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 36px;
+  min-width: 0;
+  padding: 9px 12px;
+  list-style: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.tool-call-heading::-webkit-details-marker { display: none }
+.tool-call-heading:hover { background: var(--surface) }
+.tool-call-heading:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.tool-call-heading > svg { flex-shrink: 0 }
+.tool-call-heading strong { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 60% }
+.tool-call-preview { min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--muted-foreground); opacity: .85 }
+.tool-call-state { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex-shrink: 0; white-space: nowrap; font-size: 11px }
+.tool-call-state svg { flex-shrink: 0 }
+.tool-call-chevron { flex-shrink: 0; transition: transform 150ms ease }
+.tool-call-details[open] > .tool-call-heading > .tool-call-chevron { transform: rotate(180deg) }
+.tool-call-running .tool-call-state svg { animation: conversation-tool-spin 1s linear infinite }
+.tool-call-failed .tool-call-state { color: var(--destructive) }
+.tool-call-body { border-top: 1px solid var(--border); background: var(--surface) }
+.tool-call-section { border-top: 1px solid var(--border) }
+.tool-call-section:first-child { border-top: 0 }
+.tool-call-section h4 { font-size: 11px; font-weight: 500; color: var(--muted-foreground); margin: 10px 12px 6px }
+.tool-call-card pre { padding: 0 12px 10px; margin: 0; border: 0; background: var(--surface); max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6 }
+.tool-call-raw { border-top: 1px solid var(--border) }
+.tool-call-raw:first-child { border-top: 0 }
+.tool-call-raw > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; list-style: none; font-size: 11px; color: var(--muted-foreground); cursor: pointer }
+.tool-call-raw > summary::-webkit-details-marker { display: none }
+.tool-call-raw > summary:hover { color: var(--foreground) }
+.tool-call-raw[open] > summary > .tool-call-raw-chevron { transform: rotate(180deg) }
+.tool-call-raw > pre { padding: 8px 12px 10px; border-top: 1px solid var(--border) }
+@keyframes conversation-tool-spin { to { transform: rotate(360deg) } }
+
+@media (max-width: 767px) {
+  .transcript .message-user .message-content { max-width: 90% }
+  .tool-call-card { margin-left: 0; max-width: 100% }
+  .conversation-activity { margin-left: 0 }
+}
+
+@media (pointer: coarse) {
+  .tool-call-heading { min-height: 44px }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streaming-text-chunk, .tool-call-running .tool-call-state svg { animation: none }
+}

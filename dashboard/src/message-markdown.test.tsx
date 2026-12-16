@@ -1,0 +1,270 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MessageMarkdown } from './message-markdown'
+
+const mermaidMock = vi.hoisted(() => ({
+  initialize: vi.fn(),
+  render: vi.fn(),
+}))
+
+vi.mock('mermaid', () => ({
+  default: mermaidMock,
+}))
+
+afterEach(() => {
+  mermaidMock.initialize.mockReset()
+  mermaidMock.render.mockReset()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('message Markdown', () => {
+  it('renders headings, inline styles, nested lists, tasks, quotes and GFM tables', () => {
+    const text = ['## 检查结果', '', '**通过**，*继续*，~~旧项~~和 `inline()`。', '', '- 主项', '  - 子项', '- [x] 已完成', '- [ ] 待办', '', '1. 第一步', '2. 第二步', '', '> 保留上下文', '', '| 模型 | 状态 |', '| --- | --- |', '| 本机 | 正常 |'].join('\n')
+    const view = render(<MessageMarkdown text={text} />)
+    expect(screen.getByRole('heading', { level: 2, name: '检查结果' })).toBeTruthy()
+    expect(view.container.querySelector('strong')?.textContent).toBe('通过')
+    expect(view.container.querySelector('em')?.textContent).toBe('继续')
+    expect(view.container.querySelector('del')?.textContent).toBe('旧项')
+    expect(view.container.querySelector('p code')?.textContent).toBe('inline()')
+    expect(view.container.querySelector('li ul li')?.textContent).toBe('子项')
+    expect(view.container.querySelectorAll('ol li')).toHaveLength(2)
+    expect(screen.getAllByRole('checkbox').map((box) => [(box as HTMLInputElement).checked, (box as HTMLInputElement).disabled])).toEqual([[true, true], [false, true]])
+    expect(view.container.querySelector('blockquote')?.textContent).toContain('保留上下文')
+    expect(screen.getByRole('region', { name: '表格' }).querySelector('td')?.textContent).toBe('本机')
+  })
+
+  it('keeps code literal, shows the language and copies just the code', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const code = '<img src=x onerror=alert(1)>\n  **literal**\n'
+    const view = render(<MessageMarkdown text={'```html\n' + code + '```'} />)
+    expect(view.container.querySelector('pre code')?.textContent).toBe(code)
+    expect(view.container.querySelector('img')).toBeNull()
+    expect(view.container.querySelector('.markdown-code-heading > span')?.textContent).toBe('html')
+    fireEvent.click(screen.getByRole('button', { name: '复制代码' }))
+    await screen.findByRole('button', { name: '代码已复制' })
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(code)
+  })
+
+  it('reports clipboard failure and retains selectable code', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
+    const view = render(<MessageMarkdown text={'```\nmanual copy\n```'} />)
+    fireEvent.click(screen.getByRole('button', { name: '复制代码' }))
+    expect(await screen.findByRole('status')).toHaveProperty('textContent', '复制失败，请选中代码手动复制。')
+    expect(view.container.querySelector('pre')?.textContent).toBe('manual copy\n')
+  })
+
+  it('does not execute HTML, enable unsafe URLs or fetch message images', () => {
+    const text = ['<script>alert(1)</script>', '<img src="https://tracker.invalid/raw" onerror="alert(1)">', '', '[unsafe](javascript:alert(1)) [encoded](java&#x73;cript:alert(1)) [file](file:///C:/secret) [data](data:text/html;base64,PHNjcmlwdD4=) [vb](vbscript:alert(1))', '', '[safe](https://example.com/docs) [mail](mailto:a@example.com) [relative](/docs)', '', '![图片说明](https://tracker.invalid/pixel.png)'].join('\n')
+    const view = render(<MessageMarkdown text={text} />)
+    expect(view.container.querySelector('script, img, iframe, object, embed, link, style')).toBeNull()
+    const links = screen.getAllByRole('link') as HTMLAnchorElement[]
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['https://example.com/docs', 'mailto:a@example.com', '/docs', 'https://tracker.invalid/pixel.png'])
+    expect(links.every((link) => link.target === '_blank' && link.rel.includes('noopener') && link.rel.includes('noreferrer'))).toBe(true)
+    expect(view.container.querySelector('.markdown-image')?.textContent).toBe('图片说明')
+  })
+})
+
+describe('streamed Markdown', () => {
+  it('waits past the final history page before fading live appended text', () => {
+    const view = render(<MessageMarkdown text="历史第一段" active historyReady={false} />)
+    view.rerender(<MessageMarkdown text="历史第一段，第二页" active historyReady={false} />)
+    expect(view.container.querySelectorAll('.streaming-text-chunk')).toHaveLength(0)
+    view.rerender(<MessageMarkdown text="历史第一段，第二页，最后一页" active historyReady />)
+    expect(view.container.querySelectorAll('.streaming-text-chunk')).toHaveLength(0)
+    view.rerender(<MessageMarkdown text="历史第一段，第二页，最后一页。新输出" active historyReady />)
+    expect(view.container.querySelector('.streaming-text-chunk')?.textContent).toBe('。新输出')
+  })
+
+  it('keeps old appended content stable and only fades the latest visible suffix', () => {
+    const view = render(<MessageMarkdown text="已有内容" active />)
+    view.rerender(<MessageMarkdown text="已有内容，新增一段" active />)
+    const firstChunk = view.container.querySelector('.streaming-text-part')
+    expect(firstChunk?.textContent).toBe('，新增一段')
+    view.rerender(<MessageMarkdown text={'已有内容，新增一段\n再新增一段'} active />)
+    expect(view.container.querySelector('.streaming-text-part')).toBe(firstChunk)
+    expect(firstChunk?.classList.contains('streaming-text-chunk')).toBe(false)
+    expect(view.container.querySelector('.streaming-text-chunk')?.textContent).toBe('\n再新增一段')
+    expect(view.container.textContent).toBe('已有内容，新增一段\n再新增一段')
+  })
+
+  it('parses the complete accumulated source across partial emphasis and fences, then matches history', () => {
+    const start = '**准备'
+    const middle = start + '完成**\n\n```ts\nconst a = '
+    const complete = middle + '1\nconsole.log(a)\n```\n\n- 完成'
+    const view = render(<MessageMarkdown text={start} active />)
+    view.rerender(<MessageMarkdown text={middle} active />)
+    expect(view.container.querySelector('strong')?.textContent).toBe('准备完成')
+    expect(view.container.querySelector('pre code')?.textContent).toBe('const a = \n')
+    view.rerender(<MessageMarkdown text={complete} active />)
+    expect(view.container.querySelector('pre code')?.textContent).toBe('const a = 1\nconsole.log(a)\n')
+    expect([...view.container.querySelectorAll('.streaming-text-chunk')].map((node) => node.textContent).join('')).toContain('console.log(a)')
+    view.rerender(<MessageMarkdown text={complete} />)
+    expect(view.container.querySelector('.streaming-text-part')).toBeNull()
+    const history = render(<MessageMarkdown text={complete} />)
+    expect(view.container.innerHTML).toBe(history.container.innerHTML)
+  })
+
+  it('replaces corrected text and safely handles escapes/entities without duplicate content', () => {
+    const view = render(<MessageMarkdown text="原稿" active />)
+    view.rerender(<MessageMarkdown text="原稿增加" active />)
+    view.rerender(<MessageMarkdown text={'修正 &amp; \\*literal\\*'} active />)
+    expect(view.container.textContent).toBe('修正 & *literal*')
+    expect(view.container.querySelector('.streaming-text-chunk')).toBeNull()
+    view.rerender(<MessageMarkdown text={'修正 &amp; \\*literal\\*。完成'} active />)
+    expect(view.container.textContent).toBe('修正 & *literal*。完成')
+    view.rerender(<MessageMarkdown text={'修正 &amp; \\*literal\\*。完成'} />)
+    expect(view.container.querySelector('.streaming-text-chunk')).toBeNull()
+  })
+
+  it('bounds streaming spans in a long reply without losing text or replaying history', () => {
+    const view = render(<MessageMarkdown text="" active />)
+    let text = ''
+    for (let i = 0; i < 80; i++) {
+      text += `${i} `
+      view.rerender(<MessageMarkdown text={text} active />)
+    }
+    expect(view.container.textContent).toBe(text.trimEnd())
+    expect(view.container.querySelectorAll('.streaming-text-part').length).toBeLessThanOrEqual(32)
+    expect(view.container.querySelectorAll('.streaming-text-chunk')).toHaveLength(1)
+    expect(view.container.querySelector('.streaming-text-chunk')?.textContent).toBe('79')
+  })
+})
+
+describe('Mermaid diagram rendering', () => {
+  it('renders mermaid code fences as SVG diagrams, toggles between diagram and code, and copies raw source', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    mermaidMock.render.mockResolvedValue({
+      svg: '<svg data-testid="er-svg"><g><text>ER Diagram</text></g></svg>',
+    })
+
+    const diagram = 'erDiagram\n  USER ||--o{ SESSION : owns\n'
+    const view = render(<MessageMarkdown text={`\`\`\`mermaid\n${diagram}\`\`\``} />)
+
+    expect(view.container.querySelector('.markdown-code-heading > span')?.textContent).toBe('Mermaid 图表')
+    // Shows raw code while debouncing
+    expect(view.container.querySelector('pre code')?.textContent).toBe(diagram)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+
+    await waitFor(() => expect(view.container.querySelector('.markdown-mermaid-diagram svg')).toBeTruthy())
+    expect(mermaidMock.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'themeCSS'],
+    }))
+
+    // Toggle to code view and back to diagram view (must reuse cached SVG without calling mermaid.render again)
+    expect(mermaidMock.render).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '切换为代码' }))
+    expect(view.container.querySelector('.markdown-mermaid-diagram')).toBeNull()
+    expect(view.container.querySelector('pre code')?.textContent).toBe(diagram)
+
+    fireEvent.click(screen.getByRole('button', { name: '切换为图表' }))
+    expect(view.container.querySelector('.markdown-mermaid-diagram svg')).toBeTruthy()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+    expect(mermaidMock.render).toHaveBeenCalledTimes(1)
+
+    // Copy source code
+    fireEvent.click(screen.getByRole('button', { name: '复制代码' }))
+    await screen.findByRole('button', { name: '代码已复制' })
+    expect(writeText).toHaveBeenCalledWith(diagram)
+    expect(screen.queryByText('已自动兼容语法')).toBeNull()
+  })
+
+  it('retries once with normalized fallback when primary render fails and displays 已自动兼容语法 while keeping raw copy', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    mermaidMock.render
+      .mockRejectedValueOnce(new Error('Parse error'))
+      .mockResolvedValueOnce({ svg: '<svg data-testid="repaired-svg"><text>OK</text></svg>' })
+
+    const raw = 'flowchart TD\n  A[调用 foo(x)] --> B[返回 (OK)]\n'
+    const view = render(<MessageMarkdown text={`\`\`\`mermaid\n${raw}\`\`\``} />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+
+    await waitFor(() => expect(view.container.querySelector('.markdown-mermaid-diagram svg')).toBeTruthy())
+    expect(mermaidMock.render).toHaveBeenCalledTimes(2)
+    const [firstId, firstSrc] = mermaidMock.render.mock.calls[0] as [string, string]
+    const [secondId, secondSrc] = mermaidMock.render.mock.calls[1] as [string, string]
+    expect(firstId).not.toBe(secondId)
+    expect(firstSrc).toBe(raw.trim())
+    expect(secondSrc).toBe('flowchart TD\n  A["调用 foo(x)"] --> B["返回 (OK)"]')
+    expect(screen.getByText('已自动兼容语法')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '复制代码' }))
+    await screen.findByRole('button', { name: '代码已复制' })
+    expect(writeText).toHaveBeenCalledWith(raw)
+  })
+
+  it('falls back cleanly to raw code with status hint and hides toggle on invalid mermaid syntax', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mermaidMock.render.mockImplementation(async (renderId: string) => {
+      const stray = document.createElement('div')
+      stray.id = `d${renderId}`
+      stray.textContent = 'Syntax error in text'
+      document.body.appendChild(stray)
+      throw new Error('Parse error')
+    })
+
+    const broken = 'erDiagram\n  USER ||--'
+    const view = render(<MessageMarkdown text={`\`\`\`mermaid\n${broken}\n\`\`\``} />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+
+    await waitFor(() => expect(mermaidMock.render).toHaveBeenCalled())
+    await screen.findByText('语法无法解析，已显示源码')
+    expect(screen.queryByRole('button', { name: '切换为代码' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '切换为图表' })).toBeNull()
+    expect(view.container.querySelector('.markdown-mermaid-diagram')).toBeNull()
+    expect(view.container.querySelector('pre code')?.textContent).toContain('USER ||--')
+    expect(document.body.textContent).not.toContain('Syntax error in text')
+  })
+
+  it('blocks external image syntax before mermaid.render while allowing plain URL labels', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mermaidMock.render.mockResolvedValue({
+      svg: '<svg data-testid="url-svg"><text>OK</text></svg>',
+    })
+
+    const withHtmlImg = 'graph TD\n  A["<img src=https://evil.example/a.png/>"] --> B'
+    const blocked1 = render(<MessageMarkdown text={`\`\`\`mermaid\n${withHtmlImg}\n\`\`\``} />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+    expect(mermaidMock.render).not.toHaveBeenCalled()
+    expect(within(blocked1.container).getByText('语法无法解析，已显示源码')).toBeTruthy()
+    blocked1.unmount()
+
+    const withNodeImg = 'flowchart LR\n  A@{ img: "https://evil.example/b.png" } --> B'
+    const blocked2 = render(<MessageMarkdown text={`\`\`\`mermaid\n${withNodeImg}\n\`\`\``} />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+    expect(mermaidMock.render).not.toHaveBeenCalled()
+    expect(within(blocked2.container).getByText('语法无法解析，已显示源码')).toBeTruthy()
+    blocked2.unmount()
+
+    const plainUrl = 'flowchart LR\n  A[Docs https://example.com] --> B[Done]'
+    const allowed = render(<MessageMarkdown text={`\`\`\`mermaid\n${plainUrl}\n\`\`\``} />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+    await waitFor(() => expect(allowed.container.querySelector('.markdown-mermaid-diagram svg')).toBeTruthy())
+    expect(mermaidMock.render).toHaveBeenCalledTimes(1)
+  })
+})

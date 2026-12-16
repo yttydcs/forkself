@@ -1,0 +1,420 @@
+.system-settings-canvas {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--background);
+}
+
+/* Unified 52px PageHeader (exact parity with Data Table, Scripts & Messages) */
+.system-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  flex-wrap: wrap;
+  min-height: var(--page-header-height, 52px);
+  padding: 8px var(--space-5, 20px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.system-settings-header .module-context-toggle {
+  display: none;
+  flex-shrink: 0;
+}
+
+.system-settings-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.system-settings-header-left h1 {
+  margin: 0;
+  font-size: var(--text-title, 16px);
+  line-height: var(--leading-title, 1.35);
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-settings-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.system-settings-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.system-settings-page {
+  width: 100%;
+  max-width: var(--measure-reading, 780px);
+  margin: 0 auto;
+  min-width: 0;
+  padding: 22px 28px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.system-settings-inline-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+}
+
+.system-settings-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+
+.system-settings-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.system-settings-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
+.system-settings-section-head h2 {
+  margin: 0;
+  font-size: var(--text-base, 13px);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.system-settings-section-head p {
+  margin: 3px 0 0;
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+  line-height: 1.5;
+}
+
+.system-settings-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Unified grouped settings container (macOS / Linear / Vercel pattern) */
+.system-settings-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.system-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 15px 18px;
+  min-width: 0;
+}
+
+.system-settings-row + .system-settings-row {
+  border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+}
+
+.system-settings-row.is-sub {
+  padding-left: 30px;
+  background: color-mix(in oklch, var(--surface-subtle) 55%, var(--surface));
+}
+
+.system-settings-row.is-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.system-settings-row-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.system-settings-row-copy label {
+  font-size: var(--text-base, 13px);
+  font-weight: 500;
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.system-settings-row-copy span {
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+  line-height: 1.5;
+}
+
+.system-settings-row-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.system-settings-row-control.is-compact {
+  width: 196px;
+}
+
+.system-settings-row-control.is-target {
+  width: 280px;
+}
+
+.system-settings-interval-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.system-settings-check-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid color-mix(in oklch, var(--warning) 45%, var(--border));
+  background: color-mix(in oklch, var(--warning) 10%, var(--surface));
+  color: var(--foreground);
+  font-size: var(--text-sm, 12px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.system-settings-check-warning > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
+/* Releases inside unified group */
+.system-release-row {
+  display: grid;
+  gap: 10px;
+  padding: 15px 18px;
+  min-width: 0;
+}
+
+.system-release-row + .system-release-row {
+  border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+}
+
+.system-release-row.is-target {
+  background: color-mix(in oklch, var(--success) 3.5%, var(--surface));
+}
+
+.system-release-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.system-release-identity {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.system-release-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.system-release-version {
+  font-size: var(--text-body, 14px);
+  font-weight: 600;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.system-release-sub {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+}
+
+.system-release-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.system-release-artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.system-artifact-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-subtle);
+  font-size: var(--text-sm, 12px);
+  color: var(--foreground);
+  min-width: 0;
+}
+
+.system-artifact-platform {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.system-artifact-meta {
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.system-artifact-sha {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs, 11px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-releases-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  color: var(--muted-foreground);
+}
+
+.system-releases-empty p {
+  margin: 0;
+  font-size: var(--text-base, 13px);
+  color: var(--muted-foreground);
+  line-height: 1.65;
+}
+
+.system-settings-modal {
+  max-width: min(560px, calc(100vw - 32px));
+}
+
+.system-settings-modal-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.system-upload-file-box {
+  display: grid;
+  gap: 6px;
+}
+
+.system-upload-file-meta {
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.system-upload-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.system-upload-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-sm, 12px);
+  color: var(--muted-foreground);
+}
+
+.system-upload-progress-track {
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--secondary);
+  overflow: hidden;
+}
+
+.system-upload-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 140ms ease;
+}
+
+@media (max-width: 1023px) {
+  .system-settings-header .module-context-toggle {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 767px) {
+  .system-settings-page {
+    padding: 20px 16px 40px;
+    gap: 22px;
+  }
+
+  .system-settings-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .system-settings-row.is-sub {
+    padding-left: 20px;
+  }
+
+  .system-settings-row-control.is-compact,
+  .system-settings-row-control.is-target {
+    width: 100%;
+  }
+
+  .system-artifact-pill {
+    flex-wrap: wrap;
+  }
+}

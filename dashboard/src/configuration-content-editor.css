@@ -1,0 +1,66 @@
+.configuration-content-editor {
+  --configuration-token-property: #286ca0;
+  --configuration-token-string: #2d7b59;
+  --configuration-token-number: #986026;
+  --configuration-token-keyword: #7057a1;
+  min-width: 0;
+  max-width: 100%;
+}
+.dark .configuration-content-editor {
+  --configuration-token-property: #84bde3;
+  --configuration-token-string: #8cc6a4;
+  --configuration-token-number: #dfb779;
+  --configuration-token-keyword: #bdace6;
+}
+.configuration-code-editor { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius, 8px); background: var(--surface) }
+.configuration-code-editor:focus-within { border-color: var(--border-strong) }
+.configuration-editor-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 7px; border-bottom: 1px solid var(--border); background: var(--surface-subtle); flex-wrap: wrap }
+.configuration-editor-toolbar:has(> .configuration-editor-mode:only-child) { justify-content: flex-end }
+.configuration-editor-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0 }
+.configuration-editor-tools .button { min-width: 30px; min-height: 30px; padding: 5px 6px; border-radius: 5px }
+.configuration-editor-mode { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding: 2px; background: var(--secondary); border-radius: 6px }
+.configuration-editor-mode button { border: 0; border-radius: 4px; padding: 4px 9px; min-height: 28px; color: var(--muted-foreground); background: transparent; font-size: 12px }
+.configuration-editor-mode button[aria-selected='true'] { background: var(--surface); color: var(--foreground); box-shadow: 0 1px 3px #00000012 }
+.configuration-code-editor-host { min-width: 0; max-width: 100% }
+.configuration-code-editor .cm-editor { min-height: var(--configuration-editor-min-height, 260px); background: var(--surface); color: var(--foreground); font-size: 13px }
+.configuration-code-editor .cm-editor.cm-focused { outline: 0 }
+.configuration-code-editor .cm-scroller { min-width: 0; min-height: var(--configuration-editor-min-height, 260px); max-height: var(--configuration-editor-max-height, 55dvh); overflow: auto; font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; line-height: 1.7 }
+.configuration-code-editor .cm-content { min-width: 0; padding: 12px 0; caret-color: var(--foreground); overflow-wrap: anywhere }
+.configuration-code-editor .cm-line { padding: 0 12px }
+.configuration-code-editor .cm-gutters { border-right: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted-foreground); font-size: 11px }
+.configuration-code-editor .cm-activeLine, .configuration-code-editor .cm-activeLineGutter { background: color-mix(in oklab, var(--accent-soft) 55%, transparent) }
+.configuration-code-editor .cm-selectionBackground, .configuration-code-editor .cm-focused .cm-selectionBackground { background: color-mix(in oklab, var(--accent) 20%, transparent) !important }
+.configuration-code-editor .cm-tooltip { color: var(--foreground); background: var(--surface); border: 1px solid var(--border); border-radius: 6px }
+.configuration-code-editor .cm-foldPlaceholder { border: 1px solid var(--border); border-radius: 3px; color: var(--muted-foreground); background: var(--muted) }
+.configuration-code-editor .cm-matchingBracket { outline: 1px solid var(--border-strong); background: var(--accent-soft) }
+.configuration-code-editor.is-readonly .cm-content { color: var(--muted-foreground) }
+.configuration-code-editor .cm-placeholder { color: var(--muted-foreground); pointer-events: none }
+.configuration-editor-status { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 6px 11px; border-top: 1px solid var(--border); color: var(--muted-foreground); background: var(--surface-subtle); font-size: 10px; line-height: 1.5 }
+.configuration-json-diagnostics { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 11px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; overflow-wrap: anywhere }
+.configuration-json-diagnostics.has-error { color: var(--destructive) }
+.configuration-json-diagnostics .button { flex-shrink: 0 }
+.configuration-editor-error { margin: 0; padding: 8px 11px; border-top: 1px solid var(--border); color: var(--destructive); font-size: 12px }
+.configuration-markdown-preview { min-height: var(--configuration-editor-min-height, 260px); max-height: var(--configuration-editor-max-height, 55dvh); overflow: auto; padding: 16px 20px; color: var(--foreground); font-size: 14px; font-weight: 400; line-height: 1.75; overflow-wrap: anywhere }
+.configuration-markdown-preview > :first-child { margin-top: 0 }
+.configuration-markdown-preview > :last-child { margin-bottom: 0 }
+.configuration-markdown-preview h1, .configuration-markdown-preview h2, .configuration-markdown-preview h3 { line-height: 1.35; margin: 1.4em 0 .6em }
+.configuration-markdown-preview h1 { font-size: 1.65em }.configuration-markdown-preview h2 { font-size: 1.35em }.configuration-markdown-preview h3 { font-size: 1.1em }
+.configuration-markdown-preview p, .configuration-markdown-preview ul, .configuration-markdown-preview ol { margin: .7em 0 }
+.configuration-markdown-preview a { color: var(--configuration-token-property); text-underline-offset: 3px }
+.configuration-markdown-preview pre { max-width: 100%; overflow: auto; padding: 12px; border-radius: 6px; background: var(--muted); font-size: 12px }
+.configuration-markdown-preview code { white-space: pre-wrap; overflow-wrap: anywhere }
+.configuration-markdown-preview blockquote { margin: 1em 0; padding-left: 14px; border-left: 3px solid var(--border-strong); color: var(--muted-foreground) }
+.configuration-markdown-preview table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse }
+.configuration-markdown-preview th, .configuration-markdown-preview td { padding: 6px 10px; border: 1px solid var(--border); text-align: left }
+.configuration-editor-loading, .configuration-editor-load-error { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px; min-height: 180px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius, 8px); color: var(--muted-foreground); font-size: 13px; overflow-wrap: anywhere }
+.configuration-editor-load-error { color: var(--destructive) }
+@media (max-width: 600px) {
+  .configuration-editor-toolbar { gap: 6px; padding: 4px }
+  .configuration-editor-tools { flex-wrap: nowrap; width: 100%; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain }
+  .configuration-editor-tools .button { min-width: 40px; min-height: 44px; padding: 6px; flex-shrink: 0 }
+  .configuration-editor-mode { margin-left: auto }
+  .configuration-editor-mode button { min-height: 40px }
+  .configuration-editor-status { font-size: 10px }
+  .configuration-code-editor .cm-editor, .configuration-code-editor .cm-scroller { min-height: var(--configuration-editor-min-height, 210px) }
+  .configuration-markdown-preview { padding: 12px }
+}

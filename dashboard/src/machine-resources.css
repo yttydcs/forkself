@@ -1,0 +1,12 @@
+.machine-resource-section { width: 100%; min-width: 0; margin-top: 8px }
+.machine-resource-section h3 { margin: 0 0 18px; font-size: 13px; font-weight: 600 }
+.machine-resource-secondary { display: inline-block; margin-left: 10px; color: var(--muted-foreground); font-size: 12px }
+.machine-resource-note { margin: 12px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere }
+.machine-kv-row.machine-capacity-row,
+.machine-info > .machine-capacity-row { align-items: center }
+.machine-capacity-value { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 24px }
+.machine-settings-field { display: flex; align-items: center; gap: 12px }
+.machine-settings-field input { width: 100px; min-height: 36px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--foreground); font: inherit }
+.machine-settings-note { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.7 }
+.machine-settings-feedback { display: grid; gap: 8px }
+@media (max-width: 600px) { .machine-resource-secondary { margin-left: 8px } .machine-settings-field input { min-height: 44px } }

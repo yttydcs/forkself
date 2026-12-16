@@ -1,0 +1,523 @@
+/* Unified Chat Resource Card + Script Milestone Dot-Track
+   Shares exact geometry, spacing, and visual tokens with .delegation-card */
+
+.chat-resource-card {
+  margin: 0 0 12px 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+  transition: border-color 120ms, box-shadow 150ms;
+}
+.chat-resource-card:hover {
+  border-color: var(--border-strong);
+}
+.chat-resource-card.is-live {
+  border-color: color-mix(in oklch, var(--accent) 45%, var(--border));
+}
+
+.chat-resource-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.chat-resource-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chat-resource-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-resource-row {
+  display: block;
+  min-width: 0;
+  border-top: 1px solid color-mix(in oklch, var(--border) 72%, transparent);
+}
+.chat-resource-row:first-child,
+.chat-resource-group-head + .chat-resource-row {
+  border-top: 0;
+}
+.chat-resource-row.is-flash {
+  animation: chat-resource-flash 1.4s ease-out;
+}
+@keyframes chat-resource-flash {
+  0% { background: color-mix(in oklch, var(--accent) 14%, var(--surface)); }
+  100% { background: transparent; }
+}
+
+.chat-resource-row-head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  transition: background 120ms;
+}
+.chat-resource-row-head:hover:not(.is-readonly) {
+  background: color-mix(in oklch, var(--secondary) 55%, transparent);
+}
+
+.chat-resource-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  padding: 9px 8px 9px 12px;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+}
+.chat-resource-row-head.is-readonly .chat-resource-main,
+.chat-resource-row-head.is-readonly .chat-resource-status-btn {
+  cursor: default;
+}
+
+.chat-resource-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.chat-resource-icon-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.chat-resource-body {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.chat-resource-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-resource-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-resource-meta-delta {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+/* Flush-right tail: hover @ sits LEFT of status so right edge NEVER zigzags */
+.chat-resource-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding-right: 12px;
+}
+.chat-resource-cite {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  opacity: 0;
+  font-size: 12px;
+  font-weight: 600;
+  transition: opacity 120ms, background 120ms, color 120ms;
+}
+.chat-resource-row-head:hover .chat-resource-cite,
+.chat-resource-cite:focus-visible {
+  opacity: 1;
+}
+
+.chat-resource-status-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 20px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.chat-resource-open-icon {
+  opacity: 0.55;
+  flex-shrink: 0;
+  transition: opacity 120ms, color 120ms;
+}
+.chat-resource-row-head:hover:not(.is-readonly) .chat-resource-open-icon {
+  opacity: 1;
+  color: var(--foreground);
+}
+
+/* Lifecycle tones */
+.chat-resource-row.tone-deleted .chat-resource-icon {
+  color: var(--destructive);
+  border-color: color-mix(in oklch, var(--destructive) 28%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 5%, var(--surface));
+}
+.chat-resource-row.tone-deleted .chat-resource-title {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
+}
+.chat-resource-row.tone-deleted .chat-resource-meta {
+  opacity: 0.72;
+}
+.chat-resource-row.tone-deleted .chat-resource-status-btn {
+  color: var(--destructive);
+  opacity: 0.85;
+}
+.chat-resource-row.tone-failed .chat-resource-icon {
+  color: var(--destructive);
+  border-color: color-mix(in oklch, var(--destructive) 32%, var(--border));
+}
+.chat-resource-row.tone-failed .chat-resource-status-btn {
+  color: var(--destructive);
+}
+
+/* Inline 3-row mini table preview (zero explanatory footer) */
+.chat-table-preview {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  overflow-x: auto;
+}
+.chat-table-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.chat-table-preview th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: var(--surface-subtle);
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.chat-table-preview td {
+  padding: 5px 12px;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+.chat-table-preview tr:last-child td {
+  border-bottom: 0;
+}
+.chat-table-preview td:first-child {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+/* Script Milestone Dot-Track (shared by chat card & right split log pane) */
+.script-milestone-track {
+  border-top: 1px solid color-mix(in oklch, var(--border) 78%, transparent);
+  background: var(--surface);
+  padding: 9px 14px;
+}
+.script-milestone-track.is-clickable {
+  cursor: pointer;
+}
+.script-milestone-track.in-pane {
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  padding: 10px 16px;
+}
+.script-milestone-rail-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 16px;
+}
+.script-milestone-rail {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  pointer-events: none;
+}
+.script-milestone-rail-fill {
+  position: relative;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--success);
+  transition: width 280ms ease, background 180ms ease;
+}
+.script-milestone-rail-fill.is-running {
+  background: var(--accent);
+}
+.script-milestone-rail-fill.is-running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.45), transparent);
+  animation: script-milestone-shimmer 1.1s linear infinite;
+}
+.script-milestone-rail-fill.is-failed {
+  background: var(--destructive);
+}
+@keyframes script-milestone-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.script-milestone-node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+.script-milestone-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--border-strong);
+  transition: transform 130ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+.script-milestone-track.in-pane .script-milestone-dot {
+  border-color: var(--surface-subtle);
+}
+.script-milestone-node:hover .script-milestone-dot,
+.script-milestone-node:focus-visible .script-milestone-dot {
+  transform: scale(1.3);
+}
+.script-milestone-node.is-done .script-milestone-dot {
+  background: var(--success);
+}
+.script-milestone-node.is-skipped .script-milestone-dot {
+  background: var(--muted-foreground);
+  opacity: 0.6;
+}
+.script-milestone-node.is-running .script-milestone-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 24%, transparent);
+}
+.script-milestone-node.is-failed .script-milestone-dot {
+  background: var(--destructive);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--destructive) 22%, transparent);
+}
+.script-milestone-node.is-pending .script-milestone-dot {
+  background: var(--surface);
+  border: 2px solid var(--border-strong);
+}
+
+/* Session Artifacts Popover in conversation header */
+.session-artifacts-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.workspace-pane-split .session-artifacts-label {
+  display: none;
+}
+.workspace-pane-split .session-artifacts-btn {
+  padding: 4px 6px;
+  gap: 4px;
+}
+@media (max-width: 1023px) {
+  .session-artifacts-label {
+    display: none;
+  }
+}
+.session-artifacts-popover {
+  position: fixed;
+  z-index: 90;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px oklch(0.15 0.01 250 / 0.14), 0 1px 4px oklch(0.15 0.01 250 / 0.06);
+  overflow: hidden;
+}
+.session-artifacts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.session-artifacts-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.session-artifacts-list {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 4px;
+  display: grid;
+  gap: 1px;
+}
+.session-artifacts-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+}
+.session-artifacts-item:hover {
+  background: var(--muted);
+}
+.session-artifacts-item svg {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.session-artifacts-item-body {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.session-artifacts-item-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-artifacts-item-meta {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Split-pane Table & Memory views inside WorkspaceCanvas */
+.workspace-resource-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+.workspace-resource-pane-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.memory-split-reader {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 20px 24px 32px;
+}
+.memory-split-reader-inner {
+  max-width: var(--reading-max);
+  margin: 0 auto;
+}
+.memory-split-reader h3 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.memory-split-summary {
+  margin: 0 0 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.memory-split-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+.memory-split-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+@media (max-width: 767px) {
+  .chat-resource-card {
+    margin-left: 0;
+    max-width: 100%;
+  }
+  .chat-resource-cite {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .script-milestone-rail-fill.is-running::after,
+  .chat-resource-row.is-flash {
+    animation: none;
+  }
+}

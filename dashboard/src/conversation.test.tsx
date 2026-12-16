@@ -1,0 +1,1797 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PlatformApi } from './api'
+import { Conversation, HandoffSessionModal, SaveMemoryDialog, transcript } from './conversation'
+import { buildCodeReviewPrompt, parseUnifiedDiffSections } from './git-diff-modal'
+import type { Machine, Project, ProjectDetail, Session, SessionEvent } from './types'
+
+const capabilities = { prompt: true, interrupt: true, permissions: true, resume: true, steer: false }
+const machine: Machine = { id: 'machine', name: '本机', os: 'windows', arch: 'amd64', version: '1', instanceId: 'instance', capacity: 2, roots: ['C:\\Projects'], harnesses: [], lastSeen: '2026-11-27T12:00:00Z', online: true, revoked: false }
+const session: Session = { id: 'session', machineId: machine.id, harnessId: 'codex', title: '对话', cwd: 'C:\\Projects', status: 'idle', capabilities, createdAt: '2026-11-27T12:00:00Z', updatedAt: '2026-11-27T12:00:00Z' }
+const baseProps = { machine, events: [], eventError: null, onMachine: () => {}, onResume: () => {} }
+const modelError = JSON.stringify({ type: 'error', status: 400, error: { type: 'invalid_request_error', message: "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.", code: 'model_not_found', subreason: 'model_not_accessible_catalog' } })
+function event(sequence: number, type: string, text?: string, data?: Record<string, unknown>): SessionEvent { return { eventId: `event-${sequence}`, sessionId: session.id, sequence, type, text, data, createdAt: session.createdAt } }
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+describe('session inbox', () => {
+  const running: Session = { ...session, status: 'running', capabilities: { ...capabilities, steer: true } }
+  const items = ['第一条', '第二条'].map((text, index) => ({
+    id: `env_${index}`, kind: 'user_message', text, createdAt: session.createdAt,
+  }))
+
+  function renderInbox(fetcher: ReturnType<typeof vi.fn>) {
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    render(
+      <Conversation {...baseProps} session={{ ...running, queuedInboxCount: 2 }} busy={false} onAction={vi.fn()}
+        onLoadSessionInbox={() => api.listSessionInbox(session.id)}
+        onReorderQueuedMessages={ids => api.reorderSessionInbox(session.id, ids)}
+        onSteerQueuedMessage={id => api.steerSessionInbox(session.id, id)}
+        onCancelQueuedMessage={async id => { await api.cancelInboxItem(session.id, id); return true }}
+      />,
+    )
+  }
+
+  it('keeps a new envelope across a slow initial read and deduplicates it on refresh', async () => {
+    let finishRead!: (value: typeof items) => void
+    const load = vi.fn()
+      .mockReturnValueOnce(new Promise(resolve => { finishRead = resolve }))
+      .mockResolvedValueOnce(items)
+      .mockResolvedValueOnce([])
+    const props = {
+      ...baseProps, busy: false, onAction: vi.fn(), onLoadSessionInbox: load,
+      onSendMessage: vi.fn().mockResolvedValue({ queued: true, envelopeId: 'env_1' }),
+    }
+    const view = render(<Conversation {...props} session={{ ...running, queuedInboxCount: 0 }} />)
+    const input = screen.getByLabelText('会话消息')
+    fireEvent.change(input, { target: { value: '第二条' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('待发送 · 1 条')
+    await act(async () => finishRead(items.slice(0, 1)))
+    expect(screen.getByText('待发送 · 2 条')).toBeTruthy()
+    view.rerender(<Conversation {...props} session={{ ...running, queuedInboxCount: 2 }} />)
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    expect(screen.getAllByText('第二条')).toHaveLength(1)
+    view.rerender(<Conversation {...props} session={{ ...running, id: 'other' }} />)
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
+    expect(screen.queryByLabelText('排队中的消息')).toBeNull()
+  })
+
+  it('loads the inbox, persists drops optimistically and rolls back before a keyboard retry', async () => {
+    let rejectOrder!: (error: Error) => void
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items }))
+      .mockReturnValueOnce(new Promise((_, reject) => { rejectOrder = reject }))
+      .mockResolvedValueOnce(Response.json({ items: [...items].reverse() }))
+    renderInbox(fetcher)
+    await screen.findByText('待发送 · 2 条')
+    expect(fetcher.mock.calls[0][0]).toBe('https://controller.example/api/v1/sessions/session/inbox')
+    const first = screen.getByText('第一条').parentElement!
+    const second = screen.getByText('第二条').parentElement!
+    const order = () => Array.from(document.querySelectorAll('.composer-queue-text'), node => node.textContent)
+    fireEvent.dragStart(first, { dataTransfer: { setData: vi.fn() } })
+    fireEvent.dragOver(second)
+    expect(second.dataset.drop).toBe('after')
+    fireEvent.drop(second)
+    expect(order()).toEqual(['第二条', '第一条'])
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    const [url, init] = fetcher.mock.calls[1]
+    expect(url).toBe('https://controller.example/api/v1/sessions/session/inbox/order')
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body)).toEqual({ envelopeIds: ['env_1', 'env_0'] })
+    rejectOrder(new Error('排序失败'))
+    await waitFor(() => expect(order()).toEqual(['第一条', '第二条']))
+    fireEvent.keyDown(second, { key: 'ArrowUp', altKey: true })
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+    expect(order()).toEqual(['第二条', '第一条'])
+  })
+
+  it('withdraws before appending to a draft and steers the remaining item', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ ok: true, mode: 'steer' }))
+    renderInbox(fetcher)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '已有草稿' } })
+    fireEvent.click((await screen.findAllByLabelText('返回编辑'))[0])
+    expect(input.value).toBe('已有草稿')
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(input.value).toBe('已有草稿\n\n第一条')
+    expect(input.selectionStart).toBe(input.value.length)
+    expect(fetcher.mock.calls[1][0]).toMatch(/inbox\/env_0$/)
+    expect(fetcher.mock.calls[1][1].method).toBe('DELETE')
+    fireEvent.click(within(screen.getByLabelText('排队中的消息')).getByRole('button', { name: '引导' }))
+    await screen.findByText('已引导注入当前回合')
+    expect(fetcher.mock.calls[2][0]).toMatch(/inbox\/env_1\/steer$/)
+    expect(fetcher.mock.calls[2][1].method).toBe('POST')
+    expect(screen.queryByLabelText('排队中的消息')).toBeNull()
+  })
+
+  it('steers from the busy composer by Ctrl/Cmd+Enter while plain Enter queues with only two action buttons', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: 'steer' }))
+      .mockResolvedValueOnce(Response.json({ mode: 'interrupt_and_send', commandId: 'cmd' }))
+      .mockResolvedValueOnce(Response.json({ queued: true, envelopeId: 'env_0' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    render(<Conversation {...baseProps} session={running} busy={false} onAction={vi.fn()}
+      onSendMessage={payload => api.sendMessage(session.id, payload)} />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    expect(screen.queryByRole('button', { name: '引导' })).toBeNull()
+    for (const [text, mod] of [['Ctrl快捷键', { ctrlKey: true }], ['Meta快捷键', { metaKey: true }], ['普通回车', {}]] as const) {
+      fireEvent.change(input, { target: { value: text } })
+      fireEvent.keyDown(input, { key: 'Enter', ...mod })
+      await waitFor(() => expect(input.value).toBe(''))
+    }
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { text: 'Ctrl快捷键', steer: true }, { text: 'Meta快捷键', steer: true }, { text: '普通回车', queueIfBusy: true },
+    ])
+    expect(screen.getByText('待发送 · 1 条')).toBeTruthy()
+  })
+})
+
+describe('conversation command transitions', () => {
+  it('shows the first received text without a replay queue and leaves a reader scrolled above the tail', () => {
+    const initial = [event(1, 'user_message', 'Synthetic prompt')]
+    const view = render(<Conversation {...baseProps} events={initial} session={{ ...session, status: 'running' }} busy={false} onAction={vi.fn()} />)
+    const scroller = view.container.querySelector('.conversation-scroll') as HTMLDivElement
+    Object.defineProperties(scroller, { scrollHeight: { value: 1000, configurable: true }, clientHeight: { value: 200, configurable: true } })
+    scroller.scrollTop = 100
+    fireEvent.scroll(scroller)
+    view.rerender(<Conversation {...baseProps} events={[...initial, event(2, 'assistant_delta', '首字立即可见')]} session={{ ...session, status: 'running' }} busy={false} onAction={vi.fn()} />)
+    expect(screen.getByText('首字立即可见')).toBeTruthy()
+    expect(scroller.scrollTop).toBe(100)
+    expect(screen.getByRole('button', { name: '回到最新' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '回到最新' }))
+    expect(scroller.scrollTop).toBe(1000)
+  })
+
+  it('passes explicit native configuration from the actual conversation composer into follow-up messages', async () => {
+    const action = vi.fn(async () => true)
+    const option = { id: 'thought_level', name: '思考强度', type: 'select' as const, currentValue: 'default-native', options: [{ value: 'default-native', name: 'Native default' }, { value: 'deep-native', name: 'Native deep' }] }
+    render(<Conversation {...baseProps} machine={{ ...machine, sessionConfig: true }} session={{ ...session, modelId: 'native-a' }} busy={false} onAction={action} models={[{ id: 'native-a', name: 'Native A', configOptions: [option] }]} modelSelection />)
+    fireEvent.change(screen.getByLabelText('会话消息'), { target: { value: '追问并修改原生思考设置' } })
+    fireEvent.click(screen.getByRole('button', { name: /模型 Native A · Native default/ }))
+    const thinkingGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '思考强度' })
+    fireEvent.change(within(thinkingGroup).getByRole('slider', { name: '思考强度' }), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => expect(action).toHaveBeenCalledExactlyOnceWith('messages', { text: '追问并修改原生思考设置', modelId: 'native-a', configOptions: { thought_level: 'deep-native' } }))
+  })
+  it.each(['running', 'waiting_permission'] as const)('keeps the stop action visible while %s is busy and remounts a distinct send control when idle', (status) => {
+    const onAction = vi.fn().mockResolvedValue(true)
+    const activeSession = { ...session, status }
+    const view = render(<Conversation {...baseProps} session={activeSession} busy={false} onAction={onAction} />)
+    const stop = screen.getByRole('button', { name: '停止回合' }) as HTMLButtonElement
+    fireEvent.click(stop)
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('interrupt')
+    view.rerender(<Conversation {...baseProps} session={activeSession} busy onAction={onAction} />)
+    expect(screen.getByRole('button', { name: '停止回合' })).toBe(stop)
+    expect(stop.disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: '发送消息' })).toBeNull()
+    view.rerender(<Conversation {...baseProps} session={activeSession} busy={false} onAction={onAction} />)
+    expect(screen.getByRole('button', { name: '停止回合' })).toBe(stop)
+    expect(stop.disabled).toBe(false)
+    view.rerender(<Conversation {...baseProps} session={session} busy={false} onAction={onAction} />)
+    expect(screen.getByRole('button', { name: '发送消息' })).not.toBe(stop)
+    expect(stop.isConnected).toBe(false)
+  })
+
+  it('preserves a new draft edited while the previous message is awaiting confirmation', async () => {
+    let finish!: (success: boolean) => void
+    const onAction = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+    render(<Conversation {...baseProps} session={session} busy={false} onAction={onAction} />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '  第一条消息  ' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('messages', { text: '第一条消息' })
+    fireEvent.change(input, { target: { value: '这是等待期间编辑的新草稿' } })
+    await act(async () => { finish(true) })
+    expect(input.value).toBe('这是等待期间编辑的新草稿')
+  })
+
+  it('clears only an unchanged submitted draft after confirmation', async () => {
+    let finish!: (success: boolean) => void
+    const onAction = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+    render(<Conversation {...baseProps} session={session} busy={false} onAction={onAction} />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '等待确认的原稿' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    await act(async () => { finish(true) })
+    expect(input.value).toBe('')
+  })
+
+  it('keeps a shared draft across panes with distinct accessible textarea labels', async () => {
+    let finish!: (success: boolean) => void
+    const onAction = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+    function TwoPanes() {
+      const [draft, setDraft] = useState('')
+      return <>{['left', 'right'].map((pane) => <Conversation key={pane} {...baseProps} session={session} busy={false} onAction={onAction} draft={draft} onDraftChange={setDraft} />)}</>
+    }
+    render(<TwoPanes />)
+    const inputs = screen.getAllByLabelText('会话消息') as HTMLTextAreaElement[]
+    expect(inputs).toHaveLength(2)
+    expect(inputs[0].id).not.toBe(inputs[1].id)
+    fireEvent.change(inputs[0], { target: { value: '跨面板草稿' } })
+    expect(inputs[1].value).toBe('跨面板草稿')
+    fireEvent.click(screen.getAllByRole('button', { name: '发送消息' })[0])
+    fireEvent.change(inputs[1], { target: { value: '等待期间的新草稿' } })
+    await act(async () => { finish(true) })
+    expect(inputs[0].value).toBe('等待期间的新草稿')
+    expect(inputs[1].value).toBe('等待期间的新草稿')
+  })
+
+  it('disables the same permission in both panes after a successful shared answer', async () => {
+    let finish!: (success: boolean) => void
+    const onAction = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+    const events: SessionEvent[] = [{ eventId: 'permission-event', sessionId: session.id, sequence: 1, type: 'permission_request', createdAt: session.createdAt, data: { requestId: 'permission-1', title: '允许读取目录？', options: [{ id: 'allow-once', name: '允许一次' }] } }]
+    function TwoPanes() {
+      const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
+      return <>{['left', 'right'].map((pane) => <Conversation key={pane} {...baseProps} events={events} session={{ ...session, status: 'waiting_permission' }} busy={false} onAction={onAction} answeredRequestIds={answered} onPermissionAnswered={(id) => setAnswered((current) => new Set([...current, id]))} />)}</>
+    }
+    render(<TwoPanes />)
+    const options = screen.getAllByRole('button', { name: '允许一次' }) as HTMLButtonElement[]
+    expect(options.every((button) => !button.disabled)).toBe(true)
+    fireEvent.click(options[0])
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('permissions', { requestId: 'permission-1', optionId: 'allow-once' })
+    await act(async () => { finish(true) })
+    expect(options.every((button) => button.disabled)).toBe(true)
+    fireEvent.click(options[1])
+    expect(onAction).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('readable conversation diagnostics', () => {
+  it('groups an initialization timeout across notice, error, session and startup feedback while preserving action failures', () => {
+    const timeout = 'ACP initialization context deadline exceeded'
+    const onAction = vi.fn(), onReopen = vi.fn()
+    const events = [event(1, 'notice', timeout), event(2, 'error', timeout), event(3, 'notice', '工作目录已确认')]
+    const view = render(<Conversation {...baseProps} events={events} session={{ ...session, status: 'error', error: timeout }} startupError={timeout} actionError="结束会话请求被拒绝" draft="尚未发送的首条文字" busy={false} onAction={onAction} onReopen={onReopen} />)
+    expect(screen.getAllByRole('region', { name: 'Harness 初始化超时' })).toHaveLength(1)
+    expect(screen.getByText('工作目录已确认')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('结束会话请求被拒绝')
+    expect(screen.getByLabelText('未发送的消息').textContent).toBe('尚未发送的首条文字')
+    expect(document.querySelector('.message-user')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '重新开始' }))
+    expect(onReopen).toHaveBeenCalledOnce()
+    expect(onAction).not.toHaveBeenCalled()
+    view.rerender(<Conversation {...baseProps} events={events} session={{ ...session, status: 'error', error: timeout }} draft="尚未发送的首条文字" readOnly busy={false} onAction={onAction} onReopen={onReopen} />)
+    expect(screen.queryByRole('button', { name: '重新开始' })).toBeNull()
+  })
+
+  it('keeps a new action rejection visible even if its text matches a historical diagnostic', () => {
+    const timeout = 'ACP initialization context deadline exceeded'
+    render(<Conversation {...baseProps} events={[event(1, 'error', timeout)]} session={session} actionError={timeout} busy={false} onAction={vi.fn()} />)
+    expect(screen.getByRole('region', { name: 'Harness 初始化超时' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe(timeout)
+  })
+
+  it('groups the screenshot error chain across idle and tucks duplicate count inside technical details', () => {
+    const events = [event(1, 'user_message', '你好'), event(2, 'error', modelError), event(3, 'status', undefined, { status: 'idle' }), event(4, 'notice', `Codex: ${modelError}`), event(5, 'error', `Codex: ${modelError}`)]
+    render(<Conversation {...baseProps} events={events} session={{ ...session, error: `Codex: ${modelError}` }} busy={false} onAction={vi.fn()} />)
+    expect(screen.getAllByRole('region', { name: '当前模型不可用' })).toHaveLength(1)
+    expect(document.querySelector('.diagnostic-heading')?.textContent).not.toContain('3')
+    expect(document.querySelector('.diagnostic-details')?.textContent).toContain('已合并 3 条重复诊断记录')
+    expect(document.querySelectorAll('.page-error')).toHaveLength(0)
+    expect(screen.getByText(/在执行机器/)).toBeTruthy()
+    expect(document.querySelector('.diagnostic-details pre')?.textContent).toContain('事件 2')
+    expect(document.querySelector('.diagnostic-details pre')?.textContent).toContain('事件 5')
+    expect(document.querySelectorAll('.message-user strong')).toHaveLength(1)
+    expect(document.querySelector('.message-user .message-avatar')?.textContent).not.toContain('你')
+  })
+
+  it('retains different errors and audit notices, and starts a new group for a user retry or turn', () => {
+    const events = [event(1, 'error', modelError), event(2, 'notice', '工作目录已确认'), event(3, 'error', 'Connection refused'), event(4, 'error', `Codex: ${modelError}`), event(5, 'user_message', '再试一次'), event(6, 'error', modelError), event(7, 'status', undefined, { status: 'running' }), event(8, 'error', modelError)]
+    const items = transcript(events)
+    const diagnostics = items.filter((item) => item.role === 'diagnostic')
+    expect(diagnostics).toHaveLength(4)
+    expect(diagnostics[0].reports).toHaveLength(2)
+    expect(diagnostics[2].reports).toHaveLength(1)
+    expect(diagnostics[3].reports).toHaveLength(1)
+    expect(items.some((item) => item.role === 'notice' && item.text === '工作目录已确认')).toBe(true)
+  })
+
+  it('keeps incomplete diagnostic identities separate instead of merging omitted payload differences', () => {
+    const raw = (tail: string) => JSON.stringify({ error: { message: 'unsupported model', code: 'unsupported_model', details: [...Array.from({ length: 350 }, () => 'same'), tail] } })
+    const items = transcript([event(1, 'error', raw('a')), event(2, 'error', raw('b'))])
+    expect(items.filter((item) => item.role === 'diagnostic')).toHaveLength(2)
+  })
+
+  it('shows a session-only failure and renders unknown HTML-shaped details as text', () => {
+    const hostile = '<img src=x onerror=alert(1)> unexpected failure'
+    render(<Conversation {...baseProps} session={{ ...session, error: hostile }} busy={false} onAction={vi.fn()} />)
+    expect(document.querySelectorAll('.diagnostic-card')).toHaveLength(1)
+    expect(document.querySelector('.diagnostic-details pre')?.textContent).toContain(hostile)
+    expect(document.querySelector('.diagnostic-card img')).toBeNull()
+  })
+
+  it('copies only this diagnostic with feedback, excluding user messages and sensitive fields', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const raw = JSON.stringify({ error: { code: 'model_not_found', message: 'Model unavailable', api_key: 'do-not-copy-key' } })
+    const events = [event(1, 'user_message', 'private-user-message-never-copy'), event(2, 'error', raw)]
+    render(<Conversation {...baseProps} events={events} session={session} busy={false} onAction={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '复制诊断' }))
+    await screen.findByText('诊断已复制')
+    const copied = String(writeText.mock.calls[0][0])
+    expect(copied).toContain('当前模型不可用')
+    expect(copied).not.toContain('private-user-message-never-copy')
+    expect(copied).not.toContain('do-not-copy-key')
+  })
+
+  it('keeps details available when the clipboard is unavailable', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
+    render(<Conversation {...baseProps} events={[event(1, 'error', modelError)]} session={session} busy={false} onAction={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '复制诊断' }))
+    await screen.findByText('复制失败，请展开原始诊断后手动复制。')
+    expect(document.querySelector('.diagnostic-details pre')?.textContent).toContain('model_not_found')
+  })
+})
+
+describe('composer and header experience', () => {
+  it('does not animate paged history in a running session but fades subsequent live output', () => {
+    const props = { ...baseProps, session: { ...session, status: 'running' as const }, busy: false, onAction: vi.fn() }
+    const first = event(1, 'assistant_delta', '历史第一段')
+    const second = event(2, 'assistant_delta', '，历史第二页')
+    const lastHistory = event(3, 'assistant_delta', '，历史末页')
+    const live = event(4, 'assistant_delta', '。新生成的内容')
+    const view = render(<Conversation {...props} events={[first]} historyReady={false} />)
+    view.rerender(<Conversation {...props} events={[first, second]} historyReady={false} />)
+    expect(view.container.querySelectorAll('.streaming-text-chunk')).toHaveLength(0)
+    view.rerender(<Conversation {...props} events={[first, second, lastHistory]} historyReady />)
+    expect(view.container.querySelectorAll('.streaming-text-chunk')).toHaveLength(0)
+    view.rerender(<Conversation {...props} events={[first, second, lastHistory, live]} historyReady />)
+    expect(view.container.querySelector('.streaming-text-chunk')?.textContent).toBe('。新生成的内容')
+    expect(view.container.querySelector('.message-assistant .message-content')?.textContent).toBe('历史第一段，历史第二页，历史末页。新生成的内容')
+  })
+
+  it('keeps human and agent messages distinct and shows a paired tool once with readable output', () => {
+    const events = [
+      event(1, 'user_message', '请检查项目'),
+      event(2, 'tool_call', 'bash', { toolCallId: 'tool-1', type: 'tool_execution_start', toolName: 'bash', args: { command: 'npm test' } }),
+      event(3, 'tool_result', 'bash', { toolCallId: 'tool-1', type: 'tool_execution_end', toolName: 'bash', result: { content: [{ type: 'text', text: '测试通过' }] } }),
+      event(4, 'assistant_message', '已检查完毕'),
+    ]
+    render(<Conversation {...baseProps} events={events} session={session} busy={false} onAction={vi.fn()} />)
+    expect(document.querySelector('.message-user .message-content')?.textContent).toBe('请检查项目')
+    expect(document.querySelector('.message-assistant .message-content')?.textContent).toBe('已检查完毕')
+    expect(screen.queryByRole('region', { name: '工具调用组' })).toBeNull()
+    expect(document.querySelectorAll('.tool-call-card')).toHaveLength(1)
+    const tool = screen.getByRole('region', { name: '工具：bash' })
+    expect(within(tool).getByText('已完成')).toBeTruthy()
+    expect(tool.querySelector('.tool-call-preview')?.textContent).toBe('测试通过')
+    expect(tool.querySelector('.tool-call-section pre')?.textContent).toContain('npm test')
+  })
+
+  it('does not merge repeated tool IDs in separate user turns or guess anonymous tool pairs', () => {
+    const tools = transcript([
+      event(1, 'user_message', '第一次'),
+      event(2, 'tool_call', undefined, { toolCallId: 'reused', title: 'read' }),
+      event(3, 'tool_result', undefined, { toolCallId: 'reused', status: 'completed' }),
+      event(4, 'user_message', '第二次'),
+      event(5, 'tool_call', undefined, { toolCallId: 'reused', title: 'read' }),
+      event(6, 'tool_call', 'anonymous'),
+      event(7, 'tool_result', 'anonymous'),
+    ]).filter((item) => item.role === 'detail')
+    expect(tools).toHaveLength(4)
+    expect(tools[0].events).toHaveLength(2)
+    expect(tools[1].events).toHaveLength(1)
+  })
+
+  it('does not submit Chinese IME composition, legacy composition keys or Shift+Enter', () => {
+    const onAction = vi.fn().mockResolvedValue(false)
+    render(<Conversation {...baseProps} session={session} busy={false} onAction={onAction} />)
+    const input = screen.getByLabelText('会话消息')
+    fireEvent.change(input, { target: { value: '你好，检查这段代码' } })
+    fireEvent.compositionStart(input)
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: false })
+    fireEvent.compositionEnd(input)
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(onAction).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('messages', { text: '你好，检查这段代码' })
+  })
+
+  it('grows from 52px to 200px, scrolls long drafts internally and shrinks again', () => {
+    render(<Conversation {...baseProps} session={session} busy={false} onAction={vi.fn()} />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    expect(input.className).toContain('composer-input')
+    expect(input.rows).toBe(1)
+    expect(input.style.height).toBe('52px')
+    let measuredHeight = 136
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => measuredHeight })
+    fireEvent.change(input, { target: { value: '多行草稿\n'.repeat(6) } })
+    expect(input.style.height).toBe('136px')
+    measuredHeight = 420
+    fireEvent.change(input, { target: { value: '多行草稿\n'.repeat(30) } })
+    expect(input.style.height).toBe('200px')
+    expect(input.style.overflowY).toBe('auto')
+    measuredHeight = 20
+    fireEvent.change(input, { target: { value: '' } })
+    expect(input.style.height).toBe('52px')
+    expect(input.style.overflowY).toBe('hidden')
+  })
+
+  it('keeps the header single-line with front drag handle and reveals connection/details via info popover', () => {
+    const onMachine = vi.fn()
+    const onProject = vi.fn()
+    const view = render(
+      <Conversation
+        {...baseProps}
+        projectName="核心平台"
+        session={session}
+        busy={false}
+        onAction={vi.fn()}
+        onMachine={onMachine}
+        onProject={onProject}
+        leadingAction={<button type="button" aria-label="拖动面板 对话">drag</button>}
+      />,
+    )
+    expect(screen.queryByText('在远程机器执行')).toBeNull()
+    expect(view.container.querySelector('.conversation-context')).toBeNull()
+    const titleRow = view.container.querySelector('.conversation-title') as HTMLElement
+    expect(titleRow.firstElementChild?.className).toBe('conversation-leading-action')
+    expect(within(titleRow).getByRole('button', { name: '拖动面板 对话' })).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: '会话详情' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
+    const popover = screen.getByRole('dialog', { name: '会话详情' })
+    expect(within(popover).getByRole('img', { name: '机器在线' }).className).toContain('online')
+    expect(within(popover).getByText(session.cwd)).toBeTruthy()
+    fireEvent.click(within(popover).getByRole('button', { name: '核心平台' }))
+    expect(onProject).toHaveBeenCalledOnce()
+
+    view.rerender(<Conversation {...baseProps} machine={{ ...machine, online: false }} session={session} busy={false} onAction={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
+    expect(within(screen.getByRole('dialog', { name: '会话详情' })).getByRole('img', { name: '机器离线' }).className).not.toContain('online')
+    expect((screen.getByLabelText('会话消息') as HTMLTextAreaElement).disabled).toBe(true)
+  })
+
+  it('reports native ID copy success and failure via toast from the details popover', async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const nativeSessionId = 'native-session-with-a-long-original-id'
+    render(<Conversation {...baseProps} session={{ ...session, nativeSessionId }} busy={false} onAction={vi.fn()} />)
+    fireEvent.mouseEnter(screen.getByRole('button', { name: '查看会话详情' }).closest('.conversation-info-wrap')!)
+    const copy = screen.getByRole('button', { name: '复制原生会话 ID' })
+    expect(copy.title).toBe('')
+    expect(copy.getAttribute('data-tooltip')).toContain(nativeSessionId)
+    fireEvent.click(copy)
+    await screen.findByText(`复制失败，原生会话 ID：${nativeSessionId}`)
+    fireEvent.click(copy)
+    await screen.findByText('已复制原生会话 ID。')
+    expect(writeText).toHaveBeenCalledTimes(2)
+    expect(writeText).toHaveBeenLastCalledWith(nativeSessionId)
+  })
+
+  it('allows direct auto-resume messaging on resumable closed sessions and falls back to recovery when non-resumable', async () => {
+    const draft = '继续刚才的工作'
+    const onAction = vi.fn().mockResolvedValue(true)
+    const onReopen = vi.fn()
+    const view = render(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, status: 'closed', nativeSessionId: 'native' }}
+        draft={draft}
+        busy={false}
+        onAction={onAction}
+        onReopen={onReopen}
+      />,
+    )
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    expect(input.value).toBe(draft)
+    expect(input.placeholder).toContain('自动恢复')
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => expect(onAction).toHaveBeenCalledExactlyOnceWith('messages', { text: draft }))
+
+    view.rerender(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, status: 'closed', nativeSessionId: undefined }}
+        draft={draft}
+        busy={false}
+        onAction={onAction}
+        onReopen={onReopen}
+      />,
+    )
+    expect(screen.queryByLabelText('会话消息')).toBeNull()
+    expect(screen.getByLabelText('未发送的消息').textContent).toBe(draft)
+    fireEvent.click(screen.getByRole('button', { name: '重新开始' }))
+    expect(onReopen).toHaveBeenCalledOnce()
+  })
+
+  it('removes manual session-close clutter and exposes archive/unarchive controls cleanly', () => {
+    const onArchive = vi.fn()
+    const onUnarchive = vi.fn()
+    const view = render(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, status: 'closed' }}
+        busy={false}
+        onAction={vi.fn()}
+        onArchive={onArchive}
+        onUnarchive={onUnarchive}
+        showTitle={false}
+        workspaceActions={<button>工作区操作</button>}
+      />,
+    )
+    expect(screen.getByRole('heading', { name: session.title }).className).toBe('sr-only')
+    expect(screen.getByRole('button', { name: '工作区操作' }).closest('.conversation-inline-actions')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: '结束会话' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '归档对话' }))
+    expect(onArchive).toHaveBeenCalledOnce()
+
+    for (const status of ['idle', 'disconnected', 'running'] as const) {
+      view.rerender(
+        <Conversation {...baseProps} session={{ ...session, status }} busy={false} onAction={vi.fn()} onArchive={onArchive} />,
+      )
+      expect((screen.getByRole('button', { name: '归档对话' }) as HTMLButtonElement).disabled).toBe(true)
+    }
+
+    view.rerender(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, archivedAt: '2026-11-30T10:00:00Z' }}
+        busy={false}
+        onAction={vi.fn()}
+        onUnarchive={onUnarchive}
+      />,
+    )
+    expect(screen.getByText(/此对话已归档/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: '取消归档' })[0])
+    expect(onUnarchive).toHaveBeenCalledOnce()
+  })
+
+  it('handles unknown configState in idle sessions, accurate empty states, friendly harness meta, popout dedup, and waiting_permission copy', () => {
+    const codexMachine: Machine = {
+      ...machine,
+      harnesses: [{ id: 'codex', name: 'Codex', protocol: 'codex-app-server', available: true, capabilities }],
+    }
+    const onAction = vi.fn().mockResolvedValue(true)
+    const view = render(
+      <Conversation
+        {...baseProps}
+        machine={codexMachine}
+        session={{ ...session, status: 'closed' }}
+        events={[]}
+        busy={false}
+        onAction={onAction}
+        onPopout={vi.fn()}
+        workspaceActions={<button type="button">布局菜单</button>}
+      />,
+    )
+    expect(screen.queryByText('工作环境已准备好')).toBeNull()
+    expect(screen.getByRole('heading', { name: '已关闭' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '在独立窗口打开此会话' })).toBeNull()
+
+    view.rerender(
+      <Conversation
+        {...baseProps}
+        machine={codexMachine}
+        session={{ ...session, status: 'opening' }}
+        events={[]}
+        busy={false}
+        onAction={onAction}
+        onPopout={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('heading', { name: '正在准备执行环境…' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '在独立窗口打开此会话' })).toBeTruthy()
+
+    view.rerender(
+      <Conversation
+        {...baseProps}
+        machine={codexMachine}
+        session={{ ...session, status: 'waiting_permission' }}
+        events={[]}
+        busy={false}
+        onAction={onAction}
+      />,
+    )
+    expect((screen.getByLabelText('会话消息') as HTMLTextAreaElement).placeholder).toBe('请先处理上方的审批请求…')
+    expect(screen.getByText(/正在等待审批/)).toBeTruthy()
+
+    view.rerender(
+      <Conversation
+        {...baseProps}
+        machine={codexMachine}
+        session={{ ...session, status: 'idle', configState: 'unknown' }}
+        events={[event(1, 'assistant_message', '你好')]}
+        busy={false}
+        onAction={onAction}
+      />,
+    )
+    expect(document.querySelector('.message-assistant .message-meta strong')?.textContent).toBe('Codex CLI')
+    expect(screen.getByText(/原生配置状态未确认/)).toBeTruthy()
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '确认前消息' } })
+    expect((screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '使用默认配置' }))
+    expect(screen.queryByText(/原生配置状态未确认/)).toBeNull()
+    expect((screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('deduplicates assistant_delta and assistant_message in SaveMemoryDialog, uses FormField labels, DiscardConfirmDialog, and shows toast on save', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+    const api = new PlatformApi('https://controller.example')
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ id: 'u1', name: 'Owner', email: 'owner@example.test' })
+    vi.spyOn(api, 'memoryScopes').mockResolvedValue({
+      scopes: [{ scope: 'global', name: '全局记忆', role: 'owner', canWrite: true, canDelete: true, activeCount: 0, archivedCount: 0 }],
+      limits: { maxContentBytes: 65536, maxItemsPerScope: 2000, maxTotalItems: 10000, maxHistoryPerItem: 10, maxTokensPerUser: 32 },
+    })
+    const create = vi.spyOn(api, 'createMemoryItem').mockResolvedValue({
+      item: { id: 'm1', ownerId: 'u1', scope: 'global', status: 'active', title: '对话', summary: '总结', tags: [], pinned: false, size: 10, version: 1, historyCount: 0, createdBy: 'u1', updatedBy: 'u1', createdAt: session.createdAt, updatedAt: session.updatedAt, content: '第一段第二段' },
+    })
+    const close = vi.fn()
+    const events = [
+      event(1, 'user_message', '问题'),
+      event(2, 'assistant_delta', '第一段'),
+      event(3, 'assistant_delta', '第二段'),
+      event(4, 'assistant_message', '第一段第二段'),
+    ]
+    render(<SaveMemoryDialog api={api} session={session} events={events} close={close} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: /目标分区/ }).textContent).toContain('全局记忆'))
+    expect(screen.queryByLabelText(/L0/)).toBeNull()
+    expect(screen.getByLabelText(/^标题/)).toBeTruthy()
+    expect(screen.getByLabelText(/^简介/)).toBeTruthy()
+    expect(screen.getByLabelText(/^标签/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '填入已加载的最近回复' }))
+    fireEvent.change(screen.getByLabelText(/^简介/), { target: { value: '需要时读取' } })
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const discard = await screen.findByRole('dialog', { name: '放弃未保存的修改？' })
+    fireEvent.click(within(discard).getByRole('button', { name: '继续编辑' }))
+    expect(screen.queryByRole('dialog', { name: '放弃未保存的修改？' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '保存为记忆' }))
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      title: session.title,
+      summary: '需要时读取',
+      content: '第一段第二段',
+    })))
+    await screen.findByText('已存为记忆。')
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('places static Harness metadata and copy-ID in the header info popover without duplicating them in the composer footer while retaining dynamic send controls', () => {
+    const option = { id: 'thought_level', name: '思考强度', type: 'select' as const, currentValue: 'normal', options: [{ value: 'normal', name: '标准' }, { value: 'high', name: '深入' }] }
+    const codexMachine: Machine = {
+      ...machine,
+      sessionConfig: true,
+      harnesses: [{ id: 'codex', name: 'Codex', protocol: 'codex-app-server', available: true, capabilities }],
+    }
+    const view = render(
+      <Conversation
+        {...baseProps}
+        machine={codexMachine}
+        session={{ ...session, nativeSessionId: 'native-top-only', modelId: 'model-x' }}
+        models={[{ id: 'model-x', name: 'Model X', configOptions: [option] }]}
+        modelSelection
+        onModelChange={vi.fn()}
+        busy={false}
+        onAction={vi.fn()}
+      />,
+    )
+    const heading = view.container.querySelector('.conversation-heading') as HTMLElement
+    const footer = view.container.querySelector('.composer-bottom') as HTMLElement
+    fireEvent.click(within(heading).getByRole('button', { name: '查看会话详情' }))
+    const popover = screen.getByRole('dialog', { name: '会话详情' })
+    expect(within(popover).getByRole('button', { name: '复制原生会话 ID' })).toBeTruthy()
+    expect(within(popover).getByText('Codex CLI')).toBeTruthy()
+    expect(within(popover).getByText('codex-app-server')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: '复制原生会话 ID' })).toHaveLength(1)
+    expect(footer.querySelector('.composer-session-context')).toBeNull()
+    expect(within(footer).queryByRole('button', { name: '复制原生会话 ID' })).toBeNull()
+    expect(within(footer).getByRole('button', { name: '模型 Model X · 标准' })).toBeTruthy()
+  })
+
+  it('queues busy follow-ups above Composer with 1-click cancel, renders clickable reference chips, and renders inboxEvents with clean sender headers', async () => {
+    const onSendMessage = vi.fn().mockResolvedValue({ queued: true, envelopeId: 'env_42' })
+    const onCancelQueuedMessage = vi.fn().mockResolvedValue(true)
+    const onOpenReference = vi.fn()
+    const events: SessionEvent[] = [
+      event(1, 'user_message', '参考 @发布约定 检查 @后端联调', {
+        references: [
+          { kind: 'memory', id: 'mem_1', label: '发布约定', sublabel: '隔离构建' },
+          { kind: 'session', id: 'sess_2', label: '后端联调', sublabel: '开发机' },
+        ],
+      }),
+      event(2, 'user_message', '<inbox_events>raw protocol should not show</inbox_events>', {
+        inboxEvents: [
+          { id: 'env_1', kind: 'agent_message', senderName: 'Codex · 后端改造', text: '接口已对齐，请开始前端联调。' },
+        ],
+      }),
+    ]
+    render(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, status: 'running' }}
+        events={events}
+        busy={false}
+        onAction={vi.fn()}
+        onSendMessage={onSendMessage}
+        onCancelQueuedMessage={onCancelQueuedMessage}
+        onOpenReference={onOpenReference}
+      />,
+    )
+
+    // Inline @ reference pills render inside the sentence without a duplicate bottom chip bar
+    const inlineBtn = screen.getByRole('button', { name: '后端联调' })
+    expect(inlineBtn.className).toContain('message-inline-ref')
+    expect(document.querySelector('.message-ref-chips')).toBeNull()
+    fireEvent.click(inlineBtn)
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: 'session', id: 'sess_2', label: '后端联调', sublabel: '开发机' })
+
+    // inboxEvents render with restrained sender header and without raw protocol tags
+    expect(screen.getByText('来自 Codex · 后端改造')).toBeTruthy()
+    expect(screen.getByText('接口已对齐，请开始前端联调。')).toBeTruthy()
+    expect(screen.queryByText(/<inbox_events>/)).toBeNull()
+
+    // While running, user can type & submit a queued follow-up and cancel it with 1 click
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '下一轮帮我补一下回归测试' } })
+    fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith({ text: '下一轮帮我补一下回归测试', queueIfBusy: true }))
+    await screen.findByText('下一轮帮我补一下回归测试')
+    expect(input.value).toBe('')
+
+    fireEvent.click(screen.getByRole('button', { name: '撤回排队消息' }))
+    await waitFor(() => expect(onCancelQueuedMessage).toHaveBeenCalledWith('env_42'))
+    expect(screen.queryByText('下一轮帮我补一下回归测试')).toBeNull()
+  })
+
+  it('filters out historical auto-resume replay duplicates emitted inside a subsequent open() window', () => {
+    const pollutedEvents: SessionEvent[] = [
+      { eventId: 'evt_1', sessionId: session.id, sequence: 1, type: 'native_session', data: { nativeSessionId: 'thread_1' }, createdAt: '2026-11-30T13:43:08Z' },
+      { eventId: 'controller_u1', sessionId: session.id, sequence: 2, type: 'user_message', text: '$find-skills 你能调用这个skill吗', createdAt: '2026-11-30T13:43:08Z' },
+      { eventId: 'evt_a1', sessionId: session.id, sequence: 3, type: 'assistant_message', text: '可以。我已读取本机的 find-skills。', createdAt: '2026-11-30T13:43:27Z' },
+      { eventId: 'evt_hib', sessionId: session.id, sequence: 4, type: 'status', data: { status: 'idle', hibernated: true }, createdAt: '2026-11-30T13:58:53Z' },
+      { eventId: 'controller_u2', sessionId: session.id, sequence: 5, type: 'user_message', text: '@目前有哪些mcp？ 你能大概读一下里面的内容？', createdAt: '2026-12-02T02:00:34Z' },
+      { eventId: 'replay_u1', sessionId: session.id, sequence: 6, type: 'user_message', text: '$find-skills 你能调用这个skill吗', createdAt: '2026-12-02T02:00:37Z' },
+      { eventId: 'replay_a1', sessionId: session.id, sequence: 7, type: 'assistant_message', text: '可以。我已读取本机的 find-skills。', createdAt: '2026-12-02T02:00:37Z' },
+      { eventId: 'evt_native2', sessionId: session.id, sequence: 8, type: 'native_session', data: { nativeSessionId: 'thread_1' }, createdAt: '2026-12-02T02:00:37Z' },
+      { eventId: 'evt_a2', sessionId: session.id, sequence: 9, type: 'assistant_message', text: '读到了，这段会话主要在盘点 MCP。', createdAt: '2026-12-02T02:01:45Z' },
+    ]
+    const items = transcript(pollutedEvents)
+    expect(items.map((item) => `${item.role}:${item.text}`)).toEqual([
+      'user:$find-skills 你能调用这个skill吗',
+      'assistant:可以。我已读取本机的 find-skills。',
+      'user:@目前有哪些mcp？ 你能大概读一下里面的内容？',
+      'assistant:读到了，这段会话主要在盘点 MCP。',
+    ])
+  })
+
+  it('renders live delegation_started cards with cross-machine badge, 1-click right split, inline child permission approval, handoffFrom chip, and header handoff action', async () => {
+    const remoteMachine: Machine = {
+      ...machine,
+      id: 'machine-b',
+      name: 'GPU 节点 B',
+      os: 'linux',
+      harnesses: [{ id: 'claude-acp', name: 'Claude ACP', protocol: 'acp', available: true, capabilities }],
+    }
+    const childSession: Session = {
+      ...session,
+      id: 'child-1',
+      machineId: remoteMachine.id,
+      harnessId: 'claude-acp',
+      title: '后端单测与审查',
+      status: 'waiting_permission',
+      parentSessionId: session.id,
+      delegationDepth: 1,
+      routedCrossMachine: true,
+    }
+    const childPermissionEvents: SessionEvent[] = [
+      {
+        eventId: 'child-perm-1',
+        sessionId: childSession.id,
+        sequence: 1,
+        type: 'permission_request',
+        createdAt: session.createdAt,
+        data: {
+          requestId: 'req-child-1',
+          title: '允许执行 go test ./...？',
+          options: [
+            { id: 'allow-once', name: '允许一次', kind: 'allow_once' },
+            { id: 'reject', name: '拒绝', kind: 'reject_once' },
+          ],
+        },
+      },
+    ]
+    const events: SessionEvent[] = [
+      event(1, 'user_message', '基于上次结论继续修复', {
+        handoffFrom: { id: 'sess-prev', title: '上一轮排障会话', harnessId: 'codex' },
+      }),
+      event(2, 'delegation_started', undefined, {
+        childSessionId: childSession.id,
+        title: '后端单测与审查',
+        machineId: remoteMachine.id,
+        machineName: remoteMachine.name,
+        harnessId: 'claude-acp',
+        modelId: 'claude-sonnet',
+        cwd: '/srv/app',
+        routedCrossMachine: true,
+      }),
+    ]
+    const onOpenSession = vi.fn()
+    const onLoadChildEvents = vi.fn().mockResolvedValue(childPermissionEvents)
+    const onAnswerChildPermission = vi.fn().mockResolvedValue(true)
+    const onHandoff = vi.fn()
+
+    render(
+      <Conversation
+        {...baseProps}
+        session={session}
+        sessions={[session, childSession]}
+        machines={[machine, remoteMachine]}
+        events={events}
+        busy={false}
+        onAction={vi.fn()}
+        onOpenSession={onOpenSession}
+        onLoadChildEvents={onLoadChildEvents}
+        onAnswerChildPermission={onAnswerChildPermission}
+        onHandoff={onHandoff}
+      />,
+    )
+
+    // Header handoff trigger
+    fireEvent.click(screen.getByRole('button', { name: '交接到新会话…' }))
+    expect(onHandoff).toHaveBeenCalledOnce()
+
+    // Clickable handoffFrom chip opens source session in right split
+    fireEvent.click(screen.getByRole('button', { name: /承接自 上一轮排障会话/ }))
+    expect(onOpenSession).toHaveBeenCalledWith('sess-prev', 'right')
+
+    // Live Delegation Card renders child title, cross-machine pill, live status, and opens right split on click
+    const delegationRegion = screen.getByRole('region', { name: '委派子会话：后端单测与审查' })
+    expect(within(delegationRegion).getByText('GPU 节点 B')).toBeTruthy()
+    expect(within(delegationRegion).getByText('等待审批')).toBeTruthy()
+    fireEvent.click(within(delegationRegion).getByRole('button', { name: /后端单测与审查/ }))
+    expect(onOpenSession).toHaveBeenCalledWith('child-1', 'right')
+
+    // On-demand child events load and expose inline permission approval inside parent delegation card
+    await waitFor(() => expect(onLoadChildEvents).toHaveBeenCalledWith('child-1', expect.any(AbortSignal)))
+    expect(await within(delegationRegion).findByText('允许执行 go test ./...？')).toBeTruthy()
+    const allowBtn = within(delegationRegion).getByRole('button', { name: '允许一次' }) as HTMLButtonElement
+    fireEvent.click(allowBtn)
+    await waitFor(() => expect(onAnswerChildPermission).toHaveBeenCalledWith('child-1', 'req-child-1', 'allow-once'))
+    expect(allowBtn.disabled).toBe(true)
+  })
+
+  it('supports HandoffSessionModal with 3-tier machine capability routing and forwards handoffFromSessionId', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const machineA: Machine = {
+      ...machine,
+      id: 'machine-a',
+      name: '主力开发机',
+      os: 'windows',
+      harnesses: [{ id: 'codex', name: 'Codex', protocol: 'codex-app-server', available: true, capabilities: { ...capabilities, inspect: true } }],
+    }
+    const machineB: Machine = {
+      ...machine,
+      id: 'machine-b',
+      name: '远端算力节点',
+      os: 'linux',
+      roots: ['/srv/app'],
+      harnesses: [{ id: 'claude-acp', name: 'Claude ACP', protocol: 'acp', available: true, capabilities: { ...capabilities, inspect: true } }],
+    }
+    const project: Project = {
+      id: 'proj-1',
+      name: 'AI Builder',
+      ownerId: 'u1',
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      myRole: 'owner',
+    }
+    const projectDetail: ProjectDetail = {
+      project,
+      members: [],
+      locations: [
+        { id: 'loc-a', projectId: project.id, machineId: machineA.id, cwd: 'C:\\Projects\\ai_builder', createdAt: session.createdAt },
+        { id: 'loc-b', projectId: project.id, machineId: machineB.id, cwd: '/srv/app/ai_builder', createdAt: session.createdAt },
+      ],
+    }
+    const sourceSession: Session = {
+      ...session,
+      id: 'sess-source',
+      projectId: project.id,
+      machineId: machineA.id,
+      harnessId: 'codex',
+      cwd: 'C:\\Projects\\ai_builder',
+      title: '前端架构设计',
+    }
+
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const close = vi.fn()
+    const inspectCache = {
+      [`${machineB.id}::claude-acp::/srv/app/ai_builder::${project.id}`]: {
+        loading: false,
+        result: {
+          kind: 'catalog' as const,
+          capabilities: { models: true, skills: false, commands: false, nativeSessions: false, nativeHistory: false, modelSelection: true },
+          models: [{ id: 'claude-sonnet-4', name: 'Claude Sonnet 4' }],
+        },
+      },
+    }
+
+    // Tier 1 (same machine) -> Tier 2 (cross-machine fallback when switching to Harness only on machineB)
+    const view = render(
+      <HandoffSessionModal
+        sourceSession={sourceSession}
+        machines={[machineA, machineB]}
+        sessions={[sourceSession]}
+        project={project}
+        projectDetail={projectDetail}
+        inspectCache={inspectCache}
+        onSubmit={onSubmit}
+        close={close}
+      />,
+    )
+
+    // Initially stays on same machine (Tier 1) without cross-machine banner
+    expect(screen.getByText('主力开发机')).toBeTruthy()
+    expect(screen.queryByText(/将自动跨机运行/)).toBeNull()
+
+    // Switch Harness to Claude ACP (only installed on machineB) -> Tier 2 cross-machine hint appears
+    fireEvent.click(screen.getByRole('button', { name: /目标 Harness/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Claude ACP/ }))
+    expect(screen.getByText(/将自动跨机运行在「远端算力节点」/)).toBeTruthy()
+
+    // Pick model from cached catalog and edit prompt
+    fireEvent.click(screen.getByRole('button', { name: /模型（可选）/ }))
+    fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 4' }))
+    fireEvent.change(screen.getByLabelText(/^交接说明/), { target: { value: '请接手实现 M2 测试用例' } })
+
+    fireEvent.click(screen.getByRole('button', { name: '交接并开始' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(
+      {
+        machineId: machineB.id,
+        harnessId: 'claude-acp',
+        cwd: '/srv/app/ai_builder',
+        title: '前端架构设计 · 交接',
+        projectId: project.id,
+        modelId: 'claude-sonnet-4',
+        autoApprove: false,
+        handoffFromSessionId: sourceSession.id,
+      },
+      {
+        text: '请接手实现 M2 测试用例',
+        modelId: 'claude-sonnet-4',
+      },
+    ))
+    expect(close).toHaveBeenCalledOnce()
+
+    // Tier 3: when all scoped machines are offline / lack the selected harness, warn honestly and disable submit
+    view.rerender(
+      <HandoffSessionModal
+        sourceSession={sourceSession}
+        machines={[{ ...machineA, online: false }, { ...machineB, online: false }]}
+        sessions={[sourceSession]}
+        project={project}
+        projectDetail={projectDetail}
+        onSubmit={vi.fn()}
+        close={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/没有在线机器支持所选 Harness/)).toBeTruthy()
+    expect((screen.getByRole('button', { name: '交接并开始' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('M3 Worktree badges, GitDiffModal, and 1-click review handoff', () => {
+  it('shows Worktree pill in Conversation header & DelegationCard, renders GitDiffModal lines/refresh/handoff/cleanup, and supports Worktree toggle in HandoffSessionModal', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const wtSession: Session = {
+      ...session,
+      id: 'sess-wt',
+      title: 'Worktree 改造',
+      status: 'idle',
+      worktree: true,
+      worktreeBranch: 'aib/sess-wt',
+    }
+    const childSession: Session = {
+      ...session,
+      id: 'sess-child-wt',
+      title: '并行子任务',
+      status: 'idle',
+      worktree: true,
+      worktreeBranch: 'aib/sess-child-wt',
+    }
+    const events: SessionEvent[] = [
+      event(1, 'delegation_started', '并行子任务', {
+        childSessionId: 'sess-child-wt',
+        title: '并行子任务',
+        machineId: machine.id,
+        machineName: machine.name,
+        harnessId: 'codex',
+        worktree: true,
+        worktreeBranch: 'aib/sess-child-wt',
+      }),
+    ]
+
+    const onLoadDiff = vi.fn()
+      .mockResolvedValueOnce({
+        cwd: 'C:\\Projects\\.aib-worktrees\\sess-wt',
+        isGitRepo: true,
+        branch: 'aib/sess-wt',
+        worktree: true,
+        files: [
+          { path: 'src/api.ts', status: 'M', additions: 10, deletions: 2 },
+          { path: 'src/git-diff-modal.tsx', status: 'A', additions: 42, deletions: 0 },
+        ],
+        diff: [
+          'diff --git a/src/api.ts b/src/api.ts',
+          '--- a/src/api.ts',
+          '+++ b/src/api.ts',
+          '@@ -10,2 +10,3 @@',
+          '-const oldLine = 1',
+          '+const newLine = 2',
+          'diff --git a/src/git-diff-modal.tsx b/src/git-diff-modal.tsx',
+          '+++ b/src/git-diff-modal.tsx',
+          '@@ -0,0 +1 @@',
+          '+export function GitDiffModal() {}',
+        ].join('\n'),
+        truncated: true,
+      })
+      .mockResolvedValueOnce({
+        cwd: 'C:\\Projects\\.aib-worktrees\\sess-wt',
+        isGitRepo: true,
+        branch: 'aib/sess-wt',
+        worktree: true,
+        files: [],
+        diff: '',
+        truncated: false,
+      })
+    const onHandoff = vi.fn()
+    const onCleanupWorktree = vi.fn()
+      .mockRejectedValueOnce(new Error('工作树存在未提交改动'))
+      .mockResolvedValueOnce(undefined)
+
+    const view = render(
+      <Conversation
+        {...baseProps}
+        session={wtSession}
+        sessions={[wtSession, childSession]}
+        machines={[machine]}
+        events={events}
+        busy={false}
+        onAction={vi.fn()}
+        onHandoff={onHandoff}
+        onLoadDiff={onLoadDiff}
+        onCleanupWorktree={onCleanupWorktree}
+      />,
+    )
+
+    // Worktree branch pills appear in Conversation header and DelegationCard
+    expect(screen.getByText('aib/sess-wt')).toBeTruthy()
+    expect(screen.getByText('aib/sess-child-wt')).toBeTruthy()
+
+    // Open GitDiffModal from header 代码变更 button
+    fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
+    const diffDialog = await screen.findByRole('dialog', { name: /代码变更/ })
+    await within(diffDialog).findByText('api.ts')
+    expect(within(diffDialog).getByText('git-diff-modal.tsx')).toBeTruthy()
+    expect(within(diffDialog).getByText('2 个文件')).toBeTruthy()
+    expect(within(diffDialog).getByText('+52')).toBeTruthy()
+    expect(within(diffDialog).getAllByText('-2').length).toBeGreaterThanOrEqual(1)
+    expect(within(diffDialog).getByText(/256 KiB/)).toBeTruthy()
+
+    // Diff lines get semantic add/del/hunk classes
+    expect(diffDialog.querySelector('.git-diff-line.is-add')?.textContent).toContain('+const newLine = 2')
+    expect(diffDialog.querySelector('.git-diff-line.is-del')?.textContent).toContain('-const oldLine = 1')
+    expect(diffDialog.querySelector('.git-diff-line.is-hunk')?.textContent).toContain('@@ -10,2 +10,3 @@')
+
+    // Filtering by single file narrows diff view
+    fireEvent.click(within(diffDialog).getByRole('button', { name: /git-diff-modal\.tsx/ }))
+    expect(diffDialog.querySelector('.git-diff-code')?.textContent).toContain('export function GitDiffModal()')
+    expect(diffDialog.querySelector('.git-diff-code')?.textContent).not.toContain('oldLine')
+
+    // 1-click cleanup shows force fallback when dirty, then cleans up with force=true
+    fireEvent.click(within(diffDialog).getByRole('button', { name: '清理临时 Worktree' }))
+    await within(diffDialog).findByText('工作树存在未提交改动')
+    expect(onCleanupWorktree).toHaveBeenCalledWith(false)
+
+    // 1-click review handoff closes diff modal and passes pre-filled review prompt
+    fireEvent.click(within(diffDialog).getByRole('button', { name: '交接审查此变更…' }))
+    expect(onHandoff).toHaveBeenCalledWith(expect.stringContaining('独立代码审查'))
+    expect(onHandoff).toHaveBeenCalledWith(expect.stringContaining('src/api.ts'))
+    expect(screen.queryByRole('dialog', { name: /代码变更/ })).toBeNull()
+
+    // Re-open diff modal -> second mock returns clean working tree empty state; test 刷新 too
+    fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
+    const cleanDialog = await screen.findByRole('dialog', { name: /代码变更/ })
+    await within(cleanDialog).findByText('当前工作目录干净，无未提交改动')
+    onLoadDiff.mockResolvedValueOnce({
+      cwd: 'C:\\Projects\\.aib-worktrees\\sess-wt',
+      isGitRepo: true,
+      branch: 'aib/sess-wt',
+      worktree: true,
+      files: [],
+      diff: '',
+      truncated: false,
+    })
+    fireEvent.click(within(cleanDialog).getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(onLoadDiff).toHaveBeenCalledTimes(3))
+    fireEvent.click(within(cleanDialog).getByRole('button', { name: '清理临时 Worktree' }))
+    await waitFor(() => expect(onCleanupWorktree).toHaveBeenCalledTimes(2))
+    view.unmount()
+
+    // HandoffSessionModal honors initialPrompt and auto-enables Worktree for managed locations
+    const onHandoffSubmit = vi.fn().mockResolvedValue(true)
+    const managedMachine: Machine = {
+      ...machine,
+      harnesses: [{ id: 'codex', name: 'Codex', protocol: 'codex-app-server', available: true, capabilities }],
+    }
+    const managedProj: Project = {
+      id: 'proj-m',
+      name: '托管工程',
+      ownerId: 'u1',
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      myRole: 'owner',
+    }
+    const managedDetail: ProjectDetail = {
+      project: managedProj,
+      members: [],
+      locations: [{ id: 'loc-m', projectId: 'proj-m', machineId: managedMachine.id, cwd: 'C:\\Projects', mode: 'managed', createdAt: session.createdAt }],
+    }
+    render(
+      <HandoffSessionModal
+        sourceSession={{ ...wtSession, projectId: 'proj-m' }}
+        machines={[managedMachine]}
+        sessions={[wtSession]}
+        project={managedProj}
+        projectDetail={managedDetail}
+        initialPrompt="请审查本次 Worktree 变更"
+        onSubmit={onHandoffSubmit}
+        close={vi.fn()}
+      />,
+    )
+    expect((screen.getByLabelText(/^交接说明/) as HTMLTextAreaElement).value).toBe('请审查本次 Worktree 变更')
+    const wtSwitch = screen.getByRole('switch', { name: /托管仓库自动启用 Git Worktree/ }) as HTMLButtonElement
+    expect(wtSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(wtSwitch.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '交接并开始' }))
+    await waitFor(() => expect(onHandoffSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ worktree: true, handoffFromSessionId: wtSession.id }),
+      { text: '请审查本次 Worktree 变更' },
+    ))
+  })
+
+  it('prefixes subrepo diff sections from # Repository: headers, filters subrepo chips accurately, and includes bounded diff excerpts in review handoff prompts', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const multiRepoDiff = [
+      'diff --git a/README.md b/README.md',
+      '--- a/README.md',
+      '+++ b/README.md',
+      '@@ -1 +1,2 @@',
+      ' root',
+      '+root-change',
+      '',
+      '# Repository: repo/a',
+      'diff --git a/foo.go b/foo.go',
+      '--- a/foo.go',
+      '+++ b/foo.go',
+      '@@ -1 +1,2 @@',
+      ' package a',
+      '+var subrepoA = 1',
+      '',
+      '# Repository: repo/b',
+      'diff --git a/src/bar.ts b/src/bar.ts',
+      '--- a/src/bar.ts',
+      '+++ b/src/bar.ts',
+      '@@ -1 +1 @@',
+      '-export const b = 1',
+      '+export const b = 2',
+    ].join('\n')
+
+    const parsed = parseUnifiedDiffSections(multiRepoDiff)
+    const paths = parsed.map((sec) => sec.path).filter(Boolean)
+    expect(paths).toEqual(['README.md', 'repo/a/foo.go', 'repo/b/src/bar.ts'])
+    // # Repository: header does not leak into previous file's diff
+    const readmeSection = parsed.find((sec) => sec.path === 'README.md')
+    expect(readmeSection?.lines.some((line) => line.text.includes('# Repository:'))).toBe(false)
+
+    // buildCodeReviewPrompt includes fenced diff excerpt and bounds long/truncated diffs
+    const shortPrompt = buildCodeReviewPrompt({
+      cwd: '/srv/ws',
+      isGitRepo: true,
+      branch: 'main',
+      files: [{ path: 'repo/a/foo.go', status: 'M', additions: 1, deletions: 0 }],
+      diff: multiRepoDiff,
+      truncated: false,
+    }, '多仓测试')
+    expect(shortPrompt).toContain('```diff\n')
+    expect(shortPrompt).toContain('+var subrepoA = 1')
+    expect(shortPrompt).not.toContain('差异内容已截断')
+
+    const hugeDiff = 'diff --git a/big.txt b/big.txt\n+' + 'x'.repeat(13_500)
+    const boundedPrompt = buildCodeReviewPrompt({
+      cwd: '/srv/ws',
+      isGitRepo: true,
+      branch: 'feat/big',
+      files: [{ path: 'big.txt', status: 'M' }],
+      diff: hugeDiff,
+      truncated: false,
+    })
+    expect(boundedPrompt).toContain('```diff\n')
+    expect(boundedPrompt).toContain('差异内容已截断')
+    expect(boundedPrompt.length).toBeLessThan(12_800)
+
+    const serverTruncatedPrompt = buildCodeReviewPrompt({
+      cwd: '/srv/ws',
+      isGitRepo: true,
+      branch: 'feat/trunc',
+      files: [{ path: 'small.txt', status: 'M' }],
+      diff: 'diff --git a/small.txt b/small.txt\n+ok',
+      truncated: true,
+    })
+    expect(serverTruncatedPrompt).toContain('差异内容已截断')
+
+    // Clicking subrepo chip in GitDiffModal filters accurately to repo/a/foo.go
+    const onLoadDiff = vi.fn().mockResolvedValue({
+      cwd: '/srv/ws',
+      isGitRepo: true,
+      branch: 'main',
+      worktree: false,
+      files: [
+        { path: 'README.md', status: 'M', additions: 1, deletions: 0 },
+        { path: 'repo/a/foo.go', status: 'M', additions: 1, deletions: 0 },
+        { path: 'repo/b/src/bar.ts', status: 'M', additions: 1, deletions: 1 },
+      ],
+      diff: multiRepoDiff,
+      truncated: false,
+    })
+
+    render(
+      <Conversation
+        {...baseProps}
+        session={session}
+        events={[]}
+        busy={false}
+        onAction={vi.fn()}
+        onLoadDiff={onLoadDiff}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
+    const diffDialog = await screen.findByRole('dialog', { name: /代码变更/ })
+    await within(diffDialog).findByText('foo.go')
+    fireEvent.click(within(diffDialog).getByRole('button', { name: /foo\.go/ }))
+    const codeText = diffDialog.querySelector('.git-diff-code')?.textContent ?? ''
+    expect(codeText).toContain('+var subrepoA = 1')
+    expect(codeText).not.toContain('root-change')
+    expect(codeText).not.toContain('export const b = 2')
+  })
+})
+
+describe('M4 device execution permission cards in Conversation and DelegationCard', () => {
+  it('renders device badge and monospace command preview on permission cards and allows devperm_ approval', async () => {
+    const devPermEvent = event(1, 'permission_request', undefined, {
+      requestId: 'devperm_ssh_1',
+      title: '在远程设备执行命令',
+      options: [
+        { id: 'allow', name: '允许本次' },
+        { id: 'deny', name: '拒绝' },
+      ],
+      details: {
+        deviceId: 'dev-ssh-1',
+        deviceName: 'prod-bastion',
+        deviceType: 'ssh',
+        commandSummary: 'systemctl status nginx --no-pager',
+      },
+    })
+    const childSession: Session = {
+      ...session,
+      id: 'sess-child-dev',
+      title: 'K8s 排障子会话',
+      status: 'waiting_permission',
+      capabilities: { ...capabilities, permissions: false },
+    }
+    const childDevPermEvent: SessionEvent = {
+      eventId: 'ev-child-perm',
+      sessionId: 'sess-child-dev',
+      sequence: 1,
+      type: 'permission_request',
+      data: {
+        requestId: 'devperm_k8s_1',
+        title: '重启 Kubernetes 工作负载',
+        options: [
+          { id: 'allow', name: '允许本次' },
+          { id: 'deny', name: '拒绝' },
+        ],
+        details: {
+          deviceId: 'dev-k8s-1',
+          deviceName: 'staging-k8s',
+          deviceType: 'kubernetes',
+          commandSummary: 'restart Deployment/api -n payments',
+        },
+      },
+      createdAt: session.createdAt,
+    }
+    const delegationEvent = event(2, 'delegation_started', 'K8s 排障子会话', {
+      childSessionId: 'sess-child-dev',
+      title: 'K8s 排障子会话',
+      machineId: machine.id,
+      machineName: machine.name,
+      harnessId: 'codex',
+    })
+
+    const onAction = vi.fn().mockResolvedValue(true)
+    const onAnswerChildPermission = vi.fn().mockResolvedValue(true)
+
+    render(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, status: 'waiting_permission', capabilities: { ...capabilities, permissions: false } }}
+        sessions={[session, childSession]}
+        machines={[machine]}
+        events={[devPermEvent, delegationEvent]}
+        eventsBySession={{ 'sess-child-dev': [childDevPermEvent] }}
+        busy={false}
+        onAction={onAction}
+        onAnswerChildPermission={onAnswerChildPermission}
+      />,
+    )
+
+    // Main Conversation permission card renders device badge & monospace command preview
+    expect(screen.getByText('prod-bastion')).toBeTruthy()
+    expect(screen.getByText('SSH')).toBeTruthy()
+    expect(screen.getByText('systemctl status nginx --no-pager')).toBeTruthy()
+
+    // DelegationCard inline permission renders device badge & monospace command preview
+    const childPermRegion = screen.getByRole('region', { name: 'K8s 排障子会话 待审批请求' })
+    expect(within(childPermRegion).getByText('staging-k8s')).toBeTruthy()
+    expect(within(childPermRegion).getByText('Kubernetes')).toBeTruthy()
+    expect(within(childPermRegion).getByText('restart Deployment/api -n payments')).toBeTruthy()
+
+    // Approve child devperm_ directly from parent DelegationCard even when harness permissions capability is false
+    const childAllowBtn = within(childPermRegion).getByRole('button', { name: '允许本次' }) as HTMLButtonElement
+    const childDenyBtn = within(childPermRegion).getByRole('button', { name: '拒绝' }) as HTMLButtonElement
+    expect(childAllowBtn.disabled).toBe(false)
+    expect(childAllowBtn.className).toContain('button-primary')
+    expect(childDenyBtn.className).toContain('button-quiet')
+    fireEvent.click(childAllowBtn)
+    await waitFor(() => expect(onAnswerChildPermission).toHaveBeenCalledWith('sess-child-dev', 'devperm_k8s_1', 'allow'))
+
+    // Approve main devperm_ permission card
+    const mainPermCard = screen.getByText('prod-bastion').closest('.permission-card') as HTMLElement
+    const mainAllowBtn = within(mainPermCard).getByRole('button', { name: '允许本次' }) as HTMLButtonElement
+    expect(mainAllowBtn.disabled).toBe(false)
+    fireEvent.click(mainAllowBtn)
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith('permissions', { requestId: 'devperm_ssh_1', optionId: 'allow' }))
+  })
+
+  it('keeps autoApprove toggle clickable during waiting_permission and inherits autoApprove in HandoffSessionModal', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const onAutoApproveChange = vi.fn()
+    render(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, status: 'waiting_permission', autoApprove: false }}
+        events={[]}
+        busy={false}
+        onAction={vi.fn().mockResolvedValue(true)}
+        onAutoApproveChange={onAutoApproveChange}
+      />,
+    )
+
+    const toggle = screen.getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
+    expect(toggle.disabled).toBe(false)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    expect(onAutoApproveChange).toHaveBeenCalledExactlyOnceWith(true)
+
+    const onHandoffSubmit = vi.fn().mockResolvedValue(true)
+    const handoffMachine: Machine = {
+      ...machine,
+      harnesses: [{ id: 'codex', name: 'Codex CLI', protocol: 'codex-app-server', available: true, capabilities }],
+    }
+    render(
+      <HandoffSessionModal
+        sourceSession={{ ...session, autoApprove: true }}
+        machines={[handoffMachine]}
+        sessions={[session]}
+        onSubmit={onHandoffSubmit}
+        close={vi.fn()}
+      />,
+    )
+    const dialog = screen.getByRole('dialog', { name: '交接到新会话' })
+    const handoffToggle = within(dialog).getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
+    expect(handoffToggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(within(dialog).getByRole('button', { name: '交接并开始' }))
+    await waitFor(() => expect(onHandoffSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ handoffFromSessionId: session.id, autoApprove: true }),
+      expect.objectContaining({ autoApprove: true }),
+    ))
+
+    // Turning off autoApprove in HandoffSessionModal explicitly sends autoApprove: false
+    await waitFor(() => expect(handoffToggle.disabled).toBe(false))
+    onHandoffSubmit.mockClear()
+    fireEvent.click(handoffToggle)
+    expect(handoffToggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(within(dialog).getByRole('button', { name: '交接并开始' }))
+    await waitFor(() => expect(onHandoffSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ handoffFromSessionId: session.id, autoApprove: false }),
+      expect.not.objectContaining({ autoApprove: true }),
+    ))
+  })
+
+  it('displays inspectError with in-place retry in Conversation composer when catalog or model settings read fails', () => {
+    const onRefreshCatalog = vi.fn()
+    render(
+      <Conversation
+        {...baseProps}
+        session={session}
+        events={[]}
+        busy={false}
+        onAction={vi.fn().mockResolvedValue(true)}
+        inspectError="ACP 探测超时"
+        onRefreshCatalog={onRefreshCatalog}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toContain('模型目录读取失败：ACP 探测超时')
+    fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
+    expect(onRefreshCatalog).toHaveBeenCalledOnce()
+  })
+
+  it('renders user_message and inbox_received attachments with image modal preview, file download capsule, pure-attachment send, and @file copy toast', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    const onSendMessage = vi.fn().mockResolvedValue({ commandId: 'cmd_att_1' })
+    const onUploadAsset = vi.fn().mockResolvedValue({
+      assetId: 'asset_new_1',
+      name: 'paste.png',
+      mediaType: 'image/png',
+      size: 2048,
+      previewable: true,
+    })
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:conv-preview')
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const events: SessionEvent[] = [
+      event(1, 'user_message', '请看 @src/composer.tsx 和截图', {
+        references: [{ kind: 'file', id: 'src/composer.tsx', label: 'src/composer.tsx', sublabel: 'file' }],
+        attachments: [
+          { assetId: 'asset_img', name: 'layout.png', mediaType: 'image/png', size: 48210, previewable: true },
+          { assetId: 'asset_log', name: 'trace.log', mediaType: 'text/plain', size: 1536, previewable: false },
+        ],
+      }),
+      event(2, 'inbox_received', '排队补充材料', {
+        attachments: [
+          { assetId: 'asset_inbox_img', name: 'queued.webp', mediaType: 'image/webp', size: 8192, previewable: true },
+        ],
+      }),
+    ]
+
+    try {
+      render(
+        <Conversation
+          {...baseProps}
+          apiOrigin="https://controller.example"
+          session={session}
+          events={events}
+          busy={false}
+          onAction={vi.fn().mockResolvedValue(true)}
+          onSendMessage={onSendMessage}
+          onUploadAsset={onUploadAsset}
+        />,
+      )
+
+      // Image thumbnail renders with ?preview=1 URL and opens wide modal on click
+      const imgBtn = screen.getByRole('button', { name: '预览图片 layout.png' })
+      const img = imgBtn.querySelector('img') as HTMLImageElement
+      expect(img.src).toBe(`https://controller.example/api/v1/sessions/${session.id}/attachments/asset_img?preview=1`)
+      expect(imgBtn.getAttribute('title')).toBeNull()
+
+      fireEvent.click(imgBtn)
+      const modal = screen.getByRole('dialog', { name: 'layout.png' })
+      expect(modal.className).toContain('dialog-wide')
+      const downloadLink = within(modal).getByRole('link', { name: '下载原图' }) as HTMLAnchorElement
+      expect(downloadLink.href).toBe(`https://controller.example/api/v1/sessions/${session.id}/attachments/asset_img`)
+      fireEvent.click(within(modal).getByRole('button', { name: '关闭窗口' }))
+
+      // Non-image attachment renders downloadable capsule
+      const fileLink = screen.getByRole('link', { name: /trace\.log/ }) as HTMLAnchorElement
+      expect(fileLink.href).toBe(`https://controller.example/api/v1/sessions/${session.id}/attachments/asset_log`)
+
+      // inbox_received attachment is also parsed and rendered
+      expect(screen.getByRole('button', { name: '预览图片 queued.webp' })).toBeTruthy()
+
+      // Clicking @file reference chip copies relative path and displays success toast
+      fireEvent.click(screen.getByRole('button', { name: 'src/composer.tsx' }))
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('src/composer.tsx'))
+      await screen.findByText('已复制路径：src/composer.tsx')
+
+      // Pure-attachment send works in Conversation when text is empty
+      const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+      const pasted = new File(['abc'], 'paste.png', { type: 'image/png' })
+      fireEvent.paste(input, { clipboardData: { files: [pasted] } })
+      const sendBtn = screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement
+      await waitFor(() => expect(sendBtn.disabled).toBe(false))
+      fireEvent.click(sendBtn)
+      await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith({
+        text: '',
+        attachments: [{
+          assetId: 'asset_new_1',
+          name: 'paste.png',
+          mediaType: 'image/png',
+          size: 2048,
+          previewable: true,
+        }],
+      }))
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+    }
+  })
+
+  it('shows low-noise action bar only on settled assistant_message replies and supports copy, branch (with workspace derive), handoff cutoff, and memory prefill', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+
+    const onHandoff = vi.fn()
+    const onBranchSession = vi.fn().mockResolvedValue(true)
+    const onSaveMemory = vi.fn()
+    const onDeriveWorkspace = vi.fn().mockResolvedValue({
+      id: 'ws-branch-1',
+      projectId: 'proj-1',
+      machineId: machine.id,
+      name: 'main-ws-branch-4',
+      kind: 'branch',
+      path: 'C:\\Projects\\ws-branch',
+      parentWorkspaceId: 'ws-main-1',
+      branchName: 'ws/main-ws-branch-4',
+      hasGit: true,
+      status: 'ready',
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    })
+    const mainWorkspace = {
+      id: 'ws-main-1',
+      projectId: 'proj-1',
+      machineId: machine.id,
+      name: 'main-ws',
+      kind: 'main' as const,
+      path: 'C:\\Projects',
+      hasGit: true,
+      status: 'ready' as const,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    }
+    const events: SessionEvent[] = [
+      event(1, 'user_message', '请总结方案', {
+        handoffFrom: { id: 'sess-origin', title: '原需求会话', upToSequence: 8, mode: 'branch' },
+      }),
+      event(2, 'assistant_delta', '## 方案一\n\n使用增量投影。'),
+      event(4, 'assistant_message', '## 方案一\n\n使用增量投影。'),
+      event(5, 'user_message', '继续展开'),
+      event(6, 'assistant_delta', '正在流式输出中…'),
+    ]
+
+    render(
+      <Conversation
+        {...baseProps}
+        session={{
+          ...session,
+          projectId: 'proj-1',
+          workspaceId: mainWorkspace.id,
+          workspaceName: mainWorkspace.name,
+          modelId: 'gemini-4-neon',
+          configState: 'confirmed',
+          configOptions: { thought_level: 'high' },
+          status: 'running',
+        }}
+        workspace={mainWorkspace}
+        projectName="AI Builder"
+        events={events}
+        busy={false}
+        onAction={vi.fn()}
+        onHandoff={onHandoff}
+        onBranchSession={onBranchSession}
+        onDeriveWorkspace={onDeriveWorkspace}
+        onSaveMemory={onSaveMemory}
+      />,
+    )
+
+    // Branched provenance chip renders mode='branch' and upToSequence
+    expect(screen.getByRole('button', { name: /分支自 原需求会话 · #8/ })).toBeTruthy()
+
+    // Action bar renders ONLY on the settled assistant_message (seq 4), not on streaming delta (seq 6) or user messages
+    const toolbars = screen.getAllByRole('toolbar', { name: '回复快捷操作' })
+    expect(toolbars).toHaveLength(1)
+    const bar = within(toolbars[0])
+
+    // 1. Copy raw Markdown + Check feedback + toast
+    const copyBtn = bar.getByRole('button', { name: '复制回复' })
+    fireEvent.click(copyBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('## 方案一\n\n使用增量投影。'))
+    expect(copyBtn.className).toContain('is-copied')
+    await screen.findByText('已复制回复内容')
+
+    // 2. Message-level handoff passes upToSequence = 4
+    fireEvent.click(bar.getByRole('button', { name: '从此处交接' }))
+    expect(onHandoff).toHaveBeenCalledWith({ upToSequence: 4 })
+
+    // 3. Message-level save memory passes exact reply Markdown
+    fireEvent.click(bar.getByRole('button', { name: '保存此回复到记忆' }))
+    expect(onSaveMemory).toHaveBeenCalledWith('## 方案一\n\n使用增量投影。')
+
+    // 4. Create branch opens BranchSessionModal, derives Git branch workspace, and submits handoffMode='branch' + upToSequence=4
+    fireEvent.click(bar.getByRole('button', { name: '从此处创建分支' }))
+    const branchDialog = screen.getByRole('dialog', { name: '从本条回复创建分支' })
+    expect(within(branchDialog).getByText('截至本条回复')).toBeTruthy()
+    fireEvent.click(within(branchDialog).getByRole('switch', { name: '同步派生 Git 分支工作区' }))
+    fireEvent.change(within(branchDialog).getByLabelText(/新支线首句/), { target: { value: '尝试方案二' } })
+    fireEvent.click(within(branchDialog).getByRole('button', { name: '创建分支会话' }))
+
+    await waitFor(() => expect(onDeriveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'branch',
+      parentWorkspaceId: 'ws-main-1',
+      name: 'main-ws-branch-4',
+    })))
+    await waitFor(() => expect(onBranchSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: machine.id,
+        harnessId: 'codex',
+        workspaceId: 'ws-branch-1',
+        cwd: 'C:\\Projects\\ws-branch',
+        modelId: 'gemini-4-neon',
+        configOptions: { thought_level: 'high' },
+        autoApprove: false,
+        handoffFromSessionId: session.id,
+        handoffUpToSequence: 4,
+        handoffMode: 'branch',
+      }),
+      expect.objectContaining({
+        text: '尝试方案二',
+        modelId: 'gemini-4-neon',
+        configOptions: { thought_level: 'high' },
+      }),
+    ))
+  })
+
+  it('shows all 4 actions on settled pure-assistant_delta (ACP) replies, hides while actively streaming, and branches cleanly with explicit autoApprove=false and empty prompt', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const onHandoff = vi.fn()
+    const onBranchSession = vi.fn().mockResolvedValue(true)
+    const onSaveMemory = vi.fn()
+    const acpEvents: SessionEvent[] = [
+      event(1, 'user_message', '第一问'),
+      event(2, 'assistant_delta', '第一轮 '),
+      event(3, 'assistant_delta', 'ACP 回复'),
+      event(4, 'user_message', '第二问'),
+      event(5, 'assistant_delta', '第二轮 '),
+      event(6, 'assistant_delta', '正在流式输出'),
+    ]
+
+    const view = render(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, harnessId: 'antigravity', status: 'running', autoApprove: false }}
+        events={acpEvents}
+        busy={false}
+        onAction={vi.fn()}
+        onHandoff={onHandoff}
+        onBranchSession={onBranchSession}
+        onSaveMemory={onSaveMemory}
+      />,
+    )
+
+    // While running: turn 1 pure-delta reply (followed by turn 2) IS settled with seq=3; turn 2 streaming delta is NOT settled
+    const runningBars = screen.getAllByRole('toolbar', { name: '回复快捷操作' })
+    expect(runningBars).toHaveLength(1)
+    fireEvent.click(within(runningBars[0]).getByRole('button', { name: '从此处交接' }))
+    expect(onHandoff).toHaveBeenLastCalledWith({ upToSequence: 3 })
+
+    // Once session finishes (idle): trailing pure-delta reply ALSO shows all 4 buttons with its last delta seq=6
+    view.rerender(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, harnessId: 'antigravity', status: 'idle', autoApprove: false }}
+        events={acpEvents}
+        busy={false}
+        onAction={vi.fn()}
+        onHandoff={onHandoff}
+        onBranchSession={onBranchSession}
+        onSaveMemory={onSaveMemory}
+      />,
+    )
+
+    const idleBars = screen.getAllByRole('toolbar', { name: '回复快捷操作' })
+    expect(idleBars).toHaveLength(2)
+    const secondBar = within(idleBars[1])
+    expect(secondBar.getByRole('button', { name: '复制回复' })).toBeTruthy()
+    expect(secondBar.getByRole('button', { name: '从此处创建分支' })).toBeTruthy()
+    expect(secondBar.getByRole('button', { name: '从此处交接' })).toBeTruthy()
+    expect(secondBar.getByRole('button', { name: '保存此回复到记忆' })).toBeTruthy()
+
+    // Branch with blank first prompt: sends explicit autoApprove: false and undefined message (no synthetic prompt)
+    fireEvent.click(secondBar.getByRole('button', { name: '从此处创建分支' }))
+    const branchDialog = screen.getByRole('dialog', { name: '从本条回复创建分支' })
+    fireEvent.click(within(branchDialog).getByRole('button', { name: '创建分支会话' }))
+
+    await waitFor(() => expect(onBranchSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: machine.id,
+        harnessId: 'antigravity',
+        autoApprove: false,
+        handoffFromSessionId: session.id,
+        handoffUpToSequence: 6,
+        handoffMode: 'branch',
+      }),
+      undefined,
+    ))
+  })
+
+  it('shows cutoff badge in HandoffSessionModal and prefills initialContent in SaveMemoryDialog', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const handoffMachine: Machine = {
+      ...machine,
+      harnesses: [{ id: 'codex', name: 'Codex', protocol: 'codex-app-server', available: true, capabilities }],
+    }
+    const { unmount } = render(
+      <HandoffSessionModal
+        sourceSession={session}
+        machines={[handoffMachine]}
+        sessions={[session]}
+        upToSequence={9}
+        onSubmit={onSubmit}
+        close={vi.fn()}
+      />,
+    )
+    const dialog = screen.getByRole('dialog', { name: '交接到新会话' })
+    expect(within(dialog).getByText('从本条回复处交接')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '交接并开始' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        handoffFromSessionId: session.id,
+        handoffUpToSequence: 9,
+        handoffMode: 'handoff',
+      }),
+      expect.any(Object),
+    ))
+    unmount()
+
+    const api = new PlatformApi('https://controller.example', 'token')
+    vi.spyOn(api, 'memoryScopes').mockResolvedValue({
+      scopes: [{ scope: 'global', name: '全局记忆', role: 'owner', canWrite: true, canDelete: true, activeCount: 0, archivedCount: 0 }],
+      limits: { maxContentBytes: 65536, maxItemsPerScope: 2000, maxTotalItems: 10000, maxHistoryPerItem: 10, maxTokensPerUser: 32 },
+    })
+    render(
+      <SaveMemoryDialog
+        api={api}
+        session={session}
+        events={[]}
+        initialContent="预填的回复 Markdown 正文"
+        close={vi.fn()}
+      />,
+    )
+    const saveDialog = await screen.findByRole('dialog', { name: '存为记忆' })
+    const body = await within(saveDialog).findByRole('textbox', { name: '正文' })
+    await waitFor(() => expect(body.textContent).toContain('预填的回复 Markdown 正文'))
+  })
+})

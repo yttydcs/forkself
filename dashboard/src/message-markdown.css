@@ -1,0 +1,47 @@
+.message-content:has(> .message-markdown) { min-width: 0; white-space: normal }
+.message-markdown { min-width: 0; max-width: 100%; overflow-wrap: anywhere }
+.message-markdown > :first-child { margin-top: 0 }
+.message-markdown > :last-child { margin-bottom: 0 }
+.message-markdown p { margin: .7em 0 }
+/* Human prompts retain their original line breaks; code and tables keep their own layout. */
+.message-user .message-markdown p { white-space: pre-line }
+.message-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1.1em 0 .5em; font-weight: 600; line-height: 1.4 }
+.message-markdown h1 { font-size: 1.4em }
+.message-markdown h2 { font-size: 1.25em }
+.message-markdown h3 { font-size: 1.1em }
+.message-markdown :is(h4, h5, h6) { font-size: 1em }
+.message-markdown :is(ul, ol) { margin: .7em 0; padding-left: 1.5em }
+.message-markdown li { margin: .2em 0 }
+.message-markdown li > :is(ul, ol, p) { margin-top: .3em; margin-bottom: .3em }
+.message-markdown .task-list-item { list-style: none; margin-left: -1.3em }
+.message-markdown .task-list-item input { margin: 0 .5em 0 0; width: 13px; height: 13px; accent-color: var(--primary) }
+.message-markdown blockquote { margin: .8em 0; padding: 0 0 0 12px; border-left: 2px solid var(--border); color: var(--muted-foreground) }
+.message-markdown blockquote > :first-child { margin-top: 0 }
+.message-markdown blockquote > :last-child { margin-bottom: 0 }
+.message-markdown a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px }
+.message-markdown a:hover { text-decoration-thickness: 2px }
+.message-markdown hr { margin: 1em 0; border: 0; border-top: 1px solid var(--border) }
+.message-markdown code { font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; font-variant-ligatures: none; font-size: .9em; padding: .12em .35em; border-radius: 4px; background: var(--chrome) }
+.markdown-code-block { max-width: 100%; min-width: 0; margin: .8em 0; overflow: hidden; border: 1px solid var(--border); border-radius: 7px; background: var(--surface) }
+.markdown-code-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 3px 8px 3px 12px; background: var(--surface-subtle); border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px }
+.markdown-code-heading > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.markdown-code-heading button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; padding: 0; color: inherit; background: transparent; border: 0; border-radius: 4px; cursor: pointer }
+.markdown-code-heading button:hover { color: var(--foreground); background: var(--chrome) }
+.markdown-code-heading button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.markdown-mermaid-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0 }
+.markdown-mermaid-status { font-size: 11px; color: var(--muted-foreground); white-space: nowrap }
+.markdown-code-heading button.markdown-mermaid-toggle { width: auto; gap: 4px; padding: 0 7px; font-size: 11px; line-height: 1 }
+.markdown-mermaid-diagram { max-width: 100%; overflow-x: auto; padding: 16px; background: var(--surface); display: flex; justify-content: center }
+.markdown-mermaid-diagram svg { max-width: 100%; height: auto; display: block }
+.message-markdown pre { max-width: 100%; overflow: auto; margin: 0; padding: 12px; white-space: pre; overflow-wrap: normal; tab-size: 2; line-height: 1.6; font-variant-ligatures: none }
+.message-markdown pre code { font-size: 12px; padding: 0; border-radius: 0; background: transparent; white-space: inherit }
+.markdown-copy-feedback { display: block; padding: 0 12px 8px; font-size: 11px; color: var(--destructive) }
+.markdown-table-scroll { max-width: 100%; overflow-x: auto; margin: .8em 0; border: 1px solid var(--border); border-radius: 6px }
+.message-markdown table { width: 100%; margin: 0; border-collapse: collapse; font-size: .92em }
+.message-markdown :is(th, td) { padding: 7px 10px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: top; text-align: left; overflow-wrap: anywhere; word-break: break-word }
+.message-markdown :is(th, td):last-child { border-right: 0 }
+.message-markdown tr:last-child td { border-bottom: 0 }
+.message-markdown th { font-weight: 600; background: var(--surface-subtle); white-space: nowrap }
+.message-markdown td:first-child { min-width: 96px }
+.markdown-image { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; color: var(--muted-foreground); font-size: .92em }
+.markdown-image > svg { flex-shrink: 0 }

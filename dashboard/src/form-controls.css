@@ -1,0 +1,416 @@
+.form-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.form-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 20px;
+}
+
+.form-field-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.form-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.form-field-label-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.form-field-label-text[data-required='true']::after {
+  content: '*';
+  color: var(--destructive);
+  font-weight: 600;
+}
+
+.form-field-help {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.form-field-help-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: help;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.form-field-help-trigger:hover,
+.form-field-help-trigger:focus-visible {
+  color: var(--foreground);
+  background: var(--secondary);
+}
+
+.form-field-help-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.form-field-tooltip {
+  z-index: 140;
+  width: max-content;
+  max-width: 280px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px oklch(0 0 0 / 0.16);
+}
+
+.form-field-tooltip::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 6px;
+}
+
+.form-field-tooltip[data-placement='below']::after {
+  bottom: auto;
+  top: -6px;
+}
+
+.form-field-action {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.form-field .choice-picker {
+  display: flex;
+  width: 100%;
+}
+
+.form-field .choice-picker-trigger {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 11px;
+  border-radius: var(--radius, 8px);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.form-field .choice-picker-trigger-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.form-field .choice-picker-trigger-value {
+  font-weight: 400;
+}
+
+.form-field-hint {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.form-field-error {
+  color: var(--destructive);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.form-field input:not([type='checkbox']):not([type='radio']),
+.form-field textarea,
+.form-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  transition: border-color 130ms, background 130ms;
+}
+
+.form-field textarea {
+  min-height: 96px;
+  resize: vertical;
+  line-height: 1.65;
+}
+
+.form-field-invalid input:not([type='checkbox']):not([type='radio']),
+.form-field-invalid textarea {
+  border-color: color-mix(in oklab, var(--destructive) 65%, var(--border));
+}
+
+.form-field input:not([type='checkbox']):not([type='radio']):focus,
+.form-field input:not([type='checkbox']):not([type='radio']):focus-visible,
+.form-field textarea:focus,
+.form-field textarea:focus-visible,
+.form-field select:focus,
+.form-field select:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 14%, transparent);
+}
+
+.form-field input:disabled,
+.form-field textarea:disabled,
+.form-field select:disabled {
+  cursor: not-allowed;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.secret-input-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+
+.secret-input-field > input {
+  width: 100%;
+  min-width: 0;
+  padding-right: 38px;
+}
+
+.secret-input-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--muted-foreground);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.secret-input-toggle:hover:not(:disabled) {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.secret-input-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 30%, transparent);
+  color: var(--foreground);
+}
+
+.lazy-error-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  width: 100%;
+  padding: 24px 16px;
+}
+
+.lazy-error-fallback.is-compact {
+  min-height: 120px;
+  padding: 16px 12px;
+}
+
+.lazy-error-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  display: grid;
+  gap: 10px;
+}
+
+.lazy-error-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--foreground);
+}
+
+.lazy-error-head svg {
+  color: var(--destructive);
+  flex-shrink: 0;
+}
+
+.lazy-error-detail {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+
+.lazy-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.form-toggle,
+.form label.form-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 32px;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 2px;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.form-toggle-label { min-width: 0; overflow-wrap: anywhere }
+.form-toggle.is-disabled,
+.form-toggle:has(> input:disabled) { color: var(--muted-foreground); cursor: not-allowed; opacity: .58 }
+
+.form-toggle > input.form-toggle-input {
+  appearance: none;
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--primary-foreground);
+  cursor: inherit;
+  transition: border-color 130ms, background 130ms;
+}
+
+.form-toggle > input.form-toggle-input:hover:not(:disabled) { border-color: var(--accent) }
+.form-toggle > input.form-toggle-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.form-toggle > input.form-toggle-input:checked { border-color: var(--primary); background: var(--primary) }
+
+.form-toggle-checkbox > input.form-toggle-input::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 2px;
+  width: 4px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  opacity: 0;
+  transform: rotate(45deg);
+}
+
+.form-toggle-checkbox > input.form-toggle-input:checked::after { opacity: 1 }
+
+.form-toggle-switch > input.form-toggle-input {
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--secondary);
+}
+
+.form-toggle-switch > input.form-toggle-input::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  transition: transform 130ms, background 130ms;
+}
+
+.form-toggle-switch > input.form-toggle-input:checked::after {
+  background: var(--primary-foreground);
+  transform: translateX(14px);
+}
+
+@media (max-width: 767px) {
+  .form-field input:not([type='checkbox']):not([type='radio']),
+  .form-field textarea,
+  .form-field select {
+    font-size: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  .form-toggle,
+  .form label.form-toggle {
+    min-height: 44px;
+    padding: 6px 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .form-field input, .form-field textarea, .form-field select,
+  .form-toggle > input.form-toggle-input,
+  .form-toggle > input.form-toggle-input::after { transition: none }
+}
+
+@media (forced-colors: active) {
+  .form-toggle > input.form-toggle-input { appearance: auto; forced-color-adjust: auto }
+  .form-toggle > input.form-toggle-input::after { display: none }
+}

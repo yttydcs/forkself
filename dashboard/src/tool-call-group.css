@@ -1,0 +1,54 @@
+.tool-call-group {
+  margin: 0 0 12px 0;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.tool-call-group-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 36px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--muted-foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-call-group-summary > svg { flex-shrink: 0 }
+.tool-call-group-summary strong { font-size: 12px; font-weight: 500; white-space: nowrap; flex-shrink: 0 }
+.tool-call-group-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted-foreground); opacity: .85 }
+.tool-call-group-summary:hover { background: var(--surface) }
+.tool-call-group-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.tool-call-group-status { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px 8px; min-width: 0; margin-left: auto; font-size: 11px }
+.tool-call-group-state { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap }
+.tool-call-group-state svg { flex-shrink: 0 }
+.tool-call-group-failure, .tool-call-group-failed .tool-call-group-state { color: var(--destructive) }
+.tool-call-group-running .tool-call-group-state svg { animation: tool-call-group-spin 1s linear infinite }
+.tool-call-group-chevron { flex-shrink: 0; transition: transform 150ms ease }
+.tool-call-group-summary[aria-expanded="true"] > .tool-call-group-chevron { transform: rotate(180deg) }
+.tool-call-group-content { padding: 0 10px 10px; border-top: 1px solid var(--border) }
+.tool-call-group-content > .tool-call-card { margin: 8px 0 0; max-width: 100%; background: var(--surface) }
+
+@keyframes tool-call-group-spin { to { transform: rotate(360deg) } }
+
+@media (max-width: 767px) {
+  .tool-call-group { margin-left: 0; max-width: 100% }
+}
+
+@media (pointer: coarse) {
+  .tool-call-group-summary { min-height: 44px }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-call-group-running .tool-call-group-state svg { animation: none }
+}

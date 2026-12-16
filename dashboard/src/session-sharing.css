@@ -1,0 +1,711 @@
+/* Live Presence Avatar Stack */
+.session-presence {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: auto;
+  margin-right: 12px;
+}
+
+.session-presence-trigger {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  line-height: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.session-presence-trigger:hover,
+.session-presence-trigger.is-open {
+  background: var(--secondary);
+}
+
+.session-presence-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.session-presence-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  background: var(--chrome);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.session-presence-avatar + .session-presence-avatar,
+.session-presence-avatar + .session-presence-overflow {
+  margin-left: -7px;
+}
+
+.session-presence-avatar.is-anonymous {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.session-presence-avatar .user-avatar {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 999px;
+}
+
+.session-presence-overflow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-pane-split .session-presence-avatar,
+.workspace-pane-split .session-presence-overflow {
+  border-color: var(--chrome);
+}
+
+.workspace-pane-split.pane-focused .session-presence-avatar,
+.workspace-pane-split.pane-focused .session-presence-overflow {
+  border-color: var(--surface);
+}
+
+.session-presence-popover {
+  position: fixed;
+  z-index: 130;
+  min-width: min(260px, calc(100vw - 16px));
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.dark .session-presence-popover {
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.44), 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.session-presence-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.session-presence-popover-title {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-presence-popover-head .session-presence-head-toggle {
+  min-height: 22px;
+  padding: 0;
+  gap: 6px;
+  flex-direction: row-reverse;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.session-presence-popover-head .session-presence-head-toggle > input.form-toggle-input {
+  width: 28px;
+  height: 16px;
+}
+
+.session-presence-popover-head .session-presence-head-toggle > input.form-toggle-input::after {
+  left: 1.5px;
+  top: 1.5px;
+  width: 10px;
+  height: 10px;
+}
+
+.session-presence-popover-head .session-presence-head-toggle > input.form-toggle-input:checked::after {
+  transform: translateX(12px);
+}
+
+.session-presence-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-presence-item {
+  min-width: 0;
+}
+
+.session-presence-item-static,
+.session-presence-item-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.session-presence-item-btn {
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.session-presence-item-btn:hover {
+  background: var(--secondary);
+}
+
+.session-presence-item-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.session-presence-item-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--chrome);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.session-presence-item-avatar.is-anonymous {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.session-presence-item-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+}
+
+.session-presence-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--foreground);
+}
+
+.session-presence-item-focus {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.session-presence-jump-icon {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  opacity: 0.72;
+  transition: color 140ms ease, opacity 140ms ease;
+}
+
+.session-presence-item-btn:hover .session-presence-jump-icon {
+  color: var(--foreground);
+  opacity: 1;
+}
+
+/* Inline Message Presence Reader Avatars */
+.message-presence-readers {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+.transcript .message-user .message-presence-readers {
+  order: -1;
+  margin-left: 0;
+  margin-right: 2px;
+}
+
+.message-presence-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 1.5px solid var(--surface);
+  background: var(--chrome);
+  color: var(--foreground);
+  font-size: 9.5px;
+  font-weight: 600;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.message-presence-avatar.is-anonymous {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.message-presence-avatar .user-avatar {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 999px;
+}
+
+.message-presence-avatar + .message-presence-avatar,
+.message-presence-avatar + .message-presence-overflow {
+  margin-left: -5px;
+}
+
+.message-presence-overflow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 1.5px solid var(--surface);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.transcript-focus-anchor {
+  position: relative;
+}
+
+.transcript-anchor-readers {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
+@keyframes presence-jump-highlight {
+  0% {
+    box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 42%, transparent);
+    background-color: color-mix(in oklch, var(--primary) 10%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 28%, transparent);
+    background-color: color-mix(in oklch, var(--primary) 6%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+    background-color: transparent;
+  }
+}
+
+.is-presence-jump-highlight {
+  border-radius: 10px;
+  animation: presence-jump-highlight 1.6s ease-out forwards;
+}
+
+.session-presence-role-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.session-presence-role-tag.is-owner {
+  background: var(--accent-soft);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.session-presence-role-tag.is-write {
+  background: color-mix(in oklch, var(--success) 14%, transparent);
+  color: var(--success);
+}
+
+/* Conversation Share Button & Active Dot */
+.conversation-share-btn {
+  position: relative;
+}
+
+.conversation-share-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--success);
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+
+/* Session Read-Only Banner */
+.session-readonly-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Session Share Modal */
+.share-modal-body {
+  display: grid;
+  gap: 16px;
+}
+
+.share-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.share-member-checklist {
+  display: grid;
+  gap: 6px;
+  max-height: 170px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.share-member-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.share-member-option:hover {
+  background: var(--surface);
+}
+
+.share-member-option input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--primary);
+  flex-shrink: 0;
+}
+
+.share-member-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-section-divider {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: grid;
+  gap: 10px;
+}
+
+.share-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.share-badge-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.share-status-warn {
+  color: var(--warning, #b45309);
+  background: color-mix(in oklch, var(--warning, #f59e0b) 14%, transparent);
+}
+
+/* Member inline role controls in ProjectView */
+.member-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.member-role-select {
+  width: 118px;
+  min-width: 110px;
+}
+
+.member-role-select .choice-trigger {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+
+/* Standalone Public Share View */
+.public-share-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.public-share-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.public-share-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.public-share-brand > svg,
+.public-share-brand .role-pill {
+  flex-shrink: 0;
+}
+
+.public-share-brand strong {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-share-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.public-share-bar-actions .session-presence {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.session-presence-inline-edit-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.session-presence-inline-edit-btn:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.session-presence-nickname-editor {
+  padding: 4px 6px 6px;
+}
+
+.public-share-visitor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+  color: var(--foreground);
+}
+
+.public-share-visitor-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-share-visitor-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.public-share-visitor-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 140px;
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: 12.5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.public-share-expired-banner {
+  padding: 10px 16px 0;
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.public-share-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+}
+
+.public-share-state {
+  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+}
+
+.public-share-state-card {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  display: grid;
+  gap: 14px;
+  text-align: center;
+  justify-items: center;
+}
+
+.public-share-state-card h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.public-share-state-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+
+@media (max-width: 767px) {
+  .session-presence {
+    margin-right: 6px;
+  }
+
+  .session-presence-avatar,
+  .session-presence-overflow {
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    font-size: 10.5px;
+  }
+
+  .share-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .member-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .member-role-select {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: 160px;
+  }
+
+  .public-share-bar {
+    padding: 8px 12px;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .public-share-expired-banner {
+    padding: 8px 12px 0;
+  }
+
+  .public-share-visitor-chip {
+    max-width: 132px;
+  }
+}

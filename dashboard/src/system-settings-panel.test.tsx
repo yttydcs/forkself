@@ -1,0 +1,316 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PlatformApi } from './api'
+import { ConfigurationWorkspace } from './configuration-workspace'
+import { SystemSettingsPanel } from './system-settings-panel'
+import type { NodeReleaseSummary, SystemSettings } from './types'
+
+const initialSettings: SystemSettings = {
+  version: 2,
+  updatedAt: '2026-12-08T14:00:00Z',
+  nodeUpdate: {
+    channel: 'dev',
+    targetVersion: 'dev-21-2b4851b',
+    releaseSourceUrl: 'https://api.github.com/repos/yttydcs/ai-builder-node/releases',
+    rolloutMode: 'manual',
+    requireIdle: true,
+    defaultWorkerImage: 'ghcr.io/example/node:dev',
+    autoCheck: false,
+    checkIntervalMinutes: 30,
+    autoSetTarget: false,
+  },
+}
+
+const releaseCurrent: NodeReleaseSummary = {
+  version: 'dev-21-2b4851b',
+  channel: 'dev',
+  commit: '2b4851b987654',
+  builtAt: '2026-12-08T12:00:00Z',
+  source: 'github',
+  artifacts: {
+    'linux/amd64': { filename: 'ai-builder-node-linux-amd64', size: 16_777_216, sha256: '1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff' },
+    'linux/arm64': { filename: 'ai-builder-node-linux-arm64', size: 15_728_640, sha256: 'aaaa1111222233334444555566667777888899990000bbbbccccddddeeeeffff' },
+    'windows/amd64': { filename: 'ai-builder-node-windows-amd64.exe', size: 17_825_792, sha256: 'bbbb1111222233334444555566667777888899990000aaaaccccddddeeeeffff' },
+  },
+}
+
+const releaseNewer: NodeReleaseSummary = {
+  version: 'dev-22-9f0a11c',
+  channel: 'dev',
+  commit: '9f0a11c123456',
+  builtAt: '2026-12-08T15:00:00Z',
+  source: 'upload',
+  artifacts: {
+    'linux/amd64': { filename: 'ai-builder-node-linux-amd64', size: 17_000_000, sha256: 'cccc1111222233334444555566667777888899990000aaaabbbbddddeeeeffff' },
+  },
+}
+
+const limits = { maxAssetBytes: 16777216, maxConfigurationBytes: 262144, maxAccountBytes: 268435456, maxAssets: 1000, maxConfigurations: 1000 }
+
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', '') } })
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open') } })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function makeAdminApi(isSiteAdmin = true) {
+  const api = new PlatformApi('https://controller.example')
+  vi.spyOn(api, 'currentUser', 'get').mockReturnValue({
+    id: 'admin-1',
+    name: 'Admin',
+    email: 'admin@example.test',
+    isSiteAdmin,
+  })
+  vi.spyOn(api, 'accountVerified', 'get').mockReturnValue(true)
+  vi.spyOn(api, 'configurations').mockResolvedValue({ configurations: [], limits })
+  vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [], limits })
+  vi.spyOn(api, 'accountPools').mockResolvedValue({ accountPools: [] })
+  const systemSettings = vi.spyOn(api, 'systemSettings').mockResolvedValue({ settings: initialSettings })
+  const saveSystemSettings = vi.spyOn(api, 'saveSystemSettings').mockImplementation(async (input) => ({
+    settings: {
+      version: input.expectedVersion + 1,
+      updatedAt: '2026-12-08T16:00:00Z',
+      nodeUpdate: input.nodeUpdate,
+    },
+  }))
+  const nodeReleases = vi.spyOn(api, 'nodeReleases').mockResolvedValue({
+    releases: [releaseCurrent, releaseNewer],
+    targetVersion: initialSettings.nodeUpdate.targetVersion,
+  })
+  const syncNodeRelease = vi.spyOn(api, 'syncNodeRelease').mockResolvedValue({
+    release: {
+      version: 'dev-23-77aa88b',
+      channel: 'dev',
+      artifacts: {
+        'linux/amd64': { filename: 'node-linux-amd64', size: 12_000_000, sha256: 'dddd'.repeat(16) },
+      },
+    },
+  })
+  const uploadNodeRelease = vi.spyOn(api, 'uploadNodeRelease').mockImplementation(async (_formData, opts) => {
+    opts?.onProgress?.(512, 1024)
+    opts?.onProgress?.(1024, 1024)
+    return {
+      release: {
+        version: 'v1.5.0',
+        source: 'upload',
+        artifacts: {
+          'windows/amd64': { filename: 'node-windows-amd64.exe', size: 1024, sha256: 'eeee'.repeat(16) },
+        },
+      },
+    }
+  })
+  const deleteNodeRelease = vi.spyOn(api, 'deleteNodeRelease').mockResolvedValue({ ok: true })
+  return { api, systemSettings, saveSystemSettings, nodeReleases, syncNodeRelease, uploadNodeRelease, deleteNodeRelease }
+}
+
+describe('SystemSettingsPanel', () => {
+  it('loads settings & cached releases, tracks dirty state, and saves with optimistic lock expectedVersion', async () => {
+    const { api, saveSystemSettings } = makeAdminApi()
+    const onDirtyChange = vi.fn()
+    const onSettingsChanged = vi.fn()
+
+    render(
+      <SystemSettingsPanel
+        api={api}
+        active
+        navigation={<div />}
+        onDirtyChange={onDirtyChange}
+        onSettingsChanged={onSettingsChanged}
+      />,
+    )
+
+    const targetInput = await screen.findByLabelText('目标版本') as HTMLInputElement
+    expect(targetInput.value).toBe('dev-21-2b4851b')
+    expect(screen.getAllByText('linux/amd64', { selector: '.system-artifact-platform' }).length).toBe(2)
+    expect(screen.getByText('linux/arm64')).toBeTruthy()
+    expect(screen.getByText('windows/amd64')).toBeTruthy()
+    expect(screen.getByText('111122223333…')).toBeTruthy()
+
+    const saveBtn = screen.getByRole('button', { name: '保存设置' }) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+
+    fireEvent.change(targetInput, { target: { value: 'dev-22-9f0a11c' } })
+    fireEvent.click(screen.getByRole('switch', { name: '等待任务结束后再升级' }))
+    expect(saveBtn.disabled).toBe(false)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    expect(screen.getAllByText('有未保存修改').length).toBeGreaterThan(0)
+
+    fireEvent.click(saveBtn)
+    await waitFor(() => expect(saveSystemSettings).toHaveBeenCalledWith({
+      expectedVersion: 2,
+      nodeUpdate: expect.objectContaining({
+        targetVersion: 'dev-22-9f0a11c',
+        requireIdle: false,
+      }),
+    }))
+    await waitFor(() => expect(screen.getByText('配置版本 v3')).toBeTruthy())
+    expect(onSettingsChanged).toHaveBeenLastCalledWith(expect.objectContaining({ version: 3 }))
+  })
+
+  it('supports one-click set target version, protects active target from deletion, and deletes unused release', async () => {
+    const { api, saveSystemSettings, deleteNodeRelease } = makeAdminApi()
+    render(<SystemSettingsPanel api={api} active navigation={<div />} onDirtyChange={vi.fn()} />)
+
+    await screen.findByText('dev-22-9f0a11c')
+    const deleteCurrentBtn = screen.getByRole('button', { name: '删除发布包 dev-21-2b4851b' }) as HTMLButtonElement
+    const deleteNewerBtn = screen.getByRole('button', { name: '删除发布包 dev-22-9f0a11c' }) as HTMLButtonElement
+    expect(deleteCurrentBtn.disabled).toBe(true)
+    expect(deleteNewerBtn.disabled).toBe(false)
+
+    // Delete unused release dev-22-9f0a11c
+    fireEvent.click(deleteNewerBtn)
+    const dialog = await screen.findByRole('dialog', { name: '删除安装包 dev-22-9f0a11c？' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认删除' }))
+    await waitFor(() => expect(deleteNodeRelease).toHaveBeenCalledWith('dev-22-9f0a11c'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '删除发布包 dev-22-9f0a11c' })).toBeNull())
+
+    // Sync a new version and set it as target
+    fireEvent.click(screen.getByRole('button', { name: '从更新源同步' }))
+    const syncDialog = await screen.findByRole('dialog', { name: '从更新源同步' })
+    fireEvent.change(within(syncDialog).getByLabelText('版本号（选填）'), { target: { value: 'dev-23-77aa88b' } })
+    fireEvent.click(within(syncDialog).getByRole('button', { name: '开始同步' }))
+    await screen.findByText('dev-23-77aa88b')
+
+    const setButtons = screen.getAllByRole('button', { name: '设为目标版本' })
+    fireEvent.click(setButtons[0])
+    await waitFor(() => expect(saveSystemSettings).toHaveBeenCalledWith({
+      expectedVersion: 2,
+      nodeUpdate: expect.objectContaining({ targetVersion: 'dev-23-77aa88b' }),
+    }))
+  })
+
+  it('uploads a binary package via multipart FormData with platform selection', async () => {
+    const { api, uploadNodeRelease } = makeAdminApi()
+    render(<SystemSettingsPanel api={api} active navigation={<div />} onDirtyChange={vi.fn()} />)
+    await screen.findByLabelText('目标版本')
+
+    fireEvent.click(screen.getByRole('button', { name: '上传安装包' }))
+    const dialog = await screen.findByRole('dialog', { name: '上传安装包' })
+    fireEvent.change(within(dialog).getByLabelText(/版本号/), { target: { value: 'v1.5.0' } })
+    const platformCombo = within(dialog).getByRole('combobox', { name: /目标平台/ })
+    fireEvent.keyDown(platformCombo, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: /windows\/amd64/ }))
+
+    const fileInput = within(dialog).getByLabelText(/安装包文件/) as HTMLInputElement
+    const file = new File(['dummy-binary'], 'ai-builder-node-windows-amd64.exe', { type: 'application/octet-stream' })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认上传' }))
+    await waitFor(() => expect(uploadNodeRelease).toHaveBeenCalledTimes(1))
+    const formData = uploadNodeRelease.mock.calls[0][0]
+    expect(formData.get('version')).toBe('v1.5.0')
+    expect(formData.get('os')).toBe('windows')
+    expect(formData.get('arch')).toBe('amd64')
+    expect(formData.get('file')).toBe(file)
+    await screen.findByText('v1.5.0')
+  })
+
+  it('toggles scheduled auto-check options, validates interval, submits writable fields only, and displays check status & errors', async () => {
+    const { api, systemSettings, saveSystemSettings } = makeAdminApi()
+    systemSettings.mockResolvedValue({
+      settings: {
+        ...initialSettings,
+        nodeUpdate: {
+          ...initialSettings.nodeUpdate,
+          lastCheckedAt: '2026-12-08T15:30:00Z',
+          latestAvailableVersion: 'dev-22-9f0a11c',
+          lastCheckError: '上游返回 403 rate limit',
+        },
+      },
+    })
+
+    render(<SystemSettingsPanel api={api} active navigation={<div />} onDirtyChange={vi.fn()} />)
+    await screen.findByLabelText('目标版本')
+
+    // Read-only auto-check status shown when present
+    expect(screen.getByText(/上次检查：/)).toBeTruthy()
+    expect(screen.getByText(/上游最新：/)).toBeTruthy()
+    expect(screen.getByText('上次自动检查异常：上游返回 403 rate limit')).toBeTruthy()
+
+    // Sub-options hidden while autoCheck is false
+    expect(screen.queryByLabelText('检查间隔（分钟）')).toBeNull()
+    expect(screen.queryByRole('switch', { name: '发现新版本后自动设为目标版本' })).toBeNull()
+
+    // Enable auto-check -> reveals interval & autoSetTarget
+    fireEvent.click(screen.getByRole('switch', { name: '定时检查新版本' }))
+    const intervalInput = screen.getByLabelText('检查间隔（分钟）') as HTMLInputElement
+    expect(intervalInput.value).toBe('30')
+    fireEvent.change(intervalInput, { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    expect(await screen.findByText('检查间隔须为 5 到 1440 之间的整数（分钟）。')).toBeTruthy()
+    expect(saveSystemSettings).not.toHaveBeenCalled()
+
+    // Set valid interval & enable autoSetTarget
+    fireEvent.change(intervalInput, { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('switch', { name: '发现新版本后自动设为目标版本' }))
+
+    // Clicking "设为目标版本" should only submit targetVersion with persisted autoCheck=false and keep unsaved draft intact
+    const setButtons = screen.getAllByRole('button', { name: '设为目标版本' })
+    fireEvent.click(setButtons[0])
+    await waitFor(() => expect(saveSystemSettings).toHaveBeenCalledWith({
+      expectedVersion: 2,
+      nodeUpdate: expect.objectContaining({
+        targetVersion: 'dev-22-9f0a11c',
+        autoCheck: false,
+        checkIntervalMinutes: 30,
+        autoSetTarget: false,
+      }),
+    }))
+    // Unsaved auto-check draft edits remain in form
+    expect(screen.getByRole('switch', { name: '定时检查新版本' }).getAttribute('aria-checked')).toBe('true')
+    expect((screen.getByLabelText('检查间隔（分钟）') as HTMLInputElement).value).toBe('45')
+
+    // Now submit full form -> persists autoCheck, checkIntervalMinutes, autoSetTarget without read-only fields
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    await waitFor(() => expect(saveSystemSettings).toHaveBeenLastCalledWith({
+      expectedVersion: 3,
+      nodeUpdate: expect.objectContaining({
+        targetVersion: 'dev-22-9f0a11c',
+        autoCheck: true,
+        checkIntervalMinutes: 45,
+        autoSetTarget: true,
+      }),
+    }))
+    const lastCallPayload = saveSystemSettings.mock.calls.at(-1)?.[0].nodeUpdate as Record<string, unknown>
+    expect(lastCallPayload).not.toHaveProperty('lastCheckedAt')
+    expect(lastCallPayload).not.toHaveProperty('lastCheckError')
+    expect(lastCallPayload).not.toHaveProperty('latestAvailableVersion')
+  })
+})
+
+describe('ConfigurationWorkspace admin gating for 系统设置', () => {
+  it('hides 系统设置 for non-admin users and shows it for admin users', async () => {
+    const { api } = makeAdminApi(false)
+    const { rerender } = render(
+      <ConfigurationWorkspace
+        api={api}
+        active
+        isAdmin={false}
+        machines={[]}
+        sessions={[]}
+        events={{}}
+        onDirtyChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('treeitem', { name: '系统设置' })).toBeNull()
+
+    rerender(
+      <ConfigurationWorkspace
+        api={api}
+        active
+        isAdmin
+        machines={[]}
+        sessions={[]}
+        events={{}}
+        onDirtyChange={vi.fn()}
+      />,
+    )
+    const item = screen.getByRole('treeitem', { name: '系统设置' })
+    fireEvent.click(item)
+    await screen.findByRole('heading', { name: '系统设置' })
+  })
+})

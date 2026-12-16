@@ -1,0 +1,16 @@
+.harness-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+/* The official Pi mark has generous intrinsic whitespace around its pixel shapes. */
+.harness-icon[data-harness-icon='pi'] { transform: scale(1.4) }
+
+.harness-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}

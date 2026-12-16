@@ -1,0 +1,276 @@
+name: Dashboard CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:run
+      - run: npm run build
+      - name: Package static dist bundle
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist-bundle
+          tar -czf dist-bundle/ai-builder-dashboard-dist.tar.gz -C dist .
+          (cd dist-bundle && sha256sum * > SHA256SUMS)
+          cat dist-bundle/SHA256SUMS
+      - name: Upload static bundle artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-dist
+          path: dist-bundle/
+          retention-days: 14
+
+  docker-and-release:
+    needs: [validate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Resolve image names, version channel, and publish eligibility
+        env:
+          ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ secrets.ACR_NAMESPACE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}/dashboard"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_CHANNEL="stable"
+            APP_VERSION="${GITHUB_REF_NAME}"
+          else
+            RELEASE_CHANNEL="dev"
+            APP_VERSION="dev-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          fi
+          echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=${BUILD_TIME}" >> "$GITHUB_ENV"
+          echo "RELEASE_CHANNEL=${RELEASE_CHANNEL}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          ELIGIBLE="false"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && { [ "${GITHUB_REF}" = "refs/heads/main" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; }; then
+            ELIGIBLE="true"
+          fi
+          echo "PUBLISH_ELIGIBLE=${ELIGIBLE}" >> "$GITHUB_ENV"
+          IMAGES="${IMAGE_NAME}"
+          ACR_ENABLED="false"
+          if [ "${ELIGIBLE}" = "true" ] && [ -n "${ACR_REGISTRY}" ] && [ -n "${ACR_NAMESPACE}" ] && [ -n "${ACR_USERNAME}" ] && [ -n "${ACR_PASSWORD}" ]; then
+            ACR_ENABLED="true"
+            IMAGES="${IMAGES}"$'\n'"${ACR_REGISTRY}/${ACR_NAMESPACE}/ai-builder-dashboard"
+          fi
+          echo "ACR_ENABLED=${ACR_ENABLED}" >> "$GITHUB_ENV"
+          {
+            echo "ALL_IMAGES<<EOF"
+            echo "${IMAGES}"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+      - name: Log in to GHCR
+        if: env.PUBLISH_ELIGIBLE == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Aliyun ACR (optional)
+        if: env.ACR_ENABLED == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.ALL_IMAGES }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=${{ env.APP_VERSION }},enable=${{ env.RELEASE_CHANNEL == 'dev' }}
+            type=raw,value=dev,enable=${{ env.RELEASE_CHANNEL == 'dev' }}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=raw,value=stable,enable=${{ env.RELEASE_CHANNEL == 'stable' }}
+          labels: |
+            org.opencontainers.image.version=${{ env.APP_VERSION }}
+            org.ai-builder.version=${{ env.APP_VERSION }}
+            org.ai-builder.channel=${{ env.RELEASE_CHANNEL }}
+      - name: Build (and push on main/tag) multi-arch Dashboard image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ env.PUBLISH_ELIGIBLE == 'true' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          push: ${{ env.PUBLISH_ELIGIBLE == 'true' }}
+          provenance: false
+          sbom: false
+          build-args: |
+            VITE_APP_VERSION=${{ env.APP_VERSION }}
+            VITE_APP_CHANNEL=${{ env.RELEASE_CHANNEL }}
+            VITE_APP_COMMIT=${{ env.SHORT_SHA }}
+            BUILD_TIME=${{ env.BUILD_TIME }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Download static bundle for tag release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/download-artifact@v4
+        with:
+          name: dashboard-dist
+          path: dist-bundle
+      - name: Publish GitHub Release on version tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-bundle/* --clobber
+          else
+            gh release create "${TAG}" dist-bundle/* --title "${TAG}" --generate-notes
+          fi
+      - name: Send Feishu release approval card (stable channel, or opt-in dev)
+        if: env.PUBLISH_ELIGIBLE == 'true' && env.ACR_ENABLED == 'true' && (env.RELEASE_CHANNEL == 'stable' || vars.FEISHU_SEND_DEV_APPROVAL_CARD == 'true')
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_RELEASE_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_RELEASE_APP_SECRET }}
+          FEISHU_RECEIVE_ID: ${{ secrets.FEISHU_RELEASE_RECEIVE_ID }}
+          META_TAGS: ${{ steps.meta.outputs.tags }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          COMMIT_ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${FEISHU_APP_ID}" ] || [ -z "${FEISHU_APP_SECRET}" ] || [ -z "${FEISHU_RECEIVE_ID}" ]; then
+            echo "Feishu release notification secrets not configured; skipping."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          app_id = os.environ["FEISHU_APP_ID"]
+          app_secret = os.environ["FEISHU_APP_SECRET"]
+          receive_id = os.environ["FEISHU_RECEIVE_ID"]
+          ref_name = os.environ.get("GITHUB_REF_NAME", "main")
+          sha = os.environ.get("GITHUB_SHA", "")[:7]
+          commit_title = (os.environ.get("COMMIT_MSG", "").splitlines() or ["(no message)"])[0][:120]
+          actor = os.environ.get("COMMIT_ACTOR", "")
+          run_url = os.environ.get("RUN_URL", "")
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+
+          channel = os.environ.get("RELEASE_CHANNEL", "dev")
+          tag = os.environ.get("APP_VERSION") or (ref_name if ref_name.startswith("v") else f"sha-{sha}")
+          is_stable = channel == "stable"
+          header_template = "green" if is_stable else "blue"
+          channel_badge = "🏆 稳定版 (stable)" if is_stable else "🧪 快速迭代版 (dev)"
+          header_title = f"🏆 [稳定版] Dashboard {tag} · 待确认发版" if is_stable else f"🧪 [快速迭代] Dashboard {tag} · 待确认发版"
+          deploy_btn = f"🏆 发布稳定版到湖北 ({tag})" if is_stable else f"🧪 发布迭代版到湖北 ({tag})"
+
+          def post(url, payload, token=None):
+              hdr = {"Content-Type": "application/json"}
+              if token:
+                  hdr["Authorization"] = f"Bearer {token}"
+              req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=hdr)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          tok_resp = post(
+              "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+              {"app_id": app_id, "app_secret": app_secret},
+          )
+          if tok_resp.get("code") != 0:
+              raise SystemExit(f"Feishu auth failed: code={tok_resp.get('code')} msg={tok_resp.get('msg')}")
+          token = tok_resp["tenant_access_token"]
+
+          receive_type = "chat_id" if receive_id.startswith("oc_") else "open_id"
+          card = {
+              "config": {"wide_screen_mode": True, "update_multi": True},
+              "header": {
+                  "template": header_template,
+                  "title": {"tag": "plain_text", "content": header_title},
+              },
+              "elements": [
+                  {
+                      "tag": "div",
+                      "text": {
+                          "tag": "lark_md",
+                          "content": (
+                              f"**发布通道**：{channel_badge}\n"
+                              f"**版本号**：`{tag}`\n"
+                              f"**仓库**：`{repo}` (`{ref_name}`)\n"
+                              f"**提交**：`{sha}` · {commit_title}（{actor}）\n"
+                              f"**镜像**：`ai-builder-dashboard:{tag}`（已推至杭州阿里云 ACR）\n"
+                              f"**CI 记录**：[查看 GitHub Actions]({run_url})"
+                          ),
+                      },
+                  },
+                  {"tag": "hr"},
+                  {
+                      "tag": "action",
+                      "actions": [
+                          {
+                              "tag": "button",
+                              "type": "primary",
+                              "text": {"tag": "plain_text", "content": deploy_btn},
+                              "value": {"action": "deploy", "service": "dashboard", "tag": tag},
+                          },
+                          {
+                              "tag": "button",
+                              "type": "danger",
+                              "text": {"tag": "plain_text", "content": "⏪ 回滚上一版"},
+                              "value": {"action": "rollback", "service": "dashboard"},
+                          },
+                          {
+                              "tag": "button",
+                              "type": "default",
+                              "text": {"tag": "plain_text", "content": "📊 查看状态"},
+                              "value": {"action": "status"},
+                          },
+                      ],
+                  },
+                  {
+                      "tag": "note",
+                      "elements": [{"tag": "plain_text", "content": "点击发布后由湖北独立服务 aib-release-bot 拉取镜像、锁定不可变版本并校验 /healthz（失败自动回滚）"}],
+                  },
+              ],
+          }
+
+          send_resp = post(
+              f"https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type={receive_type}",
+              {"receive_id": receive_id, "msg_type": "interactive", "content": json.dumps(card, ensure_ascii=False)},
+              token=token,
+          )
+          if send_resp.get("code") != 0:
+              raise SystemExit(f"Feishu send card failed: code={send_resp.get('code')} msg={send_resp.get('msg')}")
+          print(f"Sent Feishu release approval card for dashboard:{tag}")
+          PY

@@ -1,0 +1,551 @@
+export const machineSections = ['details', 'harnesses', 'directories', 'sessions'] as const
+export type MachineSection = typeof machineSections[number]
+export function resolveMachineSection(value: unknown): MachineSection {
+  if (value === undefined) return 'details'
+  if (machineSections.includes(value as MachineSection)) return value as MachineSection
+  throw new Error('机器视图无效，请重新打开机器详情。')
+}
+export type DockPosition = 'center' | 'left' | 'right' | 'top' | 'bottom'
+export type OpenPlacement = 'focused' | 'tab' | 'left' | 'right' | 'top' | 'bottom'
+
+export type RemoteResource =
+  | { kind: 'terminal'; sessionId: string }
+  | { kind: 'kubernetes-logs'; sessionId: string }
+  | { kind: 'kubernetes'; deviceId: string; namespace?: string; target?: import('./remote-contract').WorkloadTarget }
+export type Resource = RemoteResource
+  | {
+      kind: 'new'
+      projectId?: string
+      machineId?: string
+      harnessId?: string
+      workspaceId?: string
+      cwd?: string
+      modelId?: string
+      requireModelReview?: boolean
+      resumeSessionId?: string
+      resumeTitle?: string
+    }
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'case'; caseId: string }
+  | { kind: 'project'; projectId: string }
+  | { kind: 'script-run'; runId: string; title?: string }
+  | { kind: 'table'; tableId: string; title?: string }
+  | { kind: 'memory'; memoryId: string; title?: string }
+  | { kind: 'machines'; machineId?: string }
+  | {
+      kind: 'machine'
+      machineId: string
+      section?: MachineSection
+      projectId?: string
+      harnessId?: string
+      cwd?: string
+      modelId?: string
+    }
+
+export type Pane = { type: 'pane'; id: string; resource: Resource }
+export type Split = { type: 'split'; id: string; direction: 'horizontal' | 'vertical'; ratio: number; first: LayoutNode; second: LayoutNode }
+export type LayoutNode = Pane | Split
+export type WorkspaceTab = { id: string; root: LayoutNode | null; focusedPaneId: string | null }
+export type WorkspaceState = { tabs: WorkspaceTab[]; activeTabId: string }
+
+// randomUUID is restricted to secure contexts; LAN HTTP still provides getRandomValues.
+function createId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+}
+
+function createPane(resource: Resource): Pane { return { type: 'pane', id: createId(), resource } }
+function createTab(resource: Resource): WorkspaceTab {
+  const pane = createPane(resource)
+  return { id: createId(), root: pane, focusedPaneId: pane.id }
+}
+
+export function createWorkspaceState(): WorkspaceState {
+  const tab = createTab({ kind: 'new' })
+  return { tabs: [tab], activeTabId: tab.id }
+}
+
+export function activeWorkspace(state: WorkspaceState): WorkspaceTab {
+  const active = state.tabs.find((tab) => tab.id === state.activeTabId)
+  if (!active) throw new Error('当前工作区不存在。')
+  return active
+}
+
+export function panesOf(root: LayoutNode | null): Pane[] {
+  const panes: Pane[] = []
+  const visit = (node: LayoutNode | null) => {
+    if (!node) return
+    if (node.type === 'pane') panes.push(node)
+    else { visit(node.first); visit(node.second) }
+  }
+  visit(root)
+  return panes
+}
+
+export function workspaceTitleResource(tab: WorkspaceTab): Resource | undefined {
+  const panes = panesOf(tab.root), lead = panes[0]?.resource
+  if (lead?.kind !== 'kubernetes') return lead
+  const scoped = (pane: Pane) => pane.resource.kind === 'kubernetes' && Boolean(pane.resource.target || pane.resource.namespace)
+  return (panes.find(pane => pane.id === tab.focusedPaneId && scoped(pane)) ?? panes.find(scoped))?.resource ?? lead
+}
+
+function updateActive(state: WorkspaceState, update: (tab: WorkspaceTab) => WorkspaceTab): WorkspaceState {
+  const active = activeWorkspace(state)
+  const next = update(active)
+  return next === active ? state : { ...state, tabs: state.tabs.map((tab) => tab.id === active.id ? next : tab) }
+}
+
+function replaceNode(root: LayoutNode, id: string, update: (node: LayoutNode) => LayoutNode): LayoutNode {
+  if (root.id === id) return update(root)
+  if (root.type === 'pane') return root
+  const first = replaceNode(root.first, id, update)
+  const second = replaceNode(root.second, id, update)
+  return first === root.first && second === root.second ? root : { ...root, first, second }
+}
+
+function placeNodeAtEdge(
+  root: LayoutNode,
+  paneId: string,
+  inserted: LayoutNode,
+  edge: Exclude<DockPosition, 'center'>,
+): LayoutNode {
+  if (!panesOf(root).some((pane) => pane.id === paneId)) return root
+  const direction: Split['direction'] = edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical'
+  const insertFirst = edge === 'left' || edge === 'top'
+  return replaceNode(root, paneId, (target) => ({
+    type: 'split',
+    id: createId(),
+    direction,
+    ratio: 0.5,
+    first: insertFirst ? inserted : target,
+    second: insertFirst ? target : inserted,
+  }))
+}
+
+function placeBeside(tab: WorkspaceTab, paneId: string, resource: Resource, edge: Exclude<DockPosition, 'center'>): WorkspaceTab {
+  if (!tab.root || !panesOf(tab.root).some((pane) => pane.id === paneId)) return tab
+  const pane = createPane(resource)
+  const root = placeNodeAtEdge(tab.root, paneId, pane, edge)
+  return { ...tab, root, focusedPaneId: pane.id }
+}
+
+export function openResource(state: WorkspaceState, resource: Resource, placement: OpenPlacement = 'focused'): WorkspaceState {
+  if (placement === 'tab') {
+    const tab = createTab(resource)
+    return { tabs: [...state.tabs, tab], activeTabId: tab.id }
+  }
+  return updateActive(state, (tab) => {
+    const panes = panesOf(tab.root)
+    const focused = panes.find((pane) => pane.id === tab.focusedPaneId) ?? panes[0]
+    if (!tab.root || !focused) {
+      const pane = createPane(resource)
+      return { ...tab, root: pane, focusedPaneId: pane.id }
+    }
+    if (placement !== 'focused') return placeBeside(tab, focused.id, resource, placement)
+    const root = replaceNode(tab.root, focused.id, (node) => node.type === 'pane' ? { ...node, resource } : node)
+    return { ...tab, root, focusedPaneId: focused.id }
+  })
+}
+
+export function activateTab(state: WorkspaceState, id: string): WorkspaceState {
+  return id === state.activeTabId || !state.tabs.some((tab) => tab.id === id) ? state : { ...state, activeTabId: id }
+}
+
+export function closeTab(state: WorkspaceState, id: string): WorkspaceState {
+  const index = state.tabs.findIndex((tab) => tab.id === id)
+  if (index < 0) return state
+  if (state.tabs.length === 1) return createWorkspaceState()
+  const tabs = state.tabs.filter((tab) => tab.id !== id)
+  const activeTabId = state.activeTabId === id ? tabs[Math.min(index, tabs.length - 1)].id : state.activeTabId
+  return { tabs, activeTabId }
+}
+
+export function focusPane(state: WorkspaceState, paneId: string): WorkspaceState {
+  return updateActive(state, (tab) => paneId === tab.focusedPaneId || !panesOf(tab.root).some((pane) => pane.id === paneId) ? tab : { ...tab, focusedPaneId: paneId })
+}
+
+export function splitPane(state: WorkspaceState, paneId: string, direction: Split['direction']): WorkspaceState {
+  return updateActive(state, (tab) => {
+    const pane = panesOf(tab.root).find((item) => item.id === paneId)
+    return pane ? placeBeside(tab, paneId, pane.resource, direction === 'horizontal' ? 'right' : 'bottom') : tab
+  })
+}
+
+function removePane(root: LayoutNode, paneId: string): LayoutNode | null {
+  if (root.type === 'pane') return root.id === paneId ? null : root
+  const first = removePane(root.first, paneId)
+  const second = removePane(root.second, paneId)
+  if (!first) return second
+  if (!second) return first
+  return first === root.first && second === root.second ? root : { ...root, first, second }
+}
+
+export function closePane(state: WorkspaceState, paneId: string): WorkspaceState {
+  return updateActive(state, (tab) => {
+    if (!tab.root) return tab
+    const root = removePane(tab.root, paneId)
+    if (root === tab.root) return tab
+    const panes = panesOf(root)
+    return { ...tab, root, focusedPaneId: panes.some((pane) => pane.id === tab.focusedPaneId) ? tab.focusedPaneId : panes[0]?.id ?? null }
+  })
+}
+
+export function resizeSplit(state: WorkspaceState, splitId: string, ratio: number): WorkspaceState {
+  if (!Number.isFinite(ratio)) return state
+  return updateActive(state, (tab) => {
+    if (!tab.root) return tab
+    const clamped = Math.max(0.05, Math.min(0.95, ratio))
+    const root = replaceNode(tab.root, splitId, (node) => node.type === 'split' && node.ratio !== clamped ? { ...node, ratio: clamped } : node)
+    return root === tab.root ? tab : { ...tab, root }
+  })
+}
+
+export function hasExplicitNewContext(resource: Resource): boolean {
+  if (resource.kind !== 'new') return false
+  return Boolean(
+    resource.projectId ||
+    resource.machineId ||
+    resource.harnessId ||
+    resource.workspaceId ||
+    resource.cwd ||
+    resource.modelId ||
+    resource.requireModelReview ||
+    resource.resumeSessionId,
+  )
+}
+
+function findPaneLocation(state: WorkspaceState, paneId: string): { tabIndex: number; tab: WorkspaceTab; pane: Pane } | null {
+  for (let tabIndex = 0; tabIndex < state.tabs.length; tabIndex += 1) {
+    const tab = state.tabs[tabIndex]
+    const pane = panesOf(tab.root).find((candidate) => candidate.id === paneId)
+    if (pane) return { tabIndex, tab, pane }
+  }
+  return null
+}
+
+function orderedTabsFromActive(state: WorkspaceState): WorkspaceTab[] {
+  const active = state.tabs.find((tab) => tab.id === state.activeTabId)
+  return active ? [active, ...state.tabs.filter((tab) => tab.id !== active.id)] : state.tabs
+}
+
+export function findSessionView(state: WorkspaceState, sessionId: string): { tabId: string; paneId: string } | null {
+  if (!sessionId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'session' && item.resource.sessionId === sessionId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
+export function remoteResourceKey(resource: Resource): string | null {
+  if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') return `${resource.kind}:${resource.sessionId}`
+  if (resource.kind === 'kubernetes') return JSON.stringify([resource.kind, resource.deviceId, resource.namespace ?? '', resource.target?.uid ?? ''])
+  return null
+}
+export function findRemoteView(state: WorkspaceState, resource: RemoteResource): { tabId: string; paneId: string } | null {
+  for (const tab of orderedTabsFromActive(state)) { const pane = panesOf(tab.root).find(item => remoteResourceKey(item.resource) === remoteResourceKey(resource)); if (pane) return { tabId: tab.id, paneId: pane.id } }
+  return null
+}
+
+export function findCaseView(state: WorkspaceState, caseId: string): { tabId: string; paneId: string } | null {
+  if (!caseId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'case' && item.resource.caseId === caseId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
+export function findProjectView(state: WorkspaceState, projectId: string): { tabId: string; paneId: string } | null {
+  if (!projectId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'project' && item.resource.projectId === projectId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
+export function findScriptRunView(state: WorkspaceState, runId: string): { tabId: string; paneId: string } | null {
+  if (!runId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'script-run' && item.resource.runId === runId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
+export function findTableView(state: WorkspaceState, tableId: string): { tabId: string; paneId: string } | null {
+  if (!tableId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'table' && item.resource.tableId === tableId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
+export function findMemoryView(state: WorkspaceState, memoryId: string): { tabId: string; paneId: string } | null {
+  if (!memoryId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'memory' && item.resource.memoryId === memoryId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
+export function focusView(state: WorkspaceState, tabId: string, paneId: string): WorkspaceState {
+  const targetTab = state.tabs.find((tab) => tab.id === tabId)
+  if (!targetTab || !panesOf(targetTab.root).some((pane) => pane.id === paneId)) return state
+  if (state.activeTabId === tabId && targetTab.focusedPaneId === paneId) return state
+  return {
+    activeTabId: tabId,
+    tabs: state.tabs.map((tab) => (tab.id === tabId && tab.focusedPaneId !== paneId ? { ...tab, focusedPaneId: paneId } : tab)),
+  }
+}
+
+export function openResourceAtTabIndex(state: WorkspaceState, resource: Resource, insertIndex?: number): WorkspaceState {
+  const tab = createTab(resource)
+  const index = insertIndex === undefined ? state.tabs.length : Math.max(0, Math.min(state.tabs.length, insertIndex))
+  const tabs = [...state.tabs.slice(0, index), tab, ...state.tabs.slice(index)]
+  return { tabs, activeTabId: tab.id }
+}
+
+export function dockResourceAtPane(
+  state: WorkspaceState,
+  resource: Resource,
+  targetPaneId: string,
+  position: DockPosition,
+  centerMode: 'replace' | 'new-tab' = 'replace',
+): WorkspaceState {
+  const target = findPaneLocation(state, targetPaneId)
+  if (!target || !target.tab.root) return state
+  if (position === 'center') {
+    if (
+      (target.pane.resource.kind === 'session' && resource.kind === 'session' && target.pane.resource.sessionId === resource.sessionId) ||
+      (target.pane.resource.kind === 'case' && resource.kind === 'case' && target.pane.resource.caseId === resource.caseId) ||
+      (target.pane.resource.kind === 'project' && resource.kind === 'project' && target.pane.resource.projectId === resource.projectId) ||
+      (remoteResourceKey(resource) !== null && remoteResourceKey(target.pane.resource) === remoteResourceKey(resource))
+    ) {
+      return focusView(state, target.tab.id, target.pane.id)
+    }
+    if (centerMode === 'new-tab') {
+      return openResourceAtTabIndex(state, resource, target.tabIndex + 1)
+    }
+    const nextRoot = replaceNode(target.tab.root, targetPaneId, (node) => (node.type === 'pane' ? { ...node, resource } : node))
+    return {
+      activeTabId: target.tab.id,
+      tabs: state.tabs.map((tab) => (tab.id === target.tab.id ? { ...tab, root: nextRoot, focusedPaneId: targetPaneId } : tab)),
+    }
+  }
+  const inserted = createPane(resource)
+  const nextRoot = placeNodeAtEdge(target.tab.root, targetPaneId, inserted, position)
+  if (nextRoot === target.tab.root) return state
+  return {
+    activeTabId: target.tab.id,
+    tabs: state.tabs.map((tab) => (tab.id === target.tab.id ? { ...tab, root: nextRoot, focusedPaneId: inserted.id } : tab)),
+  }
+}
+
+export function reorderTabs(state: WorkspaceState, tabId: string, toIndex: number): WorkspaceState {
+  if (!Number.isInteger(toIndex) || state.tabs.length <= 1) return state
+  const fromIndex = state.tabs.findIndex((tab) => tab.id === tabId)
+  if (fromIndex < 0) return state
+  const clamped = Math.max(0, Math.min(state.tabs.length - 1, toIndex))
+  if (fromIndex === clamped) return state
+  const tabs = [...state.tabs]
+  const [moved] = tabs.splice(fromIndex, 1)
+  tabs.splice(clamped, 0, moved)
+  return { ...state, tabs }
+}
+
+export function detachPaneToTab(state: WorkspaceState, paneId: string, insertIndex?: number): WorkspaceState {
+  const source = findPaneLocation(state, paneId)
+  if (!source || !source.tab.root) return state
+  const sourcePanes = panesOf(source.tab.root)
+  if (sourcePanes.length <= 1) {
+    const focused = focusView(state, source.tab.id, paneId)
+    return insertIndex === undefined ? focused : reorderTabs(focused, source.tab.id, insertIndex)
+  }
+  const survivingRoot = removePane(source.tab.root, paneId)
+  if (!survivingRoot) return state
+  const survivingPanes = panesOf(survivingRoot)
+  const updatedSource: WorkspaceTab = {
+    ...source.tab,
+    root: survivingRoot,
+    focusedPaneId: survivingPanes.some((item) => item.id === source.tab.focusedPaneId) ? source.tab.focusedPaneId : survivingPanes[0].id,
+  }
+  const detachedTab: WorkspaceTab = { id: createId(), root: source.pane, focusedPaneId: source.pane.id }
+  const baseTabs = state.tabs.map((tab) => (tab.id === source.tab.id ? updatedSource : tab))
+  const at = insertIndex === undefined ? source.tabIndex + 1 : Math.max(0, Math.min(baseTabs.length, insertIndex))
+  const tabs = [...baseTabs.slice(0, at), detachedTab, ...baseTabs.slice(at)]
+  return { tabs, activeTabId: detachedTab.id }
+}
+
+function swapPaneNodes(root: LayoutNode, firstPane: Pane, secondPane: Pane): LayoutNode {
+  if (root.type === 'pane') {
+    if (root.id === firstPane.id) return secondPane
+    if (root.id === secondPane.id) return firstPane
+    return root
+  }
+  const first = swapPaneNodes(root.first, firstPane, secondPane)
+  const second = swapPaneNodes(root.second, firstPane, secondPane)
+  return first === root.first && second === root.second ? root : { ...root, first, second }
+}
+
+export function movePaneToPane(
+  state: WorkspaceState,
+  sourcePaneId: string,
+  targetPaneId: string,
+  position: DockPosition,
+): WorkspaceState {
+  const source = findPaneLocation(state, sourcePaneId)
+  const target = findPaneLocation(state, targetPaneId)
+  if (!source || !target || !source.tab.root || !target.tab.root) return state
+  if (sourcePaneId === targetPaneId) return focusView(state, target.tab.id, targetPaneId)
+
+  if (position === 'center') {
+    const tabs = state.tabs.map((tab) => {
+      if (!tab.root) return tab
+      const nextRoot = swapPaneNodes(tab.root, source.pane, target.pane)
+      if (nextRoot === tab.root) return tab
+      const panes = panesOf(nextRoot)
+      const nextFocus =
+        tab.id === target.tab.id
+          ? source.pane.id
+          : panes.some((item) => item.id === tab.focusedPaneId)
+            ? tab.focusedPaneId
+            : panes[0]?.id ?? null
+      return { ...tab, root: nextRoot, focusedPaneId: nextFocus }
+    })
+    return { tabs, activeTabId: target.tab.id }
+  }
+
+  if (source.tab.id === target.tab.id) {
+    const withoutSource = removePane(source.tab.root, sourcePaneId)
+    if (!withoutSource) return state
+    const nextRoot = placeNodeAtEdge(withoutSource, targetPaneId, source.pane, position)
+    if (nextRoot === withoutSource) return state
+    return {
+      activeTabId: source.tab.id,
+      tabs: state.tabs.map((tab) => (tab.id === source.tab.id ? { ...tab, root: nextRoot, focusedPaneId: source.pane.id } : tab)),
+    }
+  }
+
+  const survivingSourceRoot = removePane(source.tab.root, sourcePaneId)
+  const nextTargetRoot = placeNodeAtEdge(target.tab.root, targetPaneId, source.pane, position)
+  if (nextTargetRoot === target.tab.root) return state
+  const tabs: WorkspaceTab[] = []
+  for (const tab of state.tabs) {
+    if (tab.id === source.tab.id) {
+      if (survivingSourceRoot) {
+        const survivingPanes = panesOf(survivingSourceRoot)
+        tabs.push({
+          ...tab,
+          root: survivingSourceRoot,
+          focusedPaneId: survivingPanes.some((item) => item.id === tab.focusedPaneId) ? tab.focusedPaneId : survivingPanes[0]?.id ?? null,
+        })
+      }
+      continue
+    }
+    if (tab.id === target.tab.id) {
+      tabs.push({ ...tab, root: nextTargetRoot, focusedPaneId: source.pane.id })
+      continue
+    }
+    tabs.push(tab)
+  }
+  return { tabs, activeTabId: target.tab.id }
+}
+
+export function mergeTabIntoPane(
+  state: WorkspaceState,
+  sourceTabId: string,
+  targetPaneId: string,
+  position: DockPosition,
+): WorkspaceState {
+  const sourceTab = state.tabs.find((tab) => tab.id === sourceTabId)
+  const target = findPaneLocation(state, targetPaneId)
+  if (!sourceTab || !sourceTab.root || !target || !target.tab.root || sourceTab.id === target.tab.id) return state
+  const sourcePanes = panesOf(sourceTab.root)
+  if (!sourcePanes.length || sourcePanes.some((pane) => pane.id === targetPaneId)) return state
+  if (sourcePanes.length === 1) {
+    return movePaneToPane(state, sourcePanes[0].id, targetPaneId, position)
+  }
+  // Multi-pane tab center drops are rejected to avoid lossy replacement or ambiguous nesting.
+  if (position === 'center') return state
+  const nextFocus = sourceTab.focusedPaneId && sourcePanes.some((item) => item.id === sourceTab.focusedPaneId)
+    ? sourceTab.focusedPaneId
+    : sourcePanes[0].id
+  const nextTargetRoot = placeNodeAtEdge(target.tab.root, targetPaneId, sourceTab.root, position)
+  if (nextTargetRoot === target.tab.root) return state
+  return {
+    activeTabId: target.tab.id,
+    tabs: state.tabs
+      .filter((tab) => tab.id !== sourceTab.id)
+      .map((tab) => (tab.id === target.tab.id ? { ...tab, root: nextTargetRoot, focusedPaneId: nextFocus } : tab)),
+  }
+}
+
+export function closeOtherTabs(state: WorkspaceState, keepTabId: string): WorkspaceState {
+  if (state.tabs.length <= 1) return state
+  const keep = state.tabs.find((tab) => tab.id === keepTabId)
+  return keep ? { tabs: [keep], activeTabId: keep.id } : state
+}
+
+export type PendingLayoutClose =
+  | { kind: 'tab'; tabId: string }
+  | { kind: 'pane'; paneId: string }
+  | { kind: 'other-tabs'; keepTabId: string }
+
+export function replacePaneResourceInNode(node: LayoutNode, paneId: string, resource: Resource): LayoutNode {
+  if (node.type === 'pane') return node.id === paneId ? { ...node, resource } : node
+  const first = replacePaneResourceInNode(node.first, paneId, resource)
+  const second = replacePaneResourceInNode(node.second, paneId, resource)
+  return first === node.first && second === node.second ? node : { ...node, first, second }
+}
+
+export function replacePaneResourceIfMatch(
+  state: WorkspaceState,
+  paneId: string,
+  expectedResource: Resource,
+  nextResource: Resource,
+): WorkspaceState {
+  let changed = false
+  const tabs = state.tabs.map((tab) => {
+    if (!tab.root) return tab
+    const visit = (node: LayoutNode): LayoutNode => {
+      if (node.type === 'pane') {
+        if (node.id === paneId && node.resource === expectedResource) {
+          changed = true
+          return { ...node, resource: nextResource }
+        }
+        return node
+      }
+      const first = visit(node.first)
+      const second = visit(node.second)
+      return first === node.first && second === node.second ? node : { ...node, first, second }
+    }
+    const nextRoot = visit(tab.root)
+    return nextRoot === tab.root ? tab : { ...tab, root: nextRoot }
+  })
+  return changed ? { ...state, tabs } : state
+}
+
+export function replacePaneResource(state: WorkspaceState, paneId: string, resource: Resource): WorkspaceState {
+  let changed = false
+  const tabs = state.tabs.map((tab) => {
+    if (!tab.root) return tab
+    const nextRoot = replacePaneResourceInNode(tab.root, paneId, resource)
+    if (nextRoot === tab.root) return tab
+    changed = true
+    return { ...tab, root: nextRoot }
+  })
+  return changed ? { ...state, tabs } : state
+}
+
+export function computeClosedWorkspace(state: WorkspaceState, action: PendingLayoutClose): WorkspaceState {
+  if (action.kind === 'tab') return closeTab(state, action.tabId)
+  if (action.kind === 'other-tabs') return closeOtherTabs(state, action.keepTabId)
+  const ownerTab = state.tabs.find((tab) => panesOf(tab.root).some((pane) => pane.id === action.paneId))
+  if (!ownerTab) return state
+  if (panesOf(ownerTab.root).length <= 1) return closeTab(state, ownerTab.id)
+  return closePane(state, action.paneId)
+}
