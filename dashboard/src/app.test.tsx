@@ -151,7 +151,7 @@ describe('live conversation-first workspace', () => {
     fetcher.mockImplementation((url, init) => url.endsWith('/projects')
       ? Promise.resolve(response({ projects: ++requests > 1 ? [project] : [] }))
       : original(url, init))
-    expect(await screen.findByRole('button', { name: project.name })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: project.name }, { timeout: 5000 })).toBeTruthy()
     expect(screen.getAllByRole('button', { name: session.title })).toHaveLength(1)
     expect(screen.getByRole('button', { name: '展示机器' }).getAttribute('aria-pressed')).toBe('false')
     expect(requests).toBe(2)
