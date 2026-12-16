@@ -1,18 +1,20 @@
 # ForkSelf · 分身
 
-**One person. A whole crew.**
+**“I’ve got two coding agents. Why am I still passing messages between them?”**
 
-ForkSelf is a self-hosted workspace for coding agents. Run sessions on your own machines, split work across models and bring changes back for review in one browser. Previously called AI Builder.
+ForkSelf is an open-source, self-hosted workspace where coding agents can work together on the same project. Manage them from one browser tab, even when they run on different machines.
+
+Say Codex adds a save feature to your game. Claude Code tests it and finds that loading a save empties the player’s inventory. It can send the steps to reproduce the bug straight to Codex, then load the same save again to verify the fix.
 
 [简体中文](README.zh-CN.md) · [Get started](docs/quickstart.md) · [Development](CONTRIBUTING.md) · [Releases](docs/ci.md)
 
 ## Try a project
 
-Open a project, choose a machine and start a conversation. To split a larger job between sessions, use the `$case-drive` skill.
+For small changes, start a chat in your project. To get a few sessions working together, try a prompt like this.
 
-> $case-drive Add offline mode to this app. Have one session implement the change and another test reconnects and conflicts. Send any failures back for repair, then ask the original tester to run those checks again.
+> `$case-drive` Add a Continue button to the game. Have one session build it and another test it. If I quit on level 3 with 1 HP and two potions in my bag, that's exactly where I want to pick up.
 
-The Case board shows tasks, owners, dependencies and reviews. You can limit concurrent sessions per Case, per project and across the platform. Keep using a single conversation for jobs that fit in one session.
+The Case board shows who's working on what, which tasks depend on others and which fixes need another look. You can limit concurrent sessions per Case, per project and across the workspace.
 
 ## Run locally
 
@@ -39,7 +41,7 @@ The components build separately. [Official skills](https://github.com/yttydcs/ai
 
 ## Upgrading from AI Builder
 
-The command `aib`, configuration keys, paths, Go module names and existing Node update settings are unchanged. See [builds and releases](docs/ci.md) before switching the Node update source.
+AI Builder was renamed ForkSelf, and all three components now share this repository. The command `aib`, configuration keys, paths, Go module names and existing Node update settings are unchanged. See [builds and releases](docs/ci.md) before switching the Node update source.
 
 Keep your existing `.env`, storage settings and backups. Compose may derive a different project name from the new checkout directory and create empty volumes. Check the original project with `docker compose ls`, set `COMPOSE_PROJECT_NAME` to its actual name and compare the volume mappings with the existing installation before starting. If a previously configured installation asks you to create the first administrator again, stop and check the database connection and volumes.
 
