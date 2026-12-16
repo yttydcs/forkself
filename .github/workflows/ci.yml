@@ -1,0 +1,401 @@
+name: Product CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Build and test without publishing
+        type: choice
+        options: [all, controller, dashboard, node]
+        default: all
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  PUBLISH: ${{ github.event_name == 'push' && github.event.deleted != true && vars.AIB_PUBLISH == 'true' }}
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.component || 'all' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    outputs:
+      controller: ${{ steps.plan.outputs.controller }}
+      dashboard: ${{ steps.plan.outputs.dashboard }}
+      node: ${{ steps.plan.outputs.node }}
+      images: ${{ steps.plan.outputs.images }}
+      version: ${{ steps.plan.outputs.version }}
+      channel: ${{ steps.plan.outputs.channel }}
+      commit: ${{ steps.plan.outputs.commit }}
+      time: ${{ steps.plan.outputs.time }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts
+      - id: plan
+        run: python3 .github/scripts/ci.py plan
+
+  controller:
+    needs: plan
+    if: needs.plan.outputs.controller == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: controller
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: controller/go.sum
+      - run: go vet ./...
+      - if: runner.os == 'Windows'
+        run: go test ./... -count=1 -timeout=15m
+      - if: runner.os == 'Linux'
+        run: go test -race ./... -count=1 -timeout=20m
+      - run: go build ./cmd/controller
+      - name: Build release binaries
+        if: runner.os == 'Linux'
+        env:
+          APP_VERSION: ${{ needs.plan.outputs.version }}
+          APP_CHANNEL: ${{ needs.plan.outputs.channel }}
+          APP_COMMIT: ${{ needs.plan.outputs.commit }}
+          BUILD_TIME: ${{ needs.plan.outputs.time }}
+        run: bash ../.github/scripts/binaries.sh controller
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: controller-binaries
+          path: controller/dist-bin/
+          if-no-files-found: error
+          retention-days: 14
+
+  integration:
+    needs: plan
+    if: needs.plan.outputs.controller == 'true' || needs.plan.outputs.node == 'true'
+    runs-on: ubuntu-latest
+    env:
+      AIB_TEST_POSTGRES_DSN: postgres://ai_builder:ci-${{ github.run_id }}@127.0.0.1:5432/ai_builder?sslmode=disable
+      AIB_TEST_ES_URL: http://127.0.0.1:9200
+      AIB_TEST_REQUIRE_SERVICES: '1'
+      GOMAXPROCS: '4'
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ai_builder
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}
+          POSTGRES_DB: ai_builder
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ai_builder -d ai_builder"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:7.17.11
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: 'false'
+          xpack.ml.enabled: 'false'
+          ES_JAVA_OPTS: '-Xms512m -Xmx512m'
+        ports:
+          - 9200:9200
+        options: >-
+          --health-cmd="curl -fsS http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        if: needs.plan.outputs.controller == 'true'
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: controller/go.sum
+      - name: Run all tests with PostgreSQL, Elasticsearch and the race detector
+        if: needs.plan.outputs.controller == 'true'
+        working-directory: controller
+        shell: bash
+        run: |
+          go test -race -json ./... -count=1 -timeout=20m | tee "$RUNNER_TEMP/controller-tests.jsonl"
+      - name: Verify real service tests passed with no unexpected skips
+        if: needs.plan.outputs.controller == 'true'
+        run: python3 .github/scripts/verify-integration.py "$RUNNER_TEMP/controller-tests.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always() && needs.plan.outputs.controller == 'true'
+        with:
+          name: controller-integration-tests
+          path: ${{ runner.temp }}/controller-tests.jsonl
+          retention-days: 14
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: node/go.mod
+          cache-dependency-path: node/go.sum
+      - name: Exercise the Node relay against the Controller test peer
+        working-directory: node
+        shell: bash
+        run: |
+          go test -v ./internal/platform -run '^TestLogicalClusterRealRelayAutoscaleArchiveRecovery$' -count=1 -timeout=10m | tee "$RUNNER_TEMP/peer.log"
+          grep -q '^--- PASS: TestLogicalClusterRealRelayAutoscaleArchiveRecovery ' "$RUNNER_TEMP/peer.log"
+
+  node:
+    needs: plan
+    if: needs.plan.outputs.node == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: node/go.mod
+          cache-dependency-path: node/go.sum
+      - run: go vet ./...
+      - run: go test ./... -count=1
+      - if: runner.os == 'Linux'
+        run: go test -race ./internal/platform -count=1
+      - run: go build ./cmd/node
+      - name: Build OTA binaries
+        if: runner.os == 'Linux'
+        env:
+          APP_VERSION: ${{ needs.plan.outputs.version }}
+          APP_CHANNEL: ${{ needs.plan.outputs.channel }}
+          APP_COMMIT: ${{ needs.plan.outputs.commit }}
+          BUILD_TIME: ${{ needs.plan.outputs.time }}
+        run: bash ../.github/scripts/binaries.sh node
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: node-binaries
+          path: node/dist-bin/
+          if-no-files-found: error
+          retention-days: 14
+
+  dashboard:
+    needs: plan
+    if: needs.plan.outputs.dashboard == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: dashboard
+    env:
+      VITE_APP_VERSION: ${{ needs.plan.outputs.version }}
+      VITE_APP_CHANNEL: ${{ needs.plan.outputs.channel }}
+      VITE_APP_COMMIT: ${{ needs.plan.outputs.commit }}
+      BUILD_TIME: ${{ needs.plan.outputs.time }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:run
+      - run: npm run build
+      - name: Package static bundle
+        if: runner.os == 'Linux'
+        run: |
+          printf '{"version":"%s","channel":"%s","commit":"%s","buildTime":"%s"}\n' \
+            "$VITE_APP_VERSION" "$VITE_APP_CHANNEL" "$VITE_APP_COMMIT" "$BUILD_TIME" > dist/version.json
+          mkdir dist-bundle
+          tar -czf dist-bundle/ai-builder-dashboard-dist.tar.gz -C dist .
+          (cd dist-bundle && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: dashboard-dist
+          path: dashboard/dist-bundle/
+          if-no-files-found: error
+          retention-days: 14
+
+  images:
+    needs: [plan, controller, integration, dashboard, node]
+    # An unchanged component is skipped. A failed or cancelled check still blocks publication.
+    if: >-
+      !cancelled() && !failure() && needs.plan.result == 'success' &&
+      needs.plan.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      COMPONENT: ${{ matrix.image == 'worker' && 'node' || matrix.image }}
+      APP_VERSION: ${{ needs.plan.outputs.version }}
+      APP_CHANNEL: ${{ needs.plan.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Select image repositories
+        env:
+          ACR_REGISTRY: ${{ env.PUBLISH == 'true' && secrets.ACR_REGISTRY || '' }}
+          ACR_NAMESPACE: ${{ env.PUBLISH == 'true' && secrets.ACR_NAMESPACE || '' }}
+          ACR_USERNAME: ${{ env.PUBLISH == 'true' && secrets.ACR_USERNAME || '' }}
+          ACR_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.ACR_PASSWORD || '' }}
+        run: |
+          base="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE"
+          if [[ -n "$ACR_REGISTRY$ACR_NAMESPACE$ACR_USERNAME$ACR_PASSWORD" ]]; then
+            : "${ACR_REGISTRY:?Missing ACR_REGISTRY}" "${ACR_NAMESPACE:?Missing ACR_NAMESPACE}"
+            : "${ACR_USERNAME:?Missing ACR_USERNAME}" "${ACR_PASSWORD:?Missing ACR_PASSWORD}"
+            suffix="$IMAGE"
+            if [[ "$IMAGE" == worker ]]; then suffix=node-worker; fi
+            base+=$'\n'"$ACR_REGISTRY/$ACR_NAMESPACE/ai-builder-$suffix"
+            echo "ACR_ENABLED=true" >> "$GITHUB_ENV"
+          fi
+          printf 'IMAGES<<END\n%s\nEND\n' "$base" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@v3
+        if: env.ACR_ENABLED == 'true'
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGES }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=${{ env.APP_VERSION }}
+            type=raw,value=dev,enable=${{ env.APP_CHANNEL == 'dev' }}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=stable,enable=${{ env.APP_CHANNEL == 'stable' }}
+          labels: |
+            org.opencontainers.image.version=${{ env.APP_VERSION }}
+            org.ai-builder.version=${{ env.APP_VERSION }}
+            org.ai-builder.channel=${{ env.APP_CHANNEL }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./${{ env.COMPONENT }}
+          file: ./${{ env.COMPONENT }}/${{ matrix.image == 'worker' && 'Dockerfile.agent-worker' || 'Dockerfile' }}
+          platforms: ${{ env.PUBLISH == 'true' && matrix.image != 'worker' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          push: ${{ env.PUBLISH == 'true' }}
+          provenance: false
+          sbom: false
+          build-args: |
+            APP_VERSION=${{ env.APP_VERSION }}
+            APP_CHANNEL=${{ env.APP_CHANNEL }}
+            APP_COMMIT=${{ needs.plan.outputs.commit }}
+            VITE_APP_VERSION=${{ env.APP_VERSION }}
+            VITE_APP_CHANNEL=${{ env.APP_CHANNEL }}
+            VITE_APP_COMMIT=${{ needs.plan.outputs.commit }}
+            BUILD_TIME=${{ needs.plan.outputs.time }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+  release:
+    needs: [plan, images]
+    if: >-
+      !cancelled() && !failure() && needs.images.result == 'success' &&
+      github.event_name == 'push' && vars.AIB_PUBLISH == 'true' &&
+      needs.plan.outputs.node == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_CHANNEL: ${{ needs.plan.outputs.channel }}
+      APP_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-binaries
+          path: artifacts/node-binaries
+      - uses: actions/download-artifact@v4
+        if: env.RELEASE_CHANNEL == 'stable'
+        with:
+          name: controller-binaries
+          path: artifacts/controller-binaries
+      - uses: actions/download-artifact@v4
+        if: env.RELEASE_CHANNEL == 'stable'
+        with:
+          name: dashboard-dist
+          path: artifacts/dashboard-dist
+      - name: Verify each bundle and create one OTA-compatible SHA256SUMS
+        run: python3 .github/scripts/ci.py assemble
+      - name: Publish one release without replacing existing assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$RELEASE_CHANNEL" == stable ]]; then
+            flags=(--verify-tag)
+          else
+            flags=(--prerelease --target "$GITHUB_SHA")
+          fi
+          gh release create "$APP_VERSION" release/* "${flags[@]}" --title "$APP_VERSION" --generate-notes
+
+  approval-cards:
+    needs: [plan, images, release]
+    if: >-
+      !cancelled() && !failure() && needs.images.result == 'success' &&
+      github.event_name == 'push' && vars.AIB_PUBLISH == 'true' && vars.AIB_RELEASE_CARDS == 'true' &&
+      (needs.plan.outputs.controller == 'true' || needs.plan.outputs.dashboard == 'true') &&
+      (needs.plan.outputs.channel == 'stable' || vars.FEISHU_SEND_DEV_APPROVAL_CARD == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Request approval for the published ACR images
+        env:
+          ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+          FEISHU_APP_ID: ${{ secrets.FEISHU_RELEASE_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_RELEASE_APP_SECRET }}
+          FEISHU_RECEIVE_ID: ${{ secrets.FEISHU_RELEASE_RECEIVE_ID }}
+          RELEASE_CHANNEL: ${{ needs.plan.outputs.channel }}
+          APP_VERSION: ${{ needs.plan.outputs.version }}
+          CONTROLLER: ${{ needs.plan.outputs.controller }}
+          DASHBOARD: ${{ needs.plan.outputs.dashboard }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          : "${ACR_REGISTRY:?Approval cards require ACR}"
+          : "${FEISHU_APP_ID:?Missing FEISHU_RELEASE_APP_ID}" "${FEISHU_APP_SECRET:?Missing FEISHU_RELEASE_APP_SECRET}"
+          : "${FEISHU_RECEIVE_ID:?Missing FEISHU_RELEASE_RECEIVE_ID}"
+          if [[ "$CONTROLLER" == true ]]; then python3 .github/scripts/approval.py controller; fi
+          if [[ "$DASHBOARD" == true ]]; then python3 .github/scripts/approval.py dashboard; fi

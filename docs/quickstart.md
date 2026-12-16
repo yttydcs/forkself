@@ -1,0 +1,72 @@
+# Run AI Builder locally
+
+[简体中文](quickstart.zh-CN.md)
+
+Run these commands from the repository root. You'll need Docker with a version of Compose that supports [`up --wait`](https://docs.docker.com/reference/cli/docker/compose/up/). Compose starts PostgreSQL 16, the Controller and the Dashboard. Install Go 1.26 or newer when you're ready to connect a local Node.
+
+## 1. Start the Dashboard
+
+Use Python 3 to create a private `.env` file once. The command stops if the file already exists. On Windows you can replace `python3` with `py -3`. Check for variables with the same names in your shell, as they take precedence over the file.
+
+```sh
+python3 -c "import os,secrets; os.umask(0o077); f=open('.env','x'); print('POSTGRES_PASSWORD='+secrets.token_hex(32), 'AI_BUILDER_ADMIN_TOKEN='+secrets.token_hex(32), sep='\n', file=f); f.close()"
+```
+
+Alternatively, copy [`.env.example`](../.env.example) to `.env` and use a password manager to generate two independent random 64-character hex strings. Keep the file private and backed up. The Controller uses the admin token to protect stored encryption keys. Editing the file won't update the password of an existing database.
+
+```sh
+docker compose config --quiet
+docker compose up --build -d --wait
+```
+
+Open [http://127.0.0.1:24002](http://127.0.0.1:24002). Keep `127.0.0.1` in the URL because the Controller checks the browser origin and treats `localhost` as a different host.
+
+1. Paste the value of `AI_BUILDER_ADMIN_TOKEN` from `.env` into the admin token field (现有管理令牌).
+2. Enter a display name, email address and a separate password of 15–128 characters. Select **完成初始化并进入** to create your administrator account. Use your email and password for subsequent logins.
+
+The Dashboard's Nginx server proxies API and WebSocket requests on the same origin. The Controller also listens on loopback port `24000` for Node connections. PostgreSQL has no published port. This local setup leaves the Elasticsearch-backed tables feature disabled.
+
+## 2. Connect a local Node
+
+In **Devices → Add device → Connect Node** (设备 → 添加设备 → 接入 Node 机器), select **接入物理 / 虚拟机**, enter `local-node` and click **生成接入令牌**. The one-time enrollment token expires after 15 minutes. Run the commands for your host OS and paste the token at the prompt. When the Node detects Codex, Antigravity or Pi, it tries to install the bundled `ai-builder` skill in the corresponding user directory.
+
+**Linux or macOS (Bash)**
+
+```bash
+node_dir="$HOME/.ai-builder-local"
+mkdir -p -m 700 "$node_dir"
+go -C node build -o "$node_dir/ai-builder-node" ./cmd/node
+export AI_BUILDER_NODE_CONFIG="$PWD/deploy/node.local.json"
+export AI_BUILDER_NODE_STATE="$node_dir/state.json"
+(
+  read -rsp 'Enrollment token: ' token
+  echo
+  AI_BUILDER_ENROLLMENT_TOKEN="$token" "$node_dir/ai-builder-node"
+)
+```
+
+**Windows (PowerShell 7.1+)**
+
+```powershell
+$nodeDir = Join-Path $HOME '.ai-builder-local'
+New-Item -ItemType Directory -Path $nodeDir -Force | Out-Null
+go -C node build -o "$nodeDir/ai-builder-node.exe" ./cmd/node
+$env:AI_BUILDER_NODE_CONFIG = (Resolve-Path './deploy/node.local.json').Path
+$env:AI_BUILDER_NODE_STATE = "$nodeDir/state.json"
+$env:AI_BUILDER_ENROLLMENT_TOKEN = Read-Host 'Enrollment token' -MaskInput
+try {
+    & "$nodeDir/ai-builder-node.exe"
+} finally {
+    Remove-Item Env:AI_BUILDER_ENROLLMENT_TOKEN
+}
+```
+
+Keep the process running and check that `local-node` appears online in Devices. The [sample configuration](../deploy/node.local.json) creates a workspace under `~/.ai-builder-local/state.json.data/workspaces`. To use existing projects, copy the configuration outside the repository, set `roots` to an array of absolute paths to existing directories you want to allow, and point `AI_BUILDER_NODE_CONFIG` at your copy. Keep the state file containing machine credentials outside those directories.
+
+Before starting a conversation, install and sign in to a supported agent such as Codex under the same OS account as the Node. The Node detects installed executables. An online status confirms connectivity to the Controller only.
+
+## Stop, restart and troubleshoot
+
+- Stop the Node with Ctrl+C. Restart the compiled binary with the same configuration and state paths, leaving the enrollment token unset.
+- Run `docker compose down` from the repository root to stop the services and keep the volumes. Run `docker compose up -d --wait` to start them again.
+- If startup fails, check `docker compose ps -a` and `docker compose logs --tail=80`. The [authentication status endpoint](http://127.0.0.1:24002/api/v1/auth/status) should return JSON with `setupRequired` set to `true` on a fresh database. If it is unreachable, check [Controller health](http://127.0.0.1:24000/healthz).

@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ai_builder
+      POSTGRES_USER: controller
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set a random hex password in .env}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "controller", "-d", "ai_builder"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  controller:
+    build: ./controller
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AI_BUILDER_POSTGRES_DSN: "postgres://controller:${POSTGRES_PASSWORD:?Set a random hex password in .env}@postgres:5432/ai_builder?sslmode=disable"
+      AI_BUILDER_ADMIN_TOKEN: "${AI_BUILDER_ADMIN_TOKEN:?Set a private token of at least 32 characters in .env}"
+      AI_BUILDER_PUBLIC_ORIGIN: http://127.0.0.1:24002
+      AI_BUILDER_ALLOWED_ORIGINS: http://127.0.0.1:24002
+    volumes:
+      - storage:/data/storage
+    ports:
+      - "127.0.0.1:24000:24000"
+
+  dashboard:
+    build: ./dashboard
+    depends_on:
+      - controller
+    volumes:
+      - ./deploy/nginx.local.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:24002:24002"
+    # Probe the same API path as the browser through Nginx. The Controller image has no shell.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:24002/api/v1/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
+volumes:
+  pgdata:
+  storage:

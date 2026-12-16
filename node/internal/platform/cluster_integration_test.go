@@ -37,11 +37,14 @@ func startClusterPeer(t *testing.T) *clusterPeer {
 		t.Skip("set AIB_TEST_POSTGRES_DSN to run the Controller peer")
 	}
 	root := t.TempDir()
-	cache, err := exec.Command("go", "env", "GOCACHE").Output()
-	if err != nil {
-		t.Fatal(err)
+	// The peer may need its own Go toolchain after the home directory is isolated.
+	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
+		cache, err := exec.Command("go", "env", key).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(key, strings.TrimSpace(string(cache)))
 	}
-	t.Setenv("GOCACHE", strings.TrimSpace(string(cache)))
 	for _, key := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "CODEX_HOME", "GEMINI_CLI_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"} {
 		dir := filepath.Join(root, key)
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -50,9 +53,9 @@ func startClusterPeer(t *testing.T) *clusterPeer {
 		t.Setenv(key, dir)
 	}
 	_, source, _, _ := runtime.Caller(0)
-	controller := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../ai-builder-controller"))
+	controller := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../controller"))
 	if _, err := os.Stat(filepath.Join(controller, "go.mod")); err != nil {
-		t.Skip("sibling Controller checkout is required for cross-module integration")
+		t.Fatalf("locate Controller module for cluster integration: %v", err)
 	}
 	binary := filepath.Join(root, "controller.test")
 	if runtime.GOOS == "windows" {

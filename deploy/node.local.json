@@ -1,0 +1,5 @@
+{
+  "controllerUrl": "http://127.0.0.1:24000",
+  "name": "local-node",
+  "capacity": 1
+}

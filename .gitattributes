@@ -1,0 +1,10 @@
+# Use POSIX line endings for files consumed by containers and CI.
+/.github/**/*.yml text eol=lf
+/.github/**/*.sh text eol=lf
+/.github/**/*.py text eol=lf
+/deploy/** text eol=lf
+/docker-compose.yml text eol=lf
+/.env.example text eol=lf
+/docs/*.md text eol=lf
+/*.md text eol=lf
+/LICENSE text eol=lf

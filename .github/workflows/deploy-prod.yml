@@ -1,0 +1,102 @@
+name: Deploy service (production)
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        type: choice
+        options: [controller, dashboard]
+        description: Service to update
+        required: true
+      image_tag:
+        description: Versioned image tag (leave empty for rollback)
+        type: string
+      rollback:
+        type: boolean
+        description: Restore the previous healthy image for this service
+        default: false
+
+permissions:
+  contents: read
+  packages: read
+
+# Both services update the same Compose environment file.
+concurrency:
+  group: production-compose
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && vars.AIB_PRODUCTION_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        shell: bash
+    env:
+      SERVICE: ${{ inputs.service }}
+      ROLLBACK: ${{ inputs.rollback }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the requested immutable image
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ secrets.ACR_NAMESPACE }}
+        run: |
+          [[ "$SERVICE" == controller || "$SERVICE" == dashboard ]] || { echo 'Unknown service' >&2; exit 1; }
+          if [[ "$ROLLBACK" == true ]]; then
+            [[ -z "$IMAGE_TAG" ]] || { echo 'Leave image_tag empty for rollback' >&2; exit 1; }
+            exit 0
+          fi
+          if [[ ! "$IMAGE_TAG" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|dev-[0-9]+-[a-f0-9]{7}|sha-[a-f0-9]{7,40})$ ]]; then
+            echo 'Use a vMAJOR.MINOR.PATCH, dev-RUN-SHA or sha-SHA tag' >&2
+            exit 1
+          fi
+          if [[ -n "$ACR_REGISTRY$ACR_NAMESPACE" ]]; then
+            : "${ACR_REGISTRY:?Missing ACR_REGISTRY}" "${ACR_NAMESPACE:?Missing ACR_NAMESPACE}"
+            echo "REMOTE_IMAGE=$ACR_REGISTRY/$ACR_NAMESPACE/ai-builder-$SERVICE:$IMAGE_TAG" >> "$GITHUB_ENV"
+            echo "USE_ACR=true" >> "$GITHUB_ENV"
+          else
+            echo "REMOTE_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/$SERVICE:$IMAGE_TAG" >> "$GITHUB_ENV"
+            echo "USE_ACR=false" >> "$GITHUB_ENV"
+          fi
+      - name: Prepare GHCR image for transfer
+        if: inputs.rollback != true && env.USE_ACR == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull --platform linux/amd64 "$REMOTE_IMAGE"
+          docker save "$REMOTE_IMAGE" | zstd -T0 -6 -o "$RUNNER_TEMP/image.tar.zst"
+      - name: Switch one service and verify health
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_COMPOSE_DIR }}
+          CONTROLLER_URL: ${{ secrets.DEPLOY_HEALTH_URL }}
+          DASHBOARD_URL: ${{ secrets.DEPLOY_DASHBOARD_HEALTH_URL }}
+        run: |
+          set -u
+          : "${DEPLOY_HOST:?Missing DEPLOY_HOST}" "${DEPLOY_USER:?Missing DEPLOY_USER}"
+          : "${DEPLOY_SSH_KEY:?Missing DEPLOY_SSH_KEY}" "${DEPLOY_KNOWN_HOSTS:?Missing DEPLOY_KNOWN_HOSTS}"
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          opts=(-i "$RUNNER_TEMP/deploy_key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/known_hosts")
+          health="${CONTROLLER_URL:-http://127.0.0.1:24000/healthz}"
+          if [[ "$SERVICE" == dashboard ]]; then health="${DASHBOARD_URL:-http://127.0.0.1:24002/healthz}"; fi
+          if [[ "$ROLLBACK" == false && "$USE_ACR" == false ]]; then
+            ssh "${opts[@]}" "$target" 'set -eo pipefail; zstd -dc | docker load' < "$RUNNER_TEMP/image.tar.zst"
+          fi
+          {
+            printf 'SERVICE=%q\nROLLBACK=%q\nUSE_ACR=%q\n' "$SERVICE" "$ROLLBACK" "${USE_ACR:-false}"
+            printf 'REMOTE_IMAGE=%q\nHEALTH_URL=%q\nDEPLOY_DIR=%q\n' "${REMOTE_IMAGE:-}" "$health" "${DEPLOY_DIR:-/opt/ai-builder}"
+            cat .github/scripts/deploy.sh
+          } | ssh "${opts[@]}" "$target" 'bash -s'

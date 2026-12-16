@@ -1,0 +1,22 @@
+# Local deployment and credentials
+.env
+.env.*
+!.env.example
+*.local.json
+!deploy/node.local.json
+*.pem
+*.key
+/.secrets/
+
+# Local tooling and generated output
+/.cache/
+/artifacts/
+/dist/
+/bin/
+**/__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

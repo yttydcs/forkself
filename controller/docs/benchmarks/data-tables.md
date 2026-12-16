@@ -44,4 +44,4 @@ The repository includes automated PostgreSQL + Elasticsearch integration and que
 go test -v ./internal/capabilities/tables -run 'TestTable'
 ```
 
-See [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) for the service container configuration used in CI.
+See [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) for the service container configuration used in CI.
