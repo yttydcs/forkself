@@ -6,9 +6,9 @@
 
 **一个控制面，统一调度你所有机器上的所有编码 Agent。**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/yttydcs/ai-builder-node/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/yttydcs/ai-builder-node/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yttydcs/ai-builder-node?sort=date&logo=github)](https://github.com/yttydcs/ai-builder-node/releases/latest) [![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod) [![GHCR](https://img.shields.io/badge/GHCR-node%20%7C%20worker-2496ED?logo=docker&logoColor=white)](https://github.com/yttydcs/ai-builder-node/releases/tag/v0.0.0) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[AI Builder](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
 
-[**Controller**](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md) · [**Node**](https://github.com/yttydcs/ai-builder-node/blob/main/README.zh-CN.md) · [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard/blob/main/README.zh-CN.md) · [**为什么做 AI Builder？**](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md#为什么做-ai-builder)
+[Controller](../controller/README.zh-CN.md) · [Dashboard](../dashboard/README.zh-CN.md) · [Node](../node/README.zh-CN.md)
 
 </div>
 
@@ -17,8 +17,8 @@
 | 模块 | 核心职责 |
 | --- | --- |
 | **Node** | 设备注册、Harness 子进程托管、持久化 Outbox 结果投递、进程树生命周期管理与 `aib` CLI |
-| [**Controller**](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md) | 账号与项目作用域、命令队列、持久化会话历史、数据表与统一存储 |
-| [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard/blob/main/README.zh-CN.md) | 设备管理、原生模型/技能目录、拖拽停靠工作台与会话控制 |
+| [**Controller**](../controller/README.zh-CN.md) | 账号与项目作用域、命令队列、持久化会话历史、数据表与统一存储 |
+| [**Dashboard**](../dashboard/README.zh-CN.md) | 设备管理、原生模型/技能目录、拖拽停靠工作台与会话控制 |
 
 ## 运行架构
 
@@ -34,15 +34,15 @@ flowchart LR
     N <-->|"Pi RPC"| P["Pi"]
 ```
 
-## 60 秒快速启动
+## 单独运行
+
+每组命令都从仓库根目录的 `node/` 运行。完整部署见[本机启动](../docs/quickstart.zh-CN.md)。
 
 先启动 Controller 并初始化首个管理员账号，在 Dashboard 的 **设备（Devices）** 页面生成一次性设备注册令牌（Enrollment Token）。
 
 ### Docker（Worker 镜像）
 
 ```sh
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-node.git
-cd ai-builder-node
 docker build --platform linux/amd64 -f Dockerfile.agent-worker \
   --build-arg INSTALL_CLAUDE=0 --build-arg INSTALL_ANTIGRAVITY=0 \
   --build-arg INSTALL_OPENCODE=0 --build-arg INSTALL_COPILOT=0 \
@@ -121,6 +121,8 @@ $env:AI_BUILDER_ENROLLMENT_TOKEN = "<从 Dashboard 获取的一次性令牌>"
 - **内置 `aib` CLI**：同一二进制兼具 `aib` 命令行入口，支持项目记忆、会话与平台资源操作。
 
 ## 开发与验证
+
+每组命令都从仓库根目录的 `node/` 运行。完整部署见[本机启动](../docs/quickstart.zh-CN.md)。
 
 ```sh
 go test ./...

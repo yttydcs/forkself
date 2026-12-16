@@ -6,9 +6,9 @@
 
 **One control plane. Every coding agent. Every machine.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/yttydcs/ai-builder-controller/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/yttydcs/ai-builder-controller/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yttydcs/ai-builder-controller?sort=date&logo=github)](https://github.com/yttydcs/ai-builder-controller/releases/latest) [![Go 1.25](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)](go.mod) [![GHCR](https://img.shields.io/badge/GHCR-controller-2496ED?logo=docker&logoColor=white)](https://github.com/yttydcs/ai-builder-controller/releases/tag/v0.0.0) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[AI Builder](../README.md) · [Local setup](../docs/quickstart.md)
 
-[**Controller**](https://github.com/yttydcs/ai-builder-controller) · [**Node**](https://github.com/yttydcs/ai-builder-node) · [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard)
+[Controller](../controller/README.md) · [Dashboard](../dashboard/README.md) · [Node](../node/README.md)
 
 </div>
 
@@ -19,8 +19,8 @@
 | Component | Responsibility |
 | --- | --- |
 | **Controller** | Account and project authorization, command queues, transcripts, data tables, storage VFS, and encrypted resource sync |
-| [**Node**](https://github.com/yttydcs/ai-builder-node) | Runs native Harnesses locally over documented protocols, polls for commands, and delivers results durably |
-| [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard) | Browser workspace for dockable multi-machine sessions, devices, data tables, storage, and collaboration |
+| [**Node**](../node/README.md) | Runs native Harnesses locally over documented protocols, polls for commands, and delivers results durably |
+| [**Dashboard**](../dashboard/README.md) | Browser workspace for dockable multi-machine sessions, devices, data tables, storage, and collaboration |
 
 ## Why AI Builder?
 
@@ -79,21 +79,20 @@ flowchart LR
     C --> VFS
 ```
 
-## 60-second quick start
+## Run separately
 
-Start the core service and check `/healthz`. The first image pull or build may take longer. PostgreSQL and Elasticsearch are optional for this session-only setup.
+Run each example from `controller/` in the repository. For the complete stack, see [local setup](../docs/quickstart.md).
+
+These examples start the Controller alone. Provide a PostgreSQL DSN. Elasticsearch is optional when data tables are disabled.
 
 ### Docker
 
 Run in a POSIX shell with Git, Docker, and OpenSSL. The token is generated once and kept in a private file so it can be reused after a restart.
 
 ```sh
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-controller.git
-cd ai-builder-controller
 docker build -t ai-builder-controller:local .
 ```
 
-If your account has package access, you can instead `docker pull ghcr.io/yttydcs/ai-builder-controller/controller:v0.0.0` and set `controller_image` below to that reference.
 
 ```sh
 umask 077
@@ -124,7 +123,7 @@ curl --fail http://127.0.0.1:24000/healthz
 
 ### From source
 
-With Go 1.25+, Git, and OpenSSL, enter a clone of this repository and run the following in a POSIX shell. Use this launch option on the same port after stopping any Controller container.
+Use Go 1.25+, Git and OpenSSL. Stop any Controller container on the same port first.
 
 ```sh
 umask 077
@@ -140,7 +139,7 @@ export AI_BUILDER_ALLOWED_ORIGINS=http://127.0.0.1:24002
 go run ./cmd/controller
 ```
 
-In a second terminal, run `curl --fail http://127.0.0.1:24000/healthz`. Start the Dashboard and open `http://127.0.0.1:24002` to create the first account using the owner token from the private file. Then create a one-time device enrollment token and bring a Node online. [Dashboard quick start](https://github.com/yttydcs/ai-builder-dashboard#60-second-quick-start) · [Node quick start](https://github.com/yttydcs/ai-builder-node#60-second-quick-start)
+In a second terminal, run `curl --fail http://127.0.0.1:24000/healthz`. Start the Dashboard and open `http://127.0.0.1:24002` to create the first account using the owner token from the private file. Then create a one-time device enrollment token and bring a Node online. [Dashboard quick start](../dashboard/README.md) · [Node quick start](../node/README.md)
 
 ## Key engineering highlights
 
@@ -174,18 +173,20 @@ Controller requires an explicit PostgreSQL DSN. PostgreSQL stores control-plane 
 - **Table writes.** Compressed and decoded append bodies are each limited to 64 MiB. Replay an append within one hour using the same `Idempotency-Key` and identical decoded JSON bytes. Changed bytes return `409 IDEMPOTENCY_CONFLICT` after access is checked. Keep Elasticsearch request-durable translog settings.
 - **Private state.** Back up the PostgreSQL database and the Controller owner secret together. A Controller holds exclusive advisory ownership of its PostgreSQL schema. Back up local volume files separately when using the local storage driver.
 - **Native sync.** Auto-sync defaults to off. Hash or version conflicts surface explicitly. A confirmed native file write reports delivery. The client still controls native reload and tool availability. Rollback or explicit replacement pauses the affected automatic deployment until a policy retry.
-- **Builds.** CI tests and vets Go on Windows and Linux. Main publishes the `dev` channel and `v*` tags publish `stable` and GitHub release assets. Controller images target `linux/amd64` and `linux/arm64`, with `GOAMD64=v1` on amd64. `GET /healthz` reports the build version, channel, and available commit/time metadata. [Workflow](https://github.com/yttydcs/ai-builder-controller/actions/workflows/ci.yml) · [Releases](https://github.com/yttydcs/ai-builder-controller/releases)
+- **Builds.** See [component checks and release artifacts](../docs/ci.md).
 
 </details>
 
 ## Develop
+
+Run each example from `controller/` in the repository. For the complete stack, see [local setup](../docs/quickstart.md).
 
 ```sh
 go test ./...
 go vet ./...
 ```
 
-The Controller suite covers credential scope, path and capacity admission, command and event idempotency, and state recovery. The Node repository covers public-protocol subprocess behavior. [Node runtime](https://github.com/yttydcs/ai-builder-node) · [Dashboard workspace](https://github.com/yttydcs/ai-builder-dashboard)
+The Controller suite covers credential scope, path and capacity admission, command and event idempotency, and state recovery. The Node module covers public-protocol subprocess behavior. [Node runtime](../node/README.md) · [Dashboard workspace](../dashboard/README.md)
 
 ## License
 

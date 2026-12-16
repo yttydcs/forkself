@@ -6,9 +6,9 @@
 
 **One control plane. Every coding agent. Every machine.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/yttydcs/ai-builder-dashboard/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/yttydcs/ai-builder-dashboard/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yttydcs/ai-builder-dashboard?sort=date&logo=github)](https://github.com/yttydcs/ai-builder-dashboard/releases/latest) [![TypeScript 6](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](package.json) [![GHCR](https://img.shields.io/badge/GHCR-dashboard-2496ED?logo=docker&logoColor=white)](https://github.com/yttydcs/ai-builder-dashboard/releases/tag/v0.0.0) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[AI Builder](../README.md) · [Local setup](../docs/quickstart.md)
 
-[**Controller**](https://github.com/yttydcs/ai-builder-controller) · [**Node**](https://github.com/yttydcs/ai-builder-node) · [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard) · [**Why AI Builder?**](https://github.com/yttydcs/ai-builder-controller#why-ai-builder)
+[Controller](../controller/README.md) · [Dashboard](../dashboard/README.md) · [Node](../node/README.md)
 
 </div>
 
@@ -19,8 +19,8 @@
 | Component | Responsibility |
 | --- | --- |
 | **Dashboard** | React 19, TypeScript 6, Vite 8, dockable workspace, live presence, and a static Nginx image |
-| [**Controller**](https://github.com/yttydcs/ai-builder-controller) | Accounts, project ACLs, session APIs, realtime updates, data tables, and shared storage |
-| [**Node**](https://github.com/yttydcs/ai-builder-node) | Native Harness execution on Windows, Linux, and Kubernetes worker environments |
+| [**Controller**](../controller/README.md) | Accounts, project ACLs, session APIs, realtime updates, data tables, and shared storage |
+| [**Node**](../node/README.md) | Native Harness execution on Windows, Linux, and Kubernetes worker environments |
 
 ## Architecture
 
@@ -37,21 +37,20 @@ flowchart LR
     N -->|"Outbound poll and results"| C
 ```
 
-## 60-second quick start
+## Run separately
 
-Start the Controller first and set its allowed and public browser origin to `http://127.0.0.1:24002`. The account screen and `/api/v1/healthz` work before you enroll a Node. The first build may take longer. [Controller quick start](https://github.com/yttydcs/ai-builder-controller#60-second-quick-start)
+Run each example from `dashboard/` in the repository. For the complete stack, see [local setup](../docs/quickstart.md).
+
+Start the Controller first and set its allowed and public browser origin to `http://127.0.0.1:24002`. The account screen and `/api/v1/healthz` work before you enroll a Node. The first build may take longer. [Controller quick start](../controller/README.md)
 
 ### Docker
 
 This runs the Dashboard's Nginx image behind Caddy on the Controller example's `ai-builder-demo` network. Caddy forwards the API, WebDAV, and mirror routes at the browser origin and handles WebSocket upgrades. The images serve UI and API on separate internal addresses. [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
 
 ```sh
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-dashboard.git
-cd ai-builder-dashboard
 docker build -t ai-builder-dashboard:local .
 ```
 
-If your account has package access, you can instead `docker pull ghcr.io/yttydcs/ai-builder-dashboard/dashboard:v0.0.0` and set `dashboard_image` below to that reference.
 
 ```sh
 dashboard_image=ai-builder-dashboard:local
@@ -79,15 +78,13 @@ curl --fail http://127.0.0.1:24002/version.json
 Use Node.js 22.12+ and npm. If you use this route after the Docker example, stop `ai-builder-proxy` first so Vite can bind port 24002.
 
 ```sh
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-dashboard.git
-cd ai-builder-dashboard
 npm ci
 AI_BUILDER_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev -- --strictPort
 ```
 
 In PowerShell, set `$env:AI_BUILDER_CONTROLLER_URL = 'http://127.0.0.1:24000'` before running `npm run dev -- --strictPort`. This variable is the Controller's root origin and drives Vite's same-origin proxy.
 
-Open `http://127.0.0.1:24002`. Choose first-account setup, enter the Controller owner proof token, and set your email identifier, display name, and password. Then enroll a Node, open **New conversation (新对话)**, and pick a machine, directory, and Harness. [Node quick start](https://github.com/yttydcs/ai-builder-node#60-second-quick-start)
+Open `http://127.0.0.1:24002`. Choose first-account setup, enter the Controller owner proof token, and set your email identifier, display name, and password. Then enroll a Node, open **New conversation (新对话)**, and pick a machine, directory, and Harness. [Node quick start](../node/README.md)
 
 ## Key engineering highlights
 
@@ -114,11 +111,13 @@ Open `http://127.0.0.1:24002`. Choose first-account setup, enter the Controller 
 - **Personal assets.** The library stores file and configuration bodies on the Controller. Image preview follows the Controller's supported image policy. Configuration edits use version checks, and native configuration auto-sync is an explicit per-resource policy.
 - **Catalog correctness.** Search and pins use the Node-confirmed Harness identity and settings specific to the selected model. Missing models can remain pinned but are unavailable to select. An ACP refresh can create an empty native history entry. An unknown runtime configuration requires explicit review before restarting.
 - **Health and metadata.** In the image, `/healthz` checks Nginx and `/version.json` provides the Dashboard build version, channel, commit, and build time. Check `/api/v1/healthz` through the browser-facing proxy to reach the Controller.
-- **Builds.** CI runs npm type checking, lint, tests, and the production build. Main builds the `dev` channel and `v*` tags build `stable` artifacts. The Nginx image targets `linux/amd64` and `linux/arm64`. GitHub Releases carry a packaged static build and SHA-256 checksums. [Workflow](https://github.com/yttydcs/ai-builder-dashboard/actions/workflows/ci.yml) · [Releases](https://github.com/yttydcs/ai-builder-dashboard/releases)
+- **Builds.** See [component checks and release artifacts](../docs/ci.md).
 
 </details>
 
 ## Develop
+
+Run each example from `dashboard/` in the repository. For the complete stack, see [local setup](../docs/quickstart.md).
 
 ```sh
 npm ci
@@ -128,7 +127,7 @@ npm run test:run
 npm run build
 ```
 
-The production build writes to `dist/`. Serve the bundle behind the same-origin routes above. [Controller backend](https://github.com/yttydcs/ai-builder-controller) · [Node execution runtime](https://github.com/yttydcs/ai-builder-node)
+The production build writes to `dist/`. Serve the bundle behind the same-origin routes above. [Controller backend](../controller/README.md) · [Node execution runtime](../node/README.md)
 
 ## License
 

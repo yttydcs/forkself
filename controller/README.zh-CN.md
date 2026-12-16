@@ -6,9 +6,9 @@
 
 **一个控制面，统一调度你所有机器上的所有编码 Agent。**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/yttydcs/ai-builder-controller/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/yttydcs/ai-builder-controller/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yttydcs/ai-builder-controller?sort=date&logo=github)](https://github.com/yttydcs/ai-builder-controller/releases/latest) [![Go 1.25](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)](go.mod) [![GHCR](https://img.shields.io/badge/GHCR-controller-2496ED?logo=docker&logoColor=white)](https://github.com/yttydcs/ai-builder-controller/releases/tag/v0.0.0) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[AI Builder](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
 
-[**Controller**](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md) · [**Node**](https://github.com/yttydcs/ai-builder-node/blob/main/README.zh-CN.md) · [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard/blob/main/README.zh-CN.md)
+[Controller](../controller/README.zh-CN.md) · [Dashboard](../dashboard/README.zh-CN.md) · [Node](../node/README.zh-CN.md)
 
 </div>
 
@@ -17,8 +17,8 @@
 | 模块 | 核心职责 |
 | --- | --- |
 | **Controller** | 账号与项目 RBAC 鉴权、命令队列、持久化会话记录、数据表引擎、统一存储 VFS、加密配置同步 |
-| [**Node**](https://github.com/yttydcs/ai-builder-node/blob/main/README.zh-CN.md) | 在目标机器上通过公开原生协议启动各类编码 Agent、轮询拉取命令并可靠投递结果 |
-| [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard/blob/main/README.zh-CN.md) | 浏览器协作工作台，支持多机拖拽分屏会话、设备管理、数据表、存储浏览与移动端访问 |
+| [**Node**](../node/README.zh-CN.md) | 在目标机器上通过公开原生协议启动各类编码 Agent、轮询拉取命令并可靠投递结果 |
+| [**Dashboard**](../dashboard/README.zh-CN.md) | 浏览器协作工作台，支持多机拖拽分屏会话、设备管理、数据表、存储浏览与移动端访问 |
 
 ## 为什么做 AI Builder？
 
@@ -77,15 +77,15 @@ flowchart LR
     C --> VFS
 ```
 
-## 60 秒快速启动
+## 单独运行
 
-以下示例启动核心控制面并验证 `/healthz`（纯会话模式无需 PostgreSQL / Elasticsearch）。
+每组命令都从仓库根目录的 `controller/` 运行。完整部署见[本机启动](../docs/quickstart.zh-CN.md)。
+
+以下示例单独启动控制面。启动前请配置 PostgreSQL 连接，关闭数据表时可不使用 Elasticsearch。
 
 ### Docker 启动
 
 ```sh
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-controller.git
-cd ai-builder-controller
 docker build -t ai-builder-controller:local .
 ```
 
@@ -133,7 +133,7 @@ export AI_BUILDER_ALLOWED_ORIGINS=http://127.0.0.1:24002
 go run ./cmd/controller
 ```
 
-接着启动 [Dashboard](https://github.com/yttydcs/ai-builder-dashboard/blob/main/README.zh-CN.md#60-秒快速启动) 并在浏览器打开 `http://127.0.0.1:24002` 完成首个管理员账号初始化，然后签发设备注册令牌并接入 [Node](https://github.com/yttydcs/ai-builder-node/blob/main/README.zh-CN.md#60-秒快速启动)。
+接着启动 [Dashboard](../dashboard/README.zh-CN.md) 并在浏览器打开 `http://127.0.0.1:24002` 完成首个管理员账号初始化，然后签发设备注册令牌并接入 [Node](../node/README.zh-CN.md)。
 
 ## 核心工程亮点
 
@@ -159,12 +159,14 @@ Controller 启动必须提供显式 PostgreSQL DSN。控制面数据、加密会
 
 ## 开发与验证
 
+每组命令都从仓库根目录的 `controller/` 运行。完整部署见[本机启动](../docs/quickstart.zh-CN.md)。
+
 ```sh
 go test ./...
 go vet ./...
 ```
 
-CI 在 Windows 与 Linux 上运行全量单测、`go vet` 与真实 PostgreSQL/Elasticsearch 集成测试，并构建 `linux/amd64`（`GOAMD64=v1`）与 `linux/arm64` 双架构镜像；`GET /healthz` 返回实时构建版本、通道、Commit 与构建时间。
+各组件的构建与发布流程见 [CI 说明](../docs/ci.md)。
 
 ## 开源协议
 

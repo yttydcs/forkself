@@ -6,9 +6,9 @@
 
 **One control plane. Every coding agent. Every machine.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/yttydcs/ai-builder-node/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/yttydcs/ai-builder-node/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yttydcs/ai-builder-node?sort=date&logo=github)](https://github.com/yttydcs/ai-builder-node/releases/latest) [![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod) [![GHCR](https://img.shields.io/badge/GHCR-node%20%7C%20worker-2496ED?logo=docker&logoColor=white)](https://github.com/yttydcs/ai-builder-node/releases/tag/v0.0.0) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[AI Builder](../README.md) · [Local setup](../docs/quickstart.md)
 
-[**Controller**](https://github.com/yttydcs/ai-builder-controller) · [**Node**](https://github.com/yttydcs/ai-builder-node) · [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard) · [**Why AI Builder?**](https://github.com/yttydcs/ai-builder-controller#why-ai-builder)
+[Controller](../controller/README.md) · [Dashboard](../dashboard/README.md) · [Node](../node/README.md)
 
 </div>
 
@@ -19,8 +19,8 @@
 | Component | Responsibility |
 | --- | --- |
 | **Node** | Device enrollment, Harness subprocesses, durable result delivery, OS process-tree ownership, and `aib` CLI |
-| [**Controller**](https://github.com/yttydcs/ai-builder-controller) | Account and project scope, queued commands, persistent session history, data tables, and storage |
-| [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard) | Device enrollment, native catalogs, dockable workspace, and session controls |
+| [**Controller**](../controller/README.md) | Account and project scope, queued commands, persistent session history, data tables, and storage |
+| [**Dashboard**](../dashboard/README.md) | Device enrollment, native catalogs, dockable workspace, and session controls |
 
 ## Architecture
 
@@ -36,17 +36,17 @@ flowchart LR
     N <-->|"Pi RPC"| P["Pi"]
 ```
 
-## 60-second quick start
+## Run separately
 
-With the Controller running and the first owner account initialized, open **Devices (设备)** in the Dashboard and create a one-time device enrollment token. For a live turn, install and sign in to a supported Harness in the environment that runs the Node. The first build or provider sign-in can take longer. [Controller quick start](https://github.com/yttydcs/ai-builder-controller#60-second-quick-start)
+Run each example from `node/` in the repository. For the complete stack, see [local setup](../docs/quickstart.md).
+
+With the Controller running and the first owner account initialized, open **Devices (设备)** in the Dashboard and create a one-time device enrollment token. For a live turn, install and sign in to a supported Harness in the environment that runs the Node. The first build or provider sign-in can take longer. [Controller quick start](../controller/README.md)
 
 ### Docker
 
 The worker image packages Harnesses and generates its Node config. This local example builds a Codex-only Linux/amd64 worker and connects it to the `ai-builder-demo` network created by the Controller Docker example.
 
 ```sh
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-node.git
-cd ai-builder-node
 docker build --platform linux/amd64 -f Dockerfile.agent-worker \
   --build-arg INSTALL_CLAUDE=0 --build-arg INSTALL_ANTIGRAVITY=0 \
   --build-arg INSTALL_OPENCODE=0 --build-arg INSTALL_COPILOT=0 \
@@ -78,18 +78,18 @@ docker run --rm -it --name ai-builder-worker --platform linux/amd64 \
 
 After enrollment, reuse both volumes. On later starts, omit `--entrypoint /bin/sh` and the arguments after the image to use the default entrypoint and saved identity. The example's bridge uses plain HTTP for local development. Configure the worker with a trusted HTTPS Controller origin on shared networks.
 
+When [publishing](../docs/ci.md) is enabled, stable releases also provide the following images.
+
 | Published image | Platforms and purpose |
 | --- | --- |
-| `ghcr.io/yttydcs/ai-builder-node/node:v0.0.0` | Linux/amd64 and Linux/arm64 runtime base. Supply your own Harness installation, config, state, and workspace. |
-| `ghcr.io/yttydcs/ai-builder-node/worker:v0.0.0` | Linux/amd64 worker with bundled Harnesses. With package access, pull it and use it as `worker_image` above. |
+| `ghcr.io/yttydcs/ai-builder/node:stable` | Linux/amd64 and Linux/arm64 runtime base. Supply your own Harness installation, config, state, and workspace. |
+| `ghcr.io/yttydcs/ai-builder/worker:stable` | Linux/amd64 worker with bundled Harnesses. With package access, pull it and use it as `worker_image` above. |
 
 ### From source on Linux
 
 With Go 1.26+, Git, and Python 3, start an ordinary host process. The small config uses the built-in Harness profiles and resolves the workspace to an absolute path. For a Controller on another machine, change `controllerUrl` to its HTTPS origin.
 
 ```bash
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-node.git
-cd ai-builder-node
 umask 077
 install -d -m 700 "$HOME/.config/ai-builder" "$HOME/.local/state/ai-builder" "$HOME/ai-builder-workspace"
 export AI_BUILDER_NODE_CONFIG="$HOME/.config/ai-builder/node-config.json"
@@ -121,8 +121,6 @@ export AI_BUILDER_ENROLLMENT_TOKEN
 With Go 1.26+ and Git, run from the account that owns your Harness login. Store the config and state in that account's private profile directory.
 
 ```powershell
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-node.git
-Set-Location ai-builder-node
 $privateDir = Join-Path $env:LOCALAPPDATA 'AIBuilder'
 $workspace = Join-Path $env:USERPROFILE 'ai-builder-workspace'
 New-Item -ItemType Directory -Path $privateDir, $workspace -Force | Out-Null
@@ -145,7 +143,7 @@ $env:AI_BUILDER_ENROLLMENT_TOKEN = [System.Net.NetworkCredential]::new('', $enro
 
 </details>
 
-Check that the device is online in the Dashboard. Select its workspace and a signed-in Harness, then start a conversation. On later launches, clear `AI_BUILDER_ENROLLMENT_TOKEN` and reuse the same private state file. A downloadable Node binary is available for Windows/amd64, Linux/amd64, and Linux/arm64, with `SHA256SUMS` in the release. [Dashboard](https://github.com/yttydcs/ai-builder-dashboard) · [Node v0.0.0 release](https://github.com/yttydcs/ai-builder-node/releases/tag/v0.0.0)
+Check that the device is online in the Dashboard. Select its workspace and a signed-in Harness, then start a conversation. On later launches, clear `AI_BUILDER_ENROLLMENT_TOKEN` and reuse the same private state file. See [release channels and OTA checksums](../docs/ci.md).
 
 ## Key engineering highlights
 
@@ -183,11 +181,13 @@ Configure additional ACP profiles with the local `harnesses` array. Discovery ch
 - **Session options.** Model and native configuration choices are tied to the actual Harness and model. The Node validates option changes as a group and reports confirmed or unknown outcomes. An unconfirmed runtime configuration closes the owned handle. Omitting settings inherits the native session's choices.
 - **Resource sync.** Supported user-scope targets use hash-guarded preview, apply, and rollback, with private backups and redacted result metadata. A restarted Node needs a new preview for unresolved former-instance operations. Sync preserves native auth and requires the Harness's normal reload behavior. [Native resource sync](RESOURCE_SYNC.md)
 - **Private state.** The v2 Node store uses an exclusive lock and validates data before migration or startup. Version-1 migration creates a verified byte-identical backup. Run unattended under the OS account that owns Harness installation and sign-in. Stop the Node and preserve its current state before restoring an older matching backup and binary.
-- **Builds.** CI tests and vets Go on Windows and Linux. Main builds the `dev` channel, `v*` tags build `stable` releases, and amd64 runtime builds use `GOAMD64=v1`. Run `ai-builder-node --version` to inspect build metadata. Protocol fixtures validate transport and recovery independently of live provider sign-in. [Workflow](https://github.com/yttydcs/ai-builder-node/actions/workflows/ci.yml) · [Releases](https://github.com/yttydcs/ai-builder-node/releases)
+- **Builds.** See [component checks and release artifacts](../docs/ci.md).
 
 </details>
 
 ## Develop
+
+Run each example from `node/` in the repository. For the complete stack, see [local setup](../docs/quickstart.md).
 
 ```sh
 go test ./...
@@ -195,7 +195,7 @@ go vet ./...
 go run ./cmd/node aib --help
 ```
 
-[Controller API](https://github.com/yttydcs/ai-builder-controller) · [Dashboard workspace](https://github.com/yttydcs/ai-builder-dashboard)
+[Controller API](../controller/README.md) · [Dashboard workspace](../dashboard/README.md)
 
 ## License
 

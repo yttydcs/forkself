@@ -6,9 +6,9 @@
 
 **一个控制面，统一调度你所有机器上的所有编码 Agent。**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/yttydcs/ai-builder-dashboard/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/yttydcs/ai-builder-dashboard/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yttydcs/ai-builder-dashboard?sort=date&logo=github)](https://github.com/yttydcs/ai-builder-dashboard/releases/latest) [![TypeScript 6](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](package.json) [![GHCR](https://img.shields.io/badge/GHCR-dashboard-2496ED?logo=docker&logoColor=white)](https://github.com/yttydcs/ai-builder-dashboard/releases/tag/v0.0.0) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[AI Builder](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
 
-[**Controller**](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md) · [**Node**](https://github.com/yttydcs/ai-builder-node/blob/main/README.zh-CN.md) · [**Dashboard**](https://github.com/yttydcs/ai-builder-dashboard/blob/main/README.zh-CN.md) · [**为什么做 AI Builder？**](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md#为什么做-ai-builder)
+[Controller](../controller/README.zh-CN.md) · [Dashboard](../dashboard/README.zh-CN.md) · [Node](../node/README.zh-CN.md)
 
 </div>
 
@@ -17,8 +17,8 @@
 | 模块 | 核心职责 |
 | --- | --- |
 | **Dashboard** | React 19 + TypeScript 6 + Vite 8 协作工作台、实时在线态与轻量 Nginx 静态容器镜像 |
-| [**Controller**](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md) | 账号与项目权限、会话 API、实时事件推送、数据表与统一存储 |
-| [**Node**](https://github.com/yttydcs/ai-builder-node/blob/main/README.zh-CN.md) | Windows / Linux / Kubernetes Worker 原生 Agent 执行端 |
+| [**Controller**](../controller/README.zh-CN.md) | 账号与项目权限、会话 API、实时事件推送、数据表与统一存储 |
+| [**Node**](../node/README.zh-CN.md) | Windows / Linux / Kubernetes Worker 原生 Agent 执行端 |
 
 ## 前端架构
 
@@ -35,15 +35,15 @@ flowchart LR
     N -->|"主动轮询与结果回传"| C
 ```
 
-## 60 秒快速启动
+## 单独运行
 
-请先启动 [Controller](https://github.com/yttydcs/ai-builder-controller/blob/main/README.zh-CN.md#60-秒快速启动) 并将 `AI_BUILDER_PUBLIC_ORIGIN` / `AI_BUILDER_ALLOWED_ORIGINS` 设为 `http://127.0.0.1:24002`。
+每组命令都从仓库根目录的 `dashboard/` 运行。完整部署见[本机启动](../docs/quickstart.zh-CN.md)。
+
+请先启动 [Controller](../controller/README.zh-CN.md) 并将 `AI_BUILDER_PUBLIC_ORIGIN` / `AI_BUILDER_ALLOWED_ORIGINS` 设为 `http://127.0.0.1:24002`。
 
 ### Docker 启动
 
 ```sh
-git clone --depth 1 --branch v0.0.0 https://github.com/yttydcs/ai-builder-dashboard.git
-cd ai-builder-dashboard
 docker build -t ai-builder-dashboard:local .
 docker run -d --name ai-builder-dashboard --network ai-builder-demo ai-builder-dashboard:local
 ```
@@ -68,6 +68,8 @@ AI_BUILDER_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev
 - **安全边界清晰**：仅使用 `HttpOnly` Cookie + 内存 CSRF 令牌，绝不把密码或令牌写入 `localStorage`、`sessionStorage` 或 URL。
 
 ## 开发与验证
+
+每组命令都从仓库根目录的 `dashboard/` 运行。完整部署见[本机启动](../docs/quickstart.zh-CN.md)。
 
 ```sh
 npm run typecheck
