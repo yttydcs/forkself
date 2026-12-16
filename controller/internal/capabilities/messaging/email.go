@@ -38,7 +38,7 @@ func (s *Store) sendEmail(ctx context.Context, cfg ChannelConfig, in ChannelMess
 		return "", invalid("Email subject cannot contain control characters or line breaks.")
 	}
 	if in.Subject == "" {
-		in.Subject = "AI Builder message"
+		in.Subject = "ForkSelf message"
 	}
 	port := cfg.SMTPPort
 	if port == 0 {

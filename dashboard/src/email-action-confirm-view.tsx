@@ -91,7 +91,7 @@ export function EmailActionConfirmView({
       <section className="email-action-card">
         <div className="email-action-brand">
           <BrandMark size={20} />
-          <span>AI Builder · 邮件审批安全确认</span>
+          <span>ForkSelf · 邮件审批安全确认</span>
         </div>
 
         {loading && !preview ? (
@@ -159,7 +159,7 @@ export function EmailActionConfirmView({
             ) : needsLogin ? (
               <Notice tone="info">
                 <LogIn size={15} aria-hidden="true" />
-                <span>请先登录你的 AI Builder 账户，登录完成后将自动回到本页由你手动确认执行。</span>
+                <span>请先登录你的 ForkSelf 账户，登录完成后将自动回到本页由你手动确认执行。</span>
               </Notice>
             ) : !preview.canConfirm ? (
               <Notice tone="warning">

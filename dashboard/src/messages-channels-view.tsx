@@ -161,7 +161,7 @@ export function MessagesChannelsView({
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testModalOpen, setTestModalOpen] = useState(false)
-  const [testText, setTestText] = useState('来自 AI Builder 的渠道测试消息')
+  const [testText, setTestText] = useState('来自 ForkSelf 的渠道测试消息')
   const [testTo, setTestTo] = useState('')
   const [copiedHook, setCopiedHook] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)

@@ -393,7 +393,7 @@ export function PublicShareView({
       <header className="public-share-bar">
         <div className="public-share-brand">
           <BrandMark size={24} />
-          <strong>AI Builder</strong>
+          <strong>ForkSelf</strong>
           {share ? (
             <span className="role-pill">
               {expired ? (

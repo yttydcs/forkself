@@ -1,12 +1,12 @@
 <div align="center">
 
-# AI Builder Controller
+# ForkSelf Controller
 
 [English](README.md) · **简体中文**
 
 **一个控制面，统一调度你所有机器上的所有编码 Agent。**
 
-[AI Builder](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
+[ForkSelf](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
 
 [Controller](../controller/README.zh-CN.md) · [Dashboard](../dashboard/README.zh-CN.md) · [Node](../node/README.zh-CN.md)
 
@@ -20,7 +20,7 @@
 | [**Node**](../node/README.zh-CN.md) | 在目标机器上通过公开原生协议启动各类编码 Agent、轮询拉取命令并可靠投递结果 |
 | [**Dashboard**](../dashboard/README.zh-CN.md) | 浏览器协作工作台，支持多机拖拽分屏会话、设备管理、数据表、存储浏览与移动端访问 |
 
-## 为什么做 AI Builder？
+## 为什么做 ForkSelf？
 
 **编程 Agent 已经很强，但跨机器管理它们依然非常原始。**
 
@@ -31,9 +31,9 @@
 - **靠 SSH + tmux 硬凑**：一旦断连、进程变成孤儿、或队友想看进度，整套流程立刻散架。
 - **脆弱的非官方壳子**：靠抓取终端文本或偷读桌面端私有数据库的工具，上游一升级就崩。
 
-**AI Builder 解决的是“运行与协作层”，而不是再造一个模型：**
+**ForkSelf 解决的是“运行与协作层”，而不是再造一个模型：**
 
-| 你的真实需求 | AI Builder 提供的能力 |
+| 你的真实需求 | ForkSelf 提供的能力 |
 | --- | --- |
 | 把所有 Agent 管到一处 | 内置 7+ 主流 Harness 配置（Codex、Antigravity CLI、Claude ACP、OpenCode、Copilot CLI、Qwen Code、Pi）统一会话 API |
 | 把所有机器管到一处 | 将 Windows、Linux 或 Kubernetes Worker 注册为 Node，在浏览器或 `aib` CLI 中随时发起会话 |

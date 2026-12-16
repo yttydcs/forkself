@@ -14,7 +14,7 @@ func init() {
 
 const BuiltinMemorySkill = "---\n" +
 	"name: ai-builder-memory\n" +
-	"description: Read and write shared global and project memories in AI Builder using the ai-builder-memory MCP tools.\n" +
+	"description: Read and write shared global and project memories in ForkSelf using the ai-builder-memory MCP tools.\n" +
 	"---\n" +
 	"\n" +
 	"# 共享记忆（AI Builder）\n" +

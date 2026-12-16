@@ -1254,8 +1254,8 @@ export function Composer({
                   <Tooltip
                     content={
                       autoApprove
-                        ? '已开启平台自动审批：AI Builder 平台将自动允许（allow）当前及后续权限请求，独立于原生模式'
-                        : '平台自动审批：由 AI Builder 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换'
+                        ? '已开启平台自动审批：ForkSelf 平台将自动允许（allow）当前及后续权限请求，独立于原生模式'
+                        : '平台自动审批：由 ForkSelf 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换'
                     }
                   >
                     <button

@@ -485,7 +485,7 @@ func formatCloudSkillsPrompt(userText string, skills []StagedCloudSkill) string 
 	}
 	var b strings.Builder
 	b.WriteString("<cloud_skills>\n")
-	b.WriteString("The user explicitly invoked the following AI Builder Cloud Skill(s) via `$slug` for this turn. Each skill package has already been synced to the local Node directory (`dir`) below. Follow its `SKILL.md` instructions, read supporting files under `dir` when needed, and run helper scripts under `dir` from your workspace working directory when instructed:\n")
+	b.WriteString("The user explicitly invoked the following ForkSelf Cloud Skill(s) via `$slug` for this turn. Each skill package has already been synced to the local Node directory (`dir`) below. Follow its `SKILL.md` instructions, read supporting files under `dir` when needed, and run helper scripts under `dir` from your workspace working directory when instructed:\n")
 	for _, sk := range skills {
 		fmt.Fprintf(&b, "<cloud_skill slug=%q name=%q dir=%q>\n", sk.Slug, sk.Name, sk.Dir)
 		if len(sk.Files) > 0 {

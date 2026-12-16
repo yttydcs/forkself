@@ -62,8 +62,8 @@ export const PrimaryNavigation = memo(function PrimaryNavigation({
   const appVersion = import.meta.env.VITE_APP_VERSION?.trim() || ''
   const appChannel = import.meta.env.VITE_APP_CHANNEL?.trim() || ''
   const brandTooltip = appVersion
-    ? `AI Builder · ${appVersion}${appChannel ? ` (${appChannel})` : ''}`
-    : 'AI Builder · Agent Workspace'
+    ? `ForkSelf · 分身 · ${appVersion}${appChannel ? ` (${appChannel})` : ''}`
+    : 'ForkSelf · 分身'
 
   return (
     <nav className="primary-navigation" aria-label="主导航" data-app-version={appVersion || 'dev'} data-app-channel={appChannel || 'dev'}>

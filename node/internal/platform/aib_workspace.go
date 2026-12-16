@@ -78,7 +78,7 @@ func (r *Runtime) configureWorkspaceProfile(profile *HarnessConfig, c Command, c
 	} {
 		profile.runtimeEnv[key] = value
 	}
-	lineage := fmt.Sprintf("AI Builder workspace %q (%s), path %q.", w.Name, w.Kind, cwd)
+	lineage := fmt.Sprintf("ForkSelf workspace %q (%s), path %q.", w.Name, w.Kind, cwd)
 	if w.Kind == "branch" {
 		lineage += fmt.Sprintf(" Branch %q was forked from workspace %q at %q. Baseline %q.", w.BranchName, w.ParentWorkspaceID, w.OriginPath, w.BaseRef)
 	}
@@ -168,7 +168,7 @@ func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 			}
 			creds, ok := injectedAIBCredentials()
 			if !ok {
-				return errors.New("workspace fork requires an active AI Builder session")
+				return errors.New("workspace fork requires an active ForkSelf session")
 			}
 			client, err := newAIBClient(creds)
 			if err != nil {

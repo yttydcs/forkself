@@ -1,9 +1,9 @@
 ---
 name: ai-builder
-description: Use AI Builder project memory, session inbox and platform resource references through aib.
+description: Use ForkSelf project memory, session inbox and platform resource references through aib.
 ---
 
-# AI Builder
+# ForkSelf
 
 Use `aib --help` and each command's `--help` for current parameters.
 `aib` uses the injected session identity; never print or copy its token.

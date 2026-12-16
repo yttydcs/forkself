@@ -1,4 +1,4 @@
-# 在本机启动 AI Builder
+# 在本机启动 ForkSelf
 
 [English](quickstart.md)
 

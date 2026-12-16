@@ -1,6 +1,6 @@
 # Data Tables Scale & Durability Benchmark Notes
 
-This document records the measured dataset scale, durability settings, and architectural paths exercised for the AI Builder Controller Data Tables engine.
+This document records the measured dataset scale, durability settings, and architectural paths exercised for the ForkSelf Controller Data Tables engine.
 
 ## Measured Dataset & Environment
 

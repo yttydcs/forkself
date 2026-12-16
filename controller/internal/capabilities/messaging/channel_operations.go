@@ -159,7 +159,7 @@ func (s *Store) Channels(ctx context.Context, a Actor, r Request) (int, any, err
 			return 200, map[string]any{"ok": wire.Connected, "message": wire.Status}, nil
 		}
 		if test && in.Text == "" {
-			in.Text = "AI Builder channel test"
+			in.Text = "ForkSelf channel test"
 		}
 		if !test && a.Session != nil && a.Session.CaseID != "" {
 			in.SessionID, in.CaseID = a.Session.ID, a.Session.CaseID

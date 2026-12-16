@@ -390,8 +390,8 @@ function AuthEntryPageInner({
           <div className="auth-brand">
             <BrandMark size={36} />
             <div>
-              <h1>AI Builder</h1>
-              <p>多机器与原生 Agent 会话工作台</p>
+              <h1>ForkSelf · 分身</h1>
+              <p>跨机器协作的编程工作台</p>
             </div>
           </div>
         </header>

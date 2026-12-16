@@ -207,7 +207,7 @@ export function PublicTableShareView({
           <div className="public-table-share-header-inner">
             <div className="public-share-brand">
               <BrandMark size={24} />
-              <strong>{table ? table.name : 'AI Builder'}</strong>
+              <strong>{table ? table.name : 'ForkSelf'}</strong>
               {share ? (
                 <span className="role-pill">
                   {expired ? (

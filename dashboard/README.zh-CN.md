@@ -1,12 +1,12 @@
 <div align="center">
 
-# AI Builder Dashboard
+# ForkSelf Dashboard
 
 [English](README.md) · **简体中文**
 
 **一个控制面，统一调度你所有机器上的所有编码 Agent。**
 
-[AI Builder](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
+[ForkSelf](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
 
 [Controller](../controller/README.zh-CN.md) · [Dashboard](../dashboard/README.zh-CN.md) · [Node](../node/README.zh-CN.md)
 

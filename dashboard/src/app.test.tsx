@@ -552,7 +552,7 @@ describe('live conversation-first workspace', () => {
     const storage = vi.spyOn(Storage.prototype, 'setItem')
     const fetcher = setup({ authenticated: false })
 
-    await screen.findByRole('heading', { name: 'AI Builder' })
+    await screen.findByRole('heading', { name: 'ForkSelf · 分身' })
     expect(screen.queryByText('修复登录')).toBeNull()
     expect(screen.getByRole('button', { name: '高级连接设置' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '高级连接设置' }))

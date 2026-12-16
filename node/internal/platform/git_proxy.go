@@ -58,7 +58,7 @@ func startGitLoopback(route gitRelayRoute) (*gitLoopback, error) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(w, "AI Builder relay could not complete the request", http.StatusBadGateway)
+			http.Error(w, "ForkSelf relay could not complete the request", http.StatusBadGateway)
 		},
 	}
 	p.server = &http.Server{
@@ -67,12 +67,12 @@ func startGitLoopback(route gitRelayRoute) (*gitLoopback, error) {
 		MaxHeaderBytes:    32 << 10,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != host || r.Header.Get("Origin") != "" || r.Header.Get("Upgrade") != "" {
-				http.Error(w, "AI Builder relay request denied", http.StatusForbidden)
+				http.Error(w, "ForkSelf relay request denied", http.StatusForbidden)
 				return
 			}
 			target, _, ok := route(r)
 			if !ok || target == nil {
-				http.Error(w, "AI Builder relay route denied", http.StatusForbidden)
+				http.Error(w, "ForkSelf relay route denied", http.StatusForbidden)
 				return
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)

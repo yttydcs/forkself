@@ -141,7 +141,7 @@ func (r *Runtime) caseGit(c Command) (caseGitResult, error) {
 			if strings.TrimSpace(kind) != "commit" {
 				return out, errors.New("expected an accepted child commit")
 			}
-			if _, err = runGit(ctx, dir, nil, nil, "-c", "user.name=AI Builder", "-c", "user.email=integration@localhost", "merge", "--no-ff", "--no-edit", "--no-gpg-sign", "--no-autostash", candidate); err != nil {
+			if _, err = runGit(ctx, dir, nil, nil, "-c", "user.name=ForkSelf", "-c", "user.email=integration@localhost", "merge", "--no-ff", "--no-edit", "--no-gpg-sign", "--no-autostash", candidate); err != nil {
 				if _, pending := runGit(ctx, dir, nil, nil, "rev-parse", "-q", "--verify", "MERGE_HEAD"); pending == nil {
 					names, listErr := runGit(ctx, dir, nil, nil, "diff", "--name-only", "--diff-filter=U", "-z", "--")
 					_, abortErr := runGit(ctx, dir, nil, nil, "merge", "--abort")
@@ -429,7 +429,7 @@ func (r *Runtime) caseMergeBack(ctx context.Context, c Command) (caseMergeBackRe
 			return out, ancestorErr
 		}
 	}
-	mergeArgs := []string{"-c", "user.name=AI Builder", "-c", "user.email=integration@localhost", "merge", "--no-edit", "--no-gpg-sign", "--no-autostash"}
+	mergeArgs := []string{"-c", "user.name=ForkSelf", "-c", "user.email=integration@localhost", "merge", "--no-edit", "--no-gpg-sign", "--no-autostash"}
 	if strategy == "merge" {
 		mergeArgs = append(mergeArgs, "--no-ff")
 	}

@@ -1,8 +1,8 @@
-# AI Builder · 编程协作工作台
+# ForkSelf · 分身
 
-**One project. Multiple machines. A shared record of what shipped.**
+**One person. A whole crew.**
 
-Run coding sessions across your own machines and bring their work together in one browser. The web app, backend and execution runtime now share one repository.
+ForkSelf is a self-hosted workspace for coding agents. Run sessions on your own machines, split work across models and bring changes back for review in one browser. Previously called AI Builder.
 
 [简体中文](README.zh-CN.md) · [Get started](docs/quickstart.md) · [Development](CONTRIBUTING.md) · [Releases](docs/ci.md)
 
@@ -16,7 +16,14 @@ The Case board shows tasks, owners, dependencies and reviews. You can limit conc
 
 ## Run locally
 
-Start in the root of the cloned repository. Docker Compose runs PostgreSQL, the Controller and the Dashboard. A Node on your own machine runs your coding tools in the directories you choose.
+Already running AI Builder? [Check your volume configuration](#upgrading-from-ai-builder) before starting from a new directory.
+
+Clone the repository once. Docker Compose runs PostgreSQL, the Controller and the Dashboard. A Node on your own machine runs your coding tools in the directories you choose.
+
+```sh
+git clone https://github.com/yttydcs/forkself.git
+cd forkself
+```
 
 Follow the [local setup guide](docs/quickstart.md) to generate private settings, open the workspace, create your first account and register a Node. The example listens on loopback and keeps the database off the host network. Use an isolated project directory when trying new tools.
 
@@ -28,11 +35,13 @@ Follow the [local setup guide](docs/quickstart.md) to generate private settings,
 | [Controller](controller/README.md) | The Go service for authorization, session coordination, persistent events and shared resources |
 | [Node](node/README.md) | The Windows and Linux runtime, worker image and `aib` CLI for local coding tools |
 
-The components build separately. [Official skills](https://github.com/yttydcs/ai-builder-skills) have their own update cycle. Open issues here even if you are unsure which component is responsible.
+The components build separately. [Official skills](https://github.com/yttydcs/ai-builder-skills) have their own update cycle. File [issues](https://github.com/yttydcs/forkself/issues) here even if you are unsure which component is responsible.
 
 ## Upgrading from AI Builder
 
-The command `aib`, configuration keys, paths, Go module names and existing Node update settings are unchanged. Consolidating the repositories requires no data migration. Keep your existing credentials and storage settings when updating an installation. See [builds and releases](docs/ci.md) before switching the Node update source.
+The command `aib`, configuration keys, paths, Go module names and existing Node update settings are unchanged. See [builds and releases](docs/ci.md) before switching the Node update source.
+
+Keep your existing `.env`, storage settings and backups. Compose may derive a different project name from the new checkout directory and create empty volumes. Check the original project with `docker compose ls`, set `COMPOSE_PROJECT_NAME` to its actual name and compare the volume mappings with the existing installation before starting. If a previously configured installation asks you to create the first administrator again, stop and check the database connection and volumes.
 
 ## License
 

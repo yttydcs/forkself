@@ -19,7 +19,7 @@ import (
 	"unicode/utf8"
 )
 
-const aibHelp = `aib — AI Builder project runtime
+const aibHelp = `aib — ForkSelf project runtime
 Usage:
   aib status [--format compact|json]
   aib workspace info|diff [--format compact|json]
@@ -134,7 +134,7 @@ type aibHTTPError struct {
 }
 
 func (e *aibHTTPError) Error() string {
-	base := fmt.Sprintf("AI Builder HTTP %d %s: %s", e.status, e.code, e.message)
+	base := fmt.Sprintf("ForkSelf HTTP %d %s: %s", e.status, e.code, e.message)
 	if len(e.conflictFiles) > 0 {
 		return fmt.Sprintf("%s\nconflictFiles: %s", base, strings.Join(e.conflictFiles, ", "))
 	}
@@ -207,7 +207,7 @@ func loadAIBCredentials() (aibCredentials, error) {
 		return injected, nil
 	}
 	if os.Getenv("AIB_RUN_ID") != "" || os.Getenv("AIB_SCRIPT_RUN_ID") != "" || os.Getenv("AIB_SESSION_ID") != "" {
-		return c, errors.New("automated runtime is missing its injected AI Builder credential")
+		return c, errors.New("automated runtime is missing its injected ForkSelf credential")
 	}
 	p, err := aibCredentialPath()
 	if err != nil {
@@ -243,7 +243,7 @@ func newAIBClient(c aibCredentials) (*aibClient, error) {
 	return &aibClient{credentials: c, http: &http.Client{Timeout: 70 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("API redirects are not allowed") }}}, nil
 }
 
-var errAIBTransport = errors.New("AI Builder request failed; check the endpoint and connectivity")
+var errAIBTransport = errors.New("ForkSelf request failed; check the endpoint and connectivity")
 
 func (c *aibClient) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var raw []byte

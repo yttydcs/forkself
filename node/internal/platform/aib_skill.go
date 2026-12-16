@@ -47,7 +47,7 @@ func runAIBSkill(ctx context.Context, action string, args []string, out io.Write
 		return err
 	}
 	if !strings.HasPrefix(credentials.Token, "asess_") {
-		return errors.New("aib skill requires an AI Builder session runtime credential")
+		return errors.New("aib skill requires an ForkSelf session runtime credential")
 	}
 	client, err := newAIBClient(credentials)
 	if err != nil {

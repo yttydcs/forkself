@@ -49,7 +49,7 @@ func (s *Store) DeliverFeishuIdentityReply(ctx context.Context) (bool, error) {
 		// recipient address, even when business notifications use a robot URL.
 		cfg.BotWebhookURL = ""
 		call, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_, err = s.SendFeishu(call, cfg, ChannelMessage{To: recipient, Text: "飞书身份已绑定到 AI Builder。"}, id)
+		_, err = s.SendFeishu(call, cfg, ChannelMessage{To: recipient, Text: "飞书身份已绑定到 ForkSelf。"}, id)
 		cancel()
 		if err != nil {
 			return true, err

@@ -346,7 +346,7 @@ describe('searchable model selection and account pins', () => {
 
     // Hovering enabled auto-approve icon button shows platform auto-approve tooltip
     fireEvent.mouseEnter(modeSwitch)
-    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（已开启）：AI Builder 平台将自动允许（allow）当前及后续权限请求，独立于左侧 Harness 原生模式')
+    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（已开启）：ForkSelf 平台将自动允许（allow）当前及后续权限请求，独立于左侧 Harness 原生模式')
     fireEvent.mouseLeave(modeSwitch)
 
     // Model choices, thinking slider, and mode segments are disabled when optionsDisabled is true
@@ -379,7 +379,7 @@ describe('searchable model selection and account pins', () => {
     expect(standaloneSwitch.textContent).toBe('')
     expect(standaloneSwitch.querySelector('.model-picker-switch-track')).toBeNull()
     fireEvent.mouseEnter(standaloneSwitch)
-    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（未开启）：由 AI Builder 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换')
+    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（未开启）：由 ForkSelf 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换')
     fireEvent.mouseLeave(standaloneSwitch)
 
     // When optionsDisabled is true and no autoApproveControl is passed, trigger itself is disabled

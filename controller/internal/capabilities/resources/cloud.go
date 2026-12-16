@@ -136,7 +136,7 @@ func InlineSkillPrompt(items []CloudSkillCommandItem, inlineMD map[string]string
 	}
 	var b strings.Builder
 	b.WriteString("<cloud_skills>\n")
-	b.WriteString("The user explicitly invoked the following AI Builder Cloud Skill(s) via `$slug` for this turn:\n")
+	b.WriteString("The user explicitly invoked the following ForkSelf Cloud Skill(s) via `$slug` for this turn:\n")
 	for _, item := range items {
 		md := inlineMD[item.ID]
 		fmt.Fprintf(&b, "<cloud_skill slug=%q name=%q>\n%s\n</cloud_skill>\n", item.Slug, item.Name, strings.TrimSpace(md))

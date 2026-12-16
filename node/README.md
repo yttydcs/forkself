@@ -1,18 +1,18 @@
 <div align="center">
 
-# AI Builder Node
+# ForkSelf Node
 
 **English** · [简体中文](README.zh-CN.md)
 
 **One control plane. Every coding agent. Every machine.**
 
-[AI Builder](../README.md) · [Local setup](../docs/quickstart.md)
+[ForkSelf](../README.md) · [Local setup](../docs/quickstart.md)
 
 [Controller](../controller/README.md) · [Dashboard](../dashboard/README.md) · [Node](../node/README.md)
 
 </div>
 
-**The machine-side half of AI Builder.** One Go binary per Windows/Linux machine (or Kubernetes worker) that discovers your installed coding agents and drives them over their **documented stdio protocols** (ACP v1, Codex App Server, Pi RPC). It never scrapes TUIs, injects into desktop apps, or reads private databases. Workspaces and local provider sign-ins stay with the execution environment; when multi-machine Account Pool sync is enabled, the Controller delivers envelope-encrypted credentials only to authorized trusted Nodes.
+**The machine-side half of ForkSelf.** One Go binary per Windows/Linux machine (or Kubernetes worker) that discovers your installed coding agents and drives them over their **documented stdio protocols** (ACP v1, Codex App Server, Pi RPC). It never scrapes TUIs, injects into desktop apps, or reads private databases. Workspaces and local provider sign-ins stay with the execution environment; when multi-machine Account Pool sync is enabled, the Controller delivers envelope-encrypted credentials only to authorized trusted Nodes.
 
 **中文简介** · Windows／Linux 原生编程 Agent 执行端，支持 Kubernetes Worker 与 `aib` CLI。通过公开协议启动和管理会话，具备持久化 Outbox 与进程树生命周期管理，网络恢复后继续投递结果。
 
@@ -82,8 +82,8 @@ When [publishing](../docs/ci.md) is enabled, stable releases also provide the fo
 
 | Published image | Platforms and purpose |
 | --- | --- |
-| `ghcr.io/yttydcs/ai-builder/node:stable` | Linux/amd64 and Linux/arm64 runtime base. Supply your own Harness installation, config, state, and workspace. |
-| `ghcr.io/yttydcs/ai-builder/worker:stable` | Linux/amd64 worker with bundled Harnesses. With package access, pull it and use it as `worker_image` above. |
+| `ghcr.io/yttydcs/forkself/node:stable` | Linux/amd64 and Linux/arm64 runtime base. Supply your own Harness installation, config, state, and workspace. |
+| `ghcr.io/yttydcs/forkself/worker:stable` | Linux/amd64 worker with bundled Harnesses. With package access, pull it and use it as `worker_image` above. |
 
 ### From source on Linux
 

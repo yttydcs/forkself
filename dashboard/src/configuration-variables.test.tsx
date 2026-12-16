@@ -33,7 +33,7 @@ const machine: Machine = {
 }
 const builtinMcp: Configuration = {
   id: 'cfg_mcp',
-  name: 'AI Builder 共享记忆（MCP）',
+  name: 'ForkSelf 共享记忆（MCP）',
   kind: 'json',
   category: 'mcp',
   integrationKey: 'ai-builder-memory-mcp',

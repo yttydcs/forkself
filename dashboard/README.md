@@ -1,12 +1,12 @@
 <div align="center">
 
-# AI Builder Dashboard
+# ForkSelf Dashboard
 
 **English** · [简体中文](README.zh-CN.md)
 
 **One control plane. Every coding agent. Every machine.**
 
-[AI Builder](../README.md) · [Local setup](../docs/quickstart.md)
+[ForkSelf](../README.md) · [Local setup](../docs/quickstart.md)
 
 [Controller](../controller/README.md) · [Dashboard](../dashboard/README.md) · [Node](../node/README.md)
 

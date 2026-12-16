@@ -1,12 +1,12 @@
 <div align="center">
 
-# AI Builder Controller
+# ForkSelf Controller
 
 **English** · [简体中文](README.zh-CN.md)
 
 **One control plane. Every coding agent. Every machine.**
 
-[AI Builder](../README.md) · [Local setup](../docs/quickstart.md)
+[ForkSelf](../README.md) · [Local setup](../docs/quickstart.md)
 
 [Controller](../controller/README.md) · [Dashboard](../dashboard/README.md) · [Node](../node/README.md)
 
@@ -22,7 +22,7 @@
 | [**Node**](../node/README.md) | Runs native Harnesses locally over documented protocols, polls for commands, and delivers results durably |
 | [**Dashboard**](../dashboard/README.md) | Browser workspace for dockable multi-machine sessions, devices, data tables, storage, and collaboration |
 
-## Why AI Builder?
+## Why ForkSelf?
 
 **Coding agents got good. Running them didn't.**
 
@@ -33,9 +33,9 @@ If you use more than one agent or more than one machine, you probably know this:
 - **Glued with SSH + tmux.** It works until a session dies, a process orphans, or a teammate needs to see what's happening.
 - **Brittle wrappers.** Tools that scrape terminal output or poke at private app databases break on every update.
 
-**AI Builder fixes the operations layer, not the model:**
+**ForkSelf fixes the operations layer, not the model:**
 
-| You need | AI Builder gives you |
+| You need | ForkSelf gives you |
 | --- | --- |
 | All agents in one place | 7+ built-in Harness profiles (Codex, Antigravity CLI, Claude via ACP, OpenCode, Copilot CLI, Qwen Code, Pi) behind one session API |
 | All machines in one place | Enroll Windows, Linux, or Kubernetes workers as Nodes; start sessions on any of them from the browser or `aib` CLI |

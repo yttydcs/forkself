@@ -61,7 +61,7 @@ export const BUILTIN_MEMORY_MCP_TEMPLATE = JSON.stringify({
 
 export const BUILTIN_MEMORY_SKILL_TEMPLATE = `---
 name: ai-builder-memory
-description: Read and write shared global and project memories in AI Builder using the ai-builder-memory MCP tools.
+description: Read and write shared global and project memories in ForkSelf using the ai-builder-memory MCP tools.
 ---
 
 # 共享记忆（AI Builder）

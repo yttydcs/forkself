@@ -1,18 +1,18 @@
 <div align="center">
 
-# AI Builder Node
+# ForkSelf Node
 
 [English](README.md) · **简体中文**
 
 **一个控制面，统一调度你所有机器上的所有编码 Agent。**
 
-[AI Builder](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
+[ForkSelf](../README.zh-CN.md) · [本机启动](../docs/quickstart.zh-CN.md)
 
 [Controller](../controller/README.zh-CN.md) · [Dashboard](../dashboard/README.zh-CN.md) · [Node](../node/README.zh-CN.md)
 
 </div>
 
-**AI Builder 的跨平台机器执行端（Windows / Linux / Kubernetes Worker + `aib` CLI）。** 每台机器只需运行一个轻量 Go 二进制，自动发现本机已安装的编码 Agent，并通过其**官方公开 stdio 协议**（ACP v1、Codex App Server、Pi RPC）驱动会话。绝不抓屏、绝不注入桌面应用、绝不偷读私有数据库；工作区代码与本地登录态留在执行环境中，启用多机号池同步时由自有 Controller 以信封加密方式仅向已授权的受信 Node 下发凭据。
+**ForkSelf 的跨平台机器执行端（Windows / Linux / Kubernetes Worker + `aib` CLI）。** 每台机器只需运行一个轻量 Go 二进制，自动发现本机已安装的编码 Agent，并通过其**官方公开 stdio 协议**（ACP v1、Codex App Server、Pi RPC）驱动会话。绝不抓屏、绝不注入桌面应用、绝不偷读私有数据库；工作区代码与本地登录态留在执行环境中，启用多机号池同步时由自有 Controller 以信封加密方式仅向已授权的受信 Node 下发凭据。
 
 | 模块 | 核心职责 |
 | --- | --- |

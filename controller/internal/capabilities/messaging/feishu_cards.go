@@ -103,7 +103,7 @@ func feishuInteractionViaLabel(via string) string {
 	case "email":
 		return "邮件确认"
 	case "web", "ui", "inbox":
-		return "AI Builder 网页"
+		return "ForkSelf 网页"
 	case "session", "native":
 		return "会话界面"
 	case "":
@@ -304,7 +304,7 @@ func FeishuInteractionCardWithOrigin(item MessageInteraction, callbacks bool, pu
 		if webOnly {
 			elements = append(elements, map[string]any{
 				"tag":      "note",
-				"elements": []any{plain("🔒 高风险选项（如“始终允许”或设备级授权）仅支持在 AI Builder 网页确认")},
+				"elements": []any{plain("🔒 高风险选项（如“始终允许”或设备级授权）仅支持在 ForkSelf 网页确认")},
 			})
 		}
 	} else {
@@ -335,7 +335,7 @@ func FeishuInteractionCardWithOrigin(item MessageInteraction, callbacks bool, pu
 	}
 
 	// Footer note with timestamp and reply hint.
-	footerParts := []string{"AI Builder"}
+	footerParts := []string{"ForkSelf"}
 	if item.Status == "open" {
 		if !item.CreatedAt.IsZero() {
 			footerParts = append(footerParts, "发起于 "+item.CreatedAt.Local().Format("2006-01-02 15:04:05"))
@@ -455,7 +455,7 @@ func (s *Store) HandleFeishuStreamCardAction(ctx context.Context, c MessageChann
 	if event == nil || event.EventV2Base == nil || event.EventV2Base.Header == nil || event.Event == nil ||
 		event.Event.Operator == nil || event.Event.Action == nil || event.Event.Context == nil ||
 		event.EventV2Base.Header.AppID != cfg.AppID || !ChannelCapabilities(c, cfg).CardCallback {
-		return FeishuActionToast("此卡片无法处理。请在 AI Builder 网页查看。"), nil
+		return FeishuActionToast("此卡片无法处理。请在 ForkSelf 网页查看。"), nil
 	}
 	in := event.Event
 	id, _ := in.Action.Value["interactionId"].(string)
@@ -474,14 +474,14 @@ func (s *Store) HandleFeishuStreamCardAction(ctx context.Context, c MessageChann
 		return nil, err
 	}
 	if !sent {
-		return FeishuActionToast("卡片已变更。请在 AI Builder 网页查看。"), nil
+		return FeishuActionToast("卡片已变更。请在 ForkSelf 网页查看。"), nil
 	}
 	user, err := s.control.ResolveBinding(ctx, "feishu", cfg.AppID, in.Operator.OpenID)
 	if err != nil {
 		return nil, err
 	}
 	if user == "" {
-		return FeishuActionToast("请先在 AI Builder 网页绑定飞书身份。"), nil
+		return FeishuActionToast("请先在 ForkSelf 网页绑定飞书身份。"), nil
 	}
 	key := event.EventV2Base.Header.EventID
 	if key == "" {
@@ -494,7 +494,7 @@ func (s *Store) HandleFeishuStreamCardAction(ctx context.Context, c MessageChann
 			return FeishuActionToast("此审批已有决定，请刷新查看。"), nil
 		}
 		if errors.As(err, &api) && api.Status < 500 {
-			return FeishuActionToast("此操作需要在 AI Builder 网页确认，或当前账号没有权限。"), nil
+			return FeishuActionToast("此操作需要在 ForkSelf 网页确认，或当前账号没有权限。"), nil
 		}
 		return nil, err
 	}
@@ -505,7 +505,7 @@ func (s *Store) HandleFeishuStreamCardAction(ctx context.Context, c MessageChann
 		}
 		return &callback.CardActionTriggerResponse{Card: &callback.Card{Type: "raw", Data: FeishuInteractionCardWithOrigin(item, false, s.control.PublicOrigin)}}, nil
 	}
-	return FeishuActionToast("请求状态已变化，请在 AI Builder 网页查看。"), nil
+	return FeishuActionToast("请求状态已变化，请在 ForkSelf 网页查看。"), nil
 }
 
 func (s *Store) patchFeishuCard(ctx context.Context, cfg ChannelConfig, providerID string, item MessageInteraction) error {

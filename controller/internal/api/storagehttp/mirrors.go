@@ -26,7 +26,7 @@ type mirrorIndex struct {
 
 var mirrorIndexTemplate = template.Must(template.New("mirror").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · AI Builder Mirrors</title><style>
+<title>{{.Title}} · ForkSelf Mirrors</title><style>
 :root{color-scheme:light dark;--accent:#237186;--line:light-dark(#d9e2e5,#334650);--muted:light-dark(#53666d,#a9bbc2)}
 *{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:Canvas;color:CanvasText}main{max-width:1080px;padding:clamp(20px,5vw,64px) 24px;margin:auto}
 header{border-top:4px solid var(--accent);padding:24px 0 16px}h1{font-size:clamp(1.7rem,4vw,2.6rem);margin:0 0 10px}p,nav,time{color:var(--muted)}a{color:LinkText;text-decoration:none}a:hover,a:focus{text-decoration:underline}
@@ -73,7 +73,7 @@ func (s *Handler) Mirror(w http.ResponseWriter, r *http.Request) {
 		st := s.control.View()
 		a, _ := s.control.Access(storageBasicBearer(r), false, false)
 		items := []map[string]string{}
-		view := mirrorIndex{Title: "AI Builder Mirrors"}
+		view := mirrorIndex{Title: "ForkSelf Mirrors"}
 		for _, id := range sortedKeys(mirrors) {
 			m := mirrors[id]
 			if !m.Enabled || m.Visibility == "authenticated" && !s.canReadAuthenticatedMirror(st, a, m) {
