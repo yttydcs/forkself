@@ -112,6 +112,7 @@ type Session struct {
 	ArchivedAt       *time.Time `json:"archivedAt,omitempty"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	Details
+	ActiveWorkCaseID     string `json:"-"`
 	InstanceID           string `json:"-"`
 	WorkerMachineID      string `json:"-"`
 	Version              int64  `json:"-"`
@@ -149,14 +150,14 @@ type sessionMeta struct {
 
 const sessionColumns = `id,owner_id,project_id,machine_id,harness_id,workspace_id,coalesce(parent_session_id,''),coalesce(resident_id,''),
     resident_epoch,status,archive_updated_at,archived_at,updated_at,instance_id,coalesce(worker_machine_id,''),
-    version,execution_epoch,last_seq,last_result_seq,meta`
+    version,execution_epoch,last_seq,last_result_seq,meta,CASE WHEN status IN ('opening','running','waiting_permission') THEN work_case_id ELSE '' END`
 
 func scanSession(row pgx.Row) (Session, error) {
 	var s Session
 	var meta sessionMeta
 	err := row.Scan(&s.ID, &s.OwnerID, &s.ProjectID, &s.MachineID, &s.HarnessID, &s.WorkspaceID, &s.ParentSessionID, &s.ResidentID,
 		&s.ResidentEpoch, &s.Status, &s.ArchiveUpdatedAt, &s.ArchivedAt, &s.UpdatedAt, &s.InstanceID, &s.WorkerMachineID, &s.Version,
-		&s.ExecutionEpoch, &s.LastSeq, &s.LastResultSeq, &meta)
+		&s.ExecutionEpoch, &s.LastSeq, &s.LastResultSeq, &meta, &s.ActiveWorkCaseID)
 	s.Details, s.Hibernated, s.AllowNativeIDReset, s.NeedsArchiveRestore = meta.Session, meta.Hibernated, meta.AllowNativeIDReset, meta.NeedsArchiveRestore
 	s.closeFailed = meta.CloseFailed
 	s.turnStarted = meta.TurnStarted
@@ -229,22 +230,43 @@ func (r *Repository) StartTx(ctx context.Context, tx pgx.Tx, in Start, now time.
 		return Session{}, nil, err
 	}
 	changes := sessionChanges(s)
+	if in.ParentSessionID != "" {
+		// Only a live parent turn may delegate its Case. A later foreground
+		// conversation in this same session must not inherit an old assignment.
+		if err := tx.QueryRow(ctx, `SELECT CASE WHEN status IN ('opening','running','waiting_permission') THEN work_case_id ELSE '' END
+    FROM aib_cp_sessions WHERE id=$1 AND owner_id=$2 AND project_id=$3 AND archived_at IS NULL FOR SHARE`,
+			in.ParentSessionID, in.OwnerID, in.ProjectID).Scan(&s.ActiveWorkCaseID); err != nil {
+			return Session{}, nil, missingRow(err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET work_case_id=$2,background_turn=true WHERE id=$1`, s.ID, s.ActiveWorkCaseID); err != nil {
+			return Session{}, nil, err
+		}
+	}
 	if in.DeferredCluster {
 		if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_cluster_session_queue(session_id,cluster_id,payload,endpoint,queued_at) VALUES($1,$2,$3,$4,$5)`,
 			s.ID, s.MachineID, in.OpenPayload, in.RuntimeEndpoint, now); err != nil {
 			return Session{}, nil, err
 		}
 	} else if in.OpenPayload != nil {
-		command := Command{ID: newID("command_"), MachineID: in.Target.MachineID, SessionID: s.ID, Type: "open", Payload: in.OpenPayload, CreatedAt: now}
+		command := Command{ID: newID("command_"), MachineID: in.Target.MachineID, SessionID: s.ID, Type: "open", delegatedBy: in.ParentSessionID, Payload: in.OpenPayload, CreatedAt: now}
 		if err := insertCommand(ctx, tx, in.Target, command, s.ExecutionEpoch, now); err != nil {
-			return Session{}, nil, err
-		}
-		if in.RuntimeEndpoint != "" {
-			if err := r.setRuntimeToken(ctx, tx, s.ID, command.ID, in.RuntimeEndpoint); err != nil {
+			if s.ActiveWorkCaseID == "" || !deferOpen(err) {
 				return Session{}, nil, err
 			}
+			// A single-slot Case can delegate while its parent still owns the slot.
+			// No command, credential or process exists until the worker admits it.
+			s.Hibernated = true
+			if err := saveSession(ctx, tx, s, now); err != nil {
+				return Session{}, nil, err
+			}
+		} else {
+			if in.RuntimeEndpoint != "" {
+				if err := r.setRuntimeToken(ctx, tx, s.ID, command.ID, in.RuntimeEndpoint); err != nil {
+					return Session{}, nil, err
+				}
+			}
+			changes = append(changes, commandChange(command)...)
 		}
-		changes = append(changes, commandChange(command)...)
 	}
 	if in.OpeningNotice != "" {
 		event := contract.IncomingEvent{EventID: newID("event_"), Type: "notice", Text: in.OpeningNotice, Data: map[string]any{"kind": "case_takeover", "caseId": s.CaseID}}

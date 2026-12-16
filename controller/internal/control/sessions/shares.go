@@ -326,6 +326,23 @@ func authorizeHistory(ctx context.Context, tx pgx.Tx, s Session, viewer Viewer, 
 	return access, err
 }
 
+func redactRuntimeSenders(events []contract.Event, viewer Viewer, ownerID string) {
+	if viewer.UserID != "" && viewer.UserID == ownerID {
+		return
+	}
+	// Access to the receiving session does not grant access to the sender.
+	for _, event := range events {
+		if event.Type != "user_message" || event.Data["source"] != "runtime" {
+			continue
+		}
+		if id, _ := event.Data["senderSessionId"].(string); id != "" {
+			delete(event.Data, "senderSessionId")
+			delete(event.Data, "envelopeId")
+			event.Data["senderName"] = "来自协作会话"
+		}
+	}
+}
+
 func (r *Repository) Events(ctx context.Context, verify VerifyViewer, id string, after int64, limit int, now time.Time) (contract.EventPage, error) {
 	if !contract.EntityID(id).Valid() || after < 0 || limit < 1 || limit > 500 {
 		return contract.EventPage{}, invalid("Invalid session event cursor or limit.")
@@ -356,6 +373,7 @@ func (r *Repository) Events(ctx context.Context, verify VerifyViewer, id string,
 		if err != nil {
 			return err
 		}
+		redactRuntimeSenders(out.Events, viewer, s.OwnerID)
 		if out.Events == nil {
 			out.Events = []contract.Event{}
 		}

@@ -121,7 +121,7 @@ func FeishuInteractionCardWithOrigin(item MessageInteraction, callbacks bool, pu
 	plain := func(text string) map[string]string { return map[string]string{"tag": "plain_text", "content": text} }
 	md := func(text string) map[string]string { return map[string]string{"tag": "lark_md", "content": text} }
 
-	isQuestion := strings.EqualFold(strings.TrimSpace(item.InteractionKind), "question")
+	isQuestion := strings.EqualFold(strings.TrimSpace(item.InteractionKind), "question") || item.EventType == "agent.question"
 	sessionName, extraSummary := feishuSplitSessionSummary(item)
 	title, _ := truncateRunes(strings.TrimSpace(item.Title), 240)
 	if title == "" {
@@ -227,6 +227,10 @@ func FeishuInteractionCardWithOrigin(item MessageInteraction, callbacks bool, pu
 	if extraSummary != "" {
 		es, _ := truncateUTF8Bytes(extraSummary, 2000)
 		bodyLines = append(bodyLines, "**说明**："+feishuMarkdownEscapes.Replace(es))
+	}
+	if item.CaseStage == "human" && item.EscalationReason != "" {
+		reason, _ := truncateRunes(item.EscalationReason, 500)
+		bodyLines = append(bodyLines, "**上报原因**  "+feishuMarkdownEscapes.Replace(reason))
 	}
 	if len(item.Details) > 0 {
 		for _, pair := range [][2]string{

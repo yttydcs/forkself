@@ -55,7 +55,7 @@ func projectMessageEvent(ctx context.Context, tx pgx.Tx, s Session, e contract.I
 			options = append(options, contract.PermissionOption{ID: id, Name: name, Kind: kind, ExternalAllowed: external})
 		}
 		return queueMessageChange(ctx, tx, s, e.EventID, "permission_open", map[string]any{"requestId": e.Data["requestId"], "title": e.Data["title"],
-			"options": options, "details": e.Data["details"]}, now)
+			"options": options, "details": e.Data["details"], "workCaseId": s.ActiveWorkCaseID}, now)
 	case "permission_resolved":
 		return queueMessageChange(ctx, tx, s, e.EventID, "permission_resolved", map[string]any{"requestId": e.Data["requestId"], "optionId": e.Data["optionId"], "via": "system"}, now)
 	case "status":

@@ -40,3 +40,9 @@ func (s *Service) StartAutomation(ctx context.Context, in sessions.Start, now ti
 	}
 	return result, err
 }
+
+// AuthorizeDeferredOpenTx repeats the same workspace and machine checks as
+// StartAutomation against the target resolved at dispatch time.
+func (s *Service) AuthorizeDeferredOpenTx(ctx context.Context, tx pgx.Tx, in sessions.Start) error {
+	return authorizeSessionTarget(ctx, tx, in)
+}

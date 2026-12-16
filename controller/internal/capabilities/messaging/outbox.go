@@ -11,6 +11,8 @@ import (
 )
 
 type OutboxItem struct {
+	CaseStage      string                      `json:"-"`
+	WorkCaseID     string                      `json:"workCaseId,omitempty"`
 	Severity       string                      `json:"severity,omitempty"`
 	RouteKey       string                      `json:"routeKey,omitempty"`
 	AnswerText     string                      `json:"answerText,omitempty"`
@@ -34,6 +36,7 @@ type OutboxItem struct {
 }
 
 type OutboxSnapshot struct {
+	WorkCaseID string
 	SessionID  string
 	ProjectID  string
 	OwnerID    string
@@ -104,12 +107,12 @@ func (s *Store) ProjectOutboxItem(ctx context.Context, db pgx.Tx, snap OutboxSna
 		}
 		var interactionID string
 		err = db.QueryRow(ctx, `INSERT INTO aib_interactions
- (id,scope,project_id,owner_id,subject_kind,subject_id,request_ref,title,summary,details,options,status,resolution,version,created_at,updated_at)
- VALUES($1,$2,$3,$4,'session',$5,$6,$7,$8,$9,$10,'open','{}',1,$11,$11)
+ (id,scope,project_id,owner_id,subject_kind,subject_id,request_ref,title,summary,details,options,status,resolution,version,created_at,updated_at,work_case_id)
+ VALUES($1,$2,$3,$4,'session',$5,$6,$7,$8,$9,$10,'open','{}',1,$11,$11,$12)
  ON CONFLICT (subject_kind,subject_id,request_ref) DO UPDATE
  SET title=EXCLUDED.title,summary=EXCLUDED.summary,details=EXCLUDED.details,options=EXCLUDED.options,updated_at=GREATEST(aib_interactions.updated_at,EXCLUDED.updated_at)
  RETURNING id`,
-			id, scope, snap.ProjectID, snap.OwnerID, snap.SessionID, item.RequestID, item.Title, summary, JsonRawOrEmpty(item.Details), item.Options, now).Scan(&interactionID)
+			id, scope, snap.ProjectID, snap.OwnerID, snap.SessionID, item.RequestID, item.Title, summary, JsonRawOrEmpty(item.Details), item.Options, now, item.WorkCaseID).Scan(&interactionID)
 		if err != nil {
 			return err
 		}
@@ -188,6 +191,9 @@ func (s *Store) EmitSessionMessage(ctx context.Context, tx pgx.Tx, snap OutboxSn
 		payload["rootEventId"] = item.RootEventID
 	}
 	if interactionID != "" {
+		if item.WorkCaseID != "" {
+			payload["caseInteraction"] = true
+		}
 		payload["interactionId"], payload["requestId"], payload["options"] = interactionID, item.RequestID, item.Options
 	}
 	raw, err := json.Marshal(payload)
@@ -200,7 +206,7 @@ func (s *Store) EmitSessionMessage(ctx context.Context, tx pgx.Tx, snap OutboxSn
 	}
 	event, _, err := s.EmitEventTx(ctx, tx, src, EventInput{
 		Summary: summary, Sender: snap.Title, EventType: eventType, Severity: item.Severity, Payload: raw, DedupKey: item.Key, RouteResidentRef: snap.ResidentID, RouteHealthRef: healthRef,
-		SubjectKind: "session", SubjectID: snap.SessionID, InteractionID: interactionID,
+		SubjectKind: "session", SubjectID: snap.SessionID, InteractionID: interactionID, workCaseID: item.WorkCaseID, caseStage: item.CaseStage,
 		AllowedScopes: item.AllowedScopes, CausationID: item.CausationID,
 	}, item.HopCount, item.RootEventID, item.CreatedAt)
 	return event, err

@@ -39,6 +39,16 @@ func (s *Service) ReadOverview(ctx context.Context, actor stream.Actor, changes 
 		var machines []string
 		for _, change := range changes {
 			switch change.Kind {
+			case "work_case", "work_project":
+				var ok bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_project_members m
+					WHERE m.user_id=$1 AND m.project_id=CASE WHEN $2::text='work_project' THEN $3::text
+					ELSE (SELECT project_id FROM aib_work_cases WHERE id=$3) END)`, viewer.UserID, change.Kind, change.ID).Scan(&ok); err != nil {
+					return err
+				}
+				if ok {
+					out.Hints = append(out.Hints, stream.Hint{Kind: change.Kind, ID: string(change.ID), Seq: change.LastSequence})
+				}
 			case "case", "draft":
 				table := "aib_cases"
 				if change.Kind == "draft" {

@@ -48,7 +48,13 @@ func (s *Store) EmitAgentMessage(ctx context.Context, a Actor, r Request, resolv
 	}
 	snap := session.Snapshot
 	scope, sessionID := snap.Scope, snap.SessionID
-	observed := s.ObservesSession(scope, sessionID, snap.OwnerID, snap.ProjectID, snap.ResidentID, in.EventType)
+	if in.WorkCaseID != "" && in.WorkCaseID != snap.WorkCaseID {
+		return 0, nil, conflict("This session is not working on the requested Case.")
+	}
+	if in.CaseOwnerReply && (a.Session == nil || scope != "project" || in.WorkCaseID == "" || in.EventType != "agent.question" || len(in.Options) != 0) {
+		return 0, nil, invalid("Delegate only a free-text question from the current Case session.")
+	}
+	observed := in.CaseOwnerReply || s.ObservesSession(scope, sessionID, snap.OwnerID, snap.ProjectID, snap.ResidentID, in.EventType)
 	actionable := in.EventType == "agent.question" || len(in.Options) != 0
 	if !observed && !actionable {
 		return 201, map[string]any{}, nil
@@ -74,9 +80,9 @@ func (s *Store) EmitAgentMessage(ctx context.Context, a Actor, r Request, resolv
 				return err
 			}
 			item, err = ScanMessageInteraction(tx.QueryRow(ctx, `INSERT INTO aib_interactions
- (id,scope,project_id,owner_id,subject_kind,subject_id,request_ref,title,summary,details,options,created_at,updated_at,interaction_kind,event_type)
- VALUES($1,$2,$3,$4,'session',$5,$6,$7,$8,$9,$10,$11,$11,'agent',$12) RETURNING `+InteractionFields,
-				id, scope, snap.ProjectID, snap.OwnerID, sessionID, ref, in.Title, in.Summary, JsonRawOrEmpty(in.Details), options, now, in.EventType))
+ (id,scope,project_id,owner_id,subject_kind,subject_id,request_ref,title,summary,details,options,created_at,updated_at,interaction_kind,event_type,work_case_id,case_owner_reply,case_stage)
+ VALUES($1,$2,$3,$4,'session',$5,$6,$7,$8,$9,$10,$11,$11,'agent',$12,$13,$14,CASE WHEN $14 THEN 'case_owner' ELSE '' END) RETURNING `+InteractionFields,
+				id, scope, snap.ProjectID, snap.OwnerID, sessionID, ref, in.Title, in.Summary, JsonRawOrEmpty(in.Details), options, now, in.EventType, snap.WorkCaseID, in.CaseOwnerReply))
 			if err != nil {
 				return err
 			}
@@ -85,7 +91,7 @@ func (s *Store) EmitAgentMessage(ctx context.Context, a Actor, r Request, resolv
 			result["interaction"] = item
 		}
 		if observed {
-			outbox := OutboxItem{Key: ref, RequestID: ref, Title: in.Title, Details: in.Details, Options: options,
+			outbox := OutboxItem{CaseStage: item.CaseStage, WorkCaseID: snap.WorkCaseID, Key: ref, RequestID: ref, Title: in.Title, Details: in.Details, Options: options,
 				CreatedAt: now, Severity: in.Severity, RouteKey: in.RouteKey, AllowedScopes: scopes,
 				HopCount: hop, RootEventID: root}
 			e, err := s.EmitSessionMessage(ctx, tx, snap, scope, id, in.EventType, outbox, in.Summary)

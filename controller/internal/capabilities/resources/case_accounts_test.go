@@ -110,4 +110,21 @@ func TestCaseAccountPreferencePG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	_, err = pool.Exec(ctx, `INSERT INTO aib_cp_session_budgets VALUES ('project','p',0,0,1);
+ INSERT INTO aib_cp_sessions(id,owner_id,project_id,machine_id,harness_id,status,meta)
+ VALUES('busy','member','p','m','installed','running','{}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		sel, err := s.SelectTx(ctx, tx, "member", "p", "m", []Preference{{HarnessID: "installed", AccountPoolID: "pool"}}, func(context.Context, pgx.Tx, Preference) (string, error) { return "codex", nil }, time.Now())
+		if err == nil && sel.AccountID != "bad" {
+			t.Errorf("saturated bound account chosen: %q", sel.AccountID)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

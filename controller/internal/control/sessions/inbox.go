@@ -12,22 +12,60 @@ import (
 )
 
 type InboxEntry struct {
-	Message       json.RawMessage `json:"message,omitempty"`
-	ID            string          `json:"id"`
-	Kind          string          `json:"kind"`
-	Text          string          `json:"text"`
-	Source        string          `json:"source,omitempty"`
-	SenderShareID string          `json:"senderShareId,omitempty"`
-	SenderUserID  string          `json:"senderUserId,omitempty"`
-	SenderName    string          `json:"senderName,omitempty"`
-	RootEventID   string          `json:"rootEventId,omitempty"`
-	AutoHop       int             `json:"autoHop,omitempty"`
-	CreatedAt     time.Time       `json:"createdAt"`
-	Attributes    json.RawMessage `json:"attributes,omitempty"`
+	Message         json.RawMessage `json:"message,omitempty"`
+	ID              string          `json:"id"`
+	Kind            string          `json:"kind"`
+	Text            string          `json:"text"`
+	Source          string          `json:"source,omitempty"`
+	SenderShareID   string          `json:"senderShareId,omitempty"`
+	SenderUserID    string          `json:"senderUserId,omitempty"`
+	SenderSessionID string          `json:"senderSessionId,omitempty"`
+	SenderName      string          `json:"senderName,omitempty"`
+	RootEventID     string          `json:"rootEventId,omitempty"`
+	AutoHop         int             `json:"autoHop,omitempty"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	Attributes      json.RawMessage `json:"attributes,omitempty"`
 }
 
 func canSteerInbox(s Session) bool {
 	return s.Status == "running" && !s.Hibernated && s.ArchivedAt == nil && s.Capabilities.Steer
+}
+
+func (e InboxEntry) fromRuntimeSession() bool {
+	return e.Source == "runtime" && e.SenderSessionID != ""
+}
+
+func (e InboxEntry) separateTurn() bool {
+	return e.Source == "work_case" || e.fromRuntimeSession()
+}
+
+func (e InboxEntry) plainMessage() PreparedMessage {
+	message := PreparedMessage{Text: e.Text, Payload: map[string]any{"text": e.Text}}
+	if e.fromRuntimeSession() {
+		// Only the Controller knows the authenticated sender. Suppress the Node's unattributed echo.
+		message.Payload["controllerMessage"] = true
+		message.EventData = map[string]any{"source": e.Source, "senderSessionId": e.SenderSessionID, "envelopeId": e.ID}
+	}
+	return message
+}
+
+func (e InboxEntry) checkReceiptHash(current, stored string) error {
+	if current == stored {
+		return nil
+	}
+	if e.fromRuntimeSession() && e.Kind == "message" && e.SenderUserID != "" {
+		// Runtime receipts were already keyed by the authenticated session before
+		// the envelope included its ID. Only accept the exact earlier encoding.
+		e.SenderSessionID = ""
+		legacy, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		if digest(legacy) == stored {
+			return nil
+		}
+	}
+	return conflict("INBOX_CONFLICT", "The inbox receipt already has different content.")
 }
 
 func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt string, in InboxEntry, now time.Time) (InboxEntry, contract.CommittedChanges, error) {
@@ -35,9 +73,20 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 		len(in.Message) > 448<<10 || len(in.Attributes) > 448<<10 || len(in.Attributes) > 0 && !json.Valid(in.Attributes) {
 		return InboxEntry{}, nil, invalid("Invalid inbox envelope.")
 	}
+	if in.SenderSessionID != "" && (!in.fromRuntimeSession() || !contract.EntityID(in.SenderSessionID).Valid() || len(in.Message) != 0) {
+		return InboxEntry{}, nil, invalid("A session sender requires a valid runtime session ID and plain text.")
+	}
 	// Match QueueTx's lock order: lock the instance before the session.
 	var locked Instance
-	if in.Source != "web" && len(in.Message) == 0 {
+	if in.Source == "work_case" {
+		var attr struct {
+			WorkCaseID string `json:"workCaseId"`
+			WorkSeq    *int64 `json:"workSeq"`
+		}
+		if json.Unmarshal(in.Attributes, &attr) != nil || !contract.EntityID(attr.WorkCaseID).Valid() || len(in.Message) > 0 || attr.WorkSeq != nil && *attr.WorkSeq < 1 {
+			return InboxEntry{}, nil, invalid("A Case notification requires a workCaseId and plain text.")
+		}
+	} else if in.Source != "web" && len(in.Message) == 0 {
 		initial, err := readSession(ctx, tx, id, false)
 		if err != nil {
 			return InboxEntry{}, nil, err
@@ -66,8 +115,8 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 	err = tx.QueryRow(ctx, `SELECT payload_hash,entity_id FROM aib_cp_session_receipts
         WHERE session_id=$1 AND kind='inbox' AND receipt_id=$2`, id, receipt).Scan(&existingHash, &existingID)
 	if err == nil {
-		if existingHash != hash {
-			return InboxEntry{}, nil, conflict("INBOX_CONFLICT", "The inbox receipt already has different content.")
+		if err := in.checkReceiptHash(hash, existingHash); err != nil {
+			return InboxEntry{}, nil, err
 		}
 		in.ID = existingID
 		return in, nil, nil
@@ -81,10 +130,9 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 	in.ID, in.CreatedAt = newID("inbox_"), now
 	changes := sessionChanges(s)
 	if locked.InstanceID != "" && canSteerInbox(s) && checkExecution(s, locked) == nil {
-		message := PreparedMessage{
-			Text:      in.Text,
-			Payload:   map[string]any{"text": in.Text},
-			EventData: map[string]any{"source": in.Source, "senderName": in.SenderName, "envelopeId": in.ID},
+		message := in.plainMessage()
+		if message.EventData == nil {
+			message.EventData = map[string]any{"source": in.Source, "senderName": in.SenderName, "envelopeId": in.ID}
 		}
 		_, changes, err = r.steerTx(ctx, tx, s, message, now)
 	} else {
@@ -104,7 +152,7 @@ func (r *Repository) Inbox(ctx context.Context, id string, limit int) ([]InboxEn
 	if limit < 1 || limit > 500 {
 		return nil, invalid("Invalid inbox page size.")
 	}
-	rows, err := r.pool.Query(ctx, `SELECT record FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL ORDER BY ord LIMIT $2`, id, limit)
+	rows, err := r.pool.Query(ctx, inboxOrder, id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -183,17 +231,18 @@ func (r *Repository) EnqueueMessageTx(ctx context.Context, tx pgx.Tx, previous S
 }
 
 type InboxItem struct {
-	ID         string    `json:"id"`
-	Kind       string    `json:"kind"`
-	Text       string    `json:"text"`
-	Source     string    `json:"source"`
-	SenderName string    `json:"senderName"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID              string    `json:"id"`
+	Kind            string    `json:"kind"`
+	Text            string    `json:"text"`
+	Source          string    `json:"source"`
+	SenderName      string    `json:"senderName"`
+	SenderSessionID string    `json:"senderSessionId,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
 }
 
 func (r *Repository) InboxItemsTx(ctx context.Context, tx pgx.Tx, id string) ([]InboxItem, error) {
 	rows, err := tx.Query(ctx, `SELECT id,record->>'kind',record->>'text',coalesce(record->>'source',''),
-		coalesce(record->>'senderName',''),(record->>'createdAt')::timestamptz
+		coalesce(record->>'senderName',''),coalesce(record->>'senderSessionId',''),(record->>'createdAt')::timestamptz
 		FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL ORDER BY ord`, id)
 	if err != nil {
 		return nil, err

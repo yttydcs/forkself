@@ -160,6 +160,8 @@ func (s *Store) performEventDelivery(ctx context.Context, d EventDelivery) (resu
 	e.SourceName = src.Name
 	var sub EventSubscription
 	var route MessageRoute
+	var item MessageInteraction
+	var personalCase bool
 	var asset MessageTargetAsset
 	threadReply := d.IngressAppID != "" && d.RouteTargetID == "" && d.TargetKind == "session"
 	if d.RouteTargetID != "" {
@@ -171,7 +173,20 @@ func (s *Store) performEventDelivery(ctx context.Context, d EventDelivery) (resu
 		d.RouteID = route.ID
 		sub = target.AsSubscription(route, src.ID)
 		if route.Scope != src.Scope || route.ProjectID != src.ProjectID {
-			return "", false, Forbidden()
+			if d.InteractionID == "" || d.TargetKind != "channel" || d.TargetID != sub.TargetID {
+				return "", false, Forbidden()
+			}
+			item, err = LoadMessageInteraction(ctx, db, d.InteractionID)
+			if err != nil {
+				return "", false, err
+			}
+			personalCase, err = s.personalCaseDelivery(ctx, db, route, sub, src, e, item)
+			if err != nil {
+				return "", false, err
+			}
+			if !personalCase {
+				return "", true, s.SkipEventDelivery(ctx, d, "No matching personal Case subscription.")
+			}
 		}
 	} else if !threadReply && d.TargetKind != "case" {
 		sub, err = LoadSubscription(ctx, db, d.SubscriptionID)
@@ -217,15 +232,29 @@ func (s *Store) performEventDelivery(ctx context.Context, d EventDelivery) (resu
 		}
 		return s.control.DeliverCase(ctx, d, e, src)
 	}
-	var item MessageInteraction
-	if sub.TargetKind == "channel" && d.InteractionID != "" {
+	sessionReminder := route.DeliveryClass == "interaction" && e.SubjectKind == "session" &&
+		(IsWorkSessionTarget(sub.TargetKind) || sub.TargetKind == "session" || sub.TargetKind == "resident_agent")
+	if (sub.TargetKind == "channel" || sessionReminder) && d.InteractionID != "" && !personalCase {
 		item, err = LoadMessageInteraction(ctx, db, d.InteractionID)
 		if err != nil {
 			return "", false, err
 		}
 	}
-	input := DeliveryInput{Delivery: d, Event: e, Source: src, Subscription: sub, Route: route, Asset: asset, BoundUser: boundUser, BoundVia: boundVia, ThreadReply: threadReply}
-	if threadReply || sub.TargetKind == "resident_agent" || sub.TargetKind == "session" {
+	if IsWorkSessionTarget(sub.TargetKind) && (!sessionReminder || item.WorkCaseID == "" || route.Scope != "project" || sub.TargetID != route.ProjectID) {
+		return "", false, Forbidden()
+	}
+	if sessionReminder && item.ID != "" {
+		if src.OriginKind != "session" || src.OriginRef != e.SubjectID || item.SubjectID != e.SubjectID || item.SubjectKind != "session" ||
+			item.ProjectID != e.ProjectID || item.Scope != e.Scope {
+			return "", false, Forbidden()
+		}
+		if !s.control.ChannelContext(item.SubjectID, item).Open {
+			releaseAuthorization()
+			return "", true, s.SkipEventDelivery(ctx, d, "Interaction no longer open.")
+		}
+	}
+	input := DeliveryInput{Interaction: item, Delivery: d, Event: e, Source: src, Subscription: sub, Route: route, Asset: asset, BoundUser: boundUser, BoundVia: boundVia, ThreadReply: threadReply}
+	if threadReply || IsWorkSessionTarget(sub.TargetKind) || sub.TargetKind == "resident_agent" || sub.TargetKind == "session" {
 		return s.control.DeliverSession(ctx, input, releaseAuthorization)
 	}
 	if err := s.control.AuthorizeDelivery(input); err != nil {
@@ -266,6 +295,9 @@ func (s *Store) performEventDelivery(ctx context.Context, d EventDelivery) (resu
 		return "", true, err
 	case "channel":
 		c := asset.Channel
+		if personalCase && (c.OwnerID != item.OwnerID || c.Scope != "personal" || c.ProjectID != "") {
+			return "", false, Forbidden()
+		}
 		in := ChannelMessage{Text: RenderEventTemplate(sub.Template, e), To: sub.To, Payload: e.Payload}
 		var subject string
 		if e.SubjectKind == "session" {
@@ -306,6 +338,10 @@ func (s *Store) performEventDelivery(ctx context.Context, d EventDelivery) (resu
 }
 
 func (s *Store) deliveryAsset(ctx context.Context, db pgutil.DB, sub EventSubscription) (MessageTargetAsset, error) {
+	if IsWorkSessionTarget(sub.TargetKind) {
+		// A route binds the project. The application resolves its session at delivery.
+		return MessageTargetAsset{Scope: sub.Scope, Project: sub.Project}, nil
+	}
 	if sub.TargetKind == "channel" {
 		c, err := LoadChannel(ctx, db, sub.TargetID, false)
 		return MessageTargetAsset{Name: c.Name, Scope: c.Scope, Owner: c.OwnerID, Project: c.ProjectID, Channel: c}, err

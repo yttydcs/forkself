@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed official_skills/manifest.json official_skills/skills/kb-curator/SKILL.md
+//go:embed official_skills/manifest.json official_skills/skills/kb-curator/SKILL.md official_skills/skills/case-drive
 var embeddedOfficialSkillsFS embed.FS
 
 const maxOfficialManifestBytes = 256 << 10

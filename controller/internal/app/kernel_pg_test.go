@@ -295,6 +295,9 @@ func TestAppPostgresCaseScriptVersion(t *testing.T) {
 	}
 	d := c.account("/api/v1/automation/apply", body, 202)
 	c.account("/api/v1/automation/drafts/"+d["draftId"].(string)+"/decision", fmt.Sprintf(`{"optionId":"approve","expectedVersion":0,"candidateHash":%q}`, d["candidateHash"]), 200)
+	// Only the explicit RunOnce calls should consume the deferred script poll and its finish event.
+	a.cancel()
+	a.workers.Wait()
 	for _, tc := range []struct{ stdout, status, reason string }{
 		{`{"healthy":1,"os":"Linux"}`, "succeeded", "completed"},
 		{`{"healthy":"yes"}`, "failed", "invalid_case_metric_value"},

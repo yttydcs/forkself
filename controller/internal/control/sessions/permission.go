@@ -83,7 +83,9 @@ func (r *Repository) PermissionFor(ctx context.Context, owner, actor, id, reques
 
 func (r *Repository) RemoveInbox(ctx context.Context, owner, id, envelope string) error {
 	tag, err := pgutil.Executor(ctx, r.pool).Exec(ctx, `DELETE FROM aib_cp_session_inbox e USING aib_cp_sessions s
- WHERE e.session_id=s.id AND s.id=$1 AND e.id=$2 AND s.owner_id=$3 AND e.command_id IS NULL`, id, envelope, owner)
+ WHERE e.session_id=s.id AND s.id=$1 AND e.id=$2 AND s.owner_id=$3 AND e.command_id IS NULL
+ AND NOT (s.status='opening' AND coalesce((s.meta->>'hibernated')::boolean,false)
+  AND coalesce(e.record->>'source','')='work_case' AND e.record#>>'{attributes,workCaseId}'=s.work_case_id)`, id, envelope, owner)
 	if err == nil && tag.RowsAffected() == 0 {
 		return missing()
 	}

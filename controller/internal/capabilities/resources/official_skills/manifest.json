@@ -12,6 +12,19 @@
       ],
       "autoInstall": true,
       "defaultSyncToNode": true
+    },
+    {
+      "key": "official-skill:case-drive",
+      "slug": "case-drive",
+      "name": "用 Case 推进",
+      "description": "用户明确选择用 Case 推进工作时，创建或继续项目事项，按需分派任务，跟进原会话复查，验证成果后结案。",
+      "path": "skills/case-drive",
+      "files": [
+        "SKILL.md",
+        "agents/openai.yaml"
+      ],
+      "autoInstall": true,
+      "defaultSyncToNode": true
     }
   ]
 }

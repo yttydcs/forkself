@@ -152,6 +152,14 @@ CREATE TABLE IF NOT EXISTS aib_interactions (
  interaction_kind TEXT NOT NULL DEFAULT 'permission',
  event_type TEXT NOT NULL DEFAULT ''
 );
+-- Bind replies to the originating turn, even when a Session later switches Cases.
+ALTER TABLE aib_interactions ADD COLUMN IF NOT EXISTS work_case_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE aib_interactions ADD COLUMN IF NOT EXISTS case_owner_reply BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE aib_interactions ADD COLUMN IF NOT EXISTS case_stage TEXT NOT NULL DEFAULT '';
+ALTER TABLE aib_interactions ADD COLUMN IF NOT EXISTS escalation_reason TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS aib_interactions_delegated_open ON aib_interactions (id)
+ WHERE status='open' AND case_owner_reply AND case_stage IN ('case_owner','project_coordinator');
+CREATE INDEX IF NOT EXISTS aib_event_deliveries_interaction ON aib_event_deliveries (interaction_id,target_kind) WHERE interaction_id<>'';
 CREATE INDEX IF NOT EXISTS aib_interactions_scope_status ON aib_interactions (project_id, owner_id, status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS aib_interactions_subject ON aib_interactions (subject_kind, subject_id, status);
 

@@ -45,6 +45,14 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 	a.caseStore = k
 	h.ProjectTemplates = &projectTemplateService{app: a, cfg: c}
 	kernelhttp.Register(r, kernelhttp.Handler{Store: k, Mutation: api.Mutation{Pool: a.state, Cipher: cipher}, Authorize: func(req *http.Request) (kernel.Actor, error) { return p.actor(req, h) }})
+	work := &kernel.Collaboration{Access: p}
+	h.JoinWorkDelegate = work.JoinDelegateTx
+	kernelhttp.RegisterWork(r, kernelhttp.WorkHandler{
+		Collaboration: work, Sessions: a.control.Sessions,
+		Mutation: api.Mutation{Pool: a.state, Cipher: cipher}, Now: c.Now, Publish: a.control.Publish,
+		Authorize:   func(req *http.Request) (kernel.Actor, error) { return p.actor(req, h) },
+		Reauthorize: p.reauthorizeWork,
+	})
 	ext := scriptNode{a, h, sc, c}
 	h.NodeExtensions = ext
 	runtime := ext.runtime()
@@ -114,6 +122,7 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 	if err := a.messaging(c, h, r, sc, k, sealWith(cipher), openWith(cipher)); err != nil {
 		return err
 	}
+	a.start(workers, time.Second, p.workNoticePump())
 	sc.StartScriptScheduler(func(ctx context.Context) error { return sc.AdvanceScripts(ctx, runtime) })
 	a.start(workers, time.Second, p.wakeRoutes)
 	a.start(workers, 2*time.Second, p.observe)

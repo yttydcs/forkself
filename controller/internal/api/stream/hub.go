@@ -170,7 +170,7 @@ func (h *Hub) Publish(changes contract.CommittedChanges) {
 			for s := range h.bySession[string(v.ID)] {
 				s.client.stop()
 			}
-		case "machine", "session", "case", "draft":
+		case "machine", "session", "case", "draft", "work_case", "work_project":
 			if len(h.overview) > 0 {
 				if len(h.pending) >= overviewCapacity {
 					for c := range h.overview {

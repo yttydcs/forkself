@@ -94,6 +94,9 @@ func (r *Repository) SteerInboxTx(ctx context.Context, tx pgx.Tx, previous Sessi
 	if err != nil {
 		return Command{}, nil, missingRow(err)
 	}
+	if entry.Source == "work_case" {
+		return Command{}, nil, conflict("CASE_QUEUED", "Case notifications must wait for a scheduled turn.")
+	}
 	allowed, err := inboxSenderAllowed(ctx, tx, s, entry, shared)
 	if err != nil {
 		return Command{}, nil, err
@@ -104,7 +107,7 @@ func (r *Repository) SteerInboxTx(ctx context.Context, tx pgx.Tx, previous Sessi
 	if s.Status == "running" && !s.Capabilities.Steer {
 		return r.steerTx(ctx, tx, s, PreparedMessage{}, now)
 	}
-	message := PreparedMessage{Text: entry.Text, Payload: map[string]any{"text": entry.Text}}
+	message := entry.plainMessage()
 	if len(entry.Message) > 0 {
 		message, err = prepare(ctx, s, entry, now)
 		if err != nil {
@@ -123,6 +126,6 @@ func (r *Repository) SteerInboxTx(ctx context.Context, tx pgx.Tx, previous Sessi
 			return Command{}, nil, conflict("SESSION_BUSY", "The cluster Worker is archiving this session.")
 		}
 	}
-	changes, err := r.dispatchInboxTx(ctx, tx, s, ids, message, len(entry.Message) > 0, now)
+	changes, err := r.dispatchInboxTx(ctx, tx, s, ids, message, len(entry.Message) > 0 || entry.fromRuntimeSession(), now)
 	return Command{}, changes, err
 }

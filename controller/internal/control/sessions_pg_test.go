@@ -402,7 +402,7 @@ func TestSessionsPGFailedInboxTurnIsConsumed(t *testing.T) {
 		entry, _, err = r.EnqueueInboxTx(ctx, tx, s.ID, "receipt", sessions.InboxEntry{Kind: "message", Text: "do work"}, now)
 		return err
 	}))
-	_, err := r.DeliverInbox(ctx, s.ID, []string{entry.ID}, now, nil, nil)
+	_, err := r.DeliverInbox(ctx, s.ID, []string{entry.ID}, now, nil, nil, nil)
 	must(t, err)
 	cmds, err := r.Pending(ctx, n, 10, now)
 	must(t, err)

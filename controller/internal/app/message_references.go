@@ -458,12 +458,12 @@ func (a *App) wakeHibernatedInbox(ctx context.Context, id string, now time.Time)
 			return sessions.Instance{}, "", false, false, nil
 		}
 		return sessions.Instance{MachineID: m.ID, InstanceID: m.InstanceID}, endpoint, false, true, nil
-	}, now)
+	}, now, a.control.AuthorizeDeferredOpenTx)
 	if err != nil {
 		var prob *contract.Problem
 		if errors.As(err, &prob) {
 			switch prob.Code {
-			case "NO_CAPACITY", "ACCOUNT_BUSY", "CLUSTER_BUSY", "CLUSTER_UNAVAILABLE", "INSTANCE_CHANGED", "SESSION_NOT_RESUMABLE", "SESSION_CHANGED", "MACHINE_OFFLINE", "NOT_FOUND":
+			case "SESSION_BUDGET", "NO_CAPACITY", "ACCOUNT_BUSY", "CLUSTER_BUSY", "CLUSTER_UNAVAILABLE", "INSTANCE_CHANGED", "SESSION_NOT_RESUMABLE", "SESSION_CHANGED", "MACHINE_OFFLINE", "NOT_FOUND":
 				return true, nil, nil
 			}
 		}
@@ -506,5 +506,5 @@ func (a *App) deliverInbox(ctx context.Context, h *controlhttp.Handler, id strin
 				}
 			}
 			return h.PrepareInboxMessage(ctx, s, entry, now)
-		}, controlhttp.CombineInboxMessages)
+		}, controlhttp.CombineInboxMessages, currentWorkReminder)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ai-builder/controller/internal/contract"
@@ -128,6 +129,40 @@ func (r *Repository) QueueCaseCatalogTx(ctx context.Context, tx pgx.Tx, owner st
 	return r.queueInspection(ctx, tx, owner, req, now)
 }
 
+func ownerCatalogScope(ctx context.Context, tx pgx.Tx, m Machine, req InspectionRequest) (string, error) {
+	denied := contract.NewProblem(403, "PROJECT_DIRECTORY_DENIED", "Choose an authorized project directory.")
+	windows := m.OS == "windows"
+	cwd, ok := contract.MachinePath(req.Cwd, windows)
+	if !ok || !contract.EntityID(req.ProjectID).Valid() {
+		return "", denied
+	}
+	grants, err := machineGrants(ctx, tx, m.OwnerID, m.ID, req.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	// The Node requires the exact binding, even when the user owns the machine.
+	for _, grant := range grants {
+		if path, ok := contract.MachinePath(grant, windows); ok && path == cwd {
+			return grant, nil
+		}
+	}
+	// Before a first binding exists, the composer can probe the managed project root.
+	if len(grants) == 0 && len(m.Roots) > 0 {
+		defaultPath := strings.TrimRight(m.Roots[0], `/\`) + "/.aib-workspaces/projects/" + req.ProjectID
+		if path, ok := contract.MachinePath(defaultPath, windows); ok && path == cwd {
+			var member bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_project_members
+                WHERE project_id=$1 AND user_id=$2 AND role IN ('owner','admin','editor'))`, req.ProjectID, m.OwnerID).Scan(&member); err != nil {
+				return "", err
+			}
+			if member {
+				return req.Cwd, nil
+			}
+		}
+	}
+	return "", denied
+}
+
 func (r *Repository) queueInspection(ctx context.Context, outer pgx.Tx, owner string, req InspectionRequest, now time.Time) (Inspection, Command, contract.CommittedChanges, error) {
 	switch req.Kind {
 	case "catalog", "account", "native_sessions", "native_session":
@@ -190,6 +225,11 @@ func (r *Repository) queueInspection(ctx context.Context, outer pgx.Tx, owner st
 			req.ScopeCwd = grants[root]
 		} else if req.Cwd != "" && !slices.ContainsFunc(m.Roots, func(root string) bool { return contract.MachinePathWithin(req.Cwd, root, m.OS == "windows") }) {
 			return contract.NewProblem(403, "ROOT_DENIED", "Choose a directory within the Node roots.")
+		} else if outer == nil && req.Kind == "catalog" && req.ProjectID != "" {
+			req.ScopeCwd, err = ownerCatalogScope(ctx, tx, m, req)
+			if err != nil {
+				return err
+			}
 		}
 		if err := supportsHarness(m, req.HarnessID, "inspect"); err != nil {
 			return err

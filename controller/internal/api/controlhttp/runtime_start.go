@@ -2,6 +2,7 @@ package controlhttp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -115,7 +116,21 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 		if err != nil {
 			return 0, nil, err
 		}
-		entry, change, err := repo.EnqueueInboxTx(ctx, tx, value.ID, digest([]byte(identity+"\n"+r.Header.Get("Idempotency-Key"))), sessions.InboxEntry{Kind: "message", SenderUserID: user, Source: "delegation", Text: input.Prompt}, h.now())
+		envelope := sessions.InboxEntry{Kind: "message", SenderUserID: user, Source: "delegation", Text: input.Prompt}
+		if caseID := value.ActiveWorkCaseID; caseID != "" {
+			if h.JoinWorkDelegate == nil {
+				return 0, nil, problem(503, "WORK_STORE_UNAVAILABLE", "Case delegation is unavailable.")
+			}
+			if err := h.JoinWorkDelegate(ctx, tx, source.ProjectID, user, caseID, source.ID, value.ID); err != nil {
+				return 0, nil, err
+			}
+			envelope.Source = "work_case"
+			envelope.Attributes, err = json.Marshal(map[string]string{"workCaseId": caseID})
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+		entry, change, err := repo.EnqueueInboxTx(ctx, tx, value.ID, digest([]byte(identity+"\n"+r.Header.Get("Idempotency-Key"))), envelope, h.now())
 		if err != nil {
 			return 0, nil, err
 		}
@@ -127,7 +142,12 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 				return 0, nil, err
 			}
 		}
-		return 201, map[string]any{"session": value, "watching": watched, "envelopeId": entry.ID}, nil
+		response := map[string]any{"session": value, "watching": watched, "envelopeId": entry.ID}
+		if value.Hibernated && value.ActiveWorkCaseID != "" {
+			response["queued"] = true
+			response["hint"] = "Waiting for a Session slot. End this turn to release it. Use session watch to receive the result."
+		}
+		return 201, response, nil
 	})
 	respond(w, out.Status, out.Body, err)
 }

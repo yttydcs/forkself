@@ -14,9 +14,12 @@ import (
 )
 
 func (r *Repository) ReadyInboxSessions(ctx context.Context, limit int) ([]string, error) {
-	rows, err := r.pool.Query(ctx, `SELECT s.id FROM aib_cp_sessions s WHERE s.status='idle' AND s.archived_at IS NULL
- AND EXISTS(SELECT 1 FROM aib_cp_session_inbox i WHERE i.session_id=s.id AND i.command_id IS NULL)
- ORDER BY s.updated_at,s.id LIMIT $1`, limit)
+	rows, err := r.pool.Query(ctx, `SELECT session_id FROM (
+ SELECT DISTINCT ON (i.session_id) i.session_id,i.priority,i.ord FROM aib_cp_inbox_schedule i
+ JOIN aib_cp_sessions s ON s.id=i.session_id WHERE s.archived_at IS NULL AND i.reason=''
+ AND (s.status='idle' OR s.status='opening' AND (s.meta->>'hibernated')::boolean AND s.parent_session_id IS NOT NULL AND i.work_id=s.work_case_id)
+ ORDER BY i.session_id,i.priority,i.ord
+ ) ready ORDER BY priority,ord,session_id LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -25,6 +28,10 @@ func (r *Repository) ReadyInboxSessions(ctx context.Context, limit int) ([]strin
 
 const InboxBatchLimit = 16
 
+const inboxOrder = `SELECT i.record FROM aib_cp_session_inbox i JOIN aib_cp_inbox_schedule q USING(session_id,id)
+ WHERE i.session_id=$1 AND i.command_id IS NULL ORDER BY (q.reason<>''),q.priority,q.ord LIMIT $2`
+
+type ValidateInboxEntry func(context.Context, pgx.Tx, Session, InboxEntry, time.Time) (bool, error)
 type PrepareInboxMessage func(context.Context, Session, InboxEntry, time.Time) (PreparedMessage, error)
 type CombineInboxMessages func([]InboxEntry, []PreparedMessage) (PreparedMessage, error)
 type ResolveInboxWake func(context.Context, Session) (target Instance, endpoint string, cluster bool, ready bool, err error)
@@ -32,7 +39,7 @@ type ResolveInboxWake func(context.Context, Session) (target Instance, endpoint 
 // WakeHibernatedInbox resumes a hibernated idle session that has undelivered
 // inbox entries so the next delivery pass can dispatch them once open succeeds.
 // The bool return indicates whether the session was hibernated (handled or deferred).
-func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve ResolveInboxWake, now time.Time) (bool, contract.CommittedChanges, error) {
+func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve ResolveInboxWake, now time.Time, authorize AuthorizeDeferredOpen) (bool, contract.CommittedChanges, error) {
 	initial, err := readSession(ctx, r.pool, id, false)
 	if err != nil {
 		var prob *contract.Problem
@@ -41,7 +48,8 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 		}
 		return false, nil, err
 	}
-	if initial.Status != "idle" || !initial.Hibernated || initial.ArchivedAt != nil || initial.CaseExecution != nil {
+	delegated := initial.Status == "opening" && initial.ParentSessionID != ""
+	if (!delegated && initial.Status != "idle") || !initial.Hibernated || initial.ArchivedAt != nil || initial.CaseExecution != nil {
 		return false, nil, nil
 	}
 	var hasPending bool
@@ -55,7 +63,7 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 	if err != nil || !ready {
 		return true, nil, err
 	}
-	if !cluster && (initial.NativeSessionID == "" || !initial.Capabilities.Resume) {
+	if !delegated && !cluster && (initial.NativeSessionID == "" || !initial.Capabilities.Resume) {
 		return true, nil, nil
 	}
 	var changes contract.CommittedChanges
@@ -71,6 +79,14 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 		}
 		var pending bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL)`, id).Scan(&pending); err != nil || !pending {
+			return err
+		}
+		if delegated {
+			if cluster || target.MachineID != initial.MachineID {
+				return instanceChanged()
+			}
+			var err error
+			changes, err = r.dispatchDelegatedOpen(ctx, tx, initial, target, endpoint, authorize, now)
 			return err
 		}
 		if cluster {
@@ -93,6 +109,9 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 		changes = committed
 		return err
 	})
+	if deferOpen(err) {
+		return true, nil, nil
+	}
 	return true, changes, err
 }
 
@@ -128,7 +147,7 @@ func resumeOpenPayloadTx(ctx context.Context, tx pgx.Tx, s Session) (map[string]
 	return payload, nil
 }
 
-func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []string, now time.Time, prepare PrepareInboxMessage, combine CombineInboxMessages) (contract.CommittedChanges, error) {
+func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []string, now time.Time, prepare PrepareInboxMessage, combine CombineInboxMessages, validate ValidateInboxEntry) (contract.CommittedChanges, error) {
 	var changes contract.CommittedChanges
 	err := pgutil.WithTransaction(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		initial, err := readSession(ctx, tx, id, false)
@@ -173,7 +192,7 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 				return err
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT record FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL ORDER BY ord LIMIT $2 FOR UPDATE`, id, len(expected))
+		rows, err := tx.Query(ctx, inboxOrder+" FOR UPDATE OF i", id, len(expected))
 		if err != nil {
 			return err
 		}
@@ -190,10 +209,14 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		messages := make([]PreparedMessage, 0, len(entries))
 		hasUserMessage := false
 		for i, e := range entries {
-			if e.ID != expected[i] {
+			// Case turns have independent budgets. A session sender may author only its own envelope.
+			if e.ID != expected[i] || i > 0 && (e.separateTurn() || entries[0].separateTurn()) {
 				break
 			}
 			allowed, err := inboxSenderAllowed(ctx, tx, s, e, shared)
+			if err == nil && allowed && validate != nil {
+				allowed, err = validate(ctx, tx, s, e, now)
+			}
 			if err != nil {
 				return err
 			}
@@ -262,10 +285,32 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 				}
 			}
 		}
-		committed, err := r.dispatchInboxTx(ctx, tx, s, ids, prepared, hasUserMessage, now)
+		if posts[0].fromRuntimeSession() {
+			prepared = posts[0].plainMessage()
+		} else if posts[0].Source == "work_case" {
+			entry := posts[0]
+			var ref struct {
+				WorkCaseID string `json:"workCaseId"`
+				NoticeKind string `json:"noticeKind"`
+			}
+			if err := json.Unmarshal(entry.Attributes, &ref); err != nil || !contract.EntityID(ref.WorkCaseID).Valid() {
+				return invalid("A Case notification requires a valid workCaseId.")
+			}
+			// Only the bound envelope identifies the Case. The Node still receives the original prompt.
+			prepared.Payload["controllerMessage"] = true
+			prepared.Text = entry.Text
+			prepared.EventData = map[string]any{"source": entry.Source, "workCaseId": ref.WorkCaseID, "envelopeId": entry.ID}
+			if ref.NoticeKind != "" {
+				prepared.EventData["noticeKind"] = ref.NoticeKind
+			}
+		}
+		committed, err := r.dispatchInboxTx(ctx, tx, s, ids, prepared, hasUserMessage || posts[0].separateTurn(), now)
 		changes = append(changes, committed...)
 		return err
 	})
+	if budgetBlocked(err) {
+		return nil, nil
+	}
 	return changes, err
 }
 
@@ -325,7 +370,7 @@ func inboxSenderAllowed(ctx context.Context, tx pgx.Tx, s Session, e InboxEntry,
 	return editable, err
 }
 
-func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, ids []string, prepared PreparedMessage, hasUserMessage bool, now time.Time) (contract.CommittedChanges, error) {
+func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, ids []string, prepared PreparedMessage, recordMessage bool, now time.Time) (contract.CommittedChanges, error) {
 	payload := prepared.Payload
 	if s.PortableThrough > 0 {
 		if err := attachPortableHistory(ctx, tx, s, payload); err != nil {
@@ -333,7 +378,7 @@ func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, 
 		}
 		s.PortableThrough = 0
 	}
-	c, committed, err := r.QueueTx(ctx, tx, s.Target(), Command{SessionID: s.ID, Type: "message", Payload: payload}, now)
+	c, committed, err := r.QueueTx(ctx, tx, s.Target(), Command{SessionID: s.ID, Type: "message", Payload: payload, envelope: ids[0]}, now)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +387,7 @@ func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, 
 	}
 	s.Status = "running"
 	s.turnStarted = false
-	if hasUserMessage {
+	if recordMessage {
 		result, err := recordPreparedMessage(ctx, tx, &s, prepared, now)
 		committed = append(committed, sessionChanges(s)...)
 		return append(committed, result.Changes...), err

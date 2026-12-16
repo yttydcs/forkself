@@ -32,20 +32,21 @@ type Control struct {
 	ChannelContext      func(string, MessageInteraction) ChannelContext
 	ReleaseInboxReceipt func(EventDelivery, string)
 
-	FlushResidentChanges func(context.Context) error
-	FlushInboxes         func(context.Context) error
-	OutboxSnapshot       func() []OutboxSnapshot
-	AcknowledgeOutbox    func(map[string]map[string]bool) error
-	ChannelProofAllowed  func(string, MessageChannel) bool
-	SiteAdmin            func(string) bool
-	SiteAdmins           func() []string
-	WriteBack            func(context.Context, MessageBatchRun, MessageWorkItem) error
-	Script               func(context.Context, pgutil.DB, string, bool) (Script, error)
-	ScriptAuthorized     func(string, Script) bool
-	CancelScripts        func(context.Context, pgx.Tx, []string) error
-	WakeScripts          func()
-	ScriptOutcome        func(context.Context, string) (string, string, error)
-	ScriptStdout         func(context.Context, string, int, int) (string, error)
+	ReconcileCaseRequests func(context.Context) error
+	FlushResidentChanges  func(context.Context) error
+	FlushInboxes          func(context.Context) error
+	OutboxSnapshot        func() []OutboxSnapshot
+	AcknowledgeOutbox     func(map[string]map[string]bool) error
+	ChannelProofAllowed   func(string, MessageChannel) bool
+	SiteAdmin             func(string) bool
+	SiteAdmins            func() []string
+	WriteBack             func(context.Context, MessageBatchRun, MessageWorkItem) error
+	Script                func(context.Context, pgutil.DB, string, bool) (Script, error)
+	ScriptAuthorized      func(string, Script) bool
+	CancelScripts         func(context.Context, pgx.Tx, []string) error
+	WakeScripts           func()
+	ScriptOutcome         func(context.Context, string) (string, string, error)
+	ScriptStdout          func(context.Context, string, int, int) (string, error)
 }
 
 type Script struct {
@@ -55,6 +56,7 @@ type Script struct {
 }
 
 type DeliveryInput struct {
+	Interaction         MessageInteraction
 	Delivery            EventDelivery
 	Event               PlatformEvent
 	Source              EventSource

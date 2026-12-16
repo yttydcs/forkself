@@ -219,6 +219,7 @@ type EventInput struct {
 	EventType                                                   string          `json:"eventType"`
 	Payload                                                     json.RawMessage `json:"payload"`
 	DedupKey                                                    string          `json:"dedupKey"`
+	workCaseID, caseStage                                       string
 	SubjectKind, SubjectID, InteractionID, routeID, CausationID string
 	routeSourceKind, routeSourceRef, routeScriptRef             string
 	ConversationKeys                                            []string
@@ -520,7 +521,7 @@ func (s *Store) enqueueEventDeliveries(ctx context.Context, tx pgx.Tx, src Event
 	enqueueAt := s.now().UTC()
 	batch := &pgx.Batch{}
 	for _, sub := range subs {
-		if !MatchesEvent(sub.Filter, e) {
+		if in.caseStage != "" || !MatchesEvent(sub.Filter, e) {
 			continue
 		}
 		delivery, err := newID("dlv_")

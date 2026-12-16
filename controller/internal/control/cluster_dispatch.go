@@ -17,7 +17,12 @@ type PrepareClusterAccount func(context.Context, pgx.Tx, sessions.ClusterOpen, f
 func (s *Service) DispatchClusterSessions(ctx context.Context, prepare PrepareClusterAccount, now time.Time) error {
 	rows, err := s.pool.Query(ctx, `SELECT q.session_id,q.cluster_id,s.owner_id,s.project_id,s.workspace_id,s.harness_id,
         s.meta#>>'{session,cwd}' FROM aib_cp_cluster_session_queue q JOIN aib_cp_sessions s ON s.id=q.session_id
-        ORDER BY q.queued_at,q.session_id LIMIT 32`)
+        LEFT JOIN LATERAL (
+          SELECT reason,priority FROM aib_cp_inbox_schedule i WHERE i.session_id=s.id
+          ORDER BY (reason<>''),priority,ord LIMIT 1
+        ) candidate ON true
+        WHERE coalesce(candidate.reason,aib_cp_budget_reason(s.id,'',false))=''
+        ORDER BY coalesce(candidate.priority,-1),q.queued_at,q.session_id LIMIT 32`)
 	if err != nil {
 		return err
 	}
@@ -68,6 +73,12 @@ func (s *Service) DispatchClusterSessions(ctx context.Context, prepare PrepareCl
 			}
 			return err
 		})
+		// A competing worker may have taken the last slot. Let the transaction
+		// roll back before treating the queued open as deferred.
+		var problem *contract.Problem
+		if errors.As(err, &problem) && problem.Code == "SESSION_BUDGET" {
+			continue
+		}
 		failures = errors.Join(failures, err)
 	}
 	return failures

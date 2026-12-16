@@ -208,7 +208,11 @@ func (h *Handler) runtimeAction(action string) func(http.ResponseWriter, *http.R
 				if strings.TrimSpace(in.Message) == "" || len(in.Message) > 100000 {
 					return 0, nil, invalid("A message of at most 100000 characters is required.")
 				}
-				value, changes, err := repo.EnqueueInboxTx(ctx, tr, id, digest([]byte(receiptUser+"\n"+r.Header.Get("Idempotency-Key"))), sessions.InboxEntry{Kind: "message", Text: in.Message, SenderUserID: user, Source: "runtime"}, h.now())
+				entry := sessions.InboxEntry{
+					Kind: "message", Text: in.Message, Source: "runtime",
+					SenderUserID: user, SenderSessionID: a.source.ID,
+				}
+				value, changes, err := repo.EnqueueInboxTx(ctx, tr, id, digest([]byte(receiptUser+"\n"+r.Header.Get("Idempotency-Key"))), entry, h.now())
 				if err == nil {
 					h.changes(req, changes)
 				}

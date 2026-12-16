@@ -105,7 +105,7 @@ func (r *Repository) FinishAccountSwitchTx(ctx context.Context, tx pgx.Tx, opera
 	if err := saveSession(ctx, tx, s, now); err != nil {
 		return nil, err
 	}
-	resume := Command{ID: newID("command_"), MachineID: target.MachineID, SessionID: s.ID, Type: "open", Payload: resumeState.Payload, CreatedAt: now}
+	resume := Command{ID: newID("command_"), MachineID: target.MachineID, SessionID: s.ID, Type: "open", continuation: true, Payload: resumeState.Payload, CreatedAt: now}
 	if err := insertCommand(ctx, tx, target, resume, s.ExecutionEpoch, now); err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (r *Repository) FinishAccountSwitchTx(ctx context.Context, tx pgx.Tx, opera
 		}
 	}
 	if resumeState.Continuation != nil {
-		message := Command{ID: newID("command_"), MachineID: target.MachineID, SessionID: s.ID, Type: "message", Payload: resumeState.Continuation, CreatedAt: now}
+		message := Command{ID: newID("command_"), MachineID: target.MachineID, SessionID: s.ID, Type: "message", continuation: true, Payload: resumeState.Continuation, CreatedAt: now}
 		if err := insertCommand(ctx, tx, target, message, s.ExecutionEpoch, now); err != nil {
 			return nil, err
 		}

@@ -1,0 +1,290 @@
+package kernelhttp
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/ai-builder/controller/internal/api"
+	"github.com/ai-builder/controller/internal/contract"
+	"github.com/ai-builder/controller/internal/control/sessions"
+	k "github.com/ai-builder/controller/internal/kernel"
+	"github.com/ai-builder/controller/internal/pgutil"
+	"github.com/jackc/pgx/v5"
+)
+
+type WorkHandler struct {
+	Collaboration *k.Collaboration
+	Sessions      *sessions.Repository
+	Mutation      api.Mutation
+	Authorize     Authorize
+	Reauthorize   func(context.Context, pgx.Tx, *http.Request, k.Actor, string, bool) (bool, error)
+	Publish       func(contract.CommittedChanges)
+	Now           func() time.Time
+}
+
+type limitChange struct {
+	Scope             string `json:"scope"`
+	Reset             bool   `json:"reset,omitempty"`
+	MaxSessions       *int   `json:"maxSessions,omitempty"`
+	ForegroundReserve int    `json:"foregroundReserve,omitempty"`
+	MaxPerAccount     int    `json:"maxPerAccount,omitempty"`
+}
+
+type boardResponse struct {
+	Cases  []k.BoardCase         `json:"cases"`
+	Budget sessions.BudgetStatus `json:"budget"`
+}
+
+func RegisterWork(r api.Registrar, h WorkHandler) {
+	for pattern, op := range map[string]string{
+		"GET /projects/{projectId}/case-board":               "board",
+		"POST /projects/{projectId}/session-budget":          "budget",
+		"POST /work-cases":                                   "create",
+		"GET /work-cases/{id}":                               "detail",
+		"GET /work-cases/{id}/work":                          "detail",
+		"POST /work-cases/{id}/manage":                       "manage",
+		"POST /work-cases/{id}/tasks":                        "task",
+		"POST /work-cases/{id}/tasks/{taskId}/manage":        "task-manage",
+		"POST /work-cases/{id}/tasks/{taskId}/submissions":   "submit",
+		"POST /work-cases/{id}/reviews/{reviewId}/decisions": "decide",
+		"POST /work-cases/{id}/reviews/{reviewId}/reassign":  "reassign",
+	} {
+		method, path, _ := strings.Cut(pattern, " ")
+		policy := api.BodyPolicy{}
+		if method == "POST" {
+			policy = api.AutomationJSON
+		}
+		handle := func(w http.ResponseWriter, r *http.Request, b []byte) {
+			status, out, err := h.dispatchWork(r, op, b)
+			if err != nil {
+				var problem *contract.Problem
+				if !errors.As(err, &problem) {
+					err = contract.NewProblem(503, "WORK_STORE_UNAVAILABLE", "Could not load or save the project work.")
+				}
+				api.WriteError(w, err)
+				return
+			}
+			api.WriteJSON(w, status, out)
+		}
+		r.Handle(method+" /api/v1"+path, policy, handle)
+		r.Handle(method+" /api/v1/runtime"+path, policy, handle)
+	}
+}
+
+func (h WorkHandler) usage(ctx context.Context, project string, cases []k.BoardCase) error {
+	if len(cases) == 0 {
+		return nil
+	}
+	stats, err := h.Sessions.CaseStats(ctx, project)
+	if err != nil {
+		return err
+	}
+	for i := range cases {
+		u := stats[cases[i].ID]
+		cases[i].Running = u.Running
+		cases[i].Queued = u.Queued
+		cases[i].QueueReason = u.QueueReason
+	}
+	return nil
+}
+
+func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, any, error) {
+	a, err := h.Authorize(r)
+	if err != nil {
+		return 0, nil, err
+	}
+	if a.Runtime != RuntimeRoute(r.Pattern) || a.Execution != nil || a.Runtime && (a.Scope.Scope != "project" || op == "budget") {
+		return 0, nil, denied()
+	}
+	ctx := r.Context()
+	project, id := r.PathValue("projectId"), r.PathValue("id")
+	work := h.Collaboration
+	if r.Method == http.MethodGet {
+		var out any
+		err = pgutil.WithTransaction(ctx, h.Mutation.Pool, func(ctx context.Context, tx pgx.Tx) error {
+			if op == "board" {
+				cases, e := work.BoardTx(ctx, tx, a, project)
+				if e != nil {
+					return e
+				}
+				if cases == nil {
+					cases = []k.BoardCase{}
+				}
+				if e = h.usage(ctx, project, cases); e != nil {
+					return e
+				}
+				budget, e := h.Sessions.Budget(ctx, a.UserID, project)
+				out = boardResponse{Cases: cases, Budget: budget}
+				return e
+			}
+			d, e := work.DetailTx(ctx, tx, a, id)
+			if e != nil {
+				return e
+			}
+			e = h.detailUsage(ctx, &d)
+			out = d
+			return e
+		})
+		return 200, out, err
+	}
+	var input any
+	switch op {
+	case "budget":
+		input = &limitChange{}
+	case "create":
+		input = &k.WorkCreate{}
+	case "manage":
+		input = &k.WorkManage{}
+	case "task":
+		input = &k.WorkTaskCreate{}
+	case "task-manage":
+		input = &k.WorkTaskManage{}
+	case "submit":
+		input = &k.WorkSubmit{}
+	case "decide":
+		input = &k.WorkDecide{}
+	case "reassign":
+		input = &k.WorkReassign{}
+	default:
+		return 0, nil, invalid("Unknown work action")
+	}
+	if err = k.Decode(b, input); err != nil {
+		return 0, nil, err
+	}
+	if in, ok := input.(*k.WorkCreate); ok {
+		if a.Runtime && in.ProjectID == "" {
+			in.ProjectID = a.Scope.ID
+		}
+		project = in.ProjectID
+	}
+	auth := func(ctx context.Context, tx pgx.Tx) error {
+		if id != "" {
+			e := tx.QueryRow(ctx, "SELECT project_id FROM aib_work_cases WHERE id=$1", id).Scan(&project)
+			if errors.Is(e, pgx.ErrNoRows) {
+				return contract.NewProblem(404, "NOT_FOUND", "Case not found.")
+			}
+			if e != nil {
+				return e
+			}
+		}
+		ch, isBudget := input.(*limitChange)
+		admin, e := h.Reauthorize(ctx, tx, r, a, project, !isBudget || ch.Scope != "user")
+		if e != nil {
+			return e
+		}
+		if isBudget {
+			if ch.Reset && (ch.MaxSessions != nil || ch.MaxPerAccount != 0 || ch.ForegroundReserve != 0) {
+				return invalid("Reset the budget without specifying limits.")
+			}
+			if !ch.Reset && ch.MaxSessions == nil {
+				return invalid("Specify maxSessions explicitly. Use zero for unlimited.")
+			}
+			if ch.Scope != "user" && ch.Scope != "project" {
+				return invalid("Budget scope must be user or project.")
+			}
+			if ch.Scope == "project" && !admin {
+				return denied()
+			}
+		}
+		return nil
+	}
+	res, err := h.Mutation.Execute(ctx, r, a.UserID+"|"+a.SessionID, b, h.Now(), auth, func(ctx context.Context) (int, any, error) {
+		tx := pgutil.CurrentTransaction(ctx, h.Mutation.Pool)
+		if tx == nil {
+			return 0, nil, errors.New("work mutation requires the controller transaction")
+		}
+		var detail k.BoardDetail
+		var e error
+		status := http.StatusOK
+		switch x := input.(type) {
+		case *limitChange:
+			scope := project
+			if x.Scope == "user" {
+				scope = ""
+			}
+			if x.Reset {
+				e = h.Sessions.ResetBudgetTx(ctx, tx, a.UserID, scope)
+			} else {
+				e = h.Sessions.SetBudgetTx(ctx, tx, a.UserID, scope, sessions.Budget{MaxSessions: *x.MaxSessions, ForegroundReserve: x.ForegroundReserve, MaxPerAccount: x.MaxPerAccount})
+			}
+			if e != nil {
+				return 0, nil, e
+			}
+			budget, e := h.Sessions.Budget(ctx, a.UserID, project)
+			if e == nil {
+				h.changed(ctx, "work_project", project)
+			}
+			return status, budget, e
+		case *k.WorkCreate:
+			detail, e = work.CreateTx(ctx, tx, a, *x)
+			status = http.StatusCreated
+		case *k.WorkManage:
+			detail, e = work.ManageTx(ctx, tx, a, id, *x)
+		case *k.WorkTaskCreate:
+			detail, e = work.TaskTx(ctx, tx, a, id, *x)
+		case *k.WorkTaskManage:
+			detail, e = work.ManageTaskTx(ctx, tx, a, id, r.PathValue("taskId"), *x)
+		case *k.WorkSubmit:
+			detail, e = work.SubmitTx(ctx, tx, a, id, r.PathValue("taskId"), *x)
+		case *k.WorkDecide:
+			detail, e = work.DecideTx(ctx, tx, a, id, r.PathValue("reviewId"), *x)
+		case *k.WorkReassign:
+			detail, e = work.ReassignTx(ctx, tx, a, id, r.PathValue("reviewId"), *x)
+		}
+		if e != nil {
+			return 0, nil, e
+		}
+		if detail.Case.Status == "succeeded" || detail.Case.Status == "canceled" {
+			if e = h.Sessions.ClearWorkInboxTx(ctx, tx, detail.Case.ID); e != nil {
+				return 0, nil, e
+			}
+		} else if op != "create" && op != "task" {
+			if e = h.Sessions.PruneWorkInboxTx(ctx, tx, detail.Case.ID); e != nil {
+				return 0, nil, e
+			}
+		}
+		if a.Runtime && startsWorkTurn(input, a.SessionID) {
+			if e = h.Sessions.AttachWorkTurnTx(ctx, tx, a.SessionID, detail.Case.ID); e != nil {
+				return 0, nil, e
+			}
+		}
+		if e = h.detailUsage(ctx, &detail); e != nil {
+			return 0, nil, e
+		}
+		h.changed(ctx, "work_case", detail.Case.ID)
+		return status, detail, nil
+	})
+	return res.Status, res.Body, err
+}
+
+// A foreground conversation can begin work without first receiving a Case
+// notification. Charge its turn before it can delegate to another session.
+func startsWorkTurn(input any, session string) bool {
+	switch x := input.(type) {
+	case *k.WorkCreate:
+		return true
+	case *k.WorkManage:
+		return x.Action == "join" || x.Action == "assign_owner" && x.SessionID == session
+	case *k.WorkTaskCreate:
+		return x.AssigneeSessionID == session
+	case *k.WorkTaskManage:
+		return x.Action == "claim" || x.Action == "assign" && x.SessionID == session
+	}
+	return false
+}
+
+func (h WorkHandler) detailUsage(ctx context.Context, d *k.BoardDetail) error {
+	cases := []k.BoardCase{d.Case}
+	if err := h.usage(ctx, d.Case.ProjectID, cases); err != nil {
+		return err
+	}
+	d.Case = cases[0]
+	return nil
+}
+
+func (h WorkHandler) changed(ctx context.Context, kind, id string) {
+	pgutil.AfterCommit(ctx, func() { h.Publish(contract.CommittedChanges{{Kind: kind, ID: contract.EntityID(id)}}) })
+}

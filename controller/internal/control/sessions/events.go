@@ -68,6 +68,9 @@ func prepareEvents(in Ingest) ([]proposedEvent, error) {
 
 func (r *Repository) Append(ctx context.Context, node Node, id string, in Ingest, now time.Time) (AppendResult, error) {
 	for _, e := range in.Events {
+		if _, claimed := e.Data["senderSessionId"]; claimed && e.Type == "user_message" {
+			return AppendResult{}, invalid("Session sender identity is assigned by the Controller.")
+		}
 		if id, ok := e.Data["requestId"].(string); ok && (e.Type == "permission_request" || e.Type == "permission_resolved") && strings.HasPrefix(id, "devperm_") {
 			return AppendResult{}, invalid("Device approvals are Controller events.")
 		}

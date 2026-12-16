@@ -12,6 +12,7 @@ import (
 
 type ResponseIdentity struct {
 	UserID, AppID, OpenID string
+	CaseOwnerSessionID    string
 	PAT                   bool
 	ExpiresAt             *time.Time
 }
@@ -150,7 +151,7 @@ func (s *Store) Respond(ctx context.Context, a ResponseIdentity, id, optionID, a
 			if answerText == "" || optionID != "" {
 				return 0, nil, invalid("This question requires answerText without optionId.")
 			}
-			if via != "web" {
+			if via != "web" && !(via == "case_owner" && a.CaseOwnerSessionID != "" && item.CaseOwnerReply) {
 				return 0, nil, problem(403, "WEB_CONFIRMATION_REQUIRED", "Answer this question in the Web Dashboard.")
 			}
 		} else if selected == nil || answerText != "" {

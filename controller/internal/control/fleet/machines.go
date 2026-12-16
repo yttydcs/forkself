@@ -252,6 +252,19 @@ func readOwner(ctx context.Context, tx pgx.Tx, owner, machine string, now time.T
 	return m, missingRow(err)
 }
 
+// LockOwnedHarnessTx rechecks the Node owner's execution target without
+// accepting machine access inherited from another project member.
+func (r *Repository) LockOwnedHarnessTx(ctx context.Context, tx pgx.Tx, owner, id, harness string, now time.Time) (Machine, error) {
+	m, err := readOwner(ctx, tx, owner, id, now, true)
+	if err != nil {
+		return Machine{}, err
+	}
+	if !m.Online || m.InstanceID == "" {
+		return Machine{}, conflict("MACHINE_OFFLINE", "The selected Node is offline.")
+	}
+	return m, supportsHarness(m, harness, "open")
+}
+
 func (r *Repository) Machine(ctx context.Context, user, id string, now time.Time) (Machine, error) {
 	var m Machine
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {

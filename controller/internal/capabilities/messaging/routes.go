@@ -96,6 +96,10 @@ func (d *Store) HasScopedConsumer(scope, kind, ref, project, owner, eventType st
 	if idx == nil {
 		return false
 	}
+	if scope == "project" && kind == "session" && caseReminderEvent(eventType) &&
+		idx.has(messageConsumerKey{"personal", personalCaseSource, "self", "", owner, eventType}) {
+		return true
+	}
 	if scope != "personal" {
 		owner = ""
 	}
@@ -125,7 +129,8 @@ func (idx MessageConsumerIndex) has(key messageConsumerKey) bool {
 
 type RoutePolicy struct {
 	CooldownSeconds      int    `json:"cooldownSeconds,omitempty"`
-	ConsumeMode          string `json:"consumeMode,omitempty"`          // any (default) | all
+	ConsumeMode          string `json:"consumeMode,omitempty"` // any (default) | all
+	DelaySessionSeconds  int    `json:"delaySessionSeconds,omitempty"`
 	DelayExternalSeconds int    `json:"delayExternalSeconds,omitempty"` // 0..600
 	OnTimeout            string `json:"onTimeout,omitempty"`            // keep_waiting
 
@@ -224,7 +229,7 @@ func ValidDeliveryClass(v string) bool {
 
 func ValidRouteSourceKind(v string) bool {
 	switch v {
-	case "event_source", "session", "project_sessions", "table", "script", "resident_agent", "system_health", "project_health", "machine", "device":
+	case "event_source", "session", "project_sessions", personalCaseSource, "table", "script", "resident_agent", "system_health", "project_health", "machine", "device":
 		return true
 	default:
 		return false
@@ -242,7 +247,7 @@ func ValidEmitterMode(v string) bool {
 
 func ValidRouteTargetKind(v string) bool {
 	switch v {
-	case "in_app", "channel", "session", "script", "table", "resident_agent":
+	case "in_app", "channel", "session", "script", "table", "resident_agent", "case_owner", "project_coordinator":
 		return true
 	default:
 		return false
@@ -255,6 +260,9 @@ func NormalizeRoutePolicy(p RoutePolicy) (RoutePolicy, error) {
 	}
 	if p.ConsumeMode != "any" {
 		return p, invalid("Route policy consumeMode must be any.")
+	}
+	if p.DelaySessionSeconds < 0 || p.DelaySessionSeconds > 600 {
+		return p, invalid("Route policy delaySessionSeconds must be between 0 and 600.")
 	}
 	if p.DelayExternalSeconds < 0 || p.DelayExternalSeconds > 600 {
 		return p, invalid("Route policy delayExternalSeconds must be between 0 and 600.")
@@ -374,6 +382,8 @@ type TopologyLegacyEdge struct {
 
 // enqueueRouteDeliveriesTx expands enabled M:N routes matching an emitted EventSource event.
 func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, src EventSource, e PlatformEvent, in EventInput, now time.Time) error {
+	personalCase := src.Scope == "project" && src.ProjectID != "" && src.OwnerID != "" && in.SubjectKind == "session" &&
+		in.workCaseID != "" && in.InteractionID != "" && caseReminderEvent(e.EventType)
 	kind, ref := in.SubjectKind, in.SubjectID
 	if in.routeSourceKind != "" {
 		kind, ref = in.routeSourceKind, in.routeSourceRef
@@ -389,9 +399,13 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
    OR ($7<>'' AND rs.source_kind='script' AND rs.source_ref=$7)
    OR ($9<>'' AND rs.source_kind='resident_agent' AND rs.source_ref=$9)
    OR ($2 IN ('machine','device') AND rs.source_kind=$2 AND rs.source_ref='all')
-   OR ($10<>'' AND rs.source_kind='project_health' AND rs.source_ref=$10))
- WHERE (rs.id IS NOT NULL OR r.id=$5 OR (rt.id=$11 AND r.delivery_class='conversation' AND rt.target_kind='resident_agent')) AND r.scope=$8 AND r.project_id=$4 AND (r.scope<>'personal' OR r.owner_id=$6)
-   AND r.enabled AND rt.enabled AND NOT rt.paused_auth ORDER BY r.id,rt.id`, src.ID, kind, ref, src.ProjectID, in.routeID, src.OwnerID, in.routeScriptRef, src.Scope, in.RouteResidentRef, in.RouteHealthRef, in.threadRouteTargetID)
+   OR ($10<>'' AND rs.source_kind='project_health' AND rs.source_ref=$10)
+   OR ($13 AND rs.source_kind='my_case_interactions' AND rs.source_ref='self'))
+ WHERE (rs.id IS NOT NULL OR r.id=$5 OR (rt.id=$11 AND r.delivery_class='conversation' AND rt.target_kind='resident_agent')) AND (
+   (r.scope=$8 AND r.project_id=$4 AND (r.scope<>'personal' OR r.owner_id=$6))
+   OR ($13 AND rs.source_kind='my_case_interactions' AND rs.source_ref='self' AND r.scope='personal' AND r.project_id=''
+       AND r.owner_id=$6 AND rt.authorized_by=$6 AND r.delivery_class='interaction' AND rt.target_kind='channel'))
+   AND r.enabled AND rt.enabled AND NOT rt.paused_auth ORDER BY (r.id=$12),r.id,rt.id`, src.ID, kind, ref, src.ProjectID, in.routeID, src.OwnerID, in.routeScriptRef, src.Scope, in.RouteResidentRef, in.RouteHealthRef, in.threadRouteTargetID, DefaultCaseRouteID(src.ProjectID), personalCase)
 	if err != nil {
 		return err
 	}
@@ -417,9 +431,23 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 		return err
 	}
 	seenTargets := map[string]bool{}
+	// Explicit bindings are evaluated first. Only suppress overlapping defaults.
+	var explicitCaseRoute, explicitCoordinator bool
 	cooldowns := map[string]bool{}
 	for _, c := range candidates {
+		if in.caseStage != "" {
+			if !(c.targetKind == in.caseStage || in.caseStage == "human" && c.targetKind == "channel") || c.deliveryClass != "interaction" {
+				continue
+			}
+		} else if IsWorkSessionTarget(c.targetKind) {
+			// Permissions and questions addressed to the user have no delegated responder.
+			continue
+		}
 		if c.targetKind == "protocol" && (e.SubjectKind == "case" || e.CircuitBroken) {
+			continue
+		}
+		// The Case owner is resolved against the original interaction at delivery time.
+		if IsWorkSessionTarget(c.targetKind) && (c.deliveryClass != "interaction" || in.InteractionID == "" || in.workCaseID == "" || e.SubjectKind != "session") {
 			continue
 		}
 		if c.targetKind == "in_app" || in.threadCaseID != "" && (c.targetRowID == in.threadRouteTargetID || c.targetKind == "session" && c.targetID == in.threadSessionID) {
@@ -432,6 +460,17 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 		}
 		if !linked && c.routeID != in.routeID && (len(c.severities) > 0 && !slices.Contains(c.severities, e.Severity) || !MatchesEvent(c.filter, e)) {
 			continue
+		}
+		if IsWorkSessionTarget(c.targetKind) {
+			if c.routeID == DefaultCaseRouteID(src.ProjectID) {
+				if explicitCaseRoute || explicitCoordinator && c.targetKind == "project_coordinator" {
+					continue
+				}
+			} else if c.targetKind == "case_owner" {
+				explicitCaseRoute = true
+			} else {
+				explicitCoordinator = true
+			}
 		}
 		if seenTargets[c.targetRowID] {
 			continue
@@ -467,8 +506,15 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 			return err
 		}
 		due := now
-		if in.InteractionID != "" && c.targetKind == "channel" {
-			due = now.Add(time.Duration(c.policy.DelayExternalSeconds) * time.Second)
+		if in.InteractionID != "" && in.caseStage == "" {
+			switch c.targetKind {
+			case "channel":
+				due = now.Add(time.Duration(c.policy.DelayExternalSeconds) * time.Second)
+			case "session", "resident_agent", "project_coordinator":
+				if c.deliveryClass == "interaction" {
+					due = now.Add(time.Duration(c.policy.DelaySessionSeconds) * time.Second)
+				}
+			}
 		}
 		appID := ""
 		targetKind, targetID := c.targetKind, c.targetID

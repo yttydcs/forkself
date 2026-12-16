@@ -1,0 +1,7 @@
+interface:
+  display_name: "用 Case 推进"
+  short_description: "显式选择用 Case 推进工作，按需分工并把修复交回原会话复查。"
+  default_prompt: "请用 $case-drive 推进这个需求，验收通过后给我交付证据。"
+
+policy:
+  allow_implicit_invocation: false

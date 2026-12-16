@@ -139,6 +139,97 @@ func TestFleetPGEnrollmentHeartbeatAndRowIsolation(t *testing.T) {
 	status(t, err, "UNAUTHORIZED")
 }
 
+func TestFleetPGOwnerProjectCatalogScope(t *testing.T) {
+	pool := fresh(t)
+	r := fleetFor(t, pool)
+	ctx := t.Context()
+	n := enroll(t, r, "owner", "catalog", fleetReport("catalog-1"))
+	exec(t, pool, `INSERT INTO aib_cp_projects(id,owner_id,record,created_at)
+        VALUES ('p','owner','{}',now()),('other','other','{}',now());
+        INSERT INTO aib_cp_project_members VALUES ('p','owner','owner',now()),('other','other','owner',now())`)
+	request := fleet.InspectionRequest{MachineID: n.MachineID, HarnessID: "codex", Kind: "catalog",
+		ProjectID: "p", RefreshPolicy: "auto", ExpiresAt: now.Add(time.Minute)}
+	check := func(cwd, scope, code string) {
+		t.Helper()
+		request.Cwd = cwd
+		_, cmd, _, err := r.QueueInspection(ctx, "owner", request, now)
+		if code != "" {
+			status(t, err, code)
+			return
+		}
+		must(t, err)
+		if cmd.Payload["scopeCwd"] != scope || cmd.Payload["cwd"] != cwd || cmd.Payload["projectId"] != request.ProjectID {
+			t.Fatalf("unexpected catalog scope %#v", cmd.Payload)
+		}
+	}
+	const managed = "/workspace/.aib-workspaces/projects/p"
+	check(managed, managed, "")
+	check(managed+"/sub", "", "PROJECT_DIRECTORY_DENIED")
+	check("/workspace/.aib-workspaces/projects/other", "", "PROJECT_DIRECTORY_DENIED")
+	request.ProjectID = "other"
+	check("/workspace/.aib-workspaces/projects/other", "", "PROJECT_DIRECTORY_DENIED")
+	request.ProjectID, request.RefreshPolicy = "p", "force"
+	exec(t, pool, `INSERT INTO aib_cp_workspaces(id,project_id,owner_id,machine_id,status,path,record)
+        VALUES ('main','p','owner',$1,'ready','/workspace/main','{"workspace":{"kind":"main"}}'),
+               ('stale','p','owner',$1,'failed','/workspace/stale','{}'),
+               ('outside','p','owner',$1,'ready','/outside','{}')`, n.MachineID)
+	exec(t, pool, `INSERT INTO aib_cp_locations(id,project_id,machine_id,record)
+        VALUES ('attached','p',$1,'{"cwd":"/workspace/attached"}')`, n.MachineID)
+	check("/workspace/main", "/workspace/main", "")
+	check("/workspace/attached", "/workspace/attached", "")
+	check("/workspace/main/sub", "", "PROJECT_DIRECTORY_DENIED")
+	check("/workspace/stale", "", "PROJECT_DIRECTORY_DENIED")
+	check("/outside", "", "ROOT_DENIED")
+	check(managed, "", "PROJECT_DIRECTORY_DENIED")
+	check("", "", "PROJECT_DIRECTORY_DENIED")
+	exec(t, pool, "DELETE FROM aib_cp_project_members WHERE user_id='owner'")
+	check("/workspace/main", "", "PROJECT_DIRECTORY_DENIED")
+}
+
+func TestFleetPGWindowsProjectCatalogScope(t *testing.T) {
+	pool := fresh(t)
+	r := fleetFor(t, pool)
+	ctx := t.Context()
+	report := fleetReport("windows-1")
+	report.OS, report.Roots = "windows", []string{`C:\Projects\`}
+	n := enroll(t, r, "owner", "catalog", report)
+	exec(t, pool, `INSERT INTO aib_cp_projects(id,owner_id,record,created_at) VALUES ('p','other','{}',now());
+        INSERT INTO aib_cp_project_members VALUES ('p','owner','editor',now())`)
+	req := fleet.InspectionRequest{MachineID: n.MachineID, HarnessID: "codex", Kind: "catalog",
+		ProjectID: "p", Cwd: `C:\Projects\.aib-workspaces\projects\p`, ExpiresAt: now.Add(time.Minute)}
+	_, cmd, _, err := r.QueueInspection(ctx, "owner", req, now)
+	must(t, err)
+	if cmd.Payload["scopeCwd"] != req.Cwd {
+		t.Fatalf("managed Windows scope %#v", cmd.Payload)
+	}
+	req.Kind = "native_sessions"
+	_, cmd, _, err = r.QueueInspection(ctx, "owner", req, now)
+	must(t, err)
+	if cmd.Payload["scopeCwd"] == req.Cwd {
+		t.Fatal("catalog probing also granted native history access")
+	}
+	const attached = `C:\Projects\Main`
+	exec(t, pool, `INSERT INTO aib_cp_workspaces(id,project_id,owner_id,machine_id,status,path,record)
+        VALUES ('main','p','owner',$1,'ready',$2,'{}')`, n.MachineID, attached)
+	req.Kind, req.Cwd = "catalog", "c:/projects/main"
+	_, cmd, _, err = r.QueueInspection(ctx, "owner", req, now)
+	must(t, err)
+	if cmd.Payload["scopeCwd"] != attached {
+		t.Fatalf("attached Windows scope %#v", cmd.Payload)
+	}
+	req.Cwd = `C:\Projects\case-worktree`
+	_, _, _, err = r.QueueInspection(ctx, "owner", req, now)
+	status(t, err, "PROJECT_DIRECTORY_DENIED")
+	tx, err := pool.Begin(ctx)
+	must(t, err)
+	defer tx.Rollback(ctx)
+	_, cmd, _, err = r.QueueCaseCatalogTx(ctx, tx, "owner", req, now)
+	must(t, err)
+	if cmd.Payload["scopeCwd"] != req.Cwd || cmd.Payload["forceRefresh"] != true {
+		t.Fatalf("internal Case catalog scope %#v", cmd.Payload)
+	}
+}
+
 func TestFleetPGCatalogObservationFences(t *testing.T) {
 	pool := fresh(t)
 	r := fleetFor(t, pool)

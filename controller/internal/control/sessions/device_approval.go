@@ -84,6 +84,11 @@ func (r *Repository) ResolveDeviceApproval(ctx context.Context, owner, session, 
 		if err != nil {
 			return err
 		}
+		if option == "allow" && previous != "idle" {
+			if err := admitTurn(ctx, tx, Command{SessionID: s.ID, continuation: true}); err != nil {
+				return err
+			}
+		}
 		batch, err := prepareEvents(Ingest{Events: []contract.IncomingEvent{{EventID: newID("event_"), Type: "permission_resolved", Data: map[string]any{"requestId": id, "optionId": option}}}})
 		if err != nil {
 			return err

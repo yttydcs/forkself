@@ -18,6 +18,11 @@ type Command struct {
 	Type      string         `json:"type"`
 	Payload   map[string]any `json:"payload"`
 	CreatedAt time.Time      `json:"createdAt"`
+
+	// Admission context is controller-local and never part of the Node wire format.
+	envelope     string
+	delegatedBy  string
+	continuation bool
 }
 
 type CommandResult struct {
@@ -101,6 +106,15 @@ func (r *Repository) QueueTx(ctx context.Context, tx pgx.Tx, target Instance, c 
 func insertCommand(ctx context.Context, tx pgx.Tx, target Instance, c Command, epoch int64, now time.Time) error {
 	if c.Type == "open" {
 		if err := admitOpen(ctx, tx, target, c.SessionID); err != nil {
+			return err
+		}
+	}
+	switch c.Type {
+	case "permission", "permission_reply":
+		c.continuation = true
+		fallthrough
+	case "open", "message":
+		if err := admitTurn(ctx, tx, c); err != nil {
 			return err
 		}
 	}

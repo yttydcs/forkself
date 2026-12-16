@@ -98,8 +98,13 @@ func (a *App) selectPoolAccount(ctx context.Context, tx pgx.Tx, inventory *resou
 			!rec.Subscription.HasPayload || slices.Contains(request.ExcludedAccounts, id) || !resources.AccountHealthy(current.AccountHealth[id], now) {
 			return resources.PoolCandidate{}, false
 		}
+		available, err := resources.AccountAvailableTx(ctx, tx, request.OwnerID, "", id)
+		if err != nil || !available {
+			queryErr = err
+			return resources.PoolCandidate{}, false
+		}
 		var quota resources.AccountQuotaSummary
-		err := tx.QueryRow(ctx, `SELECT q.record||jsonb_build_object('quotaStatus','available','machineId',q.machine_id)
+		err = tx.QueryRow(ctx, `SELECT q.record||jsonb_build_object('quotaStatus','available','machineId',q.machine_id)
 			FROM aib_cp_account_quota q JOIN aib_cp_account_bindings b USING(machine_id,harness_id,purpose)
 			WHERE b.account_id=$1 AND q.payload_hash=$2 AND q.record->>'bindingGeneration'=b.record->>'bindingGeneration'
 			ORDER BY q.observed_at DESC LIMIT 1`, id, rec.Subscription.PayloadHash).Scan(&quota)

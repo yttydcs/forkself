@@ -20,6 +20,9 @@ func MigrateTx(ctx context.Context, tx pgx.Tx) error {
 	if _, e := tx.Exec(ctx, Schema); e != nil {
 		return e
 	}
+	if _, e := tx.Exec(ctx, CollaborationSchema); e != nil {
+		return e
+	}
 	for _, p := range Templates() {
 		slots := []string{}
 		for _, n := range p.Nodes {

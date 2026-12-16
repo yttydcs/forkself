@@ -60,6 +60,9 @@ type Handler struct {
 	MessageSkills         MessageSkills
 	MessageSkillsLock     func() func()
 	ProjectTemplates      ProjectTemplates
+	JoinWorkDelegate      func(ctx context.Context, tx pgx.Tx, projectID, ownerID, caseID, parentID, childID string) error
+
+	InitializeProjectMessages func(context.Context, string) error
 }
 
 type ProjectTemplateSummary struct {

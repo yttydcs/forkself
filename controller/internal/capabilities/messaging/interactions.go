@@ -24,27 +24,31 @@ type InteractionResolution struct {
 }
 
 type MessageInteraction struct {
-	ID              string                      `json:"id"`
-	Scope           string                      `json:"scope"`
-	ProjectID       string                      `json:"projectId,omitempty"`
-	OwnerID         string                      `json:"ownerId"`
-	SubjectKind     string                      `json:"subjectKind"`
-	SubjectID       string                      `json:"subjectId"`
-	SubjectName     string                      `json:"subjectName,omitempty"`
-	RequestRef      string                      `json:"requestRef"`
-	Title           string                      `json:"title"`
-	Summary         string                      `json:"summary"`
-	Details         map[string]any              `json:"details,omitempty"`
-	Options         []contract.PermissionOption `json:"options"`
-	Status          string                      `json:"status"` // open | resolved | expired | canceled | superseded
-	Resolution      *InteractionResolution      `json:"resolution,omitempty"`
-	Version         int64                       `json:"version"`
-	CanRespond      bool                        `json:"canRespond"`
-	ExpiresAt       *time.Time                  `json:"expiresAt,omitempty"`
-	CreatedAt       time.Time                   `json:"createdAt"`
-	InteractionKind string                      `json:"-"`
-	EventType       string                      `json:"-"`
-	UpdatedAt       time.Time                   `json:"updatedAt"`
+	CaseStage        string                      `json:"caseStage,omitempty"`
+	EscalationReason string                      `json:"escalationReason,omitempty"`
+	WorkCaseID       string                      `json:"workCaseId,omitempty"`
+	CaseOwnerReply   bool                        `json:"caseOwnerReply,omitempty"`
+	ID               string                      `json:"id"`
+	Scope            string                      `json:"scope"`
+	ProjectID        string                      `json:"projectId,omitempty"`
+	OwnerID          string                      `json:"ownerId"`
+	SubjectKind      string                      `json:"subjectKind"`
+	SubjectID        string                      `json:"subjectId"`
+	SubjectName      string                      `json:"subjectName,omitempty"`
+	RequestRef       string                      `json:"requestRef"`
+	Title            string                      `json:"title"`
+	Summary          string                      `json:"summary"`
+	Details          map[string]any              `json:"details,omitempty"`
+	Options          []contract.PermissionOption `json:"options"`
+	Status           string                      `json:"status"` // open | resolved | expired | canceled | superseded
+	Resolution       *InteractionResolution      `json:"resolution,omitempty"`
+	Version          int64                       `json:"version"`
+	CanRespond       bool                        `json:"canRespond"`
+	ExpiresAt        *time.Time                  `json:"expiresAt,omitempty"`
+	CreatedAt        time.Time                   `json:"createdAt"`
+	InteractionKind  string                      `json:"-"`
+	EventType        string                      `json:"-"`
+	UpdatedAt        time.Time                   `json:"updatedAt"`
 }
 
 func PermissionOptionExternalAllowed(requestID, optionID, kind string) bool {
@@ -82,6 +86,11 @@ func (s *Store) RunSessionOutbox(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			if d.control.ReconcileCaseRequests != nil {
+				if err := d.control.ReconcileCaseRequests(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("could not reconcile Case handoffs: %v", err)
+				}
+			}
 		case <-d.outboxWake:
 		}
 	}
@@ -92,7 +101,11 @@ func (item MessageInteraction) AllowsFreeText() bool {
 }
 
 func (s *Store) InteractionPlatformEvent(ctx context.Context, item MessageInteraction) (PlatformEvent, error) {
-	event, err := ScanPlatformEvent(s.Pool.QueryRow(ctx, "SELECT "+EventFields+` FROM aib_events
+	return interactionEvent(ctx, s.Pool, item)
+}
+
+func interactionEvent(ctx context.Context, db pgutil.DB, item MessageInteraction) (PlatformEvent, error) {
+	event, err := ScanPlatformEvent(db.QueryRow(ctx, "SELECT "+EventFields+` FROM aib_events
  WHERE subject_kind='session' AND subject_id=$1 AND payload ? 'interactionId' AND payload->>'interactionId'=$2
  AND event_type IN ('session.permission.requested','agent.question','agent.report','agent.notice')
  AND source_id IN (SELECT id FROM aib_event_sources WHERE kind='system' AND origin_kind='session' AND origin_ref=$1)
@@ -109,7 +122,7 @@ func ScanMessageInteraction(row pgx.Row) (MessageInteraction, error) {
 	err := row.Scan(
 		&item.ID, &item.Scope, &item.ProjectID, &item.OwnerID, &item.SubjectKind, &item.SubjectID,
 		&item.RequestRef, &item.Title, &item.Summary, &detailsRaw, &optionsRaw,
-		&item.Status, &resRaw, &item.Version, &item.ExpiresAt, &item.CreatedAt, &item.UpdatedAt, &item.InteractionKind, &item.EventType,
+		&item.Status, &resRaw, &item.Version, &item.ExpiresAt, &item.CreatedAt, &item.UpdatedAt, &item.InteractionKind, &item.EventType, &item.WorkCaseID, &item.CaseOwnerReply, &item.CaseStage, &item.EscalationReason,
 	)
 	if err != nil {
 		return item, err
@@ -132,7 +145,7 @@ func ScanMessageInteraction(row pgx.Row) (MessageInteraction, error) {
 	return item, nil
 }
 
-const InteractionFields = `id,scope,project_id,owner_id,subject_kind,subject_id,request_ref,title,summary,details,options,status,resolution,version,expires_at,created_at,updated_at,interaction_kind,event_type`
+const InteractionFields = `id,scope,project_id,owner_id,subject_kind,subject_id,request_ref,title,summary,details,options,status,resolution,version,expires_at,created_at,updated_at,interaction_kind,event_type,work_case_id,case_owner_reply,case_stage,escalation_reason`
 
 func LoadMessageInteraction(ctx context.Context, db pgutil.DB, id string) (MessageInteraction, error) {
 	item, err := ScanMessageInteraction(db.QueryRow(ctx, "SELECT "+InteractionFields+" FROM aib_interactions WHERE id=$1", id))

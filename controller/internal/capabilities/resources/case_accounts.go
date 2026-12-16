@@ -17,6 +17,13 @@ type AccountSelection struct {
 	Secret                         []byte `json:"-"`
 }
 
+// AccountAvailableTx excludes saturated accounts before applying pool preferences.
+func AccountAvailableTx(ctx context.Context, tx pgx.Tx, owner, project, account string) (bool, error) {
+	var available bool
+	err := tx.QueryRow(ctx, `SELECT aib_cp_account_available($1,$2,$3)`, owner, project, account).Scan(&available)
+	return available, err
+}
+
 // EligiblePreference checks the current machine catalog, purpose and scope's
 // pool grants in the caller's transaction. Empty vendor means ineligible.
 type EligiblePreference func(context.Context, pgx.Tx, Preference) (string, error)
@@ -48,7 +55,8 @@ func (s *Store) SelectTx(ctx context.Context, tx pgx.Tx, owner, project, machine
 		rows, err := tx.Query(ctx, `SELECT a.record,coalesce(h.record,'{}'),EXISTS(SELECT 1 FROM aib_cp_account_bindings b WHERE b.account_id=a.id),
  EXISTS(SELECT FROM aib_cp_account_bindings b WHERE b.account_id=a.id AND b.machine_id=$3 AND b.harness_id=$4 AND b.purpose='default' AND b.pool_id=$5)
  FROM aib_res_records a LEFT JOIN aib_res_account_health h ON h.id=a.id
- WHERE a.id=ANY($1) AND a.record->>'ownerId'=$2 ORDER BY a.id FOR SHARE OF a`, pool.AccountIDs, pool.OwnerID, machine, p.HarnessID, p.AccountPoolID)
+ WHERE a.id=ANY($1) AND a.record->>'ownerId'=$2 AND aib_cp_account_available($6,$7,a.id)
+ ORDER BY a.id FOR SHARE OF a`, pool.AccountIDs, pool.OwnerID, machine, p.HarnessID, p.AccountPoolID, owner, project)
 		if err != nil {
 			return none, err
 		}

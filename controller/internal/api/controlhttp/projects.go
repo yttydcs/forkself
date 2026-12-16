@@ -65,6 +65,11 @@ func (h *Handler) registerProjects(r api.Registrar) {
 				return 0, nil, err
 			}
 		}
+		if h.InitializeProjectMessages != nil {
+			if err := h.InitializeProjectMessages(req.Context(), project.ID); err != nil {
+				return 0, nil, err
+			}
+		}
 		return 201, project, nil
 	})
 	h.account(r, "GET /api/v1/projects/{id}", Account, false, h.project)

@@ -33,13 +33,15 @@ type agentMessageOptionInput struct {
 var RouteKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,120}$`)
 
 type AgentMessageInput struct {
-	RouteKey  string                    `json:"routeKey"`
-	Severity  string                    `json:"severity"`
-	EventType string                    `json:"eventType"`
-	Title     string                    `json:"title"`
-	Summary   string                    `json:"summary"`
-	Details   map[string]any            `json:"details"`
-	Options   []agentMessageOptionInput `json:"options"`
+	CaseOwnerReply bool                      `json:"caseOwnerReply"`
+	WorkCaseID     string                    `json:"workCaseId"`
+	RouteKey       string                    `json:"routeKey"`
+	Severity       string                    `json:"severity"`
+	EventType      string                    `json:"eventType"`
+	Title          string                    `json:"title"`
+	Summary        string                    `json:"summary"`
+	Details        map[string]any            `json:"details"`
+	Options        []agentMessageOptionInput `json:"options"`
 }
 
 func (d *Store) ObservesSession(scope, id, owner, project, resident, eventType string) bool {

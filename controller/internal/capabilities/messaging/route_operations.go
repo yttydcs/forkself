@@ -113,6 +113,12 @@ func (s *Store) Routes(ctx context.Context, a Actor, r Request, hooks RouteHooks
 		}
 		if in.Policy != nil {
 			rt.Policy = *in.Policy
+		} else if rt.Scope == "personal" && in.Sources != nil && slices.ContainsFunc(*in.Sources, func(src RouteSourceInput) bool {
+			return src.SourceKind == personalCaseSource
+		}) {
+			rt.Policy.DelayExternalSeconds = 3
+		} else if rt.Scope == "project" && rt.DeliveryClass == "interaction" {
+			rt.Policy = projectInteractionPolicy()
 		}
 		rt.Policy, err = NormalizeRoutePolicy(rt.Policy)
 		if err != nil {
@@ -129,32 +135,7 @@ func (s *Store) Routes(ctx context.Context, a Actor, r Request, hooks RouteHooks
 			rt.Targets = []RouteTargetBinding{}
 		}
 		err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-			if err := LockRouteMessageAssets(ctx, tx, rt.Sources, rt.Targets); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO aib_message_routes
- (id,scope,project_id,owner_id,name,description,delivery_class,enabled,policy,version,created_at,updated_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)`,
-				rt.ID, rt.Scope, rt.ProjectID, rt.OwnerID, rt.Name, rt.Description, rt.DeliveryClass, rt.Enabled, rt.Policy, rt.Version, now); err != nil {
-				return err
-			}
-			for _, b := range rt.Sources {
-				if _, err := tx.Exec(ctx, `INSERT INTO aib_route_sources
- (id,route_id,source_kind,source_ref,emitter_mode,event_types,severities,filter,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-					b.ID, rt.ID, b.SourceKind, b.SourceRef, b.EmitterMode, b.EventTypes, b.Severities, b.Filter, b.CreatedAt); err != nil {
-					return err
-				}
-			}
-			for _, t := range rt.Targets {
-				if _, err := tx.Exec(ctx, `INSERT INTO aib_route_targets
- (id,route_id,target_kind,target_id,target_config,authorized_by,enabled,paused_auth,allowed_scopes,created_at,updated_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,false,$8,$9,$9)`,
-					t.ID, rt.ID, t.TargetKind, t.TargetID, t.TargetConfig.Stored(), t.AuthorizedBy, t.Enabled, t.AllowedScopes, t.CreatedAt); err != nil {
-					return err
-				}
-			}
-			return nil
+			return insertRouteTx(ctx, tx, rt)
 		})
 		if err != nil {
 			return 0, nil, err
@@ -426,7 +407,7 @@ func (s *Store) routeSource(ctx context.Context, a Actor, route MessageRoute, in
 	mode := in.EmitterMode
 	if mode == "" {
 		switch in.SourceKind {
-		case "session", "project_sessions":
+		case "session", "project_sessions", personalCaseSource:
 			mode = "lifecycle"
 		default:
 			mode = "stream"
@@ -474,6 +455,16 @@ func (s *Store) routeSource(ctx context.Context, a Actor, route MessageRoute, in
 	case "machine", "device":
 		if !hooks.SourceVisible(in.SourceKind, ref, route) {
 			return RouteSourceBinding{}, Forbidden()
+		}
+	case personalCaseSource:
+		if route.Scope != "personal" || route.OwnerID != a.UserID || route.ProjectID != "" || route.DeliveryClass != "interaction" ||
+			ref != "self" || mode != "lifecycle" {
+			return RouteSourceBinding{}, invalid("My Case reminders require a personal interaction route with sourceRef self.")
+		}
+		for _, eventType := range in.EventTypes {
+			if !caseReminderEvent(eventType) {
+				return RouteSourceBinding{}, invalid("My Case reminders support only agent.question and session.permission.requested.")
+			}
 		}
 	case "project_sessions":
 		if route.Scope == "system" {
@@ -538,7 +529,14 @@ func (s *Store) routeTarget(ctx context.Context, a Actor, route MessageRoute, in
 		return RouteTargetBinding{}, invalid("Unsupported route targetKind.")
 	}
 	targetID := strings.TrimSpace(in.TargetID)
-	if in.TargetKind == "in_app" {
+	if IsWorkSessionTarget(in.TargetKind) {
+		if route.Scope != "project" || route.DeliveryClass != "interaction" || route.ProjectID == "" || targetID != route.ProjectID {
+			return RouteTargetBinding{}, invalid("A dynamic Case recipient requires a project interaction route and its project ID.")
+		}
+		if err := a.authorizeSubscriptionModule("session"); err != nil {
+			return RouteTargetBinding{}, err
+		}
+	} else if in.TargetKind == "in_app" {
 		if targetID == "" {
 			targetID = a.UserID
 		}
@@ -607,6 +605,18 @@ func (s *Store) routeTarget(ctx context.Context, a Actor, route MessageRoute, in
 func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in MessageRouteInput, hooks RouteHooks) ([]RouteSourceBinding, []RouteTargetBinding, error) {
 	var sources []RouteSourceBinding
 	var targets []RouteTargetBinding
+	if rt.DeliveryClass != "interaction" {
+		if rt.Policy.DelaySessionSeconds != 0 {
+			return nil, nil, invalid("Only interaction routes can delay session reminders.")
+		}
+		if in.Targets == nil {
+			for _, t := range rt.Targets {
+				if IsWorkSessionTarget(t.TargetKind) {
+					return nil, nil, invalid("Remove dynamic Case recipients before changing the route class.")
+				}
+			}
+		}
+	}
 	if in.Sources != nil {
 		sources = make([]RouteSourceBinding, 0, len(*in.Sources))
 		for _, input := range *in.Sources {
@@ -628,6 +638,23 @@ func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in 
 				return nil, nil, err
 			}
 			targets = append(targets, binding)
+		}
+	}
+	allSources, allTargets := sources, targets
+	if in.Sources == nil {
+		allSources = rt.Sources
+	}
+	if in.Targets == nil {
+		allTargets = rt.Targets
+	}
+	if slices.ContainsFunc(allSources, func(src RouteSourceBinding) bool { return src.SourceKind == personalCaseSource }) {
+		if rt.Scope != "personal" || rt.DeliveryClass != "interaction" || rt.OwnerID != a.UserID || len(allTargets) == 0 {
+			return nil, nil, invalid("My Case reminders require a personal interaction route with a channel.")
+		}
+		for _, target := range allTargets {
+			if target.TargetKind != "channel" || target.AuthorizedBy != rt.OwnerID {
+				return nil, nil, invalid("My Case reminders can only use your own channels.")
+			}
 		}
 	}
 	return sources, targets, nil

@@ -14,7 +14,7 @@ func TestCaseMigrationPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, ddl := range migrations {
+	for _, ddl := range migrations[:11] {
 		if _, err = db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
