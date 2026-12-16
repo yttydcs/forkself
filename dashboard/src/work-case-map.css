@@ -1,0 +1,123 @@
+.work-case-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  container: work-case-map / inline-size;
+  min-width: 0;
+  color: var(--foreground);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+.wcm-tools, .work-case-map h4, .wcm-session, .wcm-deps, .wcm-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wcm-tools { justify-content: space-between; flex-wrap: wrap }
+.wcm-tools > * { flex: none; white-space: nowrap }
+.wcm-board, .wcm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr));
+  align-items: start;
+  gap: var(--space-6) var(--space-4);
+}
+.wcm-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--space-3);
+}
+.work-case-map h4 { margin: 0; font-size: var(--text-base); font-weight: 600 }
+.work-case-map [data-state] { --task-color: var(--muted-foreground) }
+.work-case-map [data-state="in_review"] { --task-color: var(--warning) }
+.work-case-map [data-state="done"] { --task-color: var(--success) }
+.work-case-map [data-state="changes_requested"] { --task-color: var(--destructive) }
+.wcm-column h4 svg { color: var(--task-color) }
+.wcm-empty { padding: var(--space-8) 0; color: var(--muted-foreground); text-align: center }
+.wcm-card {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.wcm-card:hover, .wcm-card:focus-within { border-color: var(--border-strong); box-shadow: var(--shadow-sm) }
+.wcm-open, button.wcm-session { border: 0; background: none; cursor: pointer; padding: 0; text-align: left }
+.wcm-open { color: inherit; max-width: 100%; font: inherit; font-size: var(--text-body); line-height: var(--leading-body) }
+.wcm-open strong { display: block; font-weight: 600; overflow-wrap: anywhere }
+.wcm-open::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-lg) }
+.wcm-open:focus-visible::after, button.wcm-session:focus-visible, .wcm-canceled summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.wcm-session, .wcm-deps, .wcm-state, .wcm-canceled {
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+  line-height: var(--leading-sm);
+}
+.wcm-assignment { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); max-width: 100%; width: 100% }
+.wcm-assignment .wcm-inactive { margin-left: auto; white-space: nowrap }
+.wcm-session { min-width: 0; max-width: 100%; min-height: var(--control-sm) }
+button.wcm-session { position: relative }
+.wcm-session svg { flex-shrink: 0 }
+.wcm-session > span { overflow-wrap: anywhere }
+button.wcm-session:is(:hover, :focus-visible) { color: var(--foreground); text-decoration: underline }
+.wcm-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--task-color) }
+.wcm-card .wcm-inactive { --task-color: var(--warning) }
+.wcm-card[data-state="changes_requested"] .wcm-state { color: var(--destructive) }
+.wcm-canceled summary { cursor: pointer; width: fit-content }
+.wcm-grid { margin-top: var(--space-3) }
+.wcm-legend, .wcm-no-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0 0 calc(-1 * var(--space-3));
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+.wcm-legend span { display: inline-flex; align-items: center; gap: var(--space-2) }
+.wcm-legend span::before { content: ''; width: 32px; border-top: 2px solid currentColor }
+.wcm-legend .wcm-review-key::before { border-top-style: dashed }
+.wcm-scroll {
+  min-width: 0;
+  max-height: min(65vh, 640px);
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: radial-gradient(var(--border) 0.8px, transparent 1px) 0 0 / 16px 16px var(--surface-subtle);
+}
+.wcm-canvas { position: relative; margin-inline: auto; width: var(--map-width); height: var(--map-height) }
+.wcm-canvas > svg { position: absolute; inset: 0; pointer-events: none; color: var(--muted-foreground) }
+.wcm-canvas > svg > path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round }
+.wcm-canvas > svg > path[data-relation="review"] { stroke-dasharray: 5 4 }
+.wcm-canvas > svg > path.is-dimmed { opacity: 0.2 }
+.wcm-node { position: absolute; width: var(--node-width); height: var(--node-height) }
+.wcm-node .wcm-card { height: 100%; gap: var(--space-1); padding: var(--space-3) }
+.wcm-node .wcm-assignment { display: grid; grid-template-columns: minmax(0, 1fr) }
+.wcm-node .wcm-assignment:has(.wcm-inactive) { grid-template-columns: minmax(0, 1fr) auto }
+.wcm-node .wcm-session > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.wcm-node .wcm-card strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.wcm-node .wcm-card:is(:hover, :focus-within) { border-color: var(--task-color) }
+.work-case-map .notice { overflow-wrap: anywhere }
+@container work-case-map (min-width: 625px) {
+  .wcm-origin, .wcm-parents { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+}
+@container work-case-map (max-width: 624px) {
+  .wcm-scroll { overflow: visible; max-height: none; border: 0; background: none }
+  .wcm-canvas { display: grid; gap: var(--space-3); width: 100%; height: auto }
+  .wcm-canvas > svg, .wcm-legend { display: none }
+  .wcm-node { position: static; width: auto; height: auto; min-width: 0 }
+  .wcm-node .wcm-card { height: auto }
+  .wcm-node:has(.wcm-origin) { border-left: 1px dashed var(--border-strong); padding-left: var(--space-3) }
+  .wcm-parents, .wcm-origin { display: block; color: var(--muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere }
+  .wcm-origin:not(.sr-only) { margin-bottom: var(--space-1) }
+}
+@container work-case-map (min-width: 656px) and (max-width: 879px) {
+  .wcm-board:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@container work-case-map (max-width: 300px) {
+  .wcm-tools > .button { margin-left: auto }
+}

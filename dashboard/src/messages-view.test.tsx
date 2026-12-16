@@ -4,6 +4,7 @@ import { StatusDot } from './messages-icons'
 import { PlatformApi } from './api'
 import { EmailActionConfirmView } from './email-action-confirm-view'
 import { InformationWorkspace } from './memory-workspace'
+import { parseMessageInteraction, parseMessageRoute } from './message-contract'
 import type {
   EventDelivery,
   EventSource,
@@ -390,6 +391,177 @@ afterEach(() => {
 })
 
 describe('Unified Message Flow (M1 + M2 + M3)', () => {
+  it('preserves ordinary project delays and hides them for dynamic Case handoffs', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    render(<MessagesView api={api} active selection={{ view: 'routes' }} projects={sampleProjects} />)
+    fireEvent.click(await screen.findByRole('button', { name: /归属空间/ }))
+    fireEvent.click(screen.getByRole('option', { name: /项目 · 核心服务/ }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '交互审批' }), { button: 0 })
+    const seconds = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value
+    expect(seconds('指定会话延迟（秒）')).toBe('60')
+    expect(seconds('外部渠道延迟（秒）')).toBe('180')
+    expect(screen.queryByRole('option', { name: '我的 Case 待处理' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'project_coordinator' } })
+    expect(screen.queryByLabelText('目标 1 实例')).toBeNull()
+    expect(screen.getByText(/仅由已指定的项目总控接手/)).toBeTruthy()
+    expect(screen.queryByText(/按需启动独立总控/)).toBeNull()
+    expect(screen.queryByLabelText('指定会话延迟（秒）')).toBeNull()
+    expect(screen.queryByLabelText('外部渠道延迟（秒）')).toBeNull()
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'in_app' } })
+    fireEvent.change(screen.getByLabelText('指定会话延迟（秒）'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText('外部渠道延迟（秒）'), { target: { value: '0' } })
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '通知推送' }), { button: 0 })
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '交互审批' }), { button: 0 })
+    expect(seconds('指定会话延迟（秒）')).toBe('0')
+    expect(seconds('外部渠道延迟（秒）')).toBe('0')
+  })
+
+  it('requires an explicit personal channel for my Case reminders across current and future projects', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const other = { ...webhookChannel, id: 'ch_other', ownerId: 'user_other', name: '其他用户的渠道' }
+    vi.spyOn(api, 'channels').mockImplementation(async (p) => ({
+      channels: p?.scope === 'personal' ? [webhookChannel, other] : [feishuChannel],
+    }))
+    const create = vi.spyOn(api, 'createMessageRoute').mockResolvedValue({ route: sampleRoute })
+    render(<MessagesView api={api} active selection={{ view: 'routes' }} projects={sampleProjects} />)
+    fireEvent.change(await screen.findByLabelText(/路由名称/), { target: { value: '仅本人 Case 提醒' } })
+    const sources = within(screen.getByLabelText('消息源 1 类型'))
+    expect(sources.queryByRole('option', { name: '我的 Case 待处理' })).toBeNull()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '交互审批' }), { button: 0 })
+    expect(sources.getByRole('option', { name: '我的 Case 待处理' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('消息源 1 类型'), { target: { value: 'my_case_interactions' } })
+    expect(screen.getByText(/本人发起的项目 Case.*以后创建的项目/)).toBeTruthy()
+    expect(screen.queryByLabelText('消息源 1 实例')).toBeNull()
+    expect(screen.queryByLabelText('消息源 1 标识')).toBeNull()
+    expect((screen.getByLabelText('消息源 1 发射模式') as HTMLSelectElement).disabled).toBe(true)
+    expect((screen.getByLabelText('外部渠道延迟（秒）') as HTMLInputElement).value).toBe('3')
+    expect(screen.queryByLabelText('指定会话延迟（秒）')).toBeNull()
+    expect(screen.queryByLabelText('重复告警冷却（秒）')).toBeNull()
+    expect(screen.queryByText(/超时处理/)).toBeNull()
+    expect(screen.getByText(/仅对权限请求和直接向本人提出的问题生效.*转交本人后立即通知/)).toBeTruthy()
+    expect((screen.getByRole('tab', { name: '通知推送' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(screen.getByLabelText('目标 1 类型')).getAllByRole('option')).toHaveLength(1)
+    const channel = await screen.findByLabelText('目标 1 实例') as HTMLSelectElement
+    expect(Array.from(channel.options, (o) => o.value)).toEqual(['', webhookChannel.id])
+    expect(channel.value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: '创建路由' }))
+    expect(screen.getByText(/只能发送到本人的个人渠道/)).toBeTruthy()
+    expect(create).not.toHaveBeenCalled()
+    fireEvent.change(channel, { target: { value: webhookChannel.id } })
+    const events = screen.getByLabelText('消息源 1 事件类型过滤')
+    fireEvent.change(events, { target: { value: 'session.failed' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建路由' }))
+    expect(screen.getByText(/只支持 agent.question 和 session.permission.requested/)).toBeTruthy()
+    expect(create).not.toHaveBeenCalled()
+    fireEvent.change(events, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建路由' }))
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0]).toMatchObject({
+      scope: 'personal', deliveryClass: 'interaction', policy: { delayExternalSeconds: 3 },
+      sources: [{ sourceKind: 'my_case_interactions', sourceRef: 'self', emitterMode: 'lifecycle' }],
+      targets: [{ targetKind: 'channel', targetId: webhookChannel.id }],
+    })
+  })
+
+  it.each([false, true])('keeps personal session sources with empty refs and explicit delays (includes Cases: %s)', async (withCases) => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const sources = [
+      { sourceKind: 'project_sessions', sourceRef: '', emitterMode: 'lifecycle', eventTypes: ['session.permission.requested'] },
+    ]
+    if (withCases) sources.push({ sourceKind: 'my_case_interactions', sourceRef: 'self', emitterMode: 'lifecycle', eventTypes: ['agent.question'] })
+    const route = parseMessageRoute({
+      ...sampleRoute, scope: 'personal', projectId: '', sources, policy: { delayExternalSeconds: 3 },
+      targets: [{ ...sampleRoute.targets[1], targetId: webhookChannel.id, to: 'original' }],
+    })
+    vi.spyOn(api, 'channels').mockResolvedValue({ channels: [webhookChannel] })
+    vi.spyOn(api, 'getMessageTopology').mockResolvedValue({ routes: [route], legacyEdges: [] })
+    const update = vi.spyOn(api, 'updateMessageRoute').mockResolvedValue({ route })
+    render(<MessagesView api={api} active selection={{ view: 'routes', routeId: route.id }} projects={[]} />)
+    await screen.findByText('仅接收个人会话的消息。')
+    const selected = (idx: number) => (screen.getByLabelText(`消息源 ${idx} 类型`) as HTMLSelectElement).selectedOptions[0].text
+    expect(selected(1)).toBe('个人全部会话')
+    if (withCases) expect(selected(2)).toBe('我的 Case 待处理')
+    expect(screen.queryByLabelText('消息源 1 标识')).toBeNull()
+    expect((screen.getByLabelText('外部渠道延迟（秒）') as HTMLInputElement).value).toBe('3')
+    fireEvent.click(screen.getByRole('button', { name: '保存路由' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1]).toMatchObject({
+      sources, policy: { delayExternalSeconds: 3 },
+      targets: [{ id: sampleRoute.targets[1].id, targetId: webhookChannel.id, to: 'original' }],
+    })
+  })
+
+  it('explains handoff without timers and links to the personal Case channel from the default project route', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const id = 'route_case_default_project_1'
+    const onSelect = vi.fn()
+    const personal = parseMessageRoute({
+      ...sampleRoute, id: 'personal_case', scope: 'personal', projectId: '', policy: { delayExternalSeconds: 3 },
+      sources: [{ sourceKind: 'my_case_interactions', sourceRef: 'self', emitterMode: 'lifecycle' }],
+      targets: [{ ...sampleRoute.targets[1], targetId: webhookChannel.id }],
+    })
+    const route: MessageRoute = {
+      ...sampleRoute,
+      id,
+      name: '自定义总控提醒名称',
+      policy: { delaySessionSeconds: 60, delayExternalSeconds: 180 },
+      targets: [
+        { ...sampleRoute.targets[0], routeId: id, targetKind: 'project_coordinator', targetId: 'project_1' },
+        { ...sampleRoute.targets[1], routeId: id },
+      ],
+    }
+    vi.spyOn(api, 'channels').mockImplementation(async (p) => ({ channels: p?.scope === 'personal' ? [webhookChannel] : [feishuChannel] }))
+    vi.spyOn(api, 'getMessageTopology').mockImplementation(async (p) =>
+      p?.projectId === 'project_1' ? { routes: [route], legacyEdges: [] } : { routes: p?.scope === 'personal' ? [personal] : [], legacyEdges: [] },
+    )
+    const update = vi.spyOn(api, 'updateMessageRoute').mockResolvedValue({ route })
+    render(<MessagesView api={api} active selection={{ view: 'routes', routeId: id }} projects={sampleProjects} onSelect={onSelect} />)
+    expect(await screen.findByText(/项目所有者的 Case.*按需启动独立总控/)).toBeTruthy()
+    expect(screen.getByText(/主动上报或无法接手.*不设时限.*不催办/)).toBeTruthy()
+    expect(screen.getByText(/权限请求由本人审批.*不能代批/)).toBeTruthy()
+    expect(screen.queryByRole('spinbutton')).toBeNull()
+    expect(screen.queryByText(/超时处理/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /查看个人渠道.*GitHub Webhook/ }))
+    expect(onSelect).toHaveBeenCalledWith({ view: 'channels', channelId: webhookChannel.id })
+    expect(within(screen.getByLabelText('目标消费端配置')).getByText(/已暂停时不另启会话/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'case_owner' } })
+    expect(screen.queryByText(/按需启动独立总控/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '保存路由' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1].policy?.delaySessionSeconds ?? 0).toBe(0)
+    expect(update.mock.calls[0][1].policy?.delayExternalSeconds).toBe(0)
+  })
+
+  it('routes project interactions to the current Case owner with independent reminder delays', async () => {
+    const api = makeApi({ isSiteAdmin: false })
+    stubEmptyDefaults(api)
+    const filter = { equals: { 'payload.caseInteraction': 'true' } }
+    const route = { ...sampleRoute, sources: [{ ...sampleRoute.sources[0], filter }] }
+    vi.spyOn(api, 'getMessageTopology').mockImplementation(async (p) =>
+      p?.projectId === 'project_1' ? { routes: [route], legacyEdges: [] } : { routes: [], legacyEdges: [] },
+    )
+    const update = vi.spyOn(api, 'updateMessageRoute').mockResolvedValue({ route: sampleRoute })
+    render(<MessagesView api={api} active selection={{ view: 'routes', routeId: sampleRoute.id }} projects={sampleProjects} />)
+    await screen.findByRole('heading', { level: 1, name: sampleRoute.name })
+    expect(screen.getByText('仅接收 Case 内的交互请求')).toBeTruthy()
+    expect((screen.getByLabelText('指定会话延迟（秒）') as HTMLInputElement).value).toBe('0')
+    expect((screen.getByLabelText('外部渠道延迟（秒）') as HTMLInputElement).value).toBe('30')
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'case_owner' } })
+    expect(screen.queryByLabelText('目标 1 实例')).toBeNull()
+    fireEvent.change(screen.getByLabelText('指定会话延迟（秒）'), { target: { value: '60' } })
+    fireEvent.change(screen.getByLabelText('外部渠道延迟（秒）'), { target: { value: '180' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存路由' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    const payload = update.mock.calls[0][1]
+    expect(payload.sources[0].filter).toEqual(filter)
+    expect(payload.policy).toMatchObject({ delaySessionSeconds: 60, delayExternalSeconds: 180 })
+    expect(payload.targets[0]).toMatchObject({ targetKind: 'case_owner', targetId: 'project_1' })
+  })
+
   it('renders full tree navigation under 消息: root=Overview, 待处理 badge, 收发渠道 parent=Create vs leaf=Single Channel (no nested list)', async () => {
     const api = makeApi()
     vi.spyOn(api, 'memoryScopes').mockResolvedValue({
@@ -636,6 +808,29 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     await waitFor(() => {
       expect(deleteBindSpy).toHaveBeenCalledWith('ibind_1')
     })
+  })
+
+  it('shows the current Case handler and escalation reason only when present', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const question = { ...sampleInteraction, title: '选择交付方式', options: [], details: {}, requestRef: 'agentmsg_1' }
+    vi.spyOn(api, 'listMessageInteractions').mockResolvedValue({
+      openCount: 4,
+      interactions: [
+        parseMessageInteraction({ ...question, id: 'intr_owner', caseStage: 'case_owner', canRespond: false }),
+        parseMessageInteraction({ ...question, id: 'intr_coordinator', caseStage: 'project_coordinator', escalationReason: '需要项目范围的决策' }),
+        parseMessageInteraction({ ...question, id: 'intr_human', caseStage: 'human', escalationReason: '请确认交付时间' }),
+        sampleInteraction,
+      ],
+    })
+    render(<MessagesView api={api} active selection={{ view: 'inbox' }} projects={sampleProjects} />)
+    expect(await screen.findByText('待 Case 负责人处理')).toBeTruthy()
+    expect(screen.getByText('待项目总控处理')).toBeTruthy()
+    expect(screen.getByText('待你处理')).toBeTruthy()
+    expect(screen.getByText('上报原因 · 需要项目范围的决策')).toBeTruthy()
+    expect(screen.getByText('上报原因 · 请确认交付时间')).toBeTruthy()
+    expect(screen.getAllByText(/上报原因/)).toHaveLength(2)
+    expect(() => parseMessageInteraction({ ...question, caseStage: 'invalid' })).toThrow(/Case 处理阶段/)
   })
 
   it('handles pending approvals inbox, web-only hints, session jump, and 409 lost_race convergence', async () => {
@@ -1778,6 +1973,9 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
 
     expect(await screen.findByText('批准 K8s 集群扩容')).toBeTruthy()
     expect(screen.getByText('系统全局')).toBeTruthy()
+
+    expect(screen.queryByRole('tab', { name: '事项与委派' })).toBeNull()
+    expect(screen.getByRole('tablist', { name: '待处理状态筛选' })).toBeTruthy()
 
     const adminScopeCombo = screen.getByRole('combobox', { name: /按空间筛选/ })
     fireEvent.keyDown(adminScopeCombo, { key: 'ArrowDown' })

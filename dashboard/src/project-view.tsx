@@ -1,9 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowUpRight, BookOpen, Check, ChevronRight, Clock, Cloud, Copy, CornerLeftUp, Cpu, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, KeyRound, Layers, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Sparkles, Terminal, Ticket, Trash2, UserMinus } from 'lucide-react'
-import type { Case, CaseActionResult, CaseDetailResponse, CaseEventsResponse, CaseMergeBackResult, CaseTakeoverResult, CreatedInvitation, CreateProjectInput, DecideCaseInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, ProjectTemplateId, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { CreatedInvitation, CreateProjectInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
-import { CaseLedgerPanel } from './case-ledger-panel'
 import { buildResidentAgentTree, flattenResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
 import type { MemoryLibrary, MemoryScope, MemoryScopeInfo } from './memory-contract'
 import { scriptCasePurposeShortLabels, scriptRuntimeLabels } from './script-contract'
@@ -32,6 +31,16 @@ import './session-sharing.css'
 
 const AUTO_OPTION = '__auto__'
 const NONE_OPTION = '__none__'
+const ON_DEMAND_COORDINATOR = '按需启动独立总控'
+
+function residentCoordinatorStatus(agent?: ResidentAgent) {
+  if (!agent) return '未找到主常驻节点，请检查「值班职责」。'
+  const name = `主常驻节点「${agent.name}」`
+  if (!agent.enabled) return `${name}已暂停，可在「值班职责」中恢复。`
+  if (agent.circuitBroken) return `${name}已熔断，请检查「值班职责」。`
+  if (!agent.activeSessionId) return `${name}尚未启动，可在「值班职责」中点击「对话」启动会话。`
+  return `已指定${name}的第 ${agent.epoch} 代会话。`
+}
 
 type ProjectTabId = 'overview' | 'settings' | 'members'
 
@@ -97,20 +106,7 @@ type ProjectViewProps = {
   onToggleResidentAgentEnabled?: (agent: ResidentAgent, enabled: boolean) => void
   onDeleteResidentAgent?: (agent: ResidentAgent) => void
   onBootstrapResidentTeam?: () => Promise<void>
-  onOpenCase?: (id: string) => void
-  projectCases?: readonly Case[]
-  projectCasesLoading?: boolean
-  projectCasesError?: string | null
-  onRefreshCases?: () => void
-  onLoadCaseDetail?: (caseId: string, signal?: AbortSignal) => Promise<CaseDetailResponse>
-  onLoadCaseEvents?: (caseId: string, afterSeq: number, signal?: AbortSignal) => Promise<CaseEventsResponse>
-  onDecideCase?: (caseId: string, input: DecideCaseInput) => Promise<CaseActionResult>
-  onRetryCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
-  onCancelCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
-  onTakeoverCase?: (caseId: string) => Promise<CaseTakeoverResult>
-  onMergeBackCase?: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
-  onOpenCaseSession?: (sessionId: string) => void
-  onCaseUpdated?: (updated: Case) => void
+  caseBoard?: ReactNode
 }
 
 type PendingConfirm =
@@ -492,7 +488,6 @@ function ProjectViewInner({
   showTitle = true,
   onRefresh,
   onStartChat,
-  onOpenSession,
   onOpenHarnesses,
   onAddLocation,
   onRemoveLocation,
@@ -527,20 +522,7 @@ function ProjectViewInner({
   onToggleResidentAgentEnabled,
   onDeleteResidentAgent,
   onBootstrapResidentTeam,
-  projectCases,
-  onOpenCase,
-  projectCasesLoading = false,
-  projectCasesError = null,
-  onRefreshCases,
-  onLoadCaseDetail,
-  onLoadCaseEvents,
-  onDecideCase,
-  onRetryCase,
-  onCancelCase,
-  onTakeoverCase,
-  onMergeBackCase,
-  onOpenCaseSession,
-  onCaseUpdated,
+  caseBoard,
 }: ProjectViewProps) {
   const toast = useToast()
   const effectiveProject: Project = detail?.project ? { ...detail.project, ...project } : project
@@ -1177,7 +1159,7 @@ function ProjectViewInner({
   const superAgentOptions: ChoiceOption<string>[] = useMemo(() => {
     const activeProjectSessions = projectSessions.filter((s) => !s.archivedAt)
     const list: ChoiceOption<string>[] = [
-      { value: NONE_OPTION, label: '未启用（不绑定总控会话）' },
+      { value: NONE_OPTION, label: ON_DEMAND_COORDINATOR },
       ...activeProjectSessions.map((s) => ({
         value: s.id,
         label: s.title,
@@ -2132,32 +2114,7 @@ function ProjectViewInner({
                 <p className="project-pane-subtitle">{effectiveProject.description.trim()}</p>
               ) : null}
 
-              {(projectCases !== undefined || onLoadCaseDetail || onRefreshCases) ? (
-                <CaseLedgerPanel
-                  onOpenCase={onOpenCase}
-                  cases={projectCases ?? []}
-                  loading={projectCasesLoading}
-                  error={projectCasesError}
-                  canDecide={canCreateSession}
-                  onRefresh={onRefreshCases}
-                  onLoadCaseDetail={onLoadCaseDetail}
-                  onLoadCaseEvents={onLoadCaseEvents}
-                  onDecideCase={onDecideCase}
-                  onRetryCase={onRetryCase}
-                  onCancelCase={onCancelCase}
-                  onTakeoverCase={onTakeoverCase}
-                  onMergeBackCase={onMergeBackCase}
-                  onOpenSession={(sessionId) => {
-                    if (onOpenCaseSession) {
-                      onOpenCaseSession(sessionId)
-                      return
-                    }
-                    const matched = sessions.find((s) => s.id === sessionId)
-                    if (matched) onOpenSession?.(matched)
-                  }}
-                  onCaseUpdated={onCaseUpdated}
-                />
-              ) : null}
+              {caseBoard}
 
               <section className="management-section" aria-label="代码仓库">
                 <div className="management-section-head">
@@ -2787,27 +2744,32 @@ function ProjectViewInner({
                       </FormField>
                     )}
                     {hasResidentAgents ? (
-                      <FormField className="field-block" label="常驻总控会话（兼容指针）">
-                        <div className="msg-policy-readonly" role="status">
-                          {primaryRootResidentAgent
-                            ? `已自动跟随主常驻节点「${primaryRootResidentAgent.name}」活跃会话（第 ${primaryRootResidentAgent.epoch} 代）`
-                            : '已自动跟随主常驻节点活跃会话'}
-                        </div>
-                      </FormField>
-                    ) : projectSessions.length > 0 || effectiveProject.superAgentSessionId ? (
                       <FormField className="field-block" label="常驻总控会话">
-                        <SelectControl
-                          label="常驻总控会话"
-                          value={superAgentSessionId || NONE_OPTION}
-                          options={superAgentOptions}
-                          disabled={defaultsBusy}
-                          onChange={(next) => {
-                            setSuperAgentSessionId(next === NONE_OPTION ? '' : next)
-                            setDefaultsError(null)
-                          }}
-                        />
+                        <p className="field-hint" role="status">{residentCoordinatorStatus(primaryRootResidentAgent)}</p>
                       </FormField>
-                    ) : null}
+                    ) : (
+                      <FormField className="field-block" label="常驻总控会话">
+                        {superAgentOptions.length > 1 ? (
+                          <SelectControl
+                            label="常驻总控会话"
+                            value={superAgentSessionId || NONE_OPTION}
+                            options={superAgentOptions}
+                            disabled={defaultsBusy}
+                            onChange={(next) => {
+                              setSuperAgentSessionId(next === NONE_OPTION ? '' : next)
+                              setDefaultsError(null)
+                            }}
+                          />
+                        ) : (
+                          <div className="msg-policy-readonly" role="status">{ON_DEMAND_COORDINATOR}</div>
+                        )}
+                        {!superAgentSessionId ? (
+                          <p className="field-hint">
+                            无需预建会话。项目所有者委托的业务问题由 Case 负责人先处理。只有负责人主动上报或无法接手时，系统才在所有者有权使用的执行环境中启动独立总控。总控上报或无法接手时转交本人。权限请求由本人审批。
+                          </p>
+                        ) : null}
+                      </FormField>
+                    )}
                     {showGitCredentialField ? (
                       <>
                         <FormField className="field-block" label="Git 凭据">
@@ -3939,13 +3901,6 @@ export function CreateProjectModal(props: CreateProjectModalProps) {
 
 const EMPTY_MACHINES: readonly Machine[] = []
 
-const PROJECT_TEMPLATES: readonly { id: ProjectTemplateId; title: string; description: string }[] = [
-  { id: 'blank', title: '空白项目', description: '不预置自动化协议，按需自行配置。' },
-  { id: 'software', title: '软件研发', description: '预置「单任务自动交付」与「多里程碑编排」协议。' },
-  { id: 'hardware', title: '硬件与嵌入式研发', description: '预置「方案设计评审」与「固件台架联调」协议（含人工签收）。' },
-  { id: 'research-ops', title: '运维与研究分析', description: '预置「只读排障调研」与「诊断变更评审」协议。' },
-]
-
 function CreateProjectModalInner({
   close,
   machines = EMPTY_MACHINES,
@@ -3973,7 +3928,6 @@ function CreateProjectModalInner({
   const [name, setName] = useState('')
   const [nameAutoFilled, setNameAutoFilled] = useState(true)
   const [description, setDescription] = useState('')
-  const [templateId, setTemplateId] = useState<ProjectTemplateId>('blank')
   const [directRepoUrl, setDirectRepoUrl] = useState('')
   const [directRepoBranch, setDirectRepoBranch] = useState('')
   const [selectedMachineId, setSelectedMachineId] = useState(() => onlineOwnedMachines[0]?.id ?? '')
@@ -4115,14 +4069,12 @@ function CreateProjectModalInner({
             ...(directRepoBranch.trim() ? { defaultBranch: directRepoBranch.trim() } : {}),
           }
         : undefined)
-      const effectiveTemplateId = templateId !== 'blank' ? templateId : undefined
-      const hasExtra = Boolean(trimmedDesc || effectiveManifest || initialLocations.length > 0 || effectiveTemplateId)
+      const hasExtra = Boolean(trimmedDesc || effectiveManifest || initialLocations.length > 0)
       if (hasExtra) {
         await onCreate(trimmedName, {
           ...(trimmedDesc ? { description: trimmedDesc } : {}),
           ...(effectiveManifest ? { repoManifest: effectiveManifest } : {}),
           ...(initialLocations.length ? { initialLocations } : {}),
-          ...(effectiveTemplateId ? { templateId: effectiveTemplateId } : {}),
         })
       } else {
         await onCreate(trimmedName)
@@ -4315,27 +4267,6 @@ function CreateProjectModalInner({
             />
           </FormField>
         ) : null}
-        <FormField className="field-block" label="项目模板">
-          <div className="project-template-grid" role="radiogroup" aria-label="项目模板">
-            {PROJECT_TEMPLATES.map((tpl) => {
-              const selected = templateId === tpl.id
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  disabled={busy}
-                  className={`project-template-card${selected ? ' is-selected' : ''}`}
-                  onClick={() => setTemplateId(tpl.id)}
-                >
-                  <span className="project-template-title">{tpl.title}</span>
-                  <span className="project-template-desc">{tpl.description}</span>
-                </button>
-              )
-            })}
-          </div>
-        </FormField>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={close}>取消</Button>

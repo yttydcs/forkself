@@ -3,7 +3,7 @@ import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, KeyboardEvent, 
 import { createPortal } from 'react-dom'
 import { ArrowUp, BookOpen, FileCode, FileText, Folder, HardDrive, Loader2, Paperclip, RotateCw, ShieldOff, Square, Table2, X } from 'lucide-react'
 import type { ComposerAttachmentItem, Harness, InspectResult, MessageAttachment, MessageInput, MessageReference, Model, SessionContextUsage, Token } from './types'
-import { detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedCloudSkillIds, extractReferencedSkillIds, filterReferenceOptions, formatAttachmentSize, listActiveReferences, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
+import { buildSkillHighlightIndex, detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedCloudSkillIds, extractReferencedSkillIds, filterReferenceOptions, formatAttachmentSize, listActiveReferences, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
 import type { ComposerReferenceOption, ReferenceFilterKind } from './composer-helpers'
 import { describeCatalogStatus, describeModelSettingsStatus, hasModelSettingsFailure, isModelSettingsUnloaded } from './catalog-status'
 import type { EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
@@ -17,6 +17,7 @@ import { DeviceIcon } from './device-icon'
 import { Button, Tooltip, useFloatingPosition } from './ui'
 
 const EMPTY_NATIVE_VALUES: Record<string, string> = {}
+const EMPTY_TOKENS: readonly Token[] = []
 const EMPTY_REFERENCES: readonly ComposerReferenceOption[] = []
 const MAX_ATTACHMENTS = 8
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -42,6 +43,8 @@ export function fitComposer(input: HTMLTextAreaElement) {
   const backdrop = input.parentElement?.querySelector<HTMLElement>('.composer-highlight-backdrop')
   if (backdrop) {
     backdrop.style.height = `${height}px`
+    // Keep soft wrapping aligned when the textarea has a vertical scrollbar.
+    backdrop.style.right = `${input.offsetWidth - input.clientWidth}px`
     backdrop.scrollTop = input.scrollTop
   }
 }
@@ -235,7 +238,7 @@ export function Composer({
   canInterrupt = false,
   onInterrupt,
   protocol,
-  tokens = [],
+  tokens = EMPTY_TOKENS,
   referenceOptions = EMPTY_REFERENCES,
   onLoadReferences,
   onSearchWorkspaceFiles,
@@ -577,7 +580,9 @@ export function Composer({
 
   const backdropRef = useRef<HTMLDivElement>(null)
   const activeReferenceItems = useMemo(() => listActiveReferences(value, trackedReferences), [value, trackedReferences])
-  const highlightSegments = useMemo(() => segmentReferenceHighlights(value, activeReferenceItems), [value, activeReferenceItems])
+  const skillHighlights = useMemo(() => buildSkillHighlightIndex(tokens), [tokens])
+  const highlightSegments = useMemo(() => segmentReferenceHighlights(value, activeReferenceItems, skillHighlights), [value, activeReferenceItems, skillHighlights])
+  const hasHighlights = highlightSegments.some(segment => segment.highlighted)
   const effectiveNativeModel = selectedModelId || currentNativeModelId || models.find(model => model.isDefault)?.id || catalog?.catalog?.modelId || ''
   const nativeScope = `${contextKey}::${effectiveNativeModel}::${configurationRevision}`
   const [localNativeChoices, setLocalNativeChoices] = useState<{ scope: string; values: Record<string, string> }>(() => (
@@ -666,7 +671,7 @@ export function Composer({
       }
       setCursor(nextPos)
     }
-  }, [value])
+  }, [value, hasHighlights])
 
   useEffect(() => {
     const element = localInputRef.current
@@ -1048,11 +1053,11 @@ export function Composer({
           </div>
         ) : null}
         <div className="composer-input-stage">
-          {activeReferenceItems.length > 0 ? (
+          {hasHighlights ? (
             <div ref={backdropRef} className="composer-highlight-backdrop" aria-hidden="true">
               {highlightSegments.map((seg, idx) => (
                 seg.highlighted
-                  ? <mark key={idx} className="composer-inline-ref-mark">{seg.text}</mark>
+                  ? <mark key={idx} className={seg.skill ? 'composer-inline-ref-mark composer-inline-skill-mark' : 'composer-inline-ref-mark'}>{seg.text}</mark>
                   : <span key={idx}>{seg.text}</span>
               ))}
               {value.endsWith('\n') ? '\n' : null}

@@ -119,6 +119,7 @@ type Props = {
   onRevokePreviewUrl?: (url: string) => void
   injectedReference?: { nonce: number; option: ComposerReferenceOption } | null
   leadingAction?: ReactNode
+  renderCaseBoard?: (project: Project) => ReactNode
   workspaceActions?: ReactNode
   showTitle?: boolean
 }
@@ -169,6 +170,7 @@ export function NewConversationPage({
   injectedReference,
   leadingAction,
   workspaceActions,
+  renderCaseBoard,
   showTitle = true,
 }: Props) {
   const visibleProjects = useMemo(
@@ -404,7 +406,8 @@ export function NewConversationPage({
       }))
     if (boundChoices.length > 0) return boundChoices
     const isOwned = !currentUserId || !selectedMachine.ownerId || selectedMachine.ownerId === currentUserId
-    const autoRoot = isOwned ? defaultManagedProjectRoot(selectedMachine, projectId) : ''
+    // A project still loading may already have a binding on this machine.
+    const autoRoot = activeProjectDetail && isOwned ? defaultManagedProjectRoot(selectedMachine, projectId) : ''
     if (autoRoot) {
       return [{
         value: autoRoot,
@@ -836,6 +839,7 @@ export function NewConversationPage({
       }, { force: true, warmCluster: true })
     : undefined
 
+  const board = activeProject && !resumeSessionId && renderCaseBoard?.(activeProject)
   return (
     <div className="new-chat-shell">
       {workspaceActions || leadingAction ? (
@@ -848,7 +852,18 @@ export function NewConversationPage({
           <div className="remote-pane-actions">{workspaceActions ? <div className="remote-inline-actions">{workspaceActions}</div> : null}</div>
         </header>
       ) : null}
-      <div className="new-chat-page">
+      <div className={board ? 'new-chat-page cb-home' : 'new-chat-page'}>
+      {board && activeProject && (
+        <div className="cb-scroll" key={activeProject.id} role="region" aria-label="项目事项" tabIndex={0}>
+          <div className="cb-overview">
+            <header className="cb-project">
+              <h2>{activeProject.name}</h2>
+              <Button size="sm" variant="quiet" onClick={() => onOpenProject(activeProject.id)}>项目详情 <ArrowUpRight size={13} /></Button>
+            </header>
+            {board}
+          </div>
+        </div>
+      )}
       <div className="new-chat-center">
         <header className="new-chat-header">
           <h2 className={showTitle ? undefined : 'sr-only'}>{resumeSessionId ? '继续原生对话' : '开始新对话'}</h2>
@@ -974,7 +989,7 @@ export function NewConversationPage({
           inputRef={composerInputRef}
         />
 
-        {!resumeSessionId && !draft.trim() && !attachments.length ? (
+        {!board && !resumeSessionId && !draft.trim() && !attachments.length ? (
           <div className="quick-prompts" aria-label="快捷起手提示">
             {QUICK_START_PROMPTS.map((item) => (
               <Button

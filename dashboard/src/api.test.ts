@@ -213,7 +213,7 @@ describe('Controller boundary', () => {
   it('polls a real inspect operation and preserves advertised native syntax and unsupported capabilities', async () => {
     vi.useFakeTimers()
     try {
-      const fetcher = vi.fn().mockResolvedValueOnce(response({ operation })).mockResolvedValueOnce(response({ ...operation, status: 'succeeded', result: catalog }))
+      const fetcher = vi.fn().mockResolvedValueOnce(response({ operation })).mockResolvedValueOnce(response({ operation: { ...operation, status: 'succeeded', result: catalog } }))
       vi.stubGlobal('fetch', fetcher)
       const api = new PlatformApi()
       const result = api.inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })
@@ -224,11 +224,15 @@ describe('Controller boundary', () => {
   })
 
   it('rejects foreign or malformed inspect receipts instead of pretending an empty catalog', async () => {
-    const fetcher = vi.fn().mockResolvedValueOnce(response({ operation: { ...operation, machineId: 'foreign' } })).mockResolvedValueOnce(response({ ...operation, status: 'succeeded' }))
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ operation: { ...operation, machineId: 'foreign' } }))
+      .mockResolvedValueOnce(response({ operation: { ...operation, status: 'succeeded' } }))
+      .mockResolvedValueOnce(response({ operation: { ...operation, id: 'foreign' } }))
     vi.stubGlobal('fetch', fetcher)
     const api = new PlatformApi()
     await expect(api.inspect('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })).rejects.toThrow('不一致')
     await expect(api.operation('op-1')).rejects.toThrow('缺少结果')
+    await expect(api.operation('op-1')).rejects.toThrow('返回的查询操作与请求不一致')
   })
 
   it('waits for explicitly refused inspection capacity without replaying transport failures', async () => {
@@ -237,7 +241,7 @@ describe('Controller boundary', () => {
       const fetcher = vi.fn()
         .mockResolvedValueOnce(response({ error: { code: 'INSPECTION_BUSY', message: 'Pending query' } }, 429))
         .mockResolvedValueOnce(response({ operation }))
-        .mockResolvedValueOnce(response({ ...operation, status: 'succeeded', result: catalog }))
+        .mockResolvedValueOnce(response({ operation: { ...operation, status: 'succeeded', result: catalog } }))
       vi.stubGlobal('fetch', fetcher)
       const result = new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })
       await vi.advanceTimersByTimeAsync(700)
@@ -290,7 +294,7 @@ describe('Controller boundary', () => {
   it('bounds pending inspection polling even when a server never marks the query finished', async () => {
     vi.useFakeTimers()
     try {
-      const fetcher = vi.fn().mockResolvedValueOnce(response({ operation })).mockImplementation(async () => response(operation))
+      const fetcher = vi.fn().mockImplementation(async () => response({ operation }))
       vi.stubGlobal('fetch', fetcher)
       const promise = new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })
       const failed = expect(promise).rejects.toMatchObject({ code: 'INSPECT_TIMEOUT' })
@@ -889,8 +893,8 @@ describe('Controller boundary', () => {
       const fetcher = vi.fn().mockImplementation(async (input: string) => {
         const url = new URL(input)
         if (url.pathname.endsWith('/inspect')) return response({ operation: longOp })
-        if (Date.now() - now >= 80_000) return response({ ...longOp, status: 'succeeded', result: catalog })
-        return response(longOp)
+        if (Date.now() - now >= 80_000) return response({ operation: { ...longOp, status: 'succeeded', result: catalog } })
+        return response({ operation: longOp })
       })
       vi.stubGlobal('fetch', fetcher)
       const api = new PlatformApi('https://controller.example.test', 'token-sample')

@@ -4,6 +4,7 @@ import { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, Session } from './types'
 import type { Resource } from './workspace-state'
 import { groupSessionTree, WorkspaceRail } from './workspace-rail'
+import { workspaceFilterKey } from './use-workspace-filters'
 import { GlobalTitleTooltipBridge } from './ui'
 
 const capabilities = { prompt: true, interrupt: true, permissions: true, resume: true, steer: false, inspect: true }
@@ -107,7 +108,70 @@ describe('groupSessionTree', () => {
   })
 })
 
+const storageKey = workspaceFilterKey(`${api.origin}::user-1`)
+
+describe('workspace filters', () => {
+  afterEach(() => { localStorage.removeItem(storageKey) })
+
+  it('starts with projects only and remembers explicit choices per account', () => {
+    const current = props()
+    const view = render(<WorkspaceRail {...current} />)
+    const filter = (name: string) => screen.getByRole('button', { name })
+    expect(filter('展示项目').getAttribute('aria-pressed')).toBe('true')
+    expect(filter('展示归档').getAttribute('aria-pressed')).toBe('false')
+    expect(filter('展示机器').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByText(firstMachine.name)).toBeNull()
+    fireEvent.click(filter('展示机器'))
+    fireEvent.click(filter('展示归档'))
+    fireEvent.click(filter('展示项目'))
+    view.unmount()
+    const restored = render(<WorkspaceRail {...current} />)
+    expect(filter('展示机器').getAttribute('aria-pressed')).toBe('true')
+    expect(filter('展示归档').getAttribute('aria-pressed')).toBe('true')
+    expect(filter('展示项目').getAttribute('aria-pressed')).toBe('false')
+    restored.rerender(<WorkspaceRail {...current} user={{ ...current.user, id: 'other' }} />)
+    expect(filter('展示机器').getAttribute('aria-pressed')).toBe('false')
+    expect(filter('展示归档').getAttribute('aria-pressed')).toBe('false')
+    expect(filter('展示项目').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('hides revoked nodes in both layouts while preserving project history and skipping stale machine grouping', () => {
+    const current = props()
+    const revoked = { ...firstMachine, revoked: true }
+    const history = { ...firstSession, projectId: project.id }
+    const arriving = { ...secondSession, projectId: project.id }
+    const personal = { ...firstSession, id: 'former-personal', title: '历史个人会话' }
+    const input = { ...current, machines: [revoked, secondMachine], sessions: [history, arriving, personal] }
+    const view = render(<WorkspaceRail {...input} projects={[]} />)
+    fireEvent.click(screen.getByRole('button', { name: '展示机器' }))
+    expect(screen.queryByText(firstMachine.name)).toBeNull()
+    expect(screen.getByText(personal.title)).toBeTruthy()
+    expect(screen.getByText('未同步的项目会话')).toBeTruthy()
+    expect(screen.getAllByText(arriving.title)).toHaveLength(1)
+    view.rerender(<WorkspaceRail {...input} />)
+    expect(screen.queryByText('未同步的项目会话')).toBeNull()
+    expect(screen.getByText(history.title)).toBeTruthy()
+    expect(screen.getAllByText(arriving.title)).toHaveLength(1)
+    expect(screen.queryByText(firstMachine.name)).toBeNull()
+    view.rerender(<WorkspaceRail {...input} collapsed />)
+    expect(screen.queryByRole('button', { name: firstMachine.name })).toBeNull()
+    expect(screen.getByRole('button', { name: secondMachine.name })).toBeTruthy()
+  })
+
+  it('keeps desktop and mobile selectors in sync after a malformed saved preference', () => {
+    localStorage.setItem(storageKey, '{"machines":"false"}')
+    render(<><WorkspaceRail {...props()} /><WorkspaceRail {...props()} /></>)
+    const buttons = screen.getAllByRole('button', { name: '展示机器' })
+    expect(buttons.map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'false'])
+    fireEvent.click(buttons[1])
+    expect(buttons.map(b => b.getAttribute('aria-pressed'))).toEqual(['true', 'true'])
+  })
+})
+
 describe('workspace resource rail accessibility, permanent search and navigation', () => {
+  beforeEach(() => { localStorage.setItem(storageKey, JSON.stringify({ projects: true, machines: true, archived: true })) })
+  afterEach(() => { localStorage.removeItem(storageKey) })
+
   it('renders a permanently visible search input without a separate search-reveal button or primary-section duplicates', () => {
     render(<WorkspaceRail {...props()} />)
     expect(screen.getByLabelText('搜索工作区')).toBeTruthy()
@@ -240,6 +304,23 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(current.onCollapse).toHaveBeenCalledOnce()
     view.rerender(<WorkspaceRail {...current} collapsed={false} />)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('搜索工作区')))
+  })
+
+  it('opens the project home for viewers in both rail layouts and keeps details separate', () => {
+    const current = props()
+    const projects: Project[] = [{ ...project, myRole: 'viewer' }]
+    const home = { kind: 'new', projectId: project.id } as const
+    const view = render(<WorkspaceRail {...current} projects={projects} />)
+    fireEvent.click(screen.getByRole('button', { name: project.name }))
+    expect(current.onOpen).toHaveBeenCalledExactlyOnceWith(home)
+    fireEvent.click(screen.getByRole('button', { name: `查看 ${project.name} 详情` }))
+    expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'project', projectId: project.id })
+
+    view.rerender(<WorkspaceRail {...current} projects={projects} collapsed selected={home} />)
+    const icon = screen.getByRole('button', { name: project.name })
+    expect(icon.getAttribute('aria-current')).toBe('page')
+    fireEvent.click(icon)
+    expect(current.onOpen).toHaveBeenLastCalledWith(home)
   })
 
   it('marks the selected session machine in collapsed navigation without claiming expansion', () => {
@@ -446,7 +527,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith(archivedSession)
   })
 
-  it('uses default-all-selected icon filters (项目 / 机器 / 归档) over a unified headerless tree and groups split actions into a submenu', async () => {
+  it('uses saved all-selected icon filters (项目 / 机器 / 归档) over a unified headerless tree and groups split actions into a submenu', async () => {
     const current = props()
     const projectSession: Session = { ...firstSession, id: 'session-proj', projectId: project.id, title: '项目内实现任务' }
     const personalSession: Session = { ...secondSession, id: 'session-personal', projectId: undefined, title: '个人临时排查' }

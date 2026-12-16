@@ -200,6 +200,8 @@ describe('minimal cluster and terminal UI behavior', () => {
     const remote = mockRemote({ devices: [ssh, device], sessions: [{ ...session, deviceId: ssh.id }] })
     const open = vi.fn()
     const view = render(<WorkspaceRail remote={remote} api={remote.api} machines={[machine]} sessions={[]} projects={[]} selected={{ kind: 'new' }} error={false} onOpen={open} onNewProject={vi.fn()} onAcceptInvite={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: ssh.name })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '展示机器' }))
     const rows = [...view.container.querySelectorAll('.nav-tree-row.is-root')]
     expect(rows.map(row => row.querySelector('.nav-tree-label')?.textContent)).toEqual([machine.name, ssh.name, device.name])
     for (const row of rows) {
@@ -248,7 +250,10 @@ describe('minimal cluster and terminal UI behavior', () => {
     const remote = mockRemote({ devices: [ssh, device] })
     const open = vi.fn()
     const expand = vi.fn()
-    const { container } = render(<WorkspaceRail collapsed remote={remote} api={remote.api} machines={[machine]} sessions={[]} projects={[project]} selected={{ kind: 'kubernetes', deviceId: device.id }} onOpen={open} onCollapse={expand} onNewProject={vi.fn()} onAcceptInvite={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} />)
+    const rail = (collapsed: boolean) => <WorkspaceRail collapsed={collapsed} remote={remote} api={remote.api} machines={[machine]} sessions={[]} projects={[project]} selected={{ kind: 'kubernetes', deviceId: device.id }} onOpen={open} onCollapse={expand} onNewProject={vi.fn()} onAcceptInvite={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} />
+    const { container, rerender } = render(rail(false))
+    fireEvent.click(screen.getByRole('button', { name: '展示机器' }))
+    rerender(rail(true))
 
     const projectIcon = screen.getByRole('button', { name: project.name })
     const machineIcon = screen.getByRole('button', { name: machine.name })
@@ -267,7 +272,7 @@ describe('minimal cluster and terminal UI behavior', () => {
     fireEvent.click(clusterIcon)
     fireEvent.click(sshIcon)
     expect(open.mock.calls).toEqual([
-      [{ kind: 'project', projectId: project.id }],
+      [{ kind: 'new', projectId: project.id }],
       [{ kind: 'machine', machineId: machine.id }],
       [{ kind: 'kubernetes', deviceId: device.id }],
     ])

@@ -26,7 +26,7 @@ export type Resource = RemoteResource
       resumeTitle?: string
     }
   | { kind: 'session'; sessionId: string }
-  | { kind: 'case'; caseId: string }
+  | { kind: 'case'; caseId: string; projectId?: string; title?: string }
   | { kind: 'project'; projectId: string }
   | { kind: 'script-run'; runId: string; title?: string }
   | { kind: 'table'; tableId: string; title?: string }

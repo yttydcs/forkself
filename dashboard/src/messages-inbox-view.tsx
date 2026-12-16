@@ -14,7 +14,6 @@ import type { PlatformApi } from './api'
 import type { InteractionOption, MessageInteraction, MessageScope } from './message-contract'
 import { interactionStatusLabels, interactionViaLabels } from './message-contract'
 import { formatScopeBadge } from './messages-icons'
-import { PersonalDelegationPanel } from './domains/automation/PersonalDelegationPanel'
 import { useToast } from './toast'
 import type { Project } from './types'
 import { Notice, Tooltip, time } from './ui'
@@ -45,6 +44,12 @@ type Props = {
 }
 
 const ALL_SCOPES_VALUE = '__all__'
+
+const caseStageLabels = {
+  case_owner: '待 Case 负责人处理',
+  project_coordinator: '待项目总控处理',
+  human: '待发起人本人处理',
+}
 
 function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -82,7 +87,6 @@ export function MessagesInboxView({
 }: Props) {
   const toast = useToast()
   const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
-  const [inboxMode, setInboxMode] = useState<'interactions' | 'cases'>('interactions')
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
   const [scopeFilter, setScopeFilter] = useState<string>('')
   const [interactions, setInteractions] = useState<MessageInteraction[]>([])
@@ -262,65 +266,48 @@ export function MessagesInboxView({
           ) : null}
           <h1>待处理</h1>
           {globalOpenCount > 0 ? <Badge variant="warning">{globalOpenCount} 项待办</Badge> : null}
-          {!api.hasLegacyCredential ? (
-            <Tabs value={inboxMode} onValueChange={(v) => setInboxMode(v as 'interactions' | 'cases')}>
-              <TabsList size="sm" aria-label="收件箱模式">
-                <TabsTrigger value="interactions">消息互动</TabsTrigger>
-                <TabsTrigger value="cases">事项与委派</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          ) : null}
         </div>
 
         <div className="messages-toolbar-actions">
-          {inboxMode === 'interactions' ? (
-            <>
-              <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as 'open' | 'resolved' | 'all')}>
-                <TabsList size="sm" aria-label="待处理状态筛选">
-                  <TabsTrigger value="open">待处理</TabsTrigger>
-                  <TabsTrigger value="resolved">已处理</TabsTrigger>
-                  <TabsTrigger value="all">全部</TabsTrigger>
-                </TabsList>
-              </Tabs>
+          <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as 'open' | 'resolved' | 'all')}>
+            <TabsList size="sm" aria-label="待处理状态筛选">
+              <TabsTrigger value="open">待处理</TabsTrigger>
+              <TabsTrigger value="resolved">已处理</TabsTrigger>
+              <TabsTrigger value="all">全部</TabsTrigger>
+            </TabsList>
+          </Tabs>
 
-              {isSiteAdmin || projects.length > 0 ? (
-                <Select
-                  value={scopeFilter || ALL_SCOPES_VALUE}
-                  onValueChange={(v) => setScopeFilter(v === ALL_SCOPES_VALUE ? '' : v)}
-                >
-                  <SelectTrigger size="sm" aria-label="按空间筛选" className="min-w-[116px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {scopeFilterOptions.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : null}
-
-              <Tooltip content="刷新待处理">
-                <UIButton
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="刷新待处理"
-                  disabled={loading}
-                  onClick={() => void reload()}
-                >
-                  <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
-                </UIButton>
-              </Tooltip>
-            </>
+          {isSiteAdmin || projects.length > 0 ? (
+            <Select
+              value={scopeFilter || ALL_SCOPES_VALUE}
+              onValueChange={(v) => setScopeFilter(v === ALL_SCOPES_VALUE ? '' : v)}
+            >
+              <SelectTrigger size="sm" aria-label="按空间筛选" className="min-w-[116px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {scopeFilterOptions.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           ) : null}
+
+          <Tooltip content="刷新待处理">
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="刷新待处理"
+              disabled={loading}
+              onClick={() => void reload()}
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+            </UIButton>
+          </Tooltip>
         </div>
       </header>
 
       <div className="messages-scroll">
-        {inboxMode === 'cases' ? (
-          <div className="automation-inner">
-            <PersonalDelegationPanel api={api} active={active} onOpenSession={onOpenSession} />
-          </div>
-        ) : (
         <div className="messages-detail-inner is-narrow">
 
         {loadError ? (
@@ -361,6 +348,11 @@ export function MessagesInboxView({
                       <Badge variant="secondary">
                         {formatScopeBadge(item.scope, item.projectId, projectNames)}
                       </Badge>
+                      {item.status === 'open' && item.caseStage ? (
+                        <Badge variant="outline">
+                          {item.caseStage === 'human' && item.ownerId === api.currentUser?.id ? '待你处理' : caseStageLabels[item.caseStage]}
+                        </Badge>
+                      ) : null}
                     </div>
                     <div className="messages-toolbar-actions">
                       {item.subjectKind === 'session' && item.subjectId && onOpenSession ? (
@@ -380,6 +372,9 @@ export function MessagesInboxView({
                   </div>
 
                   {item.summary ? <p className="msg-inbox-summary">{item.summary}</p> : null}
+                  {item.escalationReason ? (
+                    <p className="text-xs text-muted-foreground break-words">上报原因 · {item.escalationReason}</p>
+                  ) : null}
 
                   {detailEntries.length > 0 ? (
                     <dl className="msg-inbox-details">
@@ -448,7 +443,9 @@ export function MessagesInboxView({
                               </span>
                             ) : null}
                             {!item.canRespond ? (
-                              <span className="text-xs text-muted-foreground">仅会话所有者或有写权限成员可回复</span>
+                              <span className="text-xs text-muted-foreground">
+                                {item.caseStage ? '当前不可回复' : '仅会话所有者或有写权限成员可回复'}
+                              </span>
                             ) : null}
                           </div>
                           <UIButton
@@ -478,7 +475,6 @@ export function MessagesInboxView({
           </div>
         )}
         </div>
-        )}
       </div>
     </>
   )

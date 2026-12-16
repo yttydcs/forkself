@@ -57,6 +57,22 @@ const inspectCatalog: InspectResult = {
 }
 
 describe('NewConversationPage', () => {
+  it('waits for project locations before probing a default managed directory', async () => {
+    const onEnsureCatalog = vi.fn()
+    const props = {
+      machines: [ownedMachine], sessions: [], projects: [{ ...project, myRole: 'owner' as const }], currentUserId: 'u-1',
+      initialProjectId: project.id, draft: '', onDraftChange: vi.fn(), inspectCache: {}, onLoadProject: vi.fn(),
+      onEnsureCatalog, onStart: vi.fn(), onCreateProject: vi.fn(), onOpenProject: vi.fn(), onOpenMachines: vi.fn(), onOpenHarnesses: vi.fn(),
+    }
+    const view = render(<NewConversationPage {...props} projectDetails={{}} />)
+    expect(onEnsureCatalog).not.toHaveBeenCalled()
+    view.rerender(<NewConversationPage {...props} projectDetails={details} />)
+    await waitFor(() => expect(onEnsureCatalog).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: project.id, cwd: details[project.id].locations[0].cwd,
+    })))
+    expect(onEnsureCatalog).toHaveBeenCalledTimes(1)
+  })
+
   it('requires explicit model review after an unknown native configuration without auto-sending the retained draft', () => {
     const start = vi.fn()
     render(<NewConversationPage machines={[ownedMachine]} sessions={[]} projects={[]} projectDetails={{}} currentUserId="u-1" draft="保留的消息" onDraftChange={vi.fn()} requireModelReview initialMachineId="m-1" onLoadProject={vi.fn()} inspectCache={{}} onEnsureCatalog={vi.fn()} onStart={start} onCreateProject={vi.fn()} onOpenMachines={vi.fn()} onOpenProject={vi.fn()} onOpenHarnesses={vi.fn()} />)

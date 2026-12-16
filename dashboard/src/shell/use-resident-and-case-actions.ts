@@ -2,13 +2,7 @@ import { useCallback, useState } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { PlatformApi } from '@/api'
 import type {
-  Case,
-  CaseActionResult,
-  CaseMergeBackResult,
-  CaseTakeoverResult,
   CreateResidentAgentInput,
-  DecideCaseInput,
-  HandoffCaseInput,
   Project,
   ResidentAgent,
   ResidentAgentScope,
@@ -38,8 +32,6 @@ export type UseResidentAndCaseActionsParams = {
   refreshProjects: () => Promise<void>
   refreshResidentAgents: () => Promise<void>
   ensureOwnerDevicesRef: MutableRefObject<(force?: boolean) => void>
-  loadSessionCases: (sessionId: string, projectId?: string, caseIds?: string[]) => void
-  handleCaseUpdated: (updated: Case) => void
   openRef: MutableRefObject<(resource: Resource, placement?: OpenPlacement) => void>
   toast: ToastLike
 }
@@ -56,8 +48,6 @@ export function useResidentAndCaseActions({
   refreshProjects,
   refreshResidentAgents,
   ensureOwnerDevicesRef,
-  loadSessionCases,
-  handleCaseUpdated,
   openRef,
   toast,
 }: UseResidentAndCaseActionsParams) {
@@ -215,74 +205,6 @@ export function useResidentAndCaseActions({
     [api, projects, refreshProjects, residentAgents, setResidentAgents, toast],
   )
 
-  const handleDecideCase = useCallback(
-    async (caseId: string, input: DecideCaseInput): Promise<CaseActionResult> => {
-      const res = await api.decideCase(caseId, input)
-      void api.getCase(caseId).then((detail) => handleCaseUpdated(detail.case)).catch(() => {})
-      toast.success('已记录事项决策')
-      return res
-    },
-    [api, handleCaseUpdated, toast],
-  )
-
-  const handleRetryCase = useCallback(
-    async (caseId: string, reason: string): Promise<CaseActionResult> => {
-      const res = await api.retryCase(caseId, reason)
-      void api.getCase(caseId).then((detail) => handleCaseUpdated(detail.case)).catch(() => {})
-      toast.success('已发起重试执行')
-      return res
-    },
-    [api, handleCaseUpdated, toast],
-  )
-
-  const handleCancelCase = useCallback(
-    async (caseId: string, reason: string): Promise<CaseActionResult> => {
-      const res = await api.cancelCase(caseId, reason)
-      void api.getCase(caseId).then((detail) => handleCaseUpdated(detail.case)).catch(() => {})
-      toast.success('已取消该后台事项')
-      return res
-    },
-    [api, handleCaseUpdated, toast],
-  )
-
-  const handleTakeoverCase = useCallback(
-    async (caseId: string): Promise<CaseTakeoverResult> => {
-      const res = await api.takeoverCase(caseId)
-      void api.getCase(caseId).then((detail) => handleCaseUpdated(detail.case)).catch(() => {})
-      toast.success(
-        res.branch
-          ? `已转交人工接管（分支 ${res.branch}）`
-          : '已停止自动执行并转交人工接管',
-      )
-      return res
-    },
-    [api, handleCaseUpdated, toast],
-  )
-
-  const handleMergeBackCase = useCallback(
-    async (caseId: string, strategy?: 'ff' | 'merge'): Promise<CaseMergeBackResult> => {
-      const res = await api.mergeBackCase(caseId, strategy)
-      void api.getCase(caseId).then((detail) => handleCaseUpdated(detail.case)).catch(() => {})
-      const target = res.targetBranch || res.branch || '目标工作区'
-      const sha = (res.headCommit || res.candidateCommit || '').trim()
-      const shortSha = sha.length > 10 ? sha.slice(0, 10) : sha
-      toast.success(shortSha ? `已合回至 ${target}（${shortSha}）` : `已合回至 ${target}`)
-      return res
-    },
-    [api, handleCaseUpdated, toast],
-  )
-
-  const handleHandoffCaseSubmit = useCallback(
-    async (input: HandoffCaseInput): Promise<Case> => {
-      const created = await api.handoffCase(input)
-      handleCaseUpdated(created)
-      loadSessionCases(input.sessionId, input.scope.scope === 'project' ? input.scope.id : undefined, [created.id])
-      toast.success(`已转为后台事项「${created.title}」`)
-      return created
-    },
-    [api, handleCaseUpdated, loadSessionCases, toast],
-  )
-
   const resetResidentActionState = useCallback(() => {
     setDeleteAgentTarget(null)
     setDeletingAgent(false)
@@ -300,12 +222,6 @@ export function useResidentAndCaseActions({
     handleConfirmRolloverResidentAgent,
     handleConfirmDeleteResidentAgent,
     handleBootstrapProjectResidentTeam,
-    handleDecideCase,
-    handleRetryCase,
-    handleCancelCase,
-    handleTakeoverCase,
-    handleMergeBackCase,
-    handleHandoffCaseSubmit,
     resetResidentActionState,
   }
 }

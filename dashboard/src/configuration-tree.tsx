@@ -88,7 +88,7 @@ export function ConfigurationCollapsedRail({
         <button
           type="button"
           className={`rail-collapsed-icon${selection.kind === 'automation' ? ' resource-selected' : ''}`}
-          aria-label="自动化配置"
+          aria-label="岗位配置"
           aria-current={selection.kind === 'automation' ? 'page' : undefined}
           disabled={disabled}
           onClick={() => onSelect({ kind: 'automation' })}
@@ -165,7 +165,7 @@ export function ConfigurationTree({
     return { category, children, visible: !query || rootMatches || children.length > 0, open: Boolean(query && children.length > 0) || expanded.has(category) }
   }).filter(group => group.visible)
   const harnessGroupOpen = Boolean(query) || harnessGroupExpanded
-  const showAutomation = includeAutomation && (!query || ['自动化', '自动化配置', '协议', '岗位', '草案', '回滚', '委派', 'automation', 'protocol'].some(term => term.includes(query)))
+  const showAutomation = includeAutomation && (!query || ['岗位配置', '岗位', 'profile'].some(term => term.includes(query)))
   const showVariables = includeVariables && (!query || ['配置变量', '变量', '密钥', '模板', 'var', 'secret'].some(term => term.includes(query)))
   const showSubscriptions = includeSubscriptions && (!query || ['订阅账号', '原生账号', '账号', '账号池'].some(term => term.includes(query)))
   const showSystem = includeSystem && (!query || ['系统设置', '系统', 'node', 'ota', '更新', '版本', '发布包', '镜像', 'system'].some(term => term.includes(query)))
@@ -235,7 +235,7 @@ export function ConfigurationTree({
           <NavTreeItem
             className="configuration-tree-section"
             nodeKey="automation"
-            label="自动化配置"
+            label="岗位配置"
             icon={<Workflow size={15} aria-hidden="true" />}
             selected={selection.kind === 'automation'}
             onSelect={() => onSelect({ kind: 'automation' })}

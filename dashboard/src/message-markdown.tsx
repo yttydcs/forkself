@@ -5,7 +5,7 @@ import Markdown, { defaultUrlTransform } from 'react-markdown'
 import type { Components, ExtraProps, Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Element, Root, RootContent, Text } from 'hast'
-import type { MessageReference, ResourceActivityData, ResourceActivityKind } from './types'
+import type { MessageReference, ResourceActivityData, ResourceActivityKind, Token } from './types'
 import { parseAibResourceUri, resourceActivityActionTip } from './chat-resource-card'
 import { segmentReferenceHighlights } from './composer-helpers'
 import { DeviceIcon } from './device-icon'
@@ -155,28 +155,34 @@ const baseComponents: Components = {
   },
 }
 
-function inlineReferencesPlugin({ references }: { references: readonly MessageReference[] }) {
+type InlineMentions = {
+  references?: readonly MessageReference[]
+  skills?: ReadonlyMap<string, Token>
+}
+
+function inlineReferencesPlugin({ references = [], skills }: InlineMentions) {
   return (tree: Root) => {
     function visit(parent: Root | Element) {
-      if (parent.type === 'element' && (parent.tagName === 'code' || parent.tagName === 'pre')) return
+      if (parent.type === 'element' && ['code', 'pre', 'a'].includes(parent.tagName)) return
       parent.children = parent.children.flatMap((node): RootContent[] => {
         if (node.type === 'element') {
           visit(node)
           return [node]
         }
         if (node.type !== 'text') return [node]
-        const segs = segmentReferenceHighlights(node.value, references)
-        if (!segs.some((seg) => seg.highlighted && seg.ref)) return [node]
-        return segs.map((seg): RootContent => (
-          seg.highlighted && seg.ref
-            ? {
-                type: 'element',
-                tagName: 'span',
-                properties: { 'data-ref-key': `${seg.ref.kind}:${seg.ref.id}` },
-                children: [{ type: 'text', value: seg.text }],
-              }
-            : { type: 'text', value: seg.text }
-        ))
+        const segs = segmentReferenceHighlights(node.value, references, skills)
+        if (!segs.some((seg) => seg.highlighted)) return [node]
+        return segs.map((seg): RootContent => {
+          if (!seg.ref && !seg.skill) return { type: 'text', value: seg.text }
+          return {
+            type: 'element',
+            tagName: 'span',
+            properties: seg.ref
+              ? { 'data-ref-key': `${seg.ref.kind}:${seg.ref.id}` }
+              : { className: ['message-inline-skill'] },
+            children: [{ type: 'text', value: seg.text }],
+          }
+        })
       }) as typeof parent.children
     }
     visit(tree)
@@ -236,14 +242,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   historyReady = true,
   readOnly = false,
   references,
+  skills,
   onOpenReference,
   onOpenResource,
-}: {
+}: InlineMentions & {
   text: string
   active?: boolean
   historyReady?: boolean
   readOnly?: boolean
-  references?: readonly MessageReference[]
   onOpenReference?: (ref: MessageReference) => void
   onOpenResource?: (item: ResourceActivityData) => void
 }) {
@@ -253,9 +259,9 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const rehypePlugins = useMemo<Options['rehypePlugins']>(() => {
     const plugins: NonNullable<Options['rehypePlugins']> = []
     if (ranges.length) plugins.push([animateAppendedText, { source: text, ranges }])
-    if (hasRefs && references) plugins.push([inlineReferencesPlugin, { references }])
+    if (hasRefs || skills?.size) plugins.push([inlineReferencesPlugin, { references, skills }])
     return plugins
-  }, [text, ranges, hasRefs, references])
+  }, [text, ranges, hasRefs, references, skills])
 
   const components = useMemo<Components>(() => {
     if (!hasRefs && !hasAibLinks) return baseComponents

@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
+import { workspaceFilterKey } from './use-workspace-filters'
+import { publishKernelHintBatch } from './kernel-hints'
 import { ApiError, ConversationStartError, PlatformApi } from './api'
 import { pendingPermissions, transcript } from './conversation'
 import type { InspectResult, Machine, Project, Session, SessionEvent } from './types'
@@ -60,11 +62,14 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+const railKey = workspaceFilterKey(`${window.location.origin}::user-1`)
+
 beforeEach(() => {
+  localStorage.setItem(railKey, JSON.stringify({ projects: true, machines: true, archived: false }))
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { localStorage.removeItem(railKey); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 function setup(options: {
   authenticated?: boolean
@@ -138,6 +143,39 @@ async function waitForWorkspace() {
 }
 
 describe('live conversation-first workspace', () => {
+  it('reconciles a new session project once and leaves only the project visible on first use', async () => {
+    localStorage.removeItem(railKey)
+    const fetcher = setup({ projects: [], sessions: [{ ...session, projectId: project.id }] })
+    const original = fetcher.getMockImplementation()!
+    let requests = 0
+    fetcher.mockImplementation((url, init) => url.endsWith('/projects')
+      ? Promise.resolve(response({ projects: ++requests > 1 ? [project] : [] }))
+      : original(url, init))
+    expect(await screen.findByRole('button', { name: project.name })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: session.title })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '展示机器' }).getAttribute('aria-pressed')).toBe('false')
+    expect(requests).toBe(2)
+  })
+
+  it('discovers a project from a work hint and ignores a stale response after refocus', async () => {
+    const fetcher = setup({ projects: [], sessions: [] })
+    await waitForWorkspace()
+    const slow = deferred<Response>()
+    const original = fetcher.getMockImplementation()!
+    let requests = 0
+    fetcher.mockImplementation((url, init) => url.endsWith('/projects')
+      ? ++requests === 1 ? slow.promise : Promise.resolve(response({ projects: [project] }))
+      : original(url, init))
+    act(() => publishKernelHintBatch({ hints: [{ kind: 'work_project', id: project.id, seq: 1 }] }))
+    await waitFor(() => expect(requests).toBe(1))
+    fireEvent.focus(window)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(await screen.findByRole('button', { name: project.name })).toBeTruthy()
+    await act(async () => { slow.resolve(response({ projects: [] })) })
+    expect(screen.getByRole('button', { name: project.name })).toBeTruthy()
+    expect(requests).toBe(2)
+  })
+
   it('quietly checks a foreground burst without hiding the workspace or closing its dirty-edit dialog', async () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     const background = vi.spyOn(PlatformApi.prototype, 'checkAccountInBackground')

@@ -2047,41 +2047,15 @@ describe('Project 3-tier roles, multi-use invitations, member self-leave, and du
     await waitFor(() => expect(onLeaveProject).toHaveBeenCalledWith('proj-1'))
   })
 
-  it('supports CreateProjectModal template picker: sends templateId for non-blank templates and preserves blank payload', async () => {
+  it('creates a project without protocol templates', async () => {
     const onCreateBlank = vi.fn().mockResolvedValue(undefined)
     const blankView = render(<CreateProjectModal close={vi.fn()} onCreate={onCreateBlank} />)
 
-    const radioGroup = screen.getByRole('radiogroup', { name: '项目模板' })
-    const blankRadio = within(radioGroup).getByRole('radio', { name: /空白项目/ })
-    const softwareRadio = within(radioGroup).getByRole('radio', { name: /软件研发/ })
-    const hardwareRadio = within(radioGroup).getByRole('radio', { name: /硬件与嵌入式研发/ })
-    const researchOpsRadio = within(radioGroup).getByRole('radio', { name: /运维与研究分析/ })
-
-    expect(blankRadio.getAttribute('aria-checked')).toBe('true')
-    expect(softwareRadio.getAttribute('aria-checked')).toBe('false')
-    expect(hardwareRadio.getAttribute('aria-checked')).toBe('false')
-    expect(researchOpsRadio.getAttribute('aria-checked')).toBe('false')
-
+    expect(screen.queryByRole('radiogroup', { name: '项目模板' })).toBeNull()
     fireEvent.change(screen.getByLabelText(/项目名称/), { target: { value: '默认空白项目' } })
     fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
     await waitFor(() => expect(onCreateBlank).toHaveBeenCalledWith('默认空白项目'))
     blankView.unmount()
 
-    const onCreateSoftware = vi.fn().mockResolvedValue(undefined)
-    const softwareView = render(<CreateProjectModal close={vi.fn()} onCreate={onCreateSoftware} />)
-    fireEvent.change(screen.getByLabelText(/项目名称/), { target: { value: '核心后端服务' } })
-    fireEvent.click(screen.getByRole('radio', { name: /软件研发/ }))
-    expect(screen.getByRole('radio', { name: /软件研发/ }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
-    await waitFor(() => expect(onCreateSoftware).toHaveBeenCalledWith('核心后端服务', { templateId: 'software' }))
-    softwareView.unmount()
-
-    const onCreateHardware = vi.fn().mockResolvedValue(undefined)
-    render(<CreateProjectModal close={vi.fn()} onCreate={onCreateHardware} />)
-    fireEvent.change(screen.getByLabelText(/项目名称/), { target: { value: '飞控固件平台' } })
-    fireEvent.click(screen.getByRole('radio', { name: /硬件与嵌入式研发/ }))
-    expect(screen.getByRole('radio', { name: /硬件与嵌入式研发/ }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
-    await waitFor(() => expect(onCreateHardware).toHaveBeenCalledWith('飞控固件平台', { templateId: 'hardware' }))
   })
 })

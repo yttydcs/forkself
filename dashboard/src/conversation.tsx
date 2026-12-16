@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
@@ -6,10 +6,11 @@ import type { Case, CaseMergeBackResult, ComposerAttachmentItem, CreateBranchWor
 import { friendlyWorkspace, ProposalCard } from './case-chat'
 import type { ProposalActions, Resolution } from './case-chat'
 import { CaseHandoffInlineCard } from './case-handoff-modal'
+import { boardCaseStatusLabels, type BoardCase } from './case-board-contract'
 import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
-import { canCreateProjectSession, formatAttachmentSize, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
+import { buildSkillHighlightIndex, canCreateProjectSession, formatAttachmentSize, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import { catalogAutoRefreshSignal } from './catalog-status'
 import type { EnsureCatalogFn, EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { GitDiffModal } from './git-diff-modal'
@@ -51,6 +52,7 @@ import type { ToolTranscriptItem } from './conversation-tools'
 import { ToolCallGroup } from './tool-call-group'
 import { ConversationActivity } from './conversation-activity'
 import './conversation-presentation.css'
+import './conversation-work-cases.css'
 import { latestResultSequence } from './session-unread'
 
 export function pendingPermissions(events: SessionEvent[]): PermissionRequest[] {
@@ -1601,6 +1603,118 @@ function AssistantMessageActions({
   )
 }
 
+export type ConversationWorkCases = {
+  related: readonly BoardCase[]
+  cases: readonly BoardCase[]
+  openBoard: () => void
+  openCase: (id: string) => void
+}
+
+function ConversationCaseBar({ projectId, workCases }: { projectId: string; workCases: ConversationWorkCases }) {
+  const related = [...new Map(workCases.related.filter(item => item.projectId === projectId).map(item => [item.id, item])).values()]
+  return (
+    <nav className="conversation-case-bar" aria-label="会话关联的 Case">
+      <Button size="sm" variant="quiet" onClick={workCases.openBoard}>
+        <FolderKanban size={14} aria-hidden="true" />Case 看板
+      </Button>
+      {related.length === 1 ? (
+        <button type="button" className="conversation-related-case" onClick={() => workCases.openCase(related[0].id)}>
+          <span>{related[0].title}</span>
+          <span className="conversation-case-status" data-status={related[0].status}>{boardCaseStatusLabels[related[0].status]}</span>
+        </button>
+      ) : related.length > 1 ? (
+        <SelectControl
+          label="打开关联 Case"
+          value=""
+          placeholder={`关联 ${related.length} 个 Case`}
+          options={related.map(item => ({
+            value: item.id,
+            label: item.title,
+            description: `${boardCaseStatusLabels[item.status]} · ${item.doneCount}/${item.taskCount} 项任务`,
+          }))}
+          onChange={workCases.openCase}
+        />
+      ) : null}
+    </nav>
+  )
+}
+
+// Only whole IDs in prose or inline code are references. A code sample may
+// contain real project IDs without referring to the work in this reply.
+function mentionedCaseIds(text: string) {
+  const ids = new Set<string>()
+  let fence = ''
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    const marker = /^(?:`{3,}|~{3,})/.exec(trimmed)?.[0]
+    if (fence) {
+      if (marker === trimmed && marker.startsWith(fence)) fence = ''
+      continue
+    }
+    if (marker) {
+      fence = marker
+      continue
+    }
+    if (!line.includes('case_') || /^(?: {4}|\t|\s*>)|示例|样例|例如|比如|\bexamples?\b/i.test(line)) continue
+    for (const [token] of line.matchAll(/`[^`]*`|\bcase_[a-zA-Z0-9_-]+\b/g)) {
+      const id = token.startsWith('`') ? token.slice(1, -1).trim() : token
+      if (id.startsWith('case_')) ids.add(id)
+    }
+  }
+  return [...ids]
+}
+
+function runtimeSender(event: SessionEvent) {
+  const id = event.data?.senderSessionId
+  return event.data?.source === 'runtime' && typeof id === 'string' ? id.trim() : ''
+}
+
+function noticeSummary(kind: unknown) {
+  switch (kind) {
+    case 'owner_assigned': return '此会话已接手负责这个 Case'
+    case 'task_assigned': return '收到一项新任务'
+    case 'task_completed': return '一项任务已完成'
+    case 'dependencies_ready': return '前置任务已完成，可以继续安排工作'
+    case 'review_requested': return '收到新的复查请求'
+    case 'changes_requested': return '复查提出了修改意见'
+    case 'repair_submitted': return '修复结果已提交'
+    case 'task_turn_failed': return '执行遇到错误，任务尚未交付，已通知负责人'
+    default: return undefined
+  }
+}
+
+function ConversationCaseCard({ item, openCase }: {
+  item: BoardCase
+  openCase: ConversationWorkCases['openCase']
+}) {
+  return (
+    <button type="button" className="conversation-case-card" onClick={() => openCase(item.id)}>
+      <span className="conversation-case-heading">
+        <FolderKanban size={15} aria-hidden="true" />
+        <strong>{item.title}</strong>
+        <span className="conversation-case-status" data-status={item.status}>{boardCaseStatusLabels[item.status]}</span>
+      </span>
+      <span className="conversation-case-progress">
+        <span>{item.taskCount ? `已完成 ${item.doneCount}/${item.taskCount} 项任务` : '暂无任务'}</span>
+        {item.taskCount > 0 ? <progress aria-label="任务进度" max={item.taskCount} value={item.doneCount} /> : null}
+        <span>查看看板 <ExternalLink size={12} aria-hidden="true" /></span>
+      </span>
+    </button>
+  )
+}
+
+function ReplyCaseCards({ text, byId, openCase }: {
+  text: string
+  byId: ReadonlyMap<string, BoardCase>
+  openCase: ConversationWorkCases['openCase']
+}) {
+  const ids = useMemo(() => mentionedCaseIds(text), [text])
+  return ids.map(id => {
+    const item = byId.get(id)
+    return item ? <ConversationCaseCard key={id} item={item} openCase={openCase} /> : null
+  })
+}
+
 type ConversationProps = {
   session: Session
   machine?: Machine
@@ -1616,6 +1730,7 @@ type ConversationProps = {
   proposalActions?: ProposalActions
   workspacesById?: Record<string, Workspace>
   sessionCases?: readonly Case[]
+  workCases?: ConversationWorkCases
   onInspectCase?: (caseId: string, initialCase?: Case | null) => void
   onTakeoverCase?: (caseId: string) => Promise<void>
   onMergeBackCase?: (caseId: string) => Promise<CaseMergeBackResult>
@@ -1733,6 +1848,7 @@ function ConversationInner({
   proposalActions,
   workspacesById,
   sessionCases,
+  workCases,
   onInspectCase,
   onTakeoverCase,
   onMergeBackCase,
@@ -1851,6 +1967,9 @@ function ConversationInner({
     return results
   }, [events])
   const ownerCase = session.caseId && sessionCases?.find((item) => item.id === session.caseId)
+  const workCasesById = useMemo(() => new Map(
+    workCases?.cases.filter(item => item.projectId === session.projectId).map(item => [item.id, item]),
+  ), [workCases?.cases, session.projectId])
   const effectiveWorkspace = useMemo<Workspace | null>(() => {
     if (workspace) return { ...workspace, name: friendlyWorkspace(session, workspace) }
     if (!session.workspaceId) return null
@@ -1877,6 +1996,9 @@ function ConversationInner({
     [attachmentUrl, effectiveApiOrigin, session.id],
   )
   const scroll = useRef<HTMLDivElement>(null)
+  const transcriptRef = useRef<HTMLDivElement>(null)
+  const skillIndex = useMemo(() => buildSkillHighlightIndex(tokens), [tokens])
+  const syncingHistory = !historyReady && !eventError
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null)
   const highlightTimerRef = useRef<number | undefined>(undefined)
   const focusDebounceRef = useRef<number | undefined>(undefined)
@@ -2025,16 +2147,30 @@ function ConversationInner({
     return () => { inboxRevision.current++ }
   }, [session.id, session.status, session.queuedInboxCount, onLoadSessionInbox, toast])
 
-  useEffect(() => {
-    if (nearBottom && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [events, nearBottom, onReadThrough])
+  // History can finish with an empty page. Position the first visible batch before paint.
+  useLayoutEffect(() => {
+    if (!syncingHistory && nearBottom && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+  }, [events, syncingHistory, nearBottom, onReadThrough])
+
+  useLayoutEffect(() => {
+    const container = scroll.current
+    const content = transcriptRef.current
+    if (!container || !content || typeof ResizeObserver === 'undefined') return
+    // Hidden tabs, late attachments and composer resizing can change the bottom without a new event.
+    const observer = new ResizeObserver(() => {
+      if (nearBottomRef.current && container.clientHeight > 0) container.scrollTop = container.scrollHeight
+    })
+    observer.observe(container)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const element = scroll.current
-    if (nearBottom && !eventError && element && element.clientHeight > 0 && element.getClientRects().length > 0 && element.scrollHeight - element.scrollTop - element.clientHeight < 100) {
+    if (historyReady && nearBottom && !eventError && element && element.clientHeight > 0 && element.getClientRects().length > 0 && element.scrollHeight - element.scrollTop - element.clientHeight < 100) {
       onReadThrough?.(latestResultSequence(events))
     }
-  }, [events, nearBottom, eventError, onReadThrough])
+  }, [events, historyReady, nearBottom, eventError, onReadThrough])
 
   async function send(inputPayload: MessageInput): Promise<boolean> {
     const submittedText = text
@@ -2194,7 +2330,11 @@ function ConversationInner({
     if (latestAnchorSeq > 0 && (focusSeq >= latestAnchorSeq || match.anchorSeq === latestAnchorSeq)) {
       return '正在看最新内容'
     }
-    if (match.item.role === 'user') return '正在看：用户消息'
+    if (match.item.role === 'user') {
+      if (match.item.event.data?.source === 'work_case') return '正在看：Case 协作通知'
+      if (runtimeSender(match.item.event)) return '正在看：会话消息'
+      return '正在看：用户消息'
+    }
     if (match.item.role === 'assistant') return `正在看：${harnessDisplay} 回复`
     if (match.item.role === 'tool-group' || match.item.role === 'detail') return '正在看：工具调用'
     if (match.item.role === 'delegation') return '正在看：子会话委派'
@@ -2548,6 +2688,7 @@ function ConversationInner({
         </div>
       </div>
 
+      {workCases && session.projectId ? <ConversationCaseBar projectId={session.projectId} workCases={workCases} /> : null}
       {session.caseId && <div className="case-line case-attribution">
         <span>隶属后台事项：{ownerCase ? ownerCase.title : session.title.split(' · ').slice(1).join(' · ') || '后台事项'}{session.caseRole && ` · ${session.caseRole} 节点`}</span>
         {onInspectCase && <Button size="sm" variant="quiet" onClick={() => onInspectCase(session.caseId!)}>事项总览</Button>}
@@ -2568,8 +2709,10 @@ function ConversationInner({
           }
         }}
       >
-        <div className="transcript">
-          {showEmptyState ? (
+        <div className="transcript" ref={transcriptRef}>
+          {syncingHistory ? (
+            <div className="conversation-empty" role="status"><p>正在同步消息…</p></div>
+          ) : showEmptyState ? (
             <div className="conversation-empty">
               <div className="welcome-icon"><HarnessIcon harness={harness} size={24} /></div>
               <h3>{emptyStateHeading}</h3>
@@ -2770,7 +2913,16 @@ function ConversationInner({
             const senderUserId = item.role === 'user' && typeof item.event.data?.senderUserId === 'string'
               ? item.event.data.senderUserId
               : undefined
-            const userAvatarTarget = item.role === 'user'
+            const isWorkCaseNotice = item.role === 'user' && item.event.data?.source === 'work_case'
+            const summary = isWorkCaseNotice && noticeSummary(item.event.data?.noticeKind)
+            const noticeCase = isWorkCaseNotice && typeof item.event.data?.workCaseId === 'string'
+              ? workCasesById.get(item.event.data.workCaseId)
+              : undefined
+            const senderSessionId = item.role === 'user' ? runtimeSender(item.event) : ''
+            const senderSession = senderSessionId ? sessionMap.get(senderSessionId) : undefined
+            const sessionTitle = senderSession?.projectId === session.projectId ? senderSession?.title : undefined
+            const isCollaboration = isWorkCaseNotice || Boolean(senderSessionId)
+            const userAvatarTarget = item.role === 'user' && !isCollaboration
               ? (senderAnonymous
                   ? { name: senderName ?? '访客' }
                   : senderName || senderAvatar || senderUserId
@@ -2798,14 +2950,22 @@ function ConversationInner({
             return (
               <div key={item.key}>
                 <article
-                  className={`message message-${item.role}${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
+                  className={`message message-${isWorkCaseNotice ? 'work-case' : senderSessionId ? 'inbox' : item.role}${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
                   {...focusAttrs}
                 >
                   <div className="message-meta">
                     <span className={`message-avatar${item.role === 'user' && isSafeAvatarUrl(userAvatarTarget?.avatar) ? ' message-avatar-image' : ''}`} aria-hidden="true">
-                      {item.role === 'user' ? <UserAvatar user={userAvatarTarget} size={24} iconSize={14} shape="rounded" /> : <HarnessIcon harness={harness} size={14} />}
+                      {isWorkCaseNotice
+                        ? <FolderKanban size={14} />
+                        : senderSessionId
+                          ? <Mail size={14} />
+                          : item.role === 'user'
+                            ? <UserAvatar user={userAvatarTarget} size={24} iconSize={14} shape="rounded" />
+                            : <HarnessIcon harness={harness} size={14} />}
                     </span>
-                    <strong>{item.role === 'user' ? (senderName ?? '你') : harnessDisplay}</strong>
+                    <strong>{isWorkCaseNotice ? 'Case 协作通知'
+                      : senderSessionId ? (sessionTitle ? `来自会话 · ${sessionTitle}` : '来自协作会话')
+                      : item.role === 'user' ? (senderName ?? '你') : harnessDisplay}</strong>
                     <time>{time(item.event.createdAt)}</time>
                     {itemReaders.length > 0 ? <MessagePresenceReaders readers={itemReaders} /> : null}
                   </div>
@@ -2828,16 +2988,26 @@ function ConversationInner({
                         </Tooltip>
                       </div>
                     ) : null}
-                    {item.text.trim() || messageAttachments.length === 0 ? (
+                    {summary ? (
+                      <details className="conversation-notice">
+                        <summary>{summary}</summary>
+                        <p>{item.text}</p>
+                      </details>
+                    ) : item.text.trim() || messageAttachments.length === 0 ? (
                       <MessageMarkdown
                         text={item.text}
                         active={isStreamingAssistant}
                         historyReady={historyReady}
                         readOnly={readOnly}
                         references={messageRefs}
+                        skills={item.role === 'user' && !isCollaboration && item.text.includes('$') ? skillIndex : undefined}
                         onOpenReference={handleReferenceClick}
                         onOpenResource={handleOpenResourceItem}
                       />
+                    ) : null}
+                    {noticeCase && workCases ? <ConversationCaseCard item={noticeCase} openCase={workCases.openCase} /> : null}
+                    {isSettledAssistantReply && workCases && workCasesById.size > 0 && item.text.includes('case_') ? (
+                      <ReplyCaseCards text={item.text} byId={workCasesById} openCase={workCases.openCase} />
                     ) : null}
                     {isSettledAssistantReply ? (
                       <AssistantMessageActions
@@ -2889,7 +3059,7 @@ function ConversationInner({
               </div>
             )
           })}
-          <ConversationActivity session={session} events={events} online={online} eventError={eventError} historyReady={historyReady} starting={starting} busy={effectiveBusy} />
+          {!syncingHistory && <ConversationActivity session={session} events={events} online={online} eventError={eventError} historyReady={historyReady} starting={starting} busy={effectiveBusy} />}
         </div>
       </div>
 

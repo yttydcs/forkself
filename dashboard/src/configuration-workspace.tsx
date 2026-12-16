@@ -53,7 +53,7 @@ type Props = {
 const skillRoot = { kind: 'category', category: 'skill' } as const
 const emptyCloudSkills: readonly CloudSkillSummary[] = []
 
-export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, projectDetails, focusTarget = null, onOpenSession, onCloudSkillsChanged, onSystemSettingsChanged }: Props) {
+export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, focusTarget = null, onCloudSkillsChanged, onSystemSettingsChanged }: Props) {
   const [selection, setSelection] = useState<ConfigurationTreeSelection>({ kind: 'category', category: 'skill' })
   const [lastView, setLastView] = useState<ConfigurationView>({ kind: 'category', category: 'skill' })
   const [configurations, setConfigurations] = useState<Configuration[]>([])
@@ -259,11 +259,8 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
           active={active && automation}
           isAdmin={isAdmin}
           projects={projects}
-          machines={machines}
-          projectDetails={projectDetails}
           focusScope={automationFocusScope}
           onOpenNavigation={() => setCloudDrawer(true)}
-          onOpenSession={onOpenSession}
         />
         {cloudDrawer && active ? (
           <Modal title="配置分类" className="workspace-drawer" dismissOnBackdrop close={() => setCloudDrawer(false)}>

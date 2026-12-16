@@ -16,7 +16,6 @@ import {
   ShieldAlert,
   Table2,
   Webhook,
-  Workflow,
   Zap,
 } from 'lucide-react'
 import type {
@@ -61,8 +60,6 @@ export function TargetIcon({ kind, size = 14 }: { kind: EventTargetKind | RouteT
       return <Send size={size} aria-hidden="true" />
     case 'case':
       return <Briefcase size={size} aria-hidden="true" />
-    case 'protocol':
-      return <Workflow size={size} aria-hidden="true" />
   }
 }
 
@@ -84,6 +81,8 @@ export function SourceKindIcon({ kind, size = 14 }: { kind: RouteSourceKind; siz
       return <MessageSquare size={size} aria-hidden="true" />
     case 'project_sessions':
       return <FolderKanban size={size} aria-hidden="true" />
+    case 'my_case_interactions':
+      return <Briefcase size={size} aria-hidden="true" />
     case 'table':
       return <Table2 size={size} aria-hidden="true" />
     case 'script':

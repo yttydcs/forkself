@@ -8,7 +8,7 @@ export interface PlatformStreamSessionEvents {
 }
 
 export interface PlatformStreamHint {
-  kind: 'case' | 'draft'
+  kind: 'case' | 'draft' | 'work_case' | 'work_project'
   id: string
   seq: number
 }
@@ -306,7 +306,7 @@ export class PlatformStreamClient {
             const kind = rawHint.kind
             const id = typeof rawHint.id === 'string' ? rawHint.id.trim() : ''
             const seq = rawHint.seq
-            if ((kind === 'case' || kind === 'draft') && id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
+            if ((kind === 'case' || kind === 'draft' || kind === 'work_case' || kind === 'work_project') && id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
               hints.push({ kind, id, seq })
             }
           }

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { Composer } from './composer'
-import { deriveSessionTitle, detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedSkillIds, filterReferenceOptions, normalizePastedFilename } from './composer-helpers'
+import { buildSkillHighlightIndex, deriveSessionTitle, detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedSkillIds, filterReferenceOptions, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
 import type { ComposerReferenceOption } from './composer-helpers'
 import type { ComposerAttachmentItem, InspectResult, MessageAttachment, Model, Token } from './types'
 
@@ -13,6 +13,14 @@ const codexSkill: Token = {
   name: 'code-review',
   description: '审查代码改动',
   insertText: '$code-review',
+}
+const caseDrive: Token = {
+  id: 'cloud_skill:official-case',
+  kind: 'skill',
+  prefix: '$',
+  name: 'case-drive',
+  insertText: '$case-drive',
+  source: 'cloud',
 }
 const piSkill: Token = {
   id: 'pi-skill',
@@ -57,9 +65,67 @@ describe('composer helpers and protocol token boundaries', () => {
     expect(match?.kind).toBe('autocomplete')
     if (match?.kind === 'autocomplete') expect(match.matches).toEqual([codexSkill])
   })
+
+  it('matches complete catalog skills at Controller boundaries and preserves tracked @ labels', () => {
+    const skills = buildSkillHighlightIndex([caseDrive, codexSkill, piSkill, acpCommand])
+    const ref = { kind: 'session' as const, id: 's', label: '计划 $case-drive' }
+    const text = '$case-drive，(@计划 $case-drive) “$code-review”\n<$case-drive> $case-drive、结束'
+    const parts = segmentReferenceHighlights(text, [ref], skills)
+    expect(parts.map(part => part.text).join('')).toBe(text)
+    expect(parts.filter(part => part.highlighted).map(part => part.skill ?? part.ref)).toEqual([
+      caseDrive, ref, codexSkill, caseDrive, caseDrive,
+    ])
+    const plain = '$case $case-drive-x a$case-drive $case-drive_1 $case-drive中文 $CASE-DRIVE $other $5 /compact /skill:review'
+    expect(segmentReferenceHighlights(plain, [], skills)).toEqual([{ text: plain, highlighted: false }])
+  })
 })
 
 describe('Composer UI interactions', () => {
+  it('updates inline skill marks for typing, edits and pasted text without changing the payload', () => {
+    const onSubmit = vi.fn()
+    function Draft() {
+      const [value, setValue] = useState('')
+      return <Composer value={value} onChange={setValue} onSubmit={onSubmit} placeholder="输入消息" canSend tokens={[caseDrive]} />
+    }
+    const { container } = render(<Draft />)
+    const input = screen.getByLabelText('会话消息')
+    const marks = () => Array.from(container.querySelectorAll('.composer-highlight-backdrop mark'), mark => mark.textContent)
+    fireEvent.change(input, { target: { value: '$case-dri' } })
+    expect(marks()).toEqual([])
+    fireEvent.change(input, { target: { value: '$case-drive' } })
+    expect(marks()).toEqual(['$case-drive'])
+    fireEvent.change(input, { target: { value: '$case-driver' } })
+    expect(container.querySelector('.composer-highlight-backdrop')).toBeNull()
+
+    const pasted = '请运行 $case-drive。\n再次运行 $case-drive 和 $unknown'
+    expect(fireEvent.paste(input, { clipboardData: { files: [], getData: () => pasted } })).toBe(true)
+    fireEvent.input(input, { target: { value: pasted }, inputType: 'insertFromPaste' })
+    expect(marks()).toEqual(['$case-drive', '$case-drive'])
+    expect(container.querySelector('.composer-highlight-backdrop')?.textContent).toBe(pasted)
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: pasted, cloudSkillIds: ['official-case'] })
+  })
+
+  it('recomputes restored draft highlights when the scoped skill catalog changes', () => {
+    const props = { value: '执行 $case-drive。', onSubmit: vi.fn(), onChange: vi.fn(), placeholder: '输入消息', canSend: true }
+    const view = render(<Composer {...props} />)
+    const input = screen.getByLabelText('会话消息')
+    Object.defineProperties(input, { offsetWidth: { value: 350 }, clientWidth: { value: 340 } })
+    input.scrollTop = 40
+    expect(view.container.querySelector('.composer-highlight-backdrop')).toBeNull()
+    view.rerender(<Composer {...props} tokens={[caseDrive]} />)
+    const backdrop = view.container.querySelector<HTMLElement>('.composer-highlight-backdrop')
+    expect(backdrop?.getAttribute('aria-hidden')).toBe('true')
+    expect(backdrop?.querySelector('mark')?.textContent).toBe('$case-drive')
+    expect(backdrop?.style.right).toBe('10px')
+    expect(backdrop?.scrollTop).toBe(40)
+    fireEvent.scroll(input, { target: { scrollTop: 80 } })
+    expect(backdrop?.scrollTop).toBe(80)
+    view.rerender(<Composer {...props} tokens={[codexSkill]} />)
+    expect(view.container.querySelector('.composer-highlight-backdrop')).toBeNull()
+    expect(props.onChange).not.toHaveBeenCalled()
+  })
+
   it('renders quiet arrow-up send and square stop controls without bright blue pills', () => {
     const onInterrupt = vi.fn()
     const view = render(
@@ -124,6 +190,7 @@ describe('Composer UI interactions', () => {
     expect(option).toBeTruthy()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(input.value).toBe('$code-review ')
+    expect(input.parentElement?.querySelector('mark')?.textContent).toBe('$code-review')
     expect(screen.queryByRole('listbox', { name: 'Harness 快捷项' })).toBeNull()
 
     fireEvent.change(input, { target: { value: '$code-review 检查代码 #', selectionStart: 19 } })

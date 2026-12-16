@@ -128,6 +128,7 @@ describe('shared catalogCache concurrency and abort ownership', () => {
     setupApp(machines)
     await selectFlashModel()
 
+    fireEvent.click(screen.getByRole('button', { name: '展示机器' }))
     machines.current = [{ ...geminiMachine, instanceId: 'replacement-instance', name: '重新连接的电脑' }]
     await screen.findByRole('button', { name: '重新连接的电脑' }, { timeout: 5000 })
     expect(screen.getByText('正在读取模型设置…')).toBeTruthy()

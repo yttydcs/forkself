@@ -1,15 +1,8 @@
-import { CaseWarRoom } from '@/case-detail-modal'
-import { canCreateProjectSession } from '@/composer-helpers'
 import { memo } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import type { PlatformApi } from '@/api'
 import type {
-  Case,
-  CaseActionResult,
-  CaseMergeBackResult,
-  CaseTakeoverResult,
   CreateWorkspaceInput,
-  DecideCaseInput,
   Machine,
   MessageInput,
   OpenSession,
@@ -37,6 +30,7 @@ import { canManageProject } from '@/composer-helpers'
 import { LazyBoundary } from '@/lazy-boundary'
 import { ModuleLoadingFallback } from '@/app-public-routes'
 import { ProjectLoader } from '@/app-shell-helpers'
+import { ProjectCaseBoard } from '@/project-case-board'
 import { NewConversationPage } from '@/new-conversation'
 import type { NewConversationSnapshot } from '@/new-conversation'
 import { KubernetesPane } from '@/kubernetes-workspace'
@@ -87,9 +81,6 @@ export type WorkspacePaneContextProps = {
   projectScriptsByProject: Record<string, ScriptSummary[]>
   setProjectScriptsByProject: Dispatch<SetStateAction<Record<string, ScriptSummary[]>>>
   projectScriptsLoading: Record<string, boolean>
-  projectCasesByProject: Record<string, Case[]>
-  projectCasesLoading: Record<string, boolean>
-  projectCasesError: Record<string, string | null>
   residentAgents: ResidentAgent[]
   memoryScopes: ComposerReferencesApi['memoryScopes']
   ownerCredentials: Credential[]
@@ -124,8 +115,7 @@ export type WorkspacePaneContextProps = {
   ensureOwnerDevices: (force?: boolean) => void
   loadOwnerAccountPools: () => void
   loadMemoryCatalog: (force?: boolean) => void
-  loadProjectScriptsAndCases: (projectId: string) => void
-  loadProjectCases: (projectId: string) => void
+  loadProjectScripts: (projectId: string) => void
   loadProject: (projectId: string, force?: boolean) => Promise<void>
   refreshProjects: () => Promise<void>
   refreshPlatform: PlatformRefreshFn
@@ -154,12 +144,6 @@ export type WorkspacePaneContextProps = {
   handleToggleResidentAgentEnabled: (agent: ResidentAgent, enabled: boolean) => Promise<void>
   setDeleteAgentTarget: Dispatch<SetStateAction<ResidentAgent | null>>
   handleBootstrapProjectResidentTeam: (projectId: string) => Promise<void>
-  handleDecideCase: (caseId: string, input: DecideCaseInput) => Promise<CaseActionResult>
-  handleRetryCase: (caseId: string, reason: string) => Promise<CaseActionResult>
-  handleCancelCase: (caseId: string, reason: string) => Promise<CaseActionResult>
-  handleTakeoverCase: (caseId: string) => Promise<CaseTakeoverResult>
-  handleMergeBackCase: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
-  handleCaseUpdated: (updated: Case) => void
   markReadThrough: (sessionId: string, sequence: number) => void
   sessionViewSharedProps: Omit<SessionViewPaneProps, 'session' | 'paneId' | 'actions' | 'dragHandle' | 'allowPopout' | 'onReadThrough'>
   hasMemorySaveTarget: boolean
@@ -187,7 +171,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     activeUser, remote, machines, allSessions, projects, workspaceList, workspacesLoading,
     cloudSkills, projectDetails, projectDetailLoading, projectDetailErrors,
     projectScriptsByProject, setProjectScriptsByProject, projectScriptsLoading,
-    projectCasesByProject, projectCasesLoading, projectCasesError, residentAgents,
+    residentAgents,
     memoryScopes, ownerCredentials, availableProjectDevices, ownerAccountPools,
     catalogCache, ensureCatalog, runInspect, setScriptRunTitles, tablePaneTitles,
     setTablePaneTitles, memoryPaneTitles, setMemoryPaneTitles, newDrafts, setNewDrafts,
@@ -195,7 +179,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     sharedOpenState, paneRevisionRef, draftRevisionRef, injectedComposerRef,
     buildReferenceOptions, ensureReferenceData, ensureWorkspaceFiles, searchWorkspaceFiles,
     uploadComposerAsset, revokeBlobUrlIfUnused, ensureOwnerCredentials, ensureOwnerDevices,
-    loadOwnerAccountPools, loadMemoryCatalog, loadProjectScriptsAndCases, loadProjectCases,
+    loadOwnerAccountPools, loadMemoryCatalog, loadProjectScripts,
     loadProject, refreshProjects, refreshPlatform, loadWorkspaces, ensurePersonalWorkspace,
     createWorkspaceAction, bumpPaneRevision, setWorkspace, setView, selectSection,
     setTableFocusTarget, setMemoryFocusTarget, setScriptsFocusTarget, open,
@@ -203,7 +187,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     reconnectRemoteTerminal, startFromPane, resumeOnlyFromPane, handleOpenResidentAgent,
     handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, handleBootstrapProjectResidentTeam,
-    handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase, handleMergeBackCase, handleCaseUpdated, markReadThrough,
+    markReadThrough,
     sessionViewSharedProps, hasMemorySaveTarget, toast,
   } = ctx
 
@@ -310,6 +294,24 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     )
   }
 
+  const renderCaseBoard = !api.hasLegacyCredential ? (project: Project) => (
+    <ProjectCaseBoard key={identityKey + ':' + project.id} api={api} project={project} sessions={allSessions}
+      onOpenCase={item => open({ kind: 'case', caseId: item.id, projectId: project.id, title: item.title })}
+      workspaces={workspaceList} onOpenSession={sessionId => open({ kind: 'session', sessionId }, 'tab')} />
+  ) : undefined
+
+  if (resource.kind === 'case') {
+    const project = projects.find(item => item.id === resource.projectId)
+    if (!project || api.hasLegacyCredential || accountLocked) {
+      return <div className="pane-unavailable">{actions}<Notice>无法访问该 Case，请从所属项目重新打开。</Notice></div>
+    }
+    return <ProjectCaseBoard key={identityKey + ':' + project.id + ':' + resource.caseId}
+      api={api} project={project} sessions={allSessions} workspaces={workspaceList}
+      onOpenCase={item => open({ kind: 'case', caseId: item.id, projectId: project.id, title: item.title })}
+      standalone={{ caseId: resource.caseId, actions, dragHandle, onProject: () => open({ kind: 'new', projectId: project.id }, 'tab') }}
+      onOpenSession={sessionId => open({ kind: 'session', sessionId }, 'tab')} />
+  }
+
   if (resource.kind === 'new') {
     const paneSnap = newComposeByPane[pane.id]
     const newWorkspaceScope = {
@@ -319,6 +321,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     }
     return (
       <NewConversationPage
+        renderCaseBoard={renderCaseBoard}
         key={`${pane.id}:${JSON.stringify(resource)}`}
         machines={machines}
         sessions={allSessions}
@@ -403,21 +406,6 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     )
   }
 
-  if (resource.kind === 'case') {
-    const cases = Object.values(projectCasesByProject).flat()
-    const initial = cases.find((item) => item.id === resource.caseId)
-    const project = projects.find((entry) => entry.id === initial?.scope.id)
-    return <CaseWarRoom caseId={resource.caseId} initialCase={initial} cases={cases} sessions={allSessions}
-      leadingAction={dragHandle} workspaceActions={actions}
-      canDecide={initial?.scope.scope === 'personal' || canCreateProjectSession(project?.myRole)}
-      onOpenCase={(caseId) => open({ kind: 'case', caseId })}
-      onOpenSession={(sessionId) => open({ kind: 'session', sessionId }, 'tab')}
-      onLoadDetail={(id, signal) => api.getCase(id, signal)}
-      onLoadEvents={(id, afterSeq, signal) => api.listCaseEvents(id, { afterSeq, limit: 100 }, signal)}
-      onDecide={handleDecideCase} onRetry={handleRetryCase} onCancel={handleCancelCase}
-      onTakeover={handleTakeoverCase} onMergeBack={!api.hasLegacyCredential ? handleMergeBackCase : undefined} onCaseUpdated={handleCaseUpdated} />
-  }
-
   if (resource.kind === 'project') {
     const project = projects.find((item) => item.id === resource.projectId)
     if (!project) {
@@ -436,7 +424,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
         onLoadDevices={canManageProject(project.myRole) ? ensureOwnerDevices : undefined}
         onLoadAccountPools={project.myRole === 'owner' ? loadOwnerAccountPools : undefined}
         onLoadMemories={loadMemoryCatalog}
-        onLoadScripts={!api.hasLegacyCredential ? loadProjectScriptsAndCases : undefined}
+        onLoadScripts={!api.hasLegacyCredential ? loadProjectScripts : undefined}
       >
         <LazyBoundary fallback={<ModuleLoadingFallback />}>
           <ProjectView
@@ -552,20 +540,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             onToggleResidentAgentEnabled={!api.hasLegacyCredential ? (agent, enabled) => void handleToggleResidentAgentEnabled(agent, enabled) : undefined}
             onDeleteResidentAgent={!api.hasLegacyCredential ? (agent) => setDeleteAgentTarget(agent) : undefined}
             onBootstrapResidentTeam={!api.hasLegacyCredential ? () => handleBootstrapProjectResidentTeam(project.id) : undefined}
-            onOpenCase={(caseId) => open({ kind: 'case', caseId })}
-            projectCases={!api.hasLegacyCredential ? (projectCasesByProject[project.id] ?? []).filter((item) => !item.parentCaseId) : undefined}
-            projectCasesLoading={Boolean(projectCasesLoading[project.id])}
-            projectCasesError={projectCasesError[project.id] ?? null}
-            onRefreshCases={!api.hasLegacyCredential ? () => loadProjectCases(project.id) : undefined}
-            onLoadCaseDetail={!api.hasLegacyCredential ? (caseId, signal) => api.getCase(caseId, signal) : undefined}
-            onLoadCaseEvents={!api.hasLegacyCredential ? (caseId, afterSeq, signal) => api.listCaseEvents(caseId, { afterSeq, limit: 100 }, signal) : undefined}
-            onDecideCase={!api.hasLegacyCredential ? handleDecideCase : undefined}
-            onRetryCase={!api.hasLegacyCredential ? handleRetryCase : undefined}
-            onCancelCase={!api.hasLegacyCredential ? handleCancelCase : undefined}
-            onTakeoverCase={!api.hasLegacyCredential ? handleTakeoverCase : undefined}
-            onMergeBackCase={!api.hasLegacyCredential ? handleMergeBackCase : undefined}
-            onOpenCaseSession={(sessionId) => open({ kind: 'session', sessionId })}
-            onCaseUpdated={handleCaseUpdated}
+            caseBoard={renderCaseBoard?.(project)}
           />
         </LazyBoundary>
       </ProjectLoader>

@@ -346,6 +346,7 @@ describe('cloud skill completion', () => {
     expect(screen.getByRole('option', { name: /\$node-audit/ })).toBeTruthy()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(input.value).toBe('$node-audit ')
+    expect(input.parentElement?.querySelector('.composer-inline-skill-mark')?.textContent).toBe('$node-audit')
     expect((screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(true)
     expect(onSendMessage).not.toHaveBeenCalled()
     view.rerender(<Conversation {...props} machine={acpMachine} />)
@@ -368,6 +369,7 @@ describe('cloud skill completion', () => {
     fireEvent.change(input, { target: { value: '$', selectionStart: 1 } })
     expect(screen.getByRole('option', { name: /\$release-audit/ })).toBeTruthy()
     fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input.parentElement?.querySelector('.composer-inline-skill-mark')?.textContent).toBe('$release-audit')
     click('开始对话')
     await waitFor(() => expect(onStart).toHaveBeenCalledWith(
       expect.objectContaining({ machineId: acpMachine.id, harnessId: 'claude' }),

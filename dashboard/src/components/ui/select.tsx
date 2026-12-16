@@ -75,13 +75,16 @@ export function SelectScrollDownButton({
 export function SelectContent({
   className,
   children,
+  container,
   position = 'popper',
   align = 'start',
   sideOffset = 4,
   ...props
-}: ComponentProps<typeof SelectPrimitive.Content>) {
+}: ComponentProps<typeof SelectPrimitive.Content> & {
+  container?: ComponentProps<typeof SelectPrimitive.Portal>['container']
+}) {
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Content
         data-slot="select-content"
         position={position}

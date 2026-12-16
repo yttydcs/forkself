@@ -35,19 +35,13 @@ import {
   routeDeliveryClassLabels,
   routeEmitterModeLabels,
   routeEmitterModes,
-  routeSourceKindLabels,
+  routeSourceLabel,
   routeTargetKindLabels,
   routeTargetKinds,
 } from './message-contract'
 import type { DeviceProfile } from './device-resource-contract'
 import { MessagesFlowGraph } from './messages-flow-graph'
 import { DeliveryClassBadge, SourceKindIcon, StatusDot, TargetIcon, formatScopeBadge } from './messages-icons'
-import {
-  normalizeProtocolTargetConfig,
-  ProtocolRouteTargetEditor,
-} from './domains/automation/ProtocolRouteTargetEditor'
-import type { ProtocolTargetConfig } from './domains/automation/ProtocolRouteTargetEditor'
-import type { AutomationInventoryItem, KernelScope } from './kernel-contract'
 import type { ScriptSummary } from './script-contract'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
@@ -86,7 +80,6 @@ type TargetDraft = {
   to: string
   tableMode: EventTableWriteMode
   upsertKeyColumn: string
-  protocolConfig?: ProtocolTargetConfig
   /** Preserved advanced table/target config fields not edited inline */
   preservedColumnMappings?: EventTableColumnMapping[]
   preservedTargetConfig?: Record<string, unknown>
@@ -99,10 +92,33 @@ type RouteDraft = {
   description: string
   deliveryClass: RouteDeliveryClass
   enabled: boolean
-  delayExternalSeconds: number
+  delaySessionSeconds?: number
+  delayExternalSeconds?: number
   cooldownSeconds: number
   sources: SourceDraft[]
   targets: TargetDraft[]
+}
+
+function followsProject(kind: RouteTargetKind) {
+  return kind === 'case_owner' || kind === 'project_coordinator'
+}
+
+function isProjectHandoff(id: string | undefined, projectId: string | undefined, targets: readonly { targetKind: RouteTargetKind }[]) {
+  return Boolean(projectId) && (id === `route_case_default_${projectId}` ||
+    (targets.length > 0 && targets.every((target) => followsProject(target.targetKind))))
+}
+
+function routeTiming(route: MessageRoute) {
+  if (route.deliveryClass === 'interaction' && isProjectHandoff(route.id, route.projectId, route.targets)) return ' · 按需转交'
+  const { delaySessionSeconds, delayExternalSeconds, cooldownSeconds } = route.policy
+  if (route.sources.some((s) => s.sourceKind === 'my_case_interactions')) {
+    return ` · 直接请求 ${delayExternalSeconds ?? 0}s · 上报立即通知`
+  }
+  return [
+    delaySessionSeconds ? ` · 会话 ${delaySessionSeconds}s` : '',
+    delayExternalSeconds ? ` · 外部 ${delayExternalSeconds}s` : '',
+    cooldownSeconds ? ` · 冷却 ${cooldownSeconds}s` : '',
+  ].join('')
 }
 
 const COOLDOWN_PRESETS: readonly { label: string; seconds: number }[] = [
@@ -117,14 +133,17 @@ function parseScopeKey(scopeKey: string): { scope: MessageScope; projectId?: str
   return { scope: 'personal' }
 }
 
-function allowedSourceKindsForScope(scope: MessageScope): readonly RouteSourceKind[] {
+function allowedSourceKindsForScope(scope: MessageScope, deliveryClass: RouteDeliveryClass): readonly RouteSourceKind[] {
   switch (scope) {
     case 'system':
       return ['system_health', 'machine', 'resident_agent', 'event_source', 'session', 'script', 'table']
     case 'project':
       return ['project_health', 'resident_agent', 'event_source', 'project_sessions', 'session', 'table', 'script']
-    case 'personal':
-      return ['machine', 'device', 'resident_agent', 'event_source', 'session', 'table', 'script']
+    case 'personal': {
+      const kinds: RouteSourceKind[] = ['machine', 'device', 'resident_agent', 'event_source', 'project_sessions', 'session', 'table', 'script']
+      if (deliveryClass === 'interaction') kinds.push('my_case_interactions')
+      return kinds
+    }
   }
 }
 
@@ -132,6 +151,7 @@ function defaultEmitterModeFor(kind: RouteSourceKind): RouteEmitterMode {
   switch (kind) {
     case 'session':
     case 'project_sessions':
+    case 'my_case_interactions':
     case 'system_health':
     case 'project_health':
     case 'machine':
@@ -147,9 +167,12 @@ function defaultEmitterModeFor(kind: RouteSourceKind): RouteEmitterMode {
 
 function defaultSourceRefFor(kind: RouteSourceKind, projectId?: string): string {
   switch (kind) {
+    case 'my_case_interactions':
+      return 'self'
     case 'system_health':
       return 'platform'
     case 'project_health':
+    case 'project_sessions':
       return projectId ?? ''
     case 'machine':
     case 'device':
@@ -166,7 +189,6 @@ function emptyRouteDraft(currentUserId: string): RouteDraft {
     description: '',
     deliveryClass: 'notification',
     enabled: true,
-    delayExternalSeconds: 0,
     cooldownSeconds: 0,
     sources: [
       {
@@ -207,6 +229,7 @@ function draftFromRoute(route: MessageRoute): RouteDraft {
     description: route.description,
     deliveryClass: route.deliveryClass,
     enabled: route.enabled,
+    delaySessionSeconds: Math.min(600, Math.max(0, route.policy.delaySessionSeconds ?? 0)),
     delayExternalSeconds: Math.min(600, Math.max(0, route.policy.delayExternalSeconds ?? 0)),
     cooldownSeconds: Math.min(86400, Math.max(0, route.policy.cooldownSeconds ?? 0)),
     sources: route.sources.map((s, idx) => {
@@ -242,7 +265,6 @@ function draftFromRoute(route: MessageRoute): RouteDraft {
         to: t.to ?? '',
         tableMode: t.tableMode ?? 'append',
         upsertKeyColumn: t.upsertKeyColumn ?? '',
-        ...(t.targetKind === 'protocol' ? { protocolConfig: normalizeProtocolTargetConfig(t.targetConfig) } : {}),
         preservedColumnMappings: t.columnMappings,
         preservedTargetConfig: t.targetConfig ? { ...t.targetConfig } : undefined,
         preservedRawPayloadColId: rawPayloadColId,
@@ -266,6 +288,11 @@ function buildSourceFilter(s: SourceDraft): EventFilterConfig | undefined {
   return Object.keys(filter).length > 0 ? filter : undefined
 }
 
+// Personal project_sessions deliberately uses an empty reference for all personal sessions.
+function hasSourceRef(scope: MessageScope, kind: RouteSourceKind, ref: string) {
+  return Boolean(ref.trim()) || (scope === 'personal' && kind === 'project_sessions')
+}
+
 function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRouteInput {
   const { scope, projectId } = parseScopeKey(draft.scopeKey)
   const delaySec = Math.min(600, Math.max(0, Math.trunc(Number(draft.delayExternalSeconds) || 0)))
@@ -280,6 +307,9 @@ function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRoute
     ...(expectedVersion !== undefined ? { expectedVersion } : {}),
     policy: {
       consumeMode: 'any',
+      ...(draft.deliveryClass === 'interaction' && draft.delaySessionSeconds
+        ? { delaySessionSeconds: Math.trunc(draft.delaySessionSeconds) }
+        : {}),
       delayExternalSeconds: delaySec,
       cooldownSeconds: cooldownSec,
       onTimeout: 'keep_waiting',
@@ -295,7 +325,7 @@ function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRoute
               : '')
         return { s, effectiveRef }
       })
-      .filter(({ effectiveRef }) => Boolean(effectiveRef))
+      .filter(({ s, effectiveRef }) => hasSourceRef(scope, s.sourceKind, effectiveRef))
       .map(({ s, effectiveRef }) => {
         const eventTypes = s.eventTypesText
           .split(/[,，\s]+/)
@@ -320,15 +350,12 @@ function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRoute
             t.targetKind === t.originalTargetKind &&
             trimmedTargetId === t.originalTargetId,
         )
-        const targetConfig: Record<string, unknown> =
-          t.targetKind === 'protocol'
-            ? (t.protocolConfig ?? normalizeProtocolTargetConfig(t.preservedTargetConfig))
-            : {
-                ...(t.preservedTargetConfig ?? {}),
-                ...(t.targetKind === 'table' && t.preservedRawPayloadColId
-                  ? { rawPayloadColId: t.preservedRawPayloadColId }
-                  : {}),
-              }
+        const targetConfig: Record<string, unknown> = {
+          ...(t.preservedTargetConfig ?? {}),
+          ...(t.targetKind === 'table' && t.preservedRawPayloadColId
+            ? { rawPayloadColId: t.preservedRawPayloadColId }
+            : {}),
+        }
         const hasTargetConfig = Object.keys(targetConfig).length > 0
         return {
           ...(canReuseId && t.existingId ? { id: t.existingId } : {}),
@@ -402,13 +429,24 @@ export function MessagesRoutesView({
   const selectedRoute = routeId ? routes.find((r) => r.id === routeId) ?? null : null
   const isCreateMode = !routeId
 
-  const [draft, setDraft] = useState<RouteDraft>(() => emptyRouteDraft(currentUserId))
+  const [edited, setDraft] = useState<RouteDraft>(() => emptyRouteDraft(currentUserId))
+  const activeScopeInfo = parseScopeKey(edited.scopeKey)
+  const canRouteOwner = activeScopeInfo.scope === 'project' && edited.deliveryClass === 'interaction'
+  const isDefaultCaseRoute = canRouteOwner && selectedRoute?.id === `route_case_default_${activeScopeInfo.projectId}`
+  const handoff = canRouteOwner && isProjectHandoff(selectedRoute?.id, activeScopeInfo.projectId, edited.targets)
+  const draft = useMemo(() => {
+    const personalCase = edited.scopeKey === 'personal' && edited.sources.some((s) => s.sourceKind === 'my_case_interactions')
+    return {
+      ...edited,
+      personalCase,
+      delaySessionSeconds: handoff ? 0 : edited.delaySessionSeconds ?? (canRouteOwner ? 60 : 0),
+      delayExternalSeconds: handoff ? 0 : edited.delayExternalSeconds ?? (personalCase ? 3 : canRouteOwner ? 180 : 0),
+    }
+  }, [edited, handoff, canRouteOwner])
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const [discoveredProtocols, setDiscoveredProtocols] = useState<AutomationInventoryItem[]>([])
-  const [scopeConfigVersion, setScopeConfigVersion] = useState(0)
 
   useEffect(() => {
     setFormError(null)
@@ -434,39 +472,27 @@ export function MessagesRoutesView({
     [isSiteAdmin, writableProjects],
   )
 
-  const activeScopeInfo = parseScopeKey(draft.scopeKey)
-  const hasProtocolTarget = useMemo(() => draft.targets.some((t) => t.targetKind === 'protocol'), [draft.targets])
-
-  useEffect(() => {
-    if (!hasProtocolTarget || api.hasLegacyCredential || typeof api.discoverAutomation !== 'function') return
-    const controller = new AbortController()
-    const kernelScope: KernelScope = activeScopeInfo.scope
-    void api
-      .discoverAutomation(
-        { scope: kernelScope, ...(activeScopeInfo.projectId ? { scopeId: activeScopeInfo.projectId } : {}), kind: 'protocols' },
-        controller.signal,
-      )
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setDiscoveredProtocols(res.items)
-          setScopeConfigVersion(res.configVersion)
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setDiscoveredProtocols([])
-      })
-    return () => controller.abort()
-  }, [api, hasProtocolTarget, activeScopeInfo.scope, activeScopeInfo.projectId])
+  const caseChannels = useMemo(() => {
+    if (!handoff) return []
+    const ids = new Set(routes
+      .filter((route) => route.scope === 'personal' && route.ownerId === currentUserId && route.enabled &&
+        route.deliveryClass === 'interaction' && route.sources.some((src) => src.sourceKind === 'my_case_interactions'))
+      .flatMap((route) => route.targets.filter((t) => t.targetKind === 'channel' && t.enabled && t.status === 'active').map((t) => t.targetId)))
+    return channels.filter((c) => c.scope === 'personal' && c.ownerId === currentUserId && ids.has(c.id))
+  }, [handoff, routes, channels, currentUserId])
   const allowedSourceKinds = useMemo(
-    () => allowedSourceKindsForScope(activeScopeInfo.scope),
-    [activeScopeInfo.scope],
+    () => allowedSourceKindsForScope(activeScopeInfo.scope, draft.deliveryClass),
+    [activeScopeInfo.scope, draft.deliveryClass],
   )
   const ownedMachines = useMemo(
     () => (api.currentUser?.id ? machines.filter((m) => !m.ownerId || m.ownerId === api.currentUser?.id) : machines),
     [machines, api.currentUser?.id],
   )
 
-  const outboundChannels = useMemo(() => channels.filter((c) => c.outboundEnabled), [channels])
+  const outboundChannels = useMemo(
+    () => channels.filter((c) => c.outboundEnabled && (!draft.personalCase || (c.scope === 'personal' && c.ownerId === currentUserId))),
+    [channels, draft.personalCase, currentUserId],
+  )
 
   function formatResidentAgentOption(agent: ResidentAgent, includeScopePrefix = false): ChoiceOption<string> {
     const scopePrefix = includeScopePrefix
@@ -527,8 +553,11 @@ export function MessagesRoutesView({
         return sessions
           .filter((s) => !s.archivedAt && (activeScopeInfo.scope !== 'system' || isSystemSession(s)))
           .map((s) => ({ value: s.id, label: s.title, description: s.cwd }))
+      case 'my_case_interactions':
+        return [{ value: 'self', label: routeSourceLabel(kind, activeScopeInfo.scope) }]
       case 'project_sessions':
-        return projects.map((p) => ({ value: p.id, label: `项目全部会话 · ${p.name}` }))
+        if (activeScopeInfo.scope === 'personal') return [{ value: '', label: routeSourceLabel(kind, activeScopeInfo.scope) }]
+        return projects.filter((p) => p.id === activeScopeInfo.projectId).map((p) => ({ value: p.id, label: `项目全部会话 · ${p.name}` }))
       case 'table': {
         const list =
           activeScopeInfo.scope === 'system'
@@ -560,6 +589,13 @@ export function MessagesRoutesView({
 
   function targetIdOptions(kind: RouteTargetKind): ChoiceOption<string>[] {
     switch (kind) {
+      case 'project_coordinator':
+        return [{
+          value: activeScopeInfo.projectId ?? '',
+          label: isDefaultCaseRoute ? '优先使用指定总控，已暂停时不另启会话' : '仅由已指定的项目总控接手，未设置时跳过',
+        }]
+      case 'case_owner':
+        return [{ value: activeScopeInfo.projectId ?? '', label: '投递时按请求所属 Case 匹配' }]
       case 'in_app':
         return [
           { value: currentUserId, label: '我（个人待处理）' },
@@ -602,6 +638,7 @@ export function MessagesRoutesView({
           .filter(
             (s) =>
               !s.archivedAt &&
+              (activeScopeInfo.scope !== 'project' || s.projectId === activeScopeInfo.projectId) &&
               (activeScopeInfo.scope !== 'system' ||
                 isSystemSession(s) ||
                 Boolean(s.projectId && writableProjectIds.has(s.projectId))),
@@ -633,12 +670,6 @@ export function MessagesRoutesView({
           description: formatScopeBadge(t.scope, t.projectId, projectNames),
         }))
       }
-      case 'protocol':
-        return discoveredProtocols.map((p) => ({
-          value: p.id,
-          label: p.name || p.id,
-          ...(p.version ? { description: `版本 ${p.version}` } : {}),
-        }))
     }
   }
 
@@ -647,7 +678,7 @@ export function MessagesRoutesView({
     if (!selectedRoute) return null
     const resolveSourceName = (s: SourceDraft) => {
       const opt = sourceRefOptions(s.sourceKind).find((o) => o.value === s.sourceRef)
-      return opt?.label || s.sourceRef || routeSourceKindLabels[s.sourceKind]
+      return opt?.label || s.sourceRef || routeSourceLabel(s.sourceKind, activeScopeInfo.scope)
     }
     const resolveTargetName = (t: TargetDraft) => {
       const opt = targetIdOptions(t.targetKind).find((o) => o.value === t.targetId)
@@ -660,11 +691,12 @@ export function MessagesRoutesView({
       enabled: draft.enabled,
       policy: {
         ...selectedRoute.policy,
+        delaySessionSeconds: draft.deliveryClass === 'interaction' ? draft.delaySessionSeconds : 0,
         delayExternalSeconds: draft.delayExternalSeconds,
         cooldownSeconds: draft.cooldownSeconds,
       },
       sources: draft.sources
-        .filter((s) => s.sourceRef.trim())
+        .filter((s) => hasSourceRef(activeScopeInfo.scope, s.sourceKind, s.sourceRef))
         .map((s) => ({
           id: s.key,
           routeId: selectedRoute.id,
@@ -709,7 +741,21 @@ export function MessagesRoutesView({
       setFormError('请填写路由名称。')
       return
     }
+    if (!canRouteOwner && draft.targets.some((t) => followsProject(t.targetKind))) {
+      setFormError('Case 负责人和项目总控仅适用于项目的交互审批路由。请调整投递类别或更换目标。')
+      return
+    }
+    if (draft.personalCase && draft.targets.some((t) =>
+      t.targetKind !== 'channel' || !outboundChannels.some((c) => c.id === t.targetId))) {
+      setFormError('「我的 Case 待处理」只能发送到本人的个人渠道。请为每个目标选择可发送的个人渠道。')
+      return
+    }
     const payload = toRouteInput(draft, selectedRoute?.version)
+    if (payload.sources.some((s) => s.sourceKind === 'my_case_interactions' &&
+      s.eventTypes?.some((type) => type !== 'agent.question' && type !== 'session.permission.requested'))) {
+      setFormError('「我的 Case 待处理」只支持 agent.question 和 session.permission.requested。留空可接收这两类提醒。')
+      return
+    }
     if (payload.sources.length === 0) {
       setFormError('请至少配置一个有效的消息源。')
       return
@@ -722,24 +768,6 @@ export function MessagesRoutesView({
     setSaving(true)
     setFormError(null)
     try {
-      if (hasProtocolTarget) {
-        const scopeRef = {
-          scope: activeScopeInfo.scope as KernelScope,
-          ...(activeScopeInfo.projectId ? { id: activeScopeInfo.projectId } : {}),
-        }
-        const routeEntry: Record<string, unknown> = {
-          ...payload,
-          id: selectedRoute?.id || `route_${Date.now().toString(36)}`,
-        }
-        await api.applyAutomation({
-          scope: scopeRef,
-          baseVersion: scopeConfigVersion,
-          changes: { routes: [routeEntry] },
-        })
-        toast.success('已提交触发协议路由草案，请前往「配置 · 自动化配置」审批发布。')
-        onRefresh()
-        return
-      }
       if (selectedRoute) {
         const res = await api.updateMessageRoute(selectedRoute.id, payload)
         onRoutesMutated({ updated: res.route })
@@ -795,10 +823,13 @@ export function MessagesRoutesView({
 
   function handleScopeKeyChange(nextScopeKey: string) {
     const nextInfo = parseScopeKey(nextScopeKey)
-    const nextAllowed = allowedSourceKindsForScope(nextInfo.scope)
+    const nextAllowed = allowedSourceKindsForScope(nextInfo.scope, draft.deliveryClass)
     setDraft((cur) => ({
       ...cur,
       scopeKey: nextScopeKey,
+      targets: cur.targets.map((target) =>
+        followsProject(target.targetKind) ? { ...target, targetId: nextInfo.projectId ?? '' } : target,
+      ),
       sources: cur.sources.map((src) => {
         if (!nextAllowed.includes(src.sourceKind)) {
           const fallbackKind: RouteSourceKind = nextInfo.scope === 'system' ? 'system_health' : 'event_source'
@@ -810,7 +841,7 @@ export function MessagesRoutesView({
             routeKey: '',
           }
         }
-        if (src.sourceKind === 'project_health') {
+        if (src.sourceKind === 'project_health' || src.sourceKind === 'project_sessions') {
           return { ...src, sourceRef: nextInfo.projectId ?? '' }
         }
         return src
@@ -825,8 +856,8 @@ export function MessagesRoutesView({
         ...cur.targets,
         {
           key: `tgt-${Date.now()}-${cur.targets.length}`,
-          targetKind: outboundChannels.length > 0 ? 'channel' : 'in_app',
-          targetId: outboundChannels[0]?.id ?? currentUserId,
+          targetKind: draft.personalCase || outboundChannels.length > 0 ? 'channel' : 'in_app',
+          targetId: draft.personalCase ? '' : outboundChannels[0]?.id ?? currentUserId,
           enabled: true,
           messageTemplate: '',
           to: '',
@@ -875,7 +906,7 @@ export function MessagesRoutesView({
             disabled={saving || isManagedRoute}
           >
             <Save size={13} />
-            {saving ? '提交中…' : hasProtocolTarget ? '提交配置草案' : selectedRoute ? '保存路由' : '创建路由'}
+            {saving ? '提交中…' : selectedRoute ? '保存路由' : '创建路由'}
           </UIButton>
         </div>
       </div>
@@ -888,11 +919,6 @@ export function MessagesRoutesView({
       ) : null}
       <fieldset disabled={isManagedRoute} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
 
-      {hasProtocolTarget ? (
-        <Notice tone="info">
-          包含「触发协议」目标的路由须经自动化配置审批发布；点击「提交配置草案」后可在「配置 · 自动化配置」中预演并批准生效。
-        </Notice>
-      ) : null}
       {formError ? <Notice tone="error">{formError}</Notice> : null}
 
       <div className="messages-form-grid">
@@ -946,66 +972,119 @@ export function MessagesRoutesView({
           >
             <TabsList size="sm" aria-label="投递类别">
               {routeDeliveryClasses.map((cls) => (
-                <TabsTrigger key={cls} value={cls} disabled={saving}>
+                <TabsTrigger key={cls} value={cls} disabled={saving || (draft.personalCase && cls !== 'interaction')}>
                   {routeDeliveryClassLabels[cls]}
                 </TabsTrigger>
               ))}
             </TabsList>
           </Tabs>
         </div>
-        <div className="msg-policy-fields">
-          <FormField label="防打扰延迟（秒）" htmlFor={`${formId}-delay`}>
-            <Input
-              id={`${formId}-delay`}
-              type="number"
-              className="font-mono"
-              min={0}
-              max={600}
-              value={draft.delayExternalSeconds}
-              disabled={saving}
-              onChange={(event) =>
-                setDraft((cur) => ({
-                  ...cur,
-                  delayExternalSeconds: Math.min(600, Math.max(0, Number(event.target.value) || 0)),
-                }))
-              }
-            />
-            <span className="text-xs text-muted-foreground">站内未处理超过此秒数后再推送到外部渠道（0～600 秒）</span>
-          </FormField>
-          <FormField label="重复告警冷却（秒）" htmlFor={`${formId}-cooldown`}>
-            <Input
-              id={`${formId}-cooldown`}
-              type="number"
-              className="font-mono"
-              min={0}
-              max={86400}
-              value={draft.cooldownSeconds}
-              disabled={saving}
-              onChange={(event) =>
-                setDraft((cur) => ({
-                  ...cur,
-                  cooldownSeconds: Math.min(86400, Math.max(0, Number(event.target.value) || 0)),
-                }))
-              }
-            />
-            <div className="msg-cooldown-presets" role="group" aria-label="冷却窗口快捷预设">
-              {COOLDOWN_PRESETS.map((preset) => (
-                <button
-                  key={preset.seconds}
-                  type="button"
-                  className={`msg-cooldown-preset${draft.cooldownSeconds === preset.seconds ? ' is-active' : ''}`}
+        {!handoff ? (
+          <div className="msg-policy-fields">
+            {draft.deliveryClass === 'interaction' && !draft.personalCase ? (
+              <FormField label="指定会话延迟（秒）" htmlFor={`${formId}-session-delay`}>
+                <Input
+                  id={`${formId}-session-delay`}
+                  type="number"
+                  className="font-mono"
+                  min={0}
+                  max={600}
+                  value={draft.delaySessionSeconds}
                   disabled={saving}
-                  onClick={() => setDraft((cur) => ({ ...cur, cooldownSeconds: preset.seconds }))}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </FormField>
-        </div>
+                  onChange={(event) => {
+                    const seconds = Math.min(600, Math.max(0, Number(event.target.value) || 0))
+                    setDraft((cur) => ({ ...cur, delaySessionSeconds: seconds }))
+                  }}
+                />
+                <span className="text-xs text-muted-foreground">适用于指定会话和常驻智能体的普通提醒。</span>
+              </FormField>
+            ) : null}
+            <FormField label={draft.deliveryClass === 'interaction' ? '外部渠道延迟（秒）' : '防打扰延迟（秒）'} htmlFor={`${formId}-delay`}>
+              <Input
+                id={`${formId}-delay`}
+                type="number"
+                className="font-mono"
+                min={0}
+                max={600}
+                value={draft.delayExternalSeconds}
+                disabled={saving}
+                onChange={(event) =>
+                  setDraft((cur) => ({
+                    ...cur,
+                    delayExternalSeconds: Math.min(600, Math.max(0, Number(event.target.value) || 0)),
+                  }))
+                }
+              />
+              <span className="text-xs text-muted-foreground">
+                {draft.personalCase
+                  ? '仅对权限请求和直接向本人提出的问题生效。委托的业务问题转交本人后立即通知。'
+                  : '只推送到已添加的渠道，未添加时保留站内待处理。'}
+              </span>
+            </FormField>
+            {!draft.personalCase ? (
+              <FormField label="重复告警冷却（秒）" htmlFor={`${formId}-cooldown`}>
+                <Input
+                  id={`${formId}-cooldown`}
+                  type="number"
+                  className="font-mono"
+                  min={0}
+                  max={86400}
+                  value={draft.cooldownSeconds}
+                  disabled={saving}
+                  onChange={(event) =>
+                    setDraft((cur) => ({
+                      ...cur,
+                      cooldownSeconds: Math.min(86400, Math.max(0, Number(event.target.value) || 0)),
+                    }))
+                  }
+                />
+                <div className="msg-cooldown-presets" role="group" aria-label="冷却窗口快捷预设">
+                  {COOLDOWN_PRESETS.map((preset) => (
+                    <button
+                      key={preset.seconds}
+                      type="button"
+                      className={`msg-cooldown-preset${draft.cooldownSeconds === preset.seconds ? ' is-active' : ''}`}
+                      disabled={saving}
+                      onClick={() => setDraft((cur) => ({ ...cur, cooldownSeconds: preset.seconds }))}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </FormField>
+            ) : null}
+          </div>
+        ) : null}
         <div className="msg-policy-fixed-note">
-          <span>消费方式：<strong className="font-medium text-foreground">任一端处理即完成</strong></span>
-          <span>超时处理：<strong className="font-medium text-foreground">继续等待</strong></span>
+          {canRouteOwner && draft.targets.some((t) => followsProject(t.targetKind)) ? (
+            <span>明确委托的业务问题依次由 Case 负责人、项目总控、本人处理。只有当前处理人主动上报或无法接手时才转交，不设时限，也不催办。</span>
+          ) : null}
+          {isDefaultCaseRoute && draft.enabled && draft.targets.some((t) => t.enabled && t.targetKind === 'project_coordinator') ? (
+            <span>未指定总控时，项目所有者的 Case 转到总控这一步，系统会在其有权使用的执行环境中按需启动独立总控。</span>
+          ) : null}
+          {handoff || draft.personalCase ? (
+            <span>权限请求由本人审批，Case 负责人和项目总控均不能代批。</span>
+          ) : null}
+          {handoff ? (
+            <>
+              <span>业务问题转交本人后立即通知。权限请求通过个人路由「我的 Case 待处理」单独发送，默认延迟 3 秒。</span>
+              {caseChannels.length ? caseChannels.map((c) => (
+                <UIButton key={c.id} type="button" variant="outline" size="sm" onClick={() => onSelectChannel(c.id)}>
+                  查看个人渠道 · {c.name}
+                </UIButton>
+              )) : (
+                <span>在「个人路由」中选择「交互审批」和「我的 Case 待处理」，即可绑定个人飞书渠道。未绑定时，请求留在站内待处理。</span>
+              )}
+            </>
+          ) : draft.deliveryClass === 'interaction' ? (
+            <span>延迟从请求发出时算起，处理后停止提醒。</span>
+          ) : null}
+          {!handoff && !draft.personalCase ? (
+            <>
+              <span>消费方式：<strong className="font-medium text-foreground">任一端处理即完成</strong></span>
+              <span>超时处理：<strong className="font-medium text-foreground">继续等待</strong></span>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -1022,10 +1101,16 @@ export function MessagesRoutesView({
           <div className="msg-route-entries">
             {draft.sources.map((src, idx) => {
               const refOptions = sourceRefOptions(src.sourceKind)
+              const personalSessions = activeScopeInfo.scope === 'personal' && src.sourceKind === 'project_sessions'
+              const myCases = src.sourceKind === 'my_case_interactions'
               const kindChoices = allowedSourceKinds.includes(src.sourceKind)
                 ? allowedSourceKinds
                 : [src.sourceKind, ...allowedSourceKinds]
               const hasPreservedFieldFilter = Boolean(src.preservedFieldPath || src.preservedEqualsValue || src.preservedEquals !== undefined)
+              const equals = src.preservedEquals
+              const onlyCaseInteractions = !src.preservedFieldPath && !src.preservedEqualsValue &&
+                typeof equals === 'object' && equals !== null && 'payload.caseInteraction' in equals &&
+                equals['payload.caseInteraction'] === 'true' && Object.keys(equals).length === 1
               return (
                 <div key={src.key} className="msg-route-entry-card">
                   <div className="msg-route-entry-head">
@@ -1060,6 +1145,13 @@ export function MessagesRoutesView({
                         const nextKind = event.target.value as RouteSourceKind
                         setDraft((cur) => ({
                           ...cur,
+                          targets: nextKind === 'my_case_interactions' && !selectedRoute
+                            ? cur.targets.map((target) =>
+                                target.targetKind === 'in_app' && target.targetId === currentUserId
+                                  ? { ...target, targetKind: 'channel', targetId: '' }
+                                  : target,
+                              )
+                            : cur.targets,
                           sources: cur.sources.map((item) =>
                             item.key === src.key
                               ? {
@@ -1075,13 +1167,13 @@ export function MessagesRoutesView({
                       }}
                     >
                       {kindChoices.map((k) => (
-                        <option key={k} value={k}>{routeSourceKindLabels[k]}</option>
+                        <option key={k} value={k}>{routeSourceLabel(k, activeScopeInfo.scope)}</option>
                       ))}
                     </select>
                     <select
                       aria-label={`消息源 ${idx + 1} 发射模式`}
                       value={src.emitterMode}
-                      disabled={saving}
+                      disabled={saving || myCases}
                       onChange={(event) =>
                         setDraft((cur) => ({
                           ...cur,
@@ -1096,7 +1188,13 @@ export function MessagesRoutesView({
                       ))}
                     </select>
                   </div>
-                  {refOptions.length > 0 ? (
+                  {myCases ? (
+                    <span className="text-xs text-muted-foreground">
+                      仅将你本人发起的项目 Case 问题和权限请求发到所选个人渠道，覆盖现有和以后创建的项目。
+                    </span>
+                  ) : personalSessions ? (
+                    <span className="text-xs text-muted-foreground">仅接收个人会话的消息。</span>
+                  ) : refOptions.length > 0 ? (
                     <select
                       aria-label={`消息源 ${idx + 1} 实例`}
                       value={src.sourceRef}
@@ -1110,7 +1208,7 @@ export function MessagesRoutesView({
                         }))
                       }
                     >
-                      <option value="">选择{routeSourceKindLabels[src.sourceKind]}…</option>
+                      <option value="">选择{routeSourceLabel(src.sourceKind, activeScopeInfo.scope)}…</option>
                       {refOptions.map((o) => (
                         <option key={o.value} value={o.value}>{o.label}</option>
                       ))}
@@ -1118,7 +1216,7 @@ export function MessagesRoutesView({
                   ) : (
                     <input
                       aria-label={`消息源 ${idx + 1} 标识`}
-                      placeholder={`输入 ${routeSourceKindLabels[src.sourceKind]} ID`}
+                      placeholder={`输入 ${routeSourceLabel(src.sourceKind, activeScopeInfo.scope)} ID`}
                       value={src.sourceRef}
                       disabled={saving}
                       onChange={(event) =>
@@ -1182,7 +1280,7 @@ export function MessagesRoutesView({
                     <input
                       aria-label={`消息源 ${idx + 1} 事件类型过滤`}
                       className="mono"
-                      placeholder="事件类型过滤（逗号分隔，留空为全部）"
+                      placeholder={myCases ? '留空接收问题和权限请求' : '事件类型过滤（逗号分隔，留空为全部）'}
                       value={src.eventTypesText}
                       disabled={saving}
                       onChange={(event) =>
@@ -1209,7 +1307,9 @@ export function MessagesRoutesView({
                       }
                     />
                   </div>
-                  {hasPreservedFieldFilter ? (
+                  {onlyCaseInteractions ? (
+                    <span className="muted-tag">仅接收 Case 内的交互请求</span>
+                  ) : hasPreservedFieldFilter ? (
                     <span className="muted-tag mono">
                       保留高级字段过滤：{src.preservedFieldPath || 'field'} ={' '}
                       {src.preservedEqualsValue ?? JSON.stringify(src.preservedEquals)}
@@ -1281,7 +1381,9 @@ export function MessagesRoutesView({
                       disabled={saving}
                       onChange={(event) => {
                         const nextKind = event.target.value as RouteTargetKind
-                        const defaultTarget = nextKind === 'in_app' ? currentUserId : ''
+                        const defaultTarget = followsProject(nextKind)
+                          ? activeScopeInfo.projectId ?? ''
+                          : nextKind === 'in_app' ? currentUserId : ''
                         setDraft((cur) => ({
                           ...cur,
                           targets: cur.targets.map((item) =>
@@ -1293,7 +1395,6 @@ export function MessagesRoutesView({
                                   originalTargetId: undefined,
                                   targetKind: nextKind,
                                   targetId: defaultTarget,
-                                  protocolConfig: nextKind === 'protocol' ? normalizeProtocolTargetConfig() : undefined,
                                   preservedColumnMappings: undefined,
                                   preservedTargetConfig: undefined,
                                   preservedRawPayloadColId: undefined,
@@ -1303,11 +1404,17 @@ export function MessagesRoutesView({
                         }))
                       }}
                     >
-                      {routeTargetKinds.map((k) => (
-                        <option key={k} value={k}>{routeTargetKindLabels[k]}</option>
+                      {routeTargetKinds.filter((k) =>
+                        k === tgt.targetKind || (draft.personalCase ? k === 'channel' : !followsProject(k) || canRouteOwner),
+                      ).map((k) => (
+                        <option key={k} value={k} disabled={draft.personalCase && k !== 'channel'}>{routeTargetKindLabels[k]}</option>
                       ))}
                     </select>
-                    {idOptions.length > 0 ? (
+                    {followsProject(tgt.targetKind) ? (
+                      <span className="text-xs text-muted-foreground">{canRouteOwner ? idOptions[0].label : '请切换到项目的交互审批路由'}</span>
+                    ) : draft.personalCase && tgt.targetKind === 'channel' && !idOptions.length ? (
+                      <span className="text-xs text-muted-foreground">请先在「收发渠道」添加可发送的个人渠道。</span>
+                    ) : idOptions.length > 0 ? (
                       <select
                         aria-label={`目标 ${idx + 1} 实例`}
                         value={tgt.targetId}
@@ -1414,21 +1521,6 @@ export function MessagesRoutesView({
                         }
                       />
                     </div>
-                  ) : null}
-                  {tgt.targetKind === 'protocol' ? (
-                    <ProtocolRouteTargetEditor
-                      index={idx}
-                      config={tgt.protocolConfig ?? normalizeProtocolTargetConfig(tgt.preservedTargetConfig)}
-                      disabled={saving}
-                      onChange={(nextCfg) =>
-                        setDraft((cur) => ({
-                          ...cur,
-                          targets: cur.targets.map((item) =>
-                            item.key === tgt.key ? { ...item, protocolConfig: nextCfg } : item,
-                          ),
-                        }))
-                      }
-                    />
                   ) : null}
                   {tgt.targetKind === 'table' ? (
                     <>
@@ -1603,8 +1695,7 @@ export function MessagesRoutesView({
                             </div>
                             <span className="flat-row-sub">
                               {formatScopeBadge(route.scope, route.projectId, projectNames)} · {route.sources.length} 源 → {route.targets.length} 目标
-                              {route.policy.delayExternalSeconds ? ` · 延迟 ${route.policy.delayExternalSeconds}s` : ''}
-                              {route.policy.cooldownSeconds ? ` · 冷却 ${route.policy.cooldownSeconds}s` : ''}
+                              {routeTiming(route)}
                             </span>
                           </div>
                           <span className="text-xs text-muted-foreground">{route.managedByAgentId ? '查看' : '编辑'}</span>

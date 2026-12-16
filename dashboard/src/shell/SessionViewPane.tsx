@@ -3,10 +3,6 @@ import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'reac
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
 import type {
-  Case,
-  CaseMergeBackResult,
-  HandoffCaseInput,
-  CaseTakeoverResult,
   ComposerAttachmentItem,
   Machine,
   MessageInput,
@@ -28,6 +24,7 @@ import { buildCloudSkillTokens, canCreateProjectSession, mergeComposerTokens } f
 import { catalogAutoRefreshSignal, isClusterOwner } from '@/catalog-status'
 import type { InjectedComposerRef } from '@/use-composer-references'
 import { Conversation } from '@/conversation'
+import { useSessionWorkCases } from '@/use-session-work-cases'
 import { Notice } from '@/ui'
 import { SessionCatalogLoader, SessionLivePane } from '@/app-shell-helpers'
 import type { NewConversationSnapshot } from '@/new-conversation'
@@ -35,11 +32,9 @@ import type { OpenPlacement, Resource } from '@/workspace-state'
 import { EMPTY_SESSION_ATTACHMENTS } from './types'
 import type {
   AuthPhase,
-  CaseHandoffTarget,
   ComposerReferencesApi,
   EnsureCatalogFn,
   HandoffTarget,
-  InspectCaseTarget,
   MemorySaveTarget,
   PlatformRefreshFn,
   SharedOpenStatus,
@@ -86,9 +81,6 @@ export type SessionViewPaneProps = {
   setSessionNativeChoices: Dispatch<SetStateAction<Record<string, NonNullable<NewConversationSnapshot['nativeChoices']>>>>
   answered: Record<string, ReadonlySet<string>>
   setAnswered: Dispatch<SetStateAction<Record<string, ReadonlySet<string>>>>
-  projectCasesByProject: Record<string, Case[]>
-  handleHandoffCaseSubmit: (input: HandoffCaseInput) => Promise<Case>
-  sessionCasesBySession: Record<string, Case[]>
   injectedComposerRef: InjectedComposerRef | null
   injectComposerReference: ComposerReferencesApi['injectComposerReference']
   buildReferenceOptions: ComposerReferencesApi['buildReferenceOptions']
@@ -111,8 +103,6 @@ export type SessionViewPaneProps = {
   reopenConversation: (session: Session) => void
   archiveSession: (session: Session) => Promise<void>
   unarchiveSession: (session: Session) => Promise<void>
-  handleTakeoverCase: (caseId: string) => Promise<CaseTakeoverResult>
-  handleMergeBackCase: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
   open: (resource: Resource, placement?: OpenPlacement) => void
   exitPopoutToWorkspace: (sessionId?: string) => void
   popoutSession: (sessionId: string) => void
@@ -120,8 +110,6 @@ export type SessionViewPaneProps = {
   onOpenResource: (item: ResourceActivityData) => void
   setShareSessionId: Dispatch<SetStateAction<string | null>>
   setHandoffTarget: Dispatch<SetStateAction<HandoffTarget | null>>
-  setCaseHandoffTarget: Dispatch<SetStateAction<CaseHandoffTarget | null>>
-  setInspectCaseTarget: Dispatch<SetStateAction<InspectCaseTarget | null>>
   setDeleteSessionTarget: Dispatch<SetStateAction<Session | null>>
   onRequestSaveMemory?: (sessionId: string, initialContent?: string) => void
   memorySaveTarget?: MemorySaveTarget | null
@@ -168,9 +156,6 @@ export const SessionViewPane = memo(function SessionViewPane({
   setSessionNativeChoices,
   answered,
   setAnswered,
-  projectCasesByProject,
-  handleHandoffCaseSubmit,
-  sessionCasesBySession,
   injectedComposerRef,
   injectComposerReference,
   buildReferenceOptions,
@@ -193,8 +178,6 @@ export const SessionViewPane = memo(function SessionViewPane({
   reopenConversation,
   archiveSession,
   unarchiveSession,
-  handleTakeoverCase,
-  handleMergeBackCase,
   open,
   exitPopoutToWorkspace,
   popoutSession,
@@ -202,25 +185,21 @@ export const SessionViewPane = memo(function SessionViewPane({
   onOpenResource,
   setShareSessionId,
   setHandoffTarget,
-  setCaseHandoffTarget,
-  setInspectCaseTarget,
   setDeleteSessionTarget,
   onRequestSaveMemory,
 }: SessionViewPaneProps) {
-  const conversationCases = useMemo(() => {
-    const scope = projectCasesByProject[session.projectId || 'personal'] ?? []
-    const cases = new Map(scope.map((item) => [item.id, item]))
-    for (const item of sessionCasesBySession[session.id] ?? []) {
-      const stored = cases.get(item.id)
-      if (!stored || item.lastSeq > stored.lastSeq) cases.set(item.id, { ...stored, ...item })
-    }
-    return [...cases.values()]
-  }, [projectCasesByProject, sessionCasesBySession, session.id, session.projectId])
   const loadSessionInbox = useCallback(() => api.listSessionInbox(session.id), [api, session.id])
   const machine = machines.find((item) => item.id === session.machineId)
   const project = session.projectId ? projects.find((item) => item.id === session.projectId) : undefined
   const isCollaboratorShare = Boolean(!api.hasLegacyCredential && session.ownerId && activeUser?.id && session.ownerId !== activeUser.id)
   const shareOpenStatus = isCollaboratorShare ? sharedOpenState[session.id] : 'ready'
+  const workCases = useSessionWorkCases(api,
+    !api.hasLegacyCredential && !accountLocked && authPhase === 'authenticated' && shareOpenStatus === 'ready' &&
+      session.sharedAccess?.contentMode !== 'snapshot' ? project?.id : undefined,
+    session, activeUser?.id, (resource, placement) => {
+      if (isPopoutMode) exitPopoutToWorkspace()
+      open(resource, placement)
+    })
 
   if (shareOpenStatus && typeof shareOpenStatus === 'object' && 'error' in shareOpenStatus) {
     return (
@@ -264,6 +243,10 @@ export const SessionViewPane = memo(function SessionViewPane({
   const catKey = catalogCacheKey(session.machineId, session.harnessId, session.cwd, session.projectId, session.id)
   const catalog = catalogCache[catKey]
   const effectiveCatalogResult = catalog?.result
+  const tokens = useMemo(
+    () => mergeComposerTokens(effectiveCatalogResult?.tokens ?? [], buildCloudSkillTokens(cloudSkills, session.projectId)),
+    [effectiveCatalogResult?.tokens, cloudSkills, session.projectId],
+  )
   const canInspectSessionCatalog = Boolean(machine?.online && !machine.revoked && harness?.available && harness.capabilities.inspect)
   const sessionCatalogSignal = catalogAutoRefreshSignal(machine, session.harnessId)
   const presenceEnabled = !api.hasLegacyCredential && authPhase === 'authenticated' && !accountLocked && Boolean(activeUser) && shareReady
@@ -291,6 +274,7 @@ export const SessionViewPane = memo(function SessionViewPane({
         {({ viewers, shareFocus, onShareFocusChange, onFocusSequenceChange }) => (
           <Conversation
             key={session.id}
+            workCases={workCases}
             onReadThrough={onReadThrough}
             session={session}
             machine={machine}
@@ -323,27 +307,7 @@ export const SessionViewPane = memo(function SessionViewPane({
                 })
               }
             } : undefined}
-            onHandoffCase={canControlSession(session) && !session.archivedAt && !api.hasLegacyCredential ? (caseOpts) => {
-              setCaseHandoffTarget({
-                sessionId: session.id,
-                upToSequence: caseOpts?.upToSequence,
-                initialObjective: caseOpts?.initialObjective,
-              })
-            } : undefined}
-            sessionCases={conversationCases}
             workspacesById={workspacesById}
-            proposalActions={canControlSession(session) && !api.hasLegacyCredential ? {
-              approve: handleHandoffCaseSubmit,
-              dismiss: (proposalId) => api.dismissCaseProposal(session.id, proposalId),
-            } : undefined}
-            onInspectCase={!api.hasLegacyCredential ? (caseId, initialCase) => {
-              if (isPopoutMode) setInspectCaseTarget({ caseId, initialCase })
-              else open({ kind: 'case', caseId })
-            } : undefined}
-            onTakeoverCase={canControlSession(session) && !api.hasLegacyCredential ? async (caseId) => {
-              await handleTakeoverCase(caseId)
-            } : undefined}
-            onMergeBackCase={canControlSession(session) && !api.hasLegacyCredential ? (caseId) => handleMergeBackCase(caseId) : undefined}
             onBranchSession={canControlSession(session) && !session.archivedAt ? handoffConversation : undefined}
             onLoadDiff={(signal) => api.getSessionDiff(session.id, signal)}
             onLoadChildDiff={(childSessionId, signal) => {
@@ -402,7 +366,7 @@ export const SessionViewPane = memo(function SessionViewPane({
               ...current,
               [session.id]: typeof update === 'function' ? update(current[session.id] ?? '') : update,
             }))}
-            tokens={mergeComposerTokens(effectiveCatalogResult?.tokens ?? [], buildCloudSkillTokens(cloudSkills, session.projectId))}
+            tokens={tokens}
             inspectLoading={Boolean(catalog?.loading)}
             inspectError={catalog?.error ?? null}
             modelStates={catalog?.modelStates}

@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { subscribeKernelHints } from '@/kernel-hints'
-import { isTerminalCaseStatus } from '@/kernel-contract'
 import { ApiError } from '@/api'
 import type { PlatformApi } from '@/api'
 import type {
-  Case,
   CreateWorkspaceInput,
   Project,
   ProjectDetail,
   ResidentAgent,
   Session,
-  SessionEvent,
   SystemSettings,
   User,
   Workspace,
@@ -19,10 +16,11 @@ import type {
 import type { CloudSkillSummary } from '@/cloud-skill-contract'
 import type { ScriptSummary } from '@/script-contract'
 import type { PrimarySection } from '@/primary-navigation'
-import { extractSessionCaseHandoffIds, sessionNeedsCaseRefresh } from '@/case-handoff-modal'
 import { errorMessage } from '@/use-platform'
 import { EMPTY_CLOUD_SKILLS } from './types'
 import type { AuthPhase } from './types'
+
+const EMPTY_PROJECTS: Project[] = []
 
 type ToastLike = {
   error: (message: string) => void
@@ -125,7 +123,8 @@ export function useShellProjectData({
     [api, identityKey],
   )
 
-  const [projects, setProjects] = useState<Project[]>([])
+  const [projects, setProjects] = useState<Project[] | null>(null)
+  const projectRequest = useRef(0)
   const [projectsError, setProjectsError] = useState<string | null>(null)
   const [projectDetails, setProjectDetails] = useState<Record<string, ProjectDetail>>({})
   const [projectDetailLoading, setProjectDetailLoading] = useState<Record<string, boolean>>({})
@@ -142,24 +141,16 @@ export function useShellProjectData({
 
   const [projectScriptsByProject, setProjectScriptsByProject] = useState<Record<string, ScriptSummary[]>>({})
   const [projectScriptsLoading, setProjectScriptsLoading] = useState<Record<string, boolean>>({})
-  const [projectCasesByProject, setProjectCasesByProject] = useState<Record<string, Case[]>>({})
-  const [projectCasesLoading, setProjectCasesLoading] = useState<Record<string, boolean>>({})
-  const [projectCasesError, setProjectCasesError] = useState<Record<string, string | null>>({})
-  const [sessionCasesBySession, setSessionCasesBySession] = useState<Record<string, Case[]>>({})
-
-  const loadedSessionCaseIdsRef = useRef<Set<string>>(new Set())
-  const seenSessionNoticeCaseKeysRef = useRef<Set<string>>(new Set())
-  const inFlightSessionCaseIdsRef = useRef<Set<string>>(new Set())
-  const lastSessionCaseFetchAtRef = useRef<Map<string, number>>(new Map())
-
   const refreshProjects = useCallback(async () => {
     if (authPhase !== 'authenticated' || api.hasLegacyCredential) return
     const expectedIdentity = api.identityKey
     const signal = identityAbortRef.current.signal
+    const request = ++projectRequest.current
+    const stale = () => request !== projectRequest.current || api.identityKey !== expectedIdentity || signal.aborted
     try {
       const rawList = await api.projects(signal)
       const list = rawList.filter((item) => !item.isPersonal && item.id !== 'personal')
-      if (api.identityKey !== expectedIdentity || signal.aborted) return
+      if (stale()) return
       const validIds = new Set(list.map((item) => item.id))
       for (const id of projectLoadedRef.current) {
         if (!validIds.has(id)) projectLoadedRef.current.delete(id)
@@ -188,7 +179,7 @@ export function useShellProjectData({
         return Object.keys(next).length === Object.keys(current).length ? current : next
       })
     } catch (caught) {
-      if (api.identityKey !== expectedIdentity || signal.aborted) return
+      if (stale()) return
       if (caught instanceof ApiError && caught.status === 401) {
         void api.me().catch(() => {})
       } else {
@@ -355,145 +346,13 @@ export function useShellProjectData({
     [api, authPhase, identityAbortRef],
   )
 
-  const caseRequests = useRef(new Map<string, AbortController>())
-  const loadProjectCases = useCallback(
-    (projectId: string) => {
-      if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified) return
-      const expectedIdentity = api.identityKey
-      if (accountLocked || publicShareToken) return
-      const identitySignal = identityAbortRef.current.signal
-      if (identitySignal.aborted) return
-      caseRequests.current.get(projectId)?.abort()
-      const controller = new AbortController()
-      caseRequests.current.set(projectId, controller)
-      const abort = () => controller.abort()
-      identitySignal.addEventListener('abort', abort, { once: true })
-      const signal = controller.signal
-      setProjectCasesLoading((prev) => ({ ...prev, [projectId]: true }))
-      setProjectCasesError((prev) => ({ ...prev, [projectId]: null }))
-      const scope = projectId === 'personal'
-        ? { scope: 'personal' as const }
-        : { scope: 'project' as const, scopeId: projectId }
-      async function loadTree() {
-        const items: Case[] = []
-        const cursors = new Set<string>()
-        let cursor = ''
-        do {
-          const page = await api.listCases({ ...scope, allLevels: true, cursor, limit: 100 }, signal)
-          items.push(...page.items)
-          cursor = page.nextCursor
-          if (cursor && cursors.has(cursor)) throw new Error('事项列表返回了重复的分页游标')
-          cursors.add(cursor)
-        } while (cursor && !signal.aborted)
-        return items
-      }
-      void loadTree()
-        .then((items) => {
-          if (api.identityKey !== expectedIdentity || signal.aborted) return
-          setProjectCasesByProject((prev) => ({ ...prev, [projectId]: items }))
-        })
-        .catch((caught) => {
-          if (api.identityKey !== expectedIdentity || signal.aborted) return
-          setProjectCasesError((prev) => ({ ...prev, [projectId]: errorMessage(caught) }))
-        })
-        .finally(() => {
-          identitySignal.removeEventListener('abort', abort)
-          if (caseRequests.current.get(projectId) === controller) caseRequests.current.delete(projectId)
-          if (api.identityKey === expectedIdentity && !signal.aborted) {
-            setProjectCasesLoading((prev) => ({ ...prev, [projectId]: false }))
-          }
-        })
-    },
-    [api, authPhase, identityAbortRef, accountLocked, publicShareToken],
-  )
-
-  const loadProjectScriptsAndCases = useCallback(
-    (projectId: string) => {
-      loadProjectScripts(projectId)
-      loadProjectCases(projectId)
-    },
-    [loadProjectScripts, loadProjectCases],
-  )
-
-  const loadSessionCases = useCallback(
-    (sessionId: string, projectId?: string, caseIds?: string[]) => {
-      if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified) return
-      if (inFlightSessionCaseIdsRef.current.has(sessionId)) return
-      loadedSessionCaseIdsRef.current.add(sessionId)
-      inFlightSessionCaseIdsRef.current.add(sessionId)
-      lastSessionCaseFetchAtRef.current.set(sessionId, Date.now())
-      const expectedIdentity = api.identityKey
-      const signal = identityAbortRef.current.signal
-      const params = projectId
-        ? { scope: 'project' as const, scopeId: projectId, limit: 100 }
-        : { scope: 'personal' as const, limit: 100 }
-      const request = caseIds?.length
-        ? Promise.allSettled(caseIds.map((id) => api.getCase(id, signal))).then((results) =>
-            results.flatMap((result) => result.status === 'fulfilled' ? [result.value.case] : []),
-          )
-        : api.listCases(params, signal).then((res) => res.items)
-      void request
-        .then((items) => {
-          if (api.identityKey !== expectedIdentity || signal.aborted) return
-          const matched = items.filter((item) => item.sourceSessionId === sessionId)
-          setSessionCasesBySession((prev) => {
-            const cases = new Map((prev[sessionId] ?? []).map((item) => [item.id, item]))
-            for (const item of matched) cases.set(item.id, item)
-            return { ...prev, [sessionId]: [...cases.values()] }
-          })
-        })
-        .catch(() => {
-          // Non-fatal if session has no cases or endpoint is unavailable.
-        })
-        .finally(() => {
-          inFlightSessionCaseIdsRef.current.delete(sessionId)
-        })
-    },
-    [api, authPhase, identityAbortRef],
-  )
-
-  const handleCaseUpdated = useCallback(
-    (updated: Case) => {
-      if (updated.scope.scope === 'personal' || (updated.scope.scope === 'project' && updated.scope.id)) {
-        const pid = updated.scope.scope === 'personal' ? 'personal' : updated.scope.id!
-        setProjectCasesByProject((prev) => {
-          const list = prev[pid] ?? []
-          const exists = list.some((item) => item.id === updated.id)
-          const next = exists
-            ? list.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
-            : [updated, ...list]
-          return { ...prev, [pid]: next }
-        })
-      }
-      if (updated.sourceSessionId) {
-        const sid = updated.sourceSessionId
-        setSessionCasesBySession((prev) => {
-          const list = prev[sid] ?? []
-          const exists = list.some((item) => item.id === updated.id)
-          const next = exists
-            ? list.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
-            : [updated, ...list]
-          return { ...prev, [sid]: next }
-        })
-      }
-    },
-    [],
-  )
-
   const resetProjectDataState = useCallback(() => {
     projectFlightRef.current.clear()
     projectLoadedRef.current.clear()
     setProjectScriptsByProject({})
     setProjectScriptsLoading({})
-    setProjectCasesByProject({})
-    setProjectCasesLoading({})
-    setProjectCasesError({})
-    setSessionCasesBySession({})
-    loadedSessionCaseIdsRef.current.clear()
-    seenSessionNoticeCaseKeysRef.current.clear()
-    inFlightSessionCaseIdsRef.current.clear()
-    lastSessionCaseFetchAtRef.current.clear()
-    setProjects([])
+    projectRequest.current++
+    setProjects(null)
     setProjectsError(null)
     setWorkspacesById({})
     setWorkspacesLoading(false)
@@ -511,7 +370,8 @@ export function useShellProjectData({
     refreshCloudSkills,
     nodeTargetVersion,
     handleSystemSettingsChanged,
-    projects,
+    projects: projects ?? EMPTY_PROJECTS,
+    projectListReady: projects !== null || projectsError !== null,
     projectsError,
     projectDetails,
     projectDetailLoading,
@@ -534,54 +394,79 @@ export function useShellProjectData({
     projectScriptsByProject,
     setProjectScriptsByProject,
     projectScriptsLoading,
-    projectCasesByProject,
-    projectCasesLoading,
-    projectCasesError,
-    sessionCasesBySession,
-    loadedSessionCaseIdsRef,
-    seenSessionNoticeCaseKeysRef,
-    lastSessionCaseFetchAtRef,
     loadProjectScripts,
-    loadProjectCases,
-    loadProjectScriptsAndCases,
-    loadSessionCases,
-    handleCaseUpdated,
     resetProjectDataState,
   }
 }
 
-export function useLiveSessionCasesSync({
+export function useProjectListSync(
+  api: PlatformApi | null,
+  identityKey: string,
+  projects: readonly Project[],
+  sessions: readonly Session[],
+  refresh: () => Promise<void>,
+) {
+  const known = useMemo(() => new Set(projects.map((project) => project.id)), [projects])
+  const missing = useMemo(() => {
+    const ids = new Set<string>()
+    for (const { projectId } of sessions) {
+      if (projectId && projectId !== 'personal' && !known.has(projectId)) ids.add(projectId)
+    }
+    return [...ids].sort().join('|')
+  }, [known, sessions])
+
+  const lastMissing = useRef('')
+
+  useEffect(() => {
+    if (!api || api.hasLegacyCredential) {
+      lastMissing.current = ''
+      return
+    }
+    let timer: number | undefined
+    const schedule = () => {
+      if (document.visibilityState === 'hidden' || timer !== undefined) return
+      timer = window.setTimeout(() => {
+        timer = undefined
+        lastMissing.current = missing
+        void refresh()
+      }, 150)
+    }
+    // A permanently inaccessible project must not trigger requests on every session event.
+    if (!missing) lastMissing.current = ''
+    else if (lastMissing.current !== missing) schedule()
+    // A newly-created empty project has no session or Case events to announce it.
+    const poll = window.setInterval(schedule, 60_000)
+    const unsubscribe = subscribeKernelHints(({ hints, reconnect }) => {
+      if (reconnect || hints.some(({ kind, id }) => kind === 'work_project' && !known.has(id))) schedule()
+    })
+    document.addEventListener('visibilitychange', schedule)
+    window.addEventListener('focus', schedule)
+    return () => {
+      window.clearTimeout(timer)
+      window.clearInterval(poll)
+      unsubscribe()
+      document.removeEventListener('visibilitychange', schedule)
+      window.removeEventListener('focus', schedule)
+    }
+  }, [api, identityKey, known, missing, refresh])
+}
+
+export function useResidentSessionSync({
   api,
   authPhase,
-  accountLocked,
   publicShareToken,
-  foregroundSessionIds,
   platformSessions,
-  eventsBySession,
   residentAgents,
-  sessionCasesBySession,
   lastResidentSyncSigRef,
-  loadedSessionCaseIdsRef,
-  seenSessionNoticeCaseKeysRef,
-  lastSessionCaseFetchAtRef,
   refreshResidentAgents,
-  loadSessionCases,
 }: {
   api: PlatformApi
   authPhase: AuthPhase
-  accountLocked: boolean
   publicShareToken: string | null
-  foregroundSessionIds: readonly string[]
   platformSessions: readonly Session[]
-  eventsBySession: Readonly<Record<string, SessionEvent[]>>
   residentAgents: readonly ResidentAgent[]
-  sessionCasesBySession: Readonly<Record<string, Case[]>>
   lastResidentSyncSigRef: MutableRefObject<string>
-  loadedSessionCaseIdsRef: MutableRefObject<Set<string>>
-  seenSessionNoticeCaseKeysRef: MutableRefObject<Set<string>>
-  lastSessionCaseFetchAtRef: MutableRefObject<Map<string, number>>
   refreshResidentAgents: () => Promise<void>
-  loadSessionCases: (sessionId: string, projectId?: string, caseIds?: string[]) => void
 }) {
   useEffect(() => {
     if (publicShareToken || authPhase !== 'authenticated' || api.hasLegacyCredential) return
@@ -605,149 +490,4 @@ export function useLiveSessionCasesSync({
     lastResidentSyncSigRef.current = sig
     void refreshResidentAgents()
   }, [publicShareToken, authPhase, api, platformSessions, residentAgents, refreshResidentAgents, lastResidentSyncSigRef])
-
-  const liveCaseSessionIds = useMemo(() => {
-    if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified || accountLocked) {
-      return [] as string[]
-    }
-    const ids: string[] = []
-    for (const sid of foregroundSessionIds) {
-      if (ids.includes(sid)) continue
-      if (sessionNeedsCaseRefresh(eventsBySession[sid], sessionCasesBySession[sid])) {
-        ids.push(sid)
-      }
-    }
-    return ids
-  }, [
-    accountLocked,
-    api.accountVerified,
-    api.hasLegacyCredential,
-    authPhase,
-    foregroundSessionIds,
-    eventsBySession,
-    sessionCasesBySession,
-  ])
-
-  const liveData = useRef({ eventsBySession, sessionCasesBySession })
-  liveData.current = { eventsBySession, sessionCasesBySession }
-  const refreshSession = useCallback((sid: string) => {
-    const data = liveData.current
-    const known = data.sessionCasesBySession[sid] ?? []
-    const ids = new Set(extractSessionCaseHandoffIds(data.eventsBySession[sid]))
-    for (const item of known) {
-      if (isTerminalCaseStatus(item.status)) ids.delete(item.id)
-      else ids.add(item.id)
-    }
-    const session = platformSessions.find((s) => s.id === sid)
-    loadSessionCases(sid, session?.projectId, [...ids])
-  }, [loadSessionCases, platformSessions])
-
-  const liveCaseSessionKey = liveCaseSessionIds.join('|')
-
-  useEffect(() => {
-    if (!liveCaseSessionKey) return
-    const ids = liveCaseSessionKey.split('|')
-    for (const sid of ids) {
-      const noticeIds = extractSessionCaseHandoffIds(eventsBySession[sid])
-      let hasNewNotice = false
-      for (const cid of noticeIds) {
-        const key = `${sid}:${cid}`
-        if (!seenSessionNoticeCaseKeysRef.current.has(key)) {
-          seenSessionNoticeCaseKeysRef.current.add(key)
-          hasNewNotice = true
-        }
-      }
-      if (!loadedSessionCaseIdsRef.current.has(sid) || hasNewNotice) {
-        refreshSession(sid)
-      }
-    }
-  }, [liveCaseSessionKey, refreshSession, eventsBySession, loadedSessionCaseIdsRef, seenSessionNoticeCaseKeysRef])
-
-  useEffect(() => {
-    if (!liveCaseSessionKey) return
-    const ids = liveCaseSessionKey.split('|')
-    const refreshAll = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      for (const sid of ids) {
-        refreshSession(sid)
-      }
-    }
-    const timer = window.setInterval(refreshAll, 4500)
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== 'hidden') refreshAll()
-    }
-    window.addEventListener('focus', refreshAll)
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('focus', refreshAll)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [liveCaseSessionKey, refreshSession])
-
-  useEffect(() => {
-    if (!liveCaseSessionKey) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    const ids = liveCaseSessionKey.split('|')
-    const now = Date.now()
-    for (const sid of ids) {
-      const last = lastSessionCaseFetchAtRef.current.get(sid) ?? 0
-      if (now - last >= 1000) {
-        refreshSession(sid)
-      }
-    }
-  }, [liveCaseSessionKey, refreshSession, lastSessionCaseFetchAtRef])
-}
-
-export function useCaseTreeSync(
-  projects: readonly { id: string }[],
-  sessions: readonly Session[],
-  trees: Record<string, Case[]>,
-  load: (scope: string) => void,
-) {
-  const scopeKey = JSON.stringify([...new Set(['personal', ...projects.map((project) => project.id)])].sort())
-  const scopes = useMemo<string[]>(() => JSON.parse(scopeKey), [scopeKey])
-  const current = useRef(trees)
-  current.current = trees
-  const workers = useRef(new Map<string, string>())
-  const pending = useRef(new Set<string>())
-  useEffect(() => {
-    for (const scope of scopes) load(scope)
-    let timer: number | undefined
-    const unsubscribe = subscribeKernelHints((batch) => {
-      if (batch.reconnect) scopes.forEach((scope) => pending.current.add(scope))
-      for (const hint of batch.hints) {
-        if (hint.kind !== 'case') continue
-        const owner = scopes.find((scope) => current.current[scope]?.some((item) => item.id === hint.id))
-        if (owner) pending.current.add(owner)
-        else scopes.forEach((scope) => pending.current.add(scope))
-      }
-      if (timer === undefined && pending.current.size) {
-        timer = window.setTimeout(() => {
-          timer = undefined
-          for (const scope of pending.current) load(scope)
-          pending.current.clear()
-        }, 250)
-      }
-    })
-    return () => {
-      unsubscribe()
-      window.clearTimeout(timer)
-      pending.current.clear()
-    }
-  }, [scopes, load])
-
-  useEffect(() => {
-    const next = new Map<string, string>()
-    for (const session of sessions) {
-      if (!session.caseId) continue
-      const scope = session.projectId || 'personal'
-      next.set(scope, (next.get(scope) ?? '') + JSON.stringify([session.id, session.caseId, session.status]))
-    }
-    const previous = workers.current
-    workers.current = next
-    for (const scope of new Set([...previous.keys(), ...next.keys()])) {
-      if (previous.get(scope) !== next.get(scope) && current.current[scope]) load(scope)
-    }
-  }, [sessions, load])
 }

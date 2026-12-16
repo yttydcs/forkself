@@ -1,5 +1,5 @@
 import type { Harness, InvitationRole, Machine, MessageReference, ProjectRole, RepoManifest, Token, WorkspaceProbeDetail, WorkspaceProbeEntry } from './types'
-import type { CloudSkillSummary } from './cloud-skill-contract'
+import { validCloudSkillSlug, type CloudSkillSummary } from './cloud-skill-contract'
 import type { DeviceType } from './device-resource-contract'
 
 export const roleLabels: Record<ProjectRole, string> = {
@@ -540,30 +540,54 @@ export type ReferenceTextSegment = {
   text: string
   highlighted: boolean
   ref?: MessageReference
+  skill?: Token
+}
+
+export function buildSkillHighlightIndex(tokens: readonly Token[]): ReadonlyMap<string, Token> {
+  const skills = new Map<string, Token>()
+  for (const token of tokens) {
+    if (token.kind !== 'skill' || token.prefix !== '$') continue
+    const mention = token.insertText.trim()
+    if (mention.startsWith('$') && validCloudSkillSlug(mention.slice(1)) && !skills.has(mention)) {
+      skills.set(mention, token)
+    }
+  }
+  return skills
 }
 
 export function segmentReferenceHighlights(
   text: string,
   activeRefs: readonly MessageReference[],
+  skills?: ReadonlyMap<string, Token>,
 ): ReferenceTextSegment[] {
-  if (!text || !activeRefs.length) return text ? [{ text, highlighted: false }] : []
+  if (!text) return []
+  if (!activeRefs.length && (!skills?.size || !text.includes('$'))) return [{ text, highlighted: false }]
   const tokenEntries = activeRefs
     .map((ref) => ({ ref, label: ref.label?.trim() ?? '' }))
     .filter((entry) => Boolean(entry.label))
     .map((entry) => ({ token: `@${entry.label}`, ref: entry.ref }))
     .sort((a, b) => b.token.length - a.token.length)
-  if (!tokenEntries.length) return [{ text, highlighted: false }]
+  // Match the Controller's resources.SkillMentions boundaries, keeping each occurrence for display.
+  const skillLeadBoundary = /[\p{White_Space}([{"'“‘<]/u
+  const skillMention = /\$[a-z0-9-]{1,64}(?=$|[\p{White_Space}.,;:!?)\]}"'”’>，。；：！？）】》、])/uy
   const segments: ReferenceTextSegment[] = []
   let cursor = 0
   let plainStart = 0
   while (cursor < text.length) {
-    const matched = text[cursor] === '@'
-      ? tokenEntries.find((entry) => text.startsWith(entry.token, cursor))
-      : undefined
+    let matched: ReferenceTextSegment | undefined
+    if (text[cursor] === '@') {
+      const entry = tokenEntries.find((entry) => text.startsWith(entry.token, cursor))
+      if (entry) matched = { text: entry.token, highlighted: true, ref: entry.ref }
+    } else if (text[cursor] === '$' && skills?.size && (cursor === 0 || skillLeadBoundary.test(text[cursor - 1]))) {
+      skillMention.lastIndex = cursor
+      const mention = skillMention.exec(text)?.[0]
+      const skill = mention && skills.get(mention)
+      if (skill) matched = { text: mention, highlighted: true, skill }
+    }
     if (matched) {
       if (cursor > plainStart) segments.push({ text: text.slice(plainStart, cursor), highlighted: false })
-      segments.push({ text: matched.token, highlighted: true, ref: matched.ref })
-      cursor += matched.token.length
+      segments.push(matched)
+      cursor += matched.text.length
       plainStart = cursor
     } else {
       cursor += 1

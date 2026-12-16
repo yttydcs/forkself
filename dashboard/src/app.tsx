@@ -4,7 +4,6 @@ import type {
   AuthStatus,
   Machine,
   ResidentAgent,
-  ScopeRef,
   Session,
   User,
 } from './types'
@@ -38,15 +37,13 @@ import type { ParsedPopoutLaunch } from './workspace-window-sync'
 import { readPendingEmailActionToken } from './shell/types'
 import type {
   AuthPhase,
-  CaseHandoffTarget,
   HandoffTarget,
-  InspectCaseTarget,
   MemorySaveTarget,
   ModalView,
   ResidentAgentModalState,
   SharedOpenStatus,
 } from './shell/types'
-import { useCaseTreeSync, useShellProjectData } from './shell/use-shell-auth-and-data'
+import { useProjectListSync, useShellProjectData } from './shell/use-shell-auth-and-data'
 import { useSessionActions } from './shell/use-session-actions'
 import { useResidentAndCaseActions } from './shell/use-resident-and-case-actions'
 import { useShellNavigation, useWorkspaceRouting } from './shell/use-shell-navigation'
@@ -110,8 +107,6 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [scriptRunTitles, setScriptRunTitles] = useState<Record<string, string>>({})
   const [tablePaneTitles, setTablePaneTitles] = useState<Record<string, string>>({})
   const [memoryPaneTitles, setMemoryPaneTitles] = useState<Record<string, string>>({})
-  const [caseHandoffTarget, setCaseHandoffTarget] = useState<CaseHandoffTarget | null>(null)
-  const [inspectCaseTarget, setInspectCaseTarget] = useState<InspectCaseTarget | null>(null)
   const [memorySaveTarget, setMemorySaveTarget] = useState<MemorySaveTarget | null>(null)
   const memorySaveNonceRef = useRef(0)
   const [shareSessionId, setShareSessionId] = useState<string | null>(null)
@@ -170,9 +165,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     loadWorkspaces, ensurePersonalWorkspace, createWorkspaceAction, deleteWorkspaceAction,
     residentAgents, setResidentAgents, lastResidentSyncSigRef, refreshResidentAgents,
     projectScriptsByProject, setProjectScriptsByProject, projectScriptsLoading,
-    projectCasesByProject, projectCasesLoading, projectCasesError, sessionCasesBySession,
-    loadedSessionCaseIdsRef, seenSessionNoticeCaseKeysRef, lastSessionCaseFetchAtRef,
-    loadProjectCases, loadProjectScriptsAndCases, loadSessionCases, handleCaseUpdated,
+    loadProjectScripts,
     resetProjectDataState,
   } = projectData
 
@@ -224,6 +217,11 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     updateSession: updatePlatformSession,
     updateMachineMetadata,
   } = platform
+
+  useProjectListSync(
+    projectData.projectListReady && !accountLocked ? liveApi : null,
+    identityKey, projects, platform.sessions, refreshProjects,
+  )
 
   const remote = useRemoteWorkspace(
     liveApi,
@@ -302,8 +300,6 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     refreshProjects,
     refreshResidentAgents,
     ensureOwnerDevicesRef,
-    loadSessionCases,
-    handleCaseUpdated,
     openRef,
     toast,
   })
@@ -312,8 +308,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent,
     handleSaveResidentAgent, handleToggleResidentAgentEnabled,
     handleConfirmRolloverResidentAgent, handleConfirmDeleteResidentAgent,
-    handleBootstrapProjectResidentTeam, handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase,
-    handleMergeBackCase, handleHandoffCaseSubmit, resetResidentActionState,
+    handleBootstrapProjectResidentTeam,
+    resetResidentActionState,
   } = residentActions
 
   const { selectSection, isDisposableNewPane, open, authorizedRemote } = useWorkspaceRouting({
@@ -334,19 +330,6 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     remoteSessions,
   })
   openRef.current = open
-
-  const handleOpenAutomation = useCallback(
-    (targetScope?: ScopeRef) => {
-      setConfigurationFocusTarget({
-        kind: 'automation',
-        ...(targetScope ? { scope: targetScope } : {}),
-        nonce: Date.now(),
-      })
-      selectSection('configuration')
-      setMobileRail(false)
-    },
-    [selectSection],
-  )
 
   const references = useComposerReferences({
     api,
@@ -476,8 +459,6 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setScriptRunTitles({})
     setTablePaneTitles({})
     setMemoryPaneTitles({})
-    setCaseHandoffTarget(null)
-    setInspectCaseTarget(null)
     setMemorySaveTarget(null)
     setShareSessionId(null)
     setHandoffTarget(null)
@@ -523,17 +504,10 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     resetDnd,
     clearRemoteViews,
     clearLaunchTimers,
-    foregroundSessionIds,
     platformSessions: platform.sessions,
-    eventsBySession: platform.eventsBySession,
     residentAgents,
-    sessionCasesBySession,
     lastResidentSyncSigRef,
-    loadedSessionCaseIdsRef,
-    seenSessionNoticeCaseKeysRef,
-    lastSessionCaseFetchAtRef,
     refreshResidentAgents,
-    loadSessionCases,
     toast,
   })
 
@@ -544,9 +518,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const markMemorySaveDirty = useCallback((dirty: boolean) => setMemorySaveDirty((current) => (current === dirty ? current : dirty)), [])
   const previewInvite = useCallback((token: string) => api.previewInvitation(token), [api])
 
-  useCaseTreeSync(projects, allSessions, projectCasesByProject, loadProjectCases)
   const nav = useShellNavigation({
-    projectCasesByProject,
     api,
     isPopoutMode,
     nodeTargetVersion,
@@ -623,8 +595,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     machines: platform.machines, allSessions, projects, workspaceList, workspacesLoading,
     workspacesById, setWorkspacesById, cloudSkills, projectDetails, projectDetailLoading,
     projectDetailErrors, projectScriptsByProject, setProjectScriptsByProject,
-    projectScriptsLoading, projectCasesByProject, projectCasesLoading, projectCasesError,
-    sessionCasesBySession, residentAgents, memoryScopes, ownerCredentials,
+    projectScriptsLoading,
+    residentAgents, memoryScopes, ownerCredentials,
     availableProjectDevices, ownerAccountPools, catalogCache, ensureCatalog, runInspect,
     eventsBySession: platform.eventsBySession, eventHistoryReady: platform.eventHistoryReady,
     eventErrors: platform.eventErrors, busyBySession: platform.busyBySession,
@@ -640,7 +612,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     paneRevisionRef, draftRevisionRef, injectedComposerRef, injectComposerReference,
     buildReferenceOptions, ensureReferenceData, ensureWorkspaceFiles, searchWorkspaceFiles,
     uploadComposerAsset, revokeBlobUrlIfUnused, ensureOwnerCredentials, ensureOwnerDevices,
-    loadOwnerAccountPools, loadMemoryCatalog, loadProjectScriptsAndCases, loadProjectCases,
+    loadOwnerAccountPools, loadMemoryCatalog, loadProjectScripts,
     loadProject, refreshProjects, refreshPlatform, loadWorkspaces, ensurePersonalWorkspace,
     createWorkspaceAction, deleteWorkspaceAction, loadChildEvents, canControlSession,
     sessionModelRevision, selectedSessionModel, toggleSessionAutoApprove, runSession,
@@ -651,10 +623,10 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     reconnectRemoteTerminal, startFromPane, resumeOnlyFromPane, handleOpenResidentAgent,
     handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, setDeleteSessionTarget,
-    setPurgeArchivedTargets, handleBootstrapProjectResidentTeam, handleDecideCase,
-    handleRetryCase, handleCancelCase, handleTakeoverCase, handleMergeBackCase, handleCaseUpdated, markReadThrough, handleOpenReference,
+    setPurgeArchivedTargets, handleBootstrapProjectResidentTeam,
+    markReadThrough, handleOpenReference,
     handleOpenResource, setShareSessionId, shareSessionId, setHandoffTarget, handoffTarget,
-    handleHandoffCaseSubmit, setCaseHandoffTarget, setInspectCaseTarget, memorySaveTarget, setMemorySaveTarget,
+    memorySaveTarget, setMemorySaveTarget,
     markMemorySaveDirty, handleRequestSaveMemory, popoutClosePrompt, setPopoutClosePrompt,
     managedWindowSession: Boolean(managedWindowSession), confirmPopoutClose,
     startWorkspaceDrag, endWorkspaceDrag, requestAccountAction, toast,
@@ -860,10 +832,6 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               residentAgentModal={residentAgentModal}
               setResidentAgentModal={setResidentAgentModal}
               ownerDevices={ownerDevices}
-              caseHandoffTarget={caseHandoffTarget}
-              setCaseHandoffTarget={setCaseHandoffTarget}
-              inspectCaseTarget={inspectCaseTarget}
-              setInspectCaseTarget={setInspectCaseTarget}
               rolloverAgentTarget={rolloverAgentTarget}
               setRolloverAgentTarget={setRolloverAgentTarget}
               deleteAgentTarget={deleteAgentTarget}
@@ -887,14 +855,6 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               onOpen={open}
               onSaveResidentAgent={handleSaveResidentAgent}
               onConfirmRolloverResidentAgent={handleConfirmRolloverResidentAgent}
-              onHandoffCaseSubmit={handleHandoffCaseSubmit}
-              onOpenAutomation={handleOpenAutomation}
-              onDecideCase={handleDecideCase}
-              onRetryCase={handleRetryCase}
-              onCancelCase={handleCancelCase}
-              onTakeoverCase={handleTakeoverCase}
-              onMergeBackCase={handleMergeBackCase}
-              onCaseUpdated={handleCaseUpdated}
             />
           </>
         )}

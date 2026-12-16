@@ -626,6 +626,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
     // Wait for /repo-a catalog (with $secret-skill-a) to load into catalogCache
     await screen.findByRole('button', { name: /模型 GPT A/ }, { timeout: 5000 })
 
+    fireEvent.click(screen.getByRole('button', { name: '展示机器' }))
     // Open session in /repo-b while /repo-b catalog is still pending
     fireEvent.click(await screen.findByRole('button', { name: '项目 B 会话' }, { timeout: 5000 }))
     await waitFor(() => expect(inspectCalls.some((item) => item.cwd === '/repo-b' && item.sessionId === 'sess-repo-b')).toBe(true), { timeout: 5000 })

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { ApiError } from '@/api'
 import type { PlatformApi } from '@/api'
-import type { AuthStatus, Case, ResidentAgent, Session, SessionEvent } from '@/types'
+import type { AuthStatus, ResidentAgent, Session } from '@/types'
 import type { PrimarySection } from '@/primary-navigation'
 import type { ToastApi } from '@/toast'
 import { errorMessage } from '@/use-platform'
@@ -10,7 +10,7 @@ import { activeWorkspace, openResource, panesOf } from '@/workspace-state'
 import type { RemoteResource, WorkspaceState } from '@/workspace-state'
 import { readPendingEmailActionToken } from './types'
 import type { AuthPhase, ModalView, SharedOpenStatus } from './types'
-import { useLiveSessionCasesSync } from './use-shell-auth-and-data'
+import { useResidentSessionSync } from './use-shell-auth-and-data'
 
 export function useShellSessionSubscriptions({
   api,
@@ -132,17 +132,10 @@ export type UseShellLifecycleParams = {
   resetDnd: () => void
   clearRemoteViews: () => void
   clearLaunchTimers: () => void
-  foregroundSessionIds: readonly string[]
   platformSessions: readonly Session[]
-  eventsBySession: Record<string, SessionEvent[]>
   residentAgents: readonly ResidentAgent[]
-  sessionCasesBySession: Record<string, Case[]>
   lastResidentSyncSigRef: MutableRefObject<string>
-  loadedSessionCaseIdsRef: MutableRefObject<Set<string>>
-  seenSessionNoticeCaseKeysRef: MutableRefObject<Set<string>>
-  lastSessionCaseFetchAtRef: MutableRefObject<Map<string, number>>
   refreshResidentAgents: (signal?: AbortSignal) => Promise<void>
-  loadSessionCases: (sessionId: string) => void
   toast: ToastApi
 }
 
@@ -176,17 +169,10 @@ export function useShellLifecycle({
   resetDnd,
   clearRemoteViews,
   clearLaunchTimers,
-  foregroundSessionIds,
   platformSessions,
-  eventsBySession,
   residentAgents,
-  sessionCasesBySession,
   lastResidentSyncSigRef,
-  loadedSessionCaseIdsRef,
-  seenSessionNoticeCaseKeysRef,
-  lastSessionCaseFetchAtRef,
   refreshResidentAgents,
-  loadSessionCases,
   toast,
 }: UseShellLifecycleParams) {
   useEffect(() => {
@@ -295,22 +281,14 @@ export function useShellLifecycle({
     return () => window.removeEventListener('beforeunload', preventLoss)
   }, [explicitWindowCloseRef, hasUnsavedWork])
 
-  useLiveSessionCasesSync({
+  useResidentSessionSync({
     api,
     authPhase,
-    accountLocked,
     publicShareToken,
-    foregroundSessionIds,
     platformSessions,
-    eventsBySession,
     residentAgents,
-    sessionCasesBySession,
     lastResidentSyncSigRef,
-    loadedSessionCaseIdsRef,
-    seenSessionNoticeCaseKeysRef,
-    lastSessionCaseFetchAtRef,
     refreshResidentAgents,
-    loadSessionCases,
   })
 
   useEffect(() => {

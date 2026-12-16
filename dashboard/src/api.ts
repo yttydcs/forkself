@@ -1395,6 +1395,9 @@ export class ConversationStartError extends ApiError {
   }
 }
 
+import { parseCaseBoard, parseBoardDetail, parseBudget } from './case-board-contract'
+import type { BudgetInput, CaseCommand, NewTask, NewWorkCase, TaskCommand, ReassignReview } from './case-board-contract'
+
 export class PlatformApi {
   readonly origin: string
   private token?: string
@@ -3846,6 +3849,30 @@ export class PlatformApi {
       return { ok: data.ok === undefined ? true : boolean(data.ok, '移除状态') }
     })
   }
+  getCaseBoard(projectId: string, signal?: AbortSignal) {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/case-board`, undefined, signal, value => parseCaseBoard(value, projectId))
+  }
+  setSessionBudget(projectId: string, input: BudgetInput, signal?: AbortSignal) {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/session-budget`, input, signal, parseBudget)
+  }
+  createWorkCase(input: NewWorkCase, signal?: AbortSignal) {
+    return this.request('/work-cases', input, signal, parseBoardDetail)
+  }
+  getWorkCase(id: string, signal?: AbortSignal) {
+    return this.request(`/work-cases/${encodeURIComponent(id)}`, undefined, signal, parseBoardDetail)
+  }
+  manageWorkCase(id: string, input: CaseCommand, signal?: AbortSignal) {
+    return this.request(`/work-cases/${encodeURIComponent(id)}/manage`, input, signal, parseBoardDetail)
+  }
+  createWorkTask(id: string, input: NewTask, signal?: AbortSignal) {
+    return this.request(`/work-cases/${encodeURIComponent(id)}/tasks`, input, signal, parseBoardDetail)
+  }
+  manageWorkTask(id: string, taskId: string, input: TaskCommand, signal?: AbortSignal) {
+    return this.request(`/work-cases/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/manage`, input, signal, parseBoardDetail)
+  }
+  reassignWorkReview(id: string, reviewId: string, input: ReassignReview, signal?: AbortSignal) {
+    return this.request(`/work-cases/${encodeURIComponent(id)}/reviews/${encodeURIComponent(reviewId)}/reassign`, input, signal, parseBoardDetail)
+  }
   async listCases(params: ListCasesParams, signal?: AbortSignal): Promise<CaseListResponse> {
     const query = new URLSearchParams()
     query.set('scope', params.scope)
@@ -4026,7 +4053,7 @@ export class PlatformApi {
     return result
   }
   async operation(id: string, signal?: AbortSignal): Promise<Operation> {
-    const result = await this.request(`/operations/${encodeURIComponent(id)}`, undefined, signal, parseOperation)
+    const result = await this.request(`/operations/${encodeURIComponent(id)}`, undefined, signal, (value) => parseOperation(object(value, '查询操作结果').operation))
     if (result.id !== id) throw new ApiError('返回的查询操作与请求不一致。', 0, 'INVALID_RESPONSE')
     return result
   }

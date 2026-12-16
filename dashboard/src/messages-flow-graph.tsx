@@ -9,7 +9,7 @@ import type {
 } from './message-contract'
 import {
   routeDeliveryClassLabels,
-  routeSourceKindLabels,
+  routeSourceLabel,
   routeTargetKindLabels,
 } from './message-contract'
 import { DeliveryClassIcon, SourceKindIcon, TargetIcon } from './messages-icons'
@@ -131,6 +131,10 @@ export function MessagesFlowGraph({
             ? ` · #${src.filter.equalsValue}`
             : ''
         const sevTag = src.severities && src.severities.length > 0 ? ` · ${src.severities.join('/')}` : ''
+        const kindLabel = routeSourceLabel(src.sourceKind, route.scope)
+        const personalScope = src.sourceKind === 'my_case_interactions'
+          ? '本人发起 · 含新项目'
+          : src.sourceKind === 'project_sessions' && route.scope === 'personal' ? '仅个人空间' : ''
         const defaultLabel =
           src.sourceKind === 'system_health'
             ? '系统健康与报错'
@@ -140,12 +144,12 @@ export function MessagesFlowGraph({
                 ? '全部机器节点'
                 : src.sourceKind === 'device' && src.sourceRef === 'all'
                   ? '全部连接设备'
-                  : src.sourceRef || routeSourceKindLabels[src.sourceKind]
+                  : src.sourceRef || kindLabel
         if (!sourceMap.has(srcKey)) {
           sourceMap.set(srcKey, {
             id: srcKey,
-            label: src.sourceName || defaultLabel,
-            subtitle: `${routeSourceKindLabels[src.sourceKind]}${routeKeyTag}${sevTag}`,
+            label: personalScope ? kindLabel : src.sourceName || defaultLabel,
+            subtitle: `${personalScope || kindLabel}${routeKeyTag}${sevTag}`,
             sourceKind: src.sourceKind,
             sourceRef: src.sourceRef,
             active: route.enabled,

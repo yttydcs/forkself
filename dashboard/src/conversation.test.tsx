@@ -133,6 +133,34 @@ describe('session inbox', () => {
 })
 
 describe('conversation command transitions', () => {
+  it('keeps the latest message in view across layout changes only while following the tail', () => {
+    const observers = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private notify: () => void) {}
+      observe(element: Element) { observers.set(element, this.notify) }
+      disconnect() {
+        for (const [element, notify] of observers) if (notify === this.notify) observers.delete(element)
+      }
+    })
+    const view = render(<Conversation {...baseProps} events={[event(1, 'user_message', '内容')]} session={session} busy={false} onAction={vi.fn()} />)
+    const scroll = view.container.querySelector('.conversation-scroll')!
+    const content = view.container.querySelector('.transcript')!
+    Object.defineProperties(scroll, { scrollHeight: { value: 1200 }, clientHeight: { value: 400 } })
+    observers.get(content)!()
+    expect(scroll.scrollTop).toBe(1200)
+    scroll.scrollTop = 200
+    fireEvent.scroll(scroll)
+    observers.get(content)!()
+    observers.get(scroll)!()
+    expect(scroll.scrollTop).toBe(200)
+    fireEvent.click(screen.getByRole('button', { name: '回到最新' }))
+    scroll.scrollTop = 0
+    observers.get(scroll)!()
+    expect(scroll.scrollTop).toBe(1200)
+    view.unmount()
+    expect(observers.has(content)).toBe(false)
+  })
+
   it('shows the first received text without a replay queue and leaves a reader scrolled above the tail', () => {
     const initial = [event(1, 'user_message', 'Synthetic prompt')]
     const view = render(<Conversation {...baseProps} events={initial} session={{ ...session, status: 'running' }} busy={false} onAction={vi.fn()} />)
@@ -330,6 +358,25 @@ describe('readable conversation diagnostics', () => {
 })
 
 describe('composer and header experience', () => {
+  it('highlights known skills in human messages when the catalog arrives, excluding replies, links, code and notices', () => {
+    const events = [
+      event(1, 'user_message', '$case-drive，继续 $case-drive。$other `$case-drive` [$case-drive](https://example.org)\n\n```sh\n$case-drive\n```'),
+      event(2, 'assistant_message', '$case-drive'),
+      event(3, 'user_message', '$case-drive', { source: 'work_case' }),
+      event(4, 'user_message', '$case-drive', { source: 'runtime', senderSessionId: 'another' }),
+      event(5, 'user_message', '$case-drive @说明', { references: [{ kind: 'file', id: 'readme', label: '说明' }] }),
+    ]
+    const props = { ...baseProps, events, session, busy: false, onAction: vi.fn() }
+    const view = render(<Conversation {...props} />)
+    expect(view.container.querySelector('.message-inline-skill')).toBeNull()
+    const skill = { kind: 'skill', prefix: '$', id: 'cloud:one', name: 'case-drive', insertText: '$case-drive', source: 'cloud' } as const
+    view.rerender(<Conversation {...props} tokens={[skill]} />)
+    const marks = view.container.querySelectorAll('.message-inline-skill')
+    expect(Array.from(marks, el => el.textContent)).toEqual(['$case-drive', '$case-drive', '$case-drive'])
+    expect(view.container.querySelector('.message-inline-ref')?.textContent).toBe('说明')
+    expect(view.container.querySelector('code .message-inline-skill, a .message-inline-skill, .message-assistant .message-inline-skill')).toBeNull()
+  })
+
   it('does not animate paged history in a running session but fades subsequent live output', () => {
     const props = { ...baseProps, session: { ...session, status: 'running' as const }, busy: false, onAction: vi.fn() }
     const first = event(1, 'assistant_delta', '历史第一段')

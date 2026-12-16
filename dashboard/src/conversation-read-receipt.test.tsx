@@ -7,6 +7,31 @@ const session: Session = { id: 's', machineId: 'm', harnessId: 'pi', cwd: '/work
 const event = (sequence: number): SessionEvent => ({ eventId: String(sequence), sessionId: session.id, sequence, type: 'assistant_message', text: 'A completed reply ' + sequence, createdAt: '' })
 
 describe('rendered result visibility', () => {
+  it('positions and acknowledges the first visible transcript even when the final history page was empty', () => {
+    const onReadThrough = vi.fn()
+    const props = { session, events: [event(100)], eventError: null, busy: false, onAction: vi.fn(), onMachine: vi.fn(), onResume: vi.fn(), onReadThrough }
+    const view = render(<Conversation {...props} historyReady={false} />)
+    const scroll = view.container.querySelector('.conversation-scroll')!
+    Object.defineProperties(scroll, { scrollHeight: { value: 1200 }, clientHeight: { value: 500 } })
+    scroll.getClientRects = () => [{ height: 500 }] as unknown as DOMRectList
+    expect(scroll.textContent).not.toContain('A completed reply 100')
+    expect(scroll.textContent).toContain('正在同步消息')
+    expect(onReadThrough).not.toHaveBeenCalled()
+    view.rerender(<Conversation {...props} historyReady />)
+    expect(scroll.textContent).toContain('A completed reply 100')
+    expect(scroll.scrollTop).toBe(1200)
+    expect(onReadThrough).toHaveBeenCalledWith(100)
+  })
+
+  it('keeps partial history readable on sync failure without acknowledging it', () => {
+    const onReadThrough = vi.fn()
+    const props = { session, events: [event(100)], historyReady: false, busy: false, onAction: vi.fn(), onMachine: vi.fn(), onResume: vi.fn(), onReadThrough }
+    const view = render(<Conversation {...props} eventError={null} />)
+    view.rerender(<Conversation {...props} eventError="offline" />)
+    expect(view.container.querySelector('.transcript')?.textContent).toContain('A completed reply 100')
+    expect(onReadThrough).not.toHaveBeenCalled()
+  })
+
   it('does not acknowledge new results while the user is reading older history', () => {
     const onReadThrough = vi.fn()
     const props = { session, eventError: null, busy: false, onAction: vi.fn(), onMachine: vi.fn(), onResume: vi.fn(), onReadThrough }

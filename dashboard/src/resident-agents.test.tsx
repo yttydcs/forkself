@@ -449,17 +449,20 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
         onRevokeInvitation={vi.fn()}
         onRemoveMember={vi.fn()}
         residentAgents={[]}
-        projectCases={[sampleCase]}
+        caseBoard={<section>Case 列表</section>}
+        onUpdateProject={vi.fn()}
         onCreateResidentAgent={onCreateResidentAgent}
         onBootstrapResidentTeam={onBootstrapResidentTeam}
         onRolloverResidentAgent={onRolloverResidentAgent}
       />,
     )
 
-    expect(screen.getByText('后台事项')).toBeTruthy()
-    expect(screen.getByText('修复切换标签页滚动跳动')).toBeTruthy()
+    expect(screen.getByText('Case 列表')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
+    expect(screen.getByText('按需启动独立总控')).toBeTruthy()
+    expect(screen.getByText(/项目所有者委托的业务问题.*负责人主动上报或无法接手.*总控上报或无法接手时转交本人/)).toBeTruthy()
+    expect(screen.queryByText(/默认延迟 60 秒/)).toBeNull()
     const bootstrapBtn = screen.getByRole('button', { name: '一键开启故障值班' })
     fireEvent.click(bootstrapBtn)
     await waitFor(() => expect(onBootstrapResidentTeam).toHaveBeenCalledTimes(1))
@@ -500,7 +503,8 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
         onRevokeInvitation={vi.fn()}
         onRemoveMember={vi.fn()}
         residentAgents={team}
-        projectCases={[sampleCase]}
+        caseBoard={<section>Case 列表</section>}
+        onUpdateProject={vi.fn()}
         onCreateResidentAgent={onCreateResidentAgent}
         onBootstrapResidentTeam={onBootstrapResidentTeam}
         onRolloverResidentAgent={onRolloverResidentAgent}
@@ -509,11 +513,12 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
 
     expect(screen.getByText(DEFAULT_PROJECT_RESIDENT_NAME)).toBeTruthy()
     expect(screen.getByText('已熔断')).toBeTruthy()
+    expect(screen.getByText(/主常驻节点.*已熔断/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: `为 ${DEFAULT_PROJECT_RESIDENT_NAME} 换新上下文` }))
     expect(onRolloverResidentAgent).toHaveBeenCalledWith(team[0])
   })
 
-  it('locks legacy 常驻总控会话 selector to read-only status when resident agents exist', () => {
+  it('distinguishes an unstarted or paused coordinator from a bound session and preserves the legacy selection', () => {
     const sampleSession: Session = {
       id: 'sess_legacy_1',
       projectId: 'proj_1',
@@ -539,10 +544,11 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
       createdAt: '2026-12-07T00:00:00Z',
       updatedAt: '2026-12-07T00:00:00Z',
     }
-    render(
+    const legacyProject = { ...sampleProject, superAgentSessionId: sampleSession.id }
+    const settings = (residentAgents: ResidentAgent[]) => (
       <ProjectView
-        project={{ ...sampleProject, superAgentSessionId: 'sess_legacy_1' }}
-        detail={{ project: { ...sampleProject, superAgentSessionId: 'sess_legacy_1' }, members: [], locations: [] }}
+        project={legacyProject}
+        detail={{ project: legacyProject, members: [], locations: [] }}
         detailLoading={false}
         detailError={null}
         machines={[sampleMachine]}
@@ -558,13 +564,29 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
         onRevokeInvitation={vi.fn()}
         onRemoveMember={vi.fn()}
         onUpdateProject={vi.fn().mockResolvedValue(undefined)}
-        residentAgents={[rootAgent]}
-      />,
+        residentAgents={residentAgents}
+      />
     )
 
+    const view = render(settings([rootAgent]))
     fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
     expect(screen.queryByRole('button', { name: /常驻总控会话/ })).toBeNull()
-    expect(screen.getByText(`已自动跟随主常驻节点「${DEFAULT_PROJECT_RESIDENT_NAME}」活跃会话（第 3 代）`)).toBeTruthy()
+    expect(screen.getByText(/主常驻节点.*尚未启动/)).toBeTruthy()
+    expect(screen.queryByText(/按需启动独立总控/)).toBeNull()
+    const started = { ...rootAgent, activeSessionId: 'sess_resident' }
+    view.rerender(settings([{ ...started, enabled: false }]))
+    expect(screen.getByText(/主常驻节点.*已暂停/)).toBeTruthy()
+    view.rerender(settings([started]))
+    expect(screen.getByText(`已指定主常驻节点「${DEFAULT_PROJECT_RESIDENT_NAME}」的第 3 代会话。`)).toBeTruthy()
+
+    view.rerender(settings([]))
+    fireEvent.click(screen.getByRole('button', { name: /常驻总控会话.*普通研发对话/ }))
+    fireEvent.click(screen.getByRole('option', { name: '按需启动独立总控' }))
+    expect(screen.getByText(/无需预建会话/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /常驻总控会话.*按需启动独立总控/ }))
+    fireEvent.click(screen.getByRole('option', { name: /普通研发对话/ }))
+    expect(screen.queryByText(/无需预建会话/)).toBeNull()
+    expect((screen.getByRole('button', { name: '保存默认设置' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
 

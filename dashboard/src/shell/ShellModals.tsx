@@ -2,20 +2,13 @@ import { memo } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { PlatformApi } from '@/api'
 import type {
-  Case,
-  CaseActionResult,
-  CaseMergeBackResult,
-  CaseTakeoverResult,
   CreateResidentAgentInput,
-  DecideCaseInput,
-  HandoffCaseInput,
   InvitationPreview,
   Machine,
   MessageInput,
   Project,
   ProjectDetail,
   ResidentAgent,
-  ScopeRef,
   Session,
   SessionEvent,
   StartConversationInput,
@@ -30,8 +23,6 @@ import type { OpenPlacement, PendingLayoutClose, Resource } from '@/workspace-st
 import { LazyBoundary } from '@/lazy-boundary'
 import { AvatarEditorModal } from '@/account-avatar'
 import { AppDangerConfirmDialogs } from '@/app-shell-helpers'
-import { CaseHandoffModal } from '@/case-handoff-modal'
-import { CaseDetailModal } from '@/case-ledger-panel'
 import { HandoffSessionModal, SaveMemoryDialog } from '@/conversation'
 import { ConnectionDialog, EnrollmentDialog, MachineDialog } from '@/dialogs'
 import { RemoteDialogs } from '@/remote-settings'
@@ -43,10 +34,8 @@ import { WorkspaceRail } from '@/workspace-rail'
 import { AcceptInviteModal, CreateProjectModal } from './lazy-views'
 import type {
   AuthPhase,
-  CaseHandoffTarget,
   EnsureCatalogFn,
   HandoffTarget,
-  InspectCaseTarget,
   MemorySaveTarget,
   ModalView,
   PlatformRefreshFn,
@@ -225,10 +214,6 @@ export type ShellModalsProps = {
   residentAgentModal: ResidentAgentModalState
   setResidentAgentModal: Dispatch<SetStateAction<ResidentAgentModalState>>
   ownerDevices: DeviceProfile[]
-  caseHandoffTarget: CaseHandoffTarget | null
-  setCaseHandoffTarget: Dispatch<SetStateAction<CaseHandoffTarget | null>>
-  inspectCaseTarget: InspectCaseTarget | null
-  setInspectCaseTarget: Dispatch<SetStateAction<InspectCaseTarget | null>>
   rolloverAgentTarget: ResidentAgent | null
   setRolloverAgentTarget: Dispatch<SetStateAction<ResidentAgent | null>>
   deleteAgentTarget: ResidentAgent | null
@@ -256,14 +241,6 @@ export type ShellModalsProps = {
     options?: ResidentAgentSubmitOptions,
   ) => Promise<void>
   onConfirmRolloverResidentAgent: (agent: ResidentAgent, note: string) => Promise<void>
-  onHandoffCaseSubmit: (input: HandoffCaseInput) => Promise<Case>
-  onOpenAutomation?: (scope: ScopeRef) => void
-  onDecideCase: (caseId: string, input: DecideCaseInput) => Promise<CaseActionResult>
-  onRetryCase: (caseId: string, reason: string) => Promise<CaseActionResult>
-  onCancelCase: (caseId: string, reason: string) => Promise<CaseActionResult>
-  onTakeoverCase: (caseId: string) => Promise<CaseTakeoverResult>
-  onMergeBackCase: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
-  onCaseUpdated: (updated: Case) => void
 }
 
 export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
@@ -276,15 +253,12 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
     pendingInviteToken, setPendingInviteToken, previewInvite,
     residentAgents, residentAgentModal, setResidentAgentModal,
     ownerDevices,
-    caseHandoffTarget, setCaseHandoffTarget,
-    inspectCaseTarget, setInspectCaseTarget,
     rolloverAgentTarget, setRolloverAgentTarget,
     deleteAgentTarget, deletingAgent, setDeleteAgentTarget, onConfirmDeleteAgent,
     deleteSessionTarget, deletingSession, setDeleteSessionTarget, onConfirmDeleteSession,
     purgeArchivedTargets, purgingArchived, setPurgeArchivedTargets, onConfirmPurgeArchived,
     resetScopedState, setApi, setAuthPhase, setProfileOverride, runInspect, onOpen,
     onSaveResidentAgent, onConfirmRolloverResidentAgent,
-    onHandoffCaseSubmit, onOpenAutomation, onDecideCase, onRetryCase, onCancelCase, onTakeoverCase, onMergeBackCase, onCaseUpdated,
   } = props
 
   const dialogMachine = view === 'machine' ? machines.find((machine) => machine.id === machineId) : undefined
@@ -477,47 +451,6 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
           />
         )
       })() : null}
-
-      {caseHandoffTarget ? (() => {
-        const sourceSession = allSessions.find((item) => item.id === caseHandoffTarget.sessionId)
-        if (!sourceSession) return null
-        return (
-          <CaseHandoffModal
-            session={sourceSession}
-            initialObjective={caseHandoffTarget.initialObjective}
-            onLoadProtocols={async (scopeRef, signal) => {
-              const inv = await api.discoverAutomation(
-                { scope: scopeRef.scope, ...(scopeRef.id ? { scopeId: scopeRef.id } : {}), kind: 'protocols' },
-                signal,
-              )
-              return inv.items
-            }}
-            onLoadWorkspaces={(targetProjectId, signal) =>
-              api.listWorkspaces({ projectId: targetProjectId }, signal)
-            }
-            onOpenAutomation={onOpenAutomation}
-            onSubmit={onHandoffCaseSubmit}
-            onClose={() => setCaseHandoffTarget(null)}
-          />
-        )
-      })() : null}
-
-      {inspectCaseTarget ? (
-        <CaseDetailModal
-          caseId={inspectCaseTarget.caseId}
-          initialCase={inspectCaseTarget.initialCase}
-          onLoadDetail={(caseId, signal) => api.getCase(caseId, signal)}
-          onLoadEvents={(caseId, afterSeq, signal) => api.listCaseEvents(caseId, { afterSeq, limit: 100 }, signal)}
-          onDecide={onDecideCase}
-          onRetry={onRetryCase}
-          onCancel={onCancelCase}
-          onTakeover={onTakeoverCase}
-          onMergeBack={onMergeBackCase}
-          onOpenSession={(sessionId) => onOpen({ kind: 'session', sessionId })}
-          onCaseUpdated={onCaseUpdated}
-          onClose={() => setInspectCaseTarget(null)}
-        />
-      ) : null}
 
       {rolloverAgentTarget ? (
         <RolloverResidentAgentModal

@@ -328,6 +328,7 @@ export const routeSourceKinds = [
   'event_source',
   'session',
   'project_sessions',
+  'my_case_interactions',
   'resident_agent',
   'system_health',
   'project_health',
@@ -342,6 +343,7 @@ export const routeSourceKindLabels: Record<RouteSourceKind, string> = {
   event_source: '事件源',
   session: '指定会话',
   project_sessions: '项目全部会话',
+  my_case_interactions: '我的 Case 待处理',
   resident_agent: '常驻智能体',
   system_health: '系统健康与报错',
   project_health: '项目健康与报错',
@@ -349,6 +351,10 @@ export const routeSourceKindLabels: Record<RouteSourceKind, string> = {
   device: '连接设备状态',
   table: '数据表格',
   script: '托管脚本',
+}
+
+export function routeSourceLabel(kind: RouteSourceKind, scope: MessageScope) {
+  return scope === 'personal' && kind === 'project_sessions' ? '个人全部会话' : routeSourceKindLabels[kind]
 }
 
 export const routeEmitterModes = ['stream', 'change', 'schedule', 'batch', 'lifecycle', 'inbound'] as const
@@ -363,17 +369,18 @@ export const routeEmitterModeLabels: Record<RouteEmitterMode, string> = {
   inbound: '外部接入',
 }
 
-export const routeTargetKinds = ['in_app', 'channel', 'resident_agent', 'session', 'script', 'table', 'protocol'] as const
+export const routeTargetKinds = ['in_app', 'case_owner', 'project_coordinator', 'channel', 'resident_agent', 'session', 'script', 'table'] as const
 export type RouteTargetKind = (typeof routeTargetKinds)[number]
 
 export const routeTargetKindLabels: Record<RouteTargetKind, string> = {
   in_app: '站内待处理',
+  case_owner: '当前 Case 负责人',
+  project_coordinator: '项目总控会话',
   channel: '收发渠道',
   resident_agent: '常驻智能体',
   session: '唤醒会话',
   script: '执行脚本',
   table: '写入数据表格',
-  protocol: '触发协议',
 }
 
 export const deliveryTargetKinds = [...routeTargetKinds, 'case'] as const
@@ -396,6 +403,7 @@ export const routeTimeoutActionLabels: Record<RouteTimeoutAction, string> = {
 
 export type RoutePolicy = {
   consumeMode?: RouteConsumeMode
+  delaySessionSeconds?: number
   delayExternalSeconds?: number
   cooldownSeconds?: number
   onTimeout?: RouteTimeoutAction
@@ -515,6 +523,8 @@ export const interactionStatusLabels: Record<InteractionStatus, string> = {
 }
 
 export const interactionViaLabels: Record<string, string> = {
+  case_owner: 'Case 负责人',
+  project_coordinator: '项目总控',
   web: '网页',
   feishu: '飞书',
   dingtalk: '钉钉',
@@ -549,6 +559,9 @@ export type MessageInteraction = {
   subjectId: string
   subjectName?: string
   requestRef?: string
+  workCaseId?: string
+  caseStage?: 'case_owner' | 'project_coordinator' | 'human'
+  escalationReason?: string
   title: string
   summary: string
   details: Record<string, unknown>
@@ -1135,6 +1148,9 @@ export function parseRoutePolicy(value: unknown): RoutePolicy {
       : undefined
   return {
     ...(consumeMode ? { consumeMode } : {}),
+    ...(typeof data.delaySessionSeconds === 'number' && Number.isFinite(data.delaySessionSeconds)
+      ? { delaySessionSeconds: data.delaySessionSeconds }
+      : {}),
     ...(typeof data.delayExternalSeconds === 'number' && Number.isFinite(data.delayExternalSeconds)
       ? { delayExternalSeconds: data.delayExternalSeconds }
       : {}),
@@ -1305,6 +1321,11 @@ export function parseMessageTopology(value: unknown): MessageTopologyResponse {
 
 export function parseMessageInteraction(value: unknown): MessageInteraction {
   const data = asObject(value, '待处理交互')
+  const caseStage = asOptionalString(data.caseStage, 'Case 处理阶段')
+  if (caseStage !== undefined && caseStage !== 'case_owner' && caseStage !== 'project_coordinator' && caseStage !== 'human') {
+    throw new MessageContractError('无法识别 Case 处理阶段。')
+  }
+  const escalationReason = asOptionalString(data.escalationReason, '上报原因')
   const scopeRaw = asString(data.scope ?? 'personal', '范围').trim().toLowerCase()
   const scope: MessageScope = (messageScopes as readonly string[]).includes(scopeRaw) ? (scopeRaw as MessageScope) : 'personal'
   const rawStatus = asString(data.status ?? 'open', '交互状态').trim().toLowerCase()
@@ -1343,6 +1364,8 @@ export function parseMessageInteraction(value: unknown): MessageInteraction {
     : {}
   return {
     id: asIdentifier(data.id, '交互 ID'),
+    ...(caseStage ? { caseStage } : {}),
+    ...(escalationReason ? { escalationReason } : {}),
     scope,
     ...(asOptionalString(data.projectId, '项目 ID') ? { projectId: asOptionalString(data.projectId, '项目 ID') } : {}),
     ownerId: asOptionalString(data.ownerId, '所有者 ID') ?? '',
@@ -1350,6 +1373,7 @@ export function parseMessageInteraction(value: unknown): MessageInteraction {
     subjectId: asOptionalString(data.subjectId, '主体 ID') ?? '',
     ...(asOptionalString(data.subjectName, '主体名称') ? { subjectName: asOptionalString(data.subjectName, '主体名称') } : {}),
     ...(asOptionalString(data.requestRef, '请求标识') ? { requestRef: asOptionalString(data.requestRef, '请求标识') } : {}),
+    ...(asOptionalString(data.workCaseId, '关联 Case') ? { workCaseId: asIdentifier(data.workCaseId, '关联 Case') } : {}),
     title: asOptionalString(data.title, '标题') ?? '待处理请求',
     summary: asOptionalString(data.summary, '摘要') ?? '',
     details,

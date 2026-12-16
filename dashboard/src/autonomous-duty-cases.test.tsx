@@ -1,11 +1,9 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import { CaseHandoffInlineCard, CaseHandoffModal, sessionNeedsCaseRefresh } from './case-handoff-modal'
 import { formatCaseEvent } from './domains/automation/case-event-format'
-import { publishKernelHintBatch } from './kernel-hints'
-import { useCaseTreeSync, useShellProjectData } from './shell/use-shell-auth-and-data'
 import { Conversation } from './conversation'
 import type { MessageRoute } from './message-contract'
 import { deliveryTargetKindLabels, parseEventDelivery, parseEventTrace } from './message-contract'
@@ -178,29 +176,7 @@ describe('Conversation handoff to background case & inline tracking card', () =>
   const cases = [parent, milestone, second, first]
   const worker: Session = { ...sampleSession, id: 'worker', caseId: 'm', caseRole: 'verify', status: 'running' }
 
-  it('loads personal and project trees and coalesces known case hints to the owning scope', () => {
-    vi.useFakeTimers()
-    const load = vi.fn()
-    const view = renderHook(({ sessions }: { sessions: Session[] }) =>
-      useCaseTreeSync([sampleProject], sessions, { proj_1: cases, personal: [] }, load),
-    { initialProps: { sessions: [] as Session[] } })
-    try {
-      expect(load.mock.calls).toEqual([['personal'], ['proj_1']])
-      load.mockClear()
-      act(() => {
-        publishKernelHintBatch({ hints: [{ kind: 'case', id: 'm', seq: 3 }, { kind: 'case', id: 'b', seq: 4 }] })
-        vi.advanceTimersByTime(300)
-      })
-      expect(load.mock.calls).toEqual([['proj_1']])
-      view.rerender({ sessions: [worker] })
-      expect(load).toHaveBeenCalledTimes(2)
-    } finally {
-      view.unmount()
-      vi.useRealTimers()
-    }
-  })
-
-  it('nests worker sessions after recursive milestones, attaches worker delegated sub-sessions, and folds only completed roots', () => {
+  it('keeps retired Case workers and delegated children out of ordinary navigation', () => {
     const open = vi.fn()
     const delegatedChild: Session = {
       ...sampleSession,
@@ -212,26 +188,12 @@ describe('Conversation handoff to background case & inline tracking card', () =>
     }
     render(<WorkspaceRail api={null} machines={[sampleMachine]} projects={[sampleProject]}
       sessions={[worker, delegatedChild]} selected={{ kind: 'session', sessionId: worker.id }}
-      caseTrees={{ proj_1: [...cases, { ...parent, id: 'done', status: 'succeeded', title: '历史记录' },
-        { ...parent, id: 'failed', status: 'failed', title: '失败任务' }] }}
       onOpen={open} onNewProject={vi.fn()} onAcceptInvite={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} />)
-    expect(screen.queryByText('历史记录')).toBeNull()
-    expect(screen.getByText('失败任务')).toBeTruthy()
     expect(screen.queryByText(worker.title)).toBeNull()
-    // Delegated child of a case worker must not leak into loose regular chats
+    expect(screen.queryByText(/verify · Codex/i)).toBeNull()
     expect(screen.queryByText('子调研会话')).toBeNull()
-    fireEvent.click(screen.getByLabelText('展开 发布平台'))
-    fireEvent.click(screen.getByLabelText('展开 上线'))
-    fireEvent.click(screen.getByText('M2'))
-    expect(open).toHaveBeenCalledWith({ kind: 'case', caseId: 'b' })
-    expect(screen.getByText('等前置')).toBeTruthy()
-    fireEvent.click(screen.getByText(/verify · Codex/i))
-    expect(open).toHaveBeenCalledWith({ kind: 'session', sessionId: worker.id }, 'tab')
-    // Active delegated child auto-expands underneath its owning case worker
-    fireEvent.click(screen.getByText('子调研会话'))
-    expect(open).toHaveBeenCalledWith({ kind: 'session', sessionId: delegatedChild.id }, 'tab')
-    fireEvent.click(screen.getByText('已完成事项 (1)'))
-    expect(screen.getByText('历史记录')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: sampleProject.name }))
+    expect(open).toHaveBeenCalledExactlyOnceWith({ kind: 'new', projectId: sampleProject.id })
   })
 
   it('links ancestors and workers and orders dependency waves independently of response order', () => {
@@ -838,27 +800,6 @@ describe('Event trace case delivery parsing & session inline case auto-refresh p
 
     expect(await screen.findByText('重构支付对账模块')).toBeTruthy()
     expect(screen.getByText('事项')).toBeTruthy()
-  })
-
-  it('loads a linked case directly even when it is outside the first list page', async () => {
-    const linked = { id: 'case_101', sourceSessionId: 'sess_1', status: 'failed' }
-    const api = {
-      accountVerified: true,
-      projects: async () => [],
-      listResidentAgents: async () => ({ agents: [] }),
-      listCases: vi.fn(),
-      getCase: vi.fn(async () => ({ case: linked })),
-    } as unknown as PlatformApi
-    const identityAbortRef = { current: new AbortController() }
-    const { result } = renderHook(() => useShellProjectData({
-      api, identityAbortRef, authPhase: 'authenticated', identityKey: 'user', accountLocked: false,
-      activeUser: null, isSiteAdmin: false, publicShareToken: null, section: 'workspace',
-      devicesVisited: false, toast: { error: vi.fn() },
-    }))
-    await act(async () => result.current.loadSessionCases('sess_1', 'proj_1', ['case_101']))
-    expect(api.getCase).toHaveBeenCalledWith('case_101', identityAbortRef.current.signal)
-    expect(api.listCases).not.toHaveBeenCalled()
-    expect(result.current.sessionCasesBySession.sess_1).toEqual([linked])
   })
 
   it('requests refresh while any linked case is non-terminal or newly handed off, and stops once all are terminal', () => {
