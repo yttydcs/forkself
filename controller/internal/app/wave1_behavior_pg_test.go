@@ -342,6 +342,9 @@ func TestAppPostgresClusterAccountPoolsBeforeOpen(t *testing.T) {
 		if sync["sessionId"] != "" {
 			t.Fatal(sync)
 		}
+		if _, exists := sync["payload"].(map[string]any)["pushMode"]; exists {
+			t.Fatal("cluster account setup sent a result-only field to the Node")
+		}
 		op := sync["id"].(string)
 		_, wire := f.worker.request("GET", base+"/commands", "", f.token, "", 200)
 		for _, c := range wire["commands"].([]any) {

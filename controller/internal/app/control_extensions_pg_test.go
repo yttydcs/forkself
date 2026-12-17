@@ -846,6 +846,9 @@ func TestAppPostgresAccountFailoverResumesAfterClose(t *testing.T) {
 	if sync["sessionId"] != "" {
 		t.Fatal(sync)
 	}
+	if _, exists := sync["payload"].(map[string]any)["pushMode"]; exists {
+		t.Fatal("account failover sent a result-only field to the Node")
+	}
 	op := sync["id"].(string)
 	_, next := n.request("GET", path+"/account-sync/"+op+"/payload", "", secret, "", 200)
 	if next["accountId"] != nextAccount {

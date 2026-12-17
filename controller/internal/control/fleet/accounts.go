@@ -220,9 +220,9 @@ func (r *Repository) queueAccountTx(ctx context.Context, tx pgx.Tx, owner string
 		if q.BackupID != "" {
 			payload["backupId"] = q.BackupID
 		}
-		if q.Mode != "" {
-			payload["pushMode"] = q.Mode
-		}
+		// Mode describes the controller's switch intent. The Node selects the
+		// native storage strategy from the credential envelope and reports it
+		// as pushMode in the result. Its strict request decoder rejects that field.
 		op, cmd, err = r.queueSyncTx(ctx, tx, m, req, payload, now)
 		if err != nil {
 			return err
