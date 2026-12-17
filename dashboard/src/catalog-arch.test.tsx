@@ -1305,13 +1305,13 @@ describe('unified catalog architecture contract & UI state machine', () => {
     vi.stubGlobal('fetch', fetcher)
 
     render(<App />)
-    await screen.findByRole('button', { name: '高配账号会话' }, { timeout: 5000 })
+    const projectSessions = within(await screen.findByRole('group', { name: `${project.name} 的会话` }, { timeout: 5000 }))
 
     // Open both sessions concurrently on the same (cluster, harness, cwd, project)
-    fireEvent.click(screen.getByRole('button', { name: '高配账号会话' }))
+    fireEvent.click(await projectSessions.findByRole('button', { name: '高配账号会话' }))
     await waitFor(() => expect(resolvePro).toBeDefined(), { timeout: 5000 })
 
-    fireEvent.click(screen.getByRole('button', { name: '基础账号会话' }))
+    fireEvent.click(projectSessions.getByRole('button', { name: '基础账号会话' }))
     await waitFor(() => expect(resolveFree).toBeDefined(), { timeout: 5000 })
 
     // Resolve both with different account-tier model lists
@@ -1337,7 +1337,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
     expect(screen.queryByRole('button', { name: /Pro Ultra/ })).toBeNull()
 
     // Switch back to 高配账号会话 -> must show Pro Ultra, NOT overwritten by Free Lite
-    fireEvent.click(screen.getByRole('button', { name: '高配账号会话' }))
+    fireEvent.click(projectSessions.getByRole('button', { name: '高配账号会话' }))
     await screen.findByRole('button', { name: /模型 Pro Ultra/ }, { timeout: 5000 })
     expect(screen.queryByRole('button', { name: /Free Lite/ })).toBeNull()
   }, 15_000)

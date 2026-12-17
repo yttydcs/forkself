@@ -2,7 +2,6 @@ package kernel
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -81,6 +80,20 @@ func (s Collaboration) TaskTx(ctx context.Context, tx pgx.Tx, a Actor, id string
 		return BoardDetail{}, conflict("Case is paused")
 	}
 	// Edges only point from a freshly generated ID to existing tasks. This makes cycles impossible.
+	if len(in.DependsOn) > 0 {
+		rows, err := tx.Query(ctx, `select id,state from aib_work_tasks where case_id=$1 and id=any($2) and origin_review_id is null`, id, in.DependsOn)
+		if err != nil {
+			return BoardDetail{}, err
+		}
+		w.Tasks, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (BoardTask, error) {
+			var task BoardTask
+			err := r.Scan(&task.ID, &task.State)
+			return task, err
+		})
+		if err != nil {
+			return BoardDetail{}, err
+		}
+	}
 	ready, e := w.ready(in.DependsOn)
 	if e != nil {
 		return BoardDetail{}, e
@@ -127,7 +140,7 @@ func (w *workChange) supersede(taskID string) error {
 }
 
 func (s Collaboration) ManageTaskTx(ctx context.Context, tx pgx.Tx, a Actor, id, taskID string, in WorkTaskManage) (BoardDetail, error) {
-	w, e := s.lock(ctx, tx, a, id, in.SessionID)
+	w, e := s.lockTask(ctx, tx, a, id, taskID, "", in.SessionID)
 	if e != nil {
 		return BoardDetail{}, e
 	}
@@ -209,10 +222,13 @@ func (s Collaboration) ManageTaskTx(ctx context.Context, tx pgx.Tx, a Actor, id,
 		if t.OriginReviewID != "" {
 			return BoardDetail{}, conflict("Review findings can only close through re-review or parent cancellation")
 		}
-		for _, other := range w.Tasks {
-			if other.State != "canceled" && slices.Contains(other.DependsOn, taskID) {
-				return BoardDetail{}, conflict("Cancel dependent tasks first")
-			}
+		var depended bool
+		if e = tx.QueryRow(ctx, `select exists(select from aib_work_dependencies x join aib_work_tasks t on t.case_id=x.case_id and t.id=x.task_id
+ where x.case_id=$1 and x.prerequisite_id=$2 and t.state<>'canceled')`, id, taskID).Scan(&depended); e != nil {
+			return BoardDetail{}, e
+		}
+		if depended {
+			return BoardDetail{}, conflict("Cancel dependent tasks first")
 		}
 		if e = w.exec(`update aib_work_tasks set state='canceled',version=version+1 where case_id=$1 and origin_review_id in
  (select id from aib_work_reviews where case_id=$1 and task_id=$2) and state not in ('done','canceled')`, id, taskID); e != nil {

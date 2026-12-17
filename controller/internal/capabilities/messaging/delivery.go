@@ -158,6 +158,15 @@ func (s *Store) performEventDelivery(ctx context.Context, d EventDelivery) (resu
 		return "", false, Forbidden()
 	}
 	e.SourceName = src.Name
+	if d.TargetKind == "work_notice" {
+		// This internal target is bound to a Case notice in the same transaction
+		// as the event. Public subscriptions and route targets cannot supply it.
+		if d.SubscriptionID != "" || d.RouteTargetID != "" || d.SourceID != src.ID || src.Kind != "system" ||
+			src.OriginKind != "work_case" || src.Scope != "project" || src.OriginRef != e.ProjectID || e.SubjectKind != "work_case" {
+			return "", false, Forbidden()
+		}
+		return s.control.DeliverSession(ctx, DeliveryInput{Delivery: d, Event: e, Source: src}, releaseAuthorization)
+	}
 	var sub EventSubscription
 	var route MessageRoute
 	var item MessageInteraction

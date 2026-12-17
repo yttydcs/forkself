@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,22 +31,27 @@ var syncSkillName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 type resourceSyncRoots struct{ Home, Codex, Pi string }
 type resourceSyncReceipt struct {
-	Fingerprint string            `json:"fingerprint"`
-	Vendor      string            `json:"vendor"`
-	TargetID    string            `json:"targetId"`
-	Path        string            `json:"path"`
-	Before      string            `json:"before"`
-	After       string            `json:"after"`
-	BackupID    string            `json:"backupId,omitempty"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	Pending     bool              `json:"pending,omitempty"`
-	Failed      bool              `json:"failed,omitempty"`
-	SourceID    string            `json:"sourceId,omitempty"`
-	Result      HarnessSyncResult `json:"result"`
+	Fingerprint    string            `json:"fingerprint"`
+	Vendor         string            `json:"vendor"`
+	TargetID       string            `json:"targetId"`
+	Path           string            `json:"path"`
+	Before         string            `json:"before"`
+	After          string            `json:"after"`
+	BackupID       string            `json:"backupId,omitempty"`
+	CreatedAt      time.Time         `json:"createdAt"`
+	Pending        bool              `json:"pending,omitempty"`
+	Failed         bool              `json:"failed,omitempty"`
+	SourceID       string            `json:"sourceId,omitempty"`
+	Bundle         bool              `json:"bundle,omitempty"`
+	UpgradedSingle bool              `json:"upgradedSingle,omitempty"`
+	OwnedSingle    bool              `json:"ownedSingle,omitempty"`
+	Stage          string            `json:"stage,omitempty"`
+	Result         HarnessSyncResult `json:"result"`
 }
 type resourceSyncDisk struct {
-	Version  int                            `json:"version"`
-	Receipts map[string]resourceSyncReceipt `json:"receipts"`
+	Version       int                            `json:"version"`
+	Receipts      map[string]resourceSyncReceipt `json:"receipts"`
+	ManagedSkills map[string]string              `json:"managedSkills"`
 }
 
 // ResourceSync journals only hashes, result metadata and opaque backup handles.
@@ -110,9 +116,17 @@ func syncValidHash(value string) bool {
 }
 
 func decodeSyncRequest(payload map[string]any) (harnessSyncRequest, error) {
+	return decodeSyncEnvelope(payload, nil)
+}
+
+func decodeSyncEnvelope(payload map[string]any, archive []byte) (harnessSyncRequest, error) {
 	var r harnessSyncRequest
+	limit := 512 << 10
+	if payload["resourceKind"] == "skill_bundle" {
+		limit += base64.StdEncoding.EncodedLen(maxNodeCloudSkillArchiveBytes)
+	}
 	raw, err := json.Marshal(payload)
-	if err != nil || len(raw) > 512<<10 {
+	if err != nil || len(raw) > limit {
 		return r, errors.New("resource sync request exceeds the bounded JSON limit")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -123,7 +137,29 @@ func decodeSyncRequest(payload map[string]any) (harnessSyncRequest, error) {
 	if r.Action != "targets" && r.Action != "preview" && r.Action != "apply" && r.Action != "rollback" {
 		return r, errors.New("unsupported resource sync action")
 	}
-	if len(r.Content) > resourceSyncMaxBytes || !utf8.ValidString(r.Content) || strings.ContainsRune(r.Content, 0) || len(r.ResourceName) > 256 || len(r.Filename) > 128 {
+	if len(r.ResourceName) > 256 || len(r.Filename) > 128 {
+		return r, errors.New("invalid resource name or filename")
+	}
+	if r.ExpectedResultHash != "" && (r.Action != "apply" || !syncValidHash(r.ExpectedResultHash)) {
+		return r, errors.New("expectedResultHash must be a SHA-256 digest on an apply request")
+	}
+	if r.ResourceKind == "skill_bundle" {
+		if r.Action != "preview" && r.Action != "apply" || r.Filename != "skill.tar.gz" || !strings.HasSuffix(r.TargetID, "-user-skills") || len(r.Content) > base64.StdEncoding.EncodedLen(maxNodeCloudSkillArchiveBytes) {
+			return r, errors.New("invalid native skill bundle target or archive size")
+		}
+		if archive == nil {
+			archive, err = base64.StdEncoding.Strict().DecodeString(r.Content)
+		} else if r.Content != "" {
+			return r, errors.New("duplicate sources for native skill bundle")
+		}
+		if err != nil || syncHash(archive) != r.ContentHash {
+			return r, errors.New("invalid skill bundle encoding or SHA-256")
+		}
+		r.files, r.Content, err = decodeNativeSkill(archive)
+		if err != nil {
+			return r, err
+		}
+	} else if len(r.Content) > resourceSyncMaxBytes || !utf8.ValidString(r.Content) || strings.ContainsRune(r.Content, 0) {
 		return r, errors.New("resource content must be UTF-8 text of at most 64 KiB")
 	}
 	if r.Action == "targets" {
@@ -136,7 +172,7 @@ func decodeSyncRequest(payload map[string]any) (harnessSyncRequest, error) {
 		return r, errors.New("only an advertised user target is supported")
 	}
 	if r.Action == "preview" || r.Action == "apply" {
-		if !syncValidHash(r.ContentHash) || syncHash([]byte(r.Content)) != r.ContentHash {
+		if !syncValidHash(r.ContentHash) || r.files == nil && syncHash([]byte(r.Content)) != r.ContentHash {
 			return r, errors.New("resource content hash mismatch")
 		}
 		if r.Action == "preview" && (r.ExpectedTargetHash != "" || r.SourceOperationID != "" || r.BackupID != "") {
@@ -176,7 +212,7 @@ func syncTargets(vendor string) []HarnessSyncTarget {
 	}
 	targets := []HarnessSyncTarget{
 		{ID: vendor + "-user-instructions", Label: "User instructions (AGENTS.md)", Scopes: []string{"user"}, Kinds: []string{"text"}, MaxBytes: resourceSyncMaxBytes},
-		{ID: vendor + "-user-skills", Label: "User skills (SKILL.md)", Scopes: []string{"user"}, Kinds: []string{"skill"}, MaxBytes: resourceSyncMaxBytes},
+		{ID: vendor + "-user-skills", Label: "User skills", Scopes: []string{"user"}, Kinds: []string{"skill", "skill_bundle"}, MaxBytes: maxNodeCloudSkillArchiveBytes},
 	}
 	if vendor == "pi" {
 		targets = append(targets, HarnessSyncTarget{ID: "pi-user-ui-settings", Label: "User interface preferences (settings.json)", Scopes: []string{"user"}, Kinds: []string{"json"}, MaxBytes: resourceSyncMaxBytes})
@@ -435,20 +471,17 @@ func (s *ResourceSync) target(roots resourceSyncRoots, vendor string, r harnessS
 		path = filepath.Join(root, "AGENTS.md")
 		label += "/AGENTS.md"
 	case vendor + "-user-skills":
-		if r.ResourceKind != "skill" || r.Filename != "SKILL.md" {
-			return "", "", errors.New("skills target accepts a single SKILL.md")
+		if r.files == nil && (r.ResourceKind != "skill" || r.Filename != "SKILL.md") {
+			return "", "", errors.New("skills target accepts SKILL.md or a skill bundle")
 		}
 		name, err := syncSkill(r.Content)
 		if err != nil {
 			return "", "", err
 		}
-		if vendor == "codex" {
-			root = filepath.Join(roots.Home, ".agents", "skills")
-			label = "~/.agents/skills"
-		} else {
-			root = filepath.Join(root, "skills")
-			label += "/skills"
+		if !validNodeCloudSkillPath(name) {
+			return "", "", errors.New("native skill name is a reserved path")
 		}
+		root, label = nativeSkillRoot(roots, vendor)
 		path = filepath.Join(root, name, "SKILL.md")
 		label += "/" + name + "/SKILL.md"
 	default:
@@ -639,6 +672,10 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 	if err != nil {
 		return HarnessSyncResult{}, err
 	}
+	return s.handleRequest(ctx, profile, r)
+}
+
+func (s *ResourceSync) handleRequest(ctx context.Context, profile HarnessConfig, r harnessSyncRequest) (HarnessSyncResult, error) {
 	if r.HarnessID != profile.ID {
 		return HarnessSyncResult{}, errors.New("resource sync profile mismatch")
 	}
@@ -670,6 +707,9 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 	if err != nil {
 		return HarnessSyncResult{}, err
 	}
+	if err := s.recoverBundles(&disk, roots); err != nil {
+		return HarnessSyncResult{}, err
+	}
 	raw, _ := json.Marshal(r)
 	fingerprint := syncHash(raw)
 	if receipt, ok := disk.Receipts[r.OperationID]; ok {
@@ -687,7 +727,7 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 			} else {
 				receipt.Pending = false
 			}
-			disk.Receipts[r.OperationID] = receipt
+			disk.recordInstall(r.OperationID, receipt)
 			if err := s.save(disk); err != nil {
 				return HarnessSyncResult{}, err
 			}
@@ -700,6 +740,9 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 	if err := s.prune(&disk); err != nil {
 		return HarnessSyncResult{}, err
 	}
+	if disk.ManagedSkills == nil {
+		disk.inferManagedSkillFiles()
+	}
 	if len(disk.Receipts) >= resourceSyncReceiptLimit {
 		return HarnessSyncResult{}, errors.New("private sync receipt capacity reached; retain backups and prune expired operations before retrying")
 	}
@@ -710,15 +753,29 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 	if err != nil {
 		return HarnessSyncResult{}, err
 	}
-	old, current, err := syncRead(path, false)
+	if r.ResourceKind == "skill" && disk.ManagedSkills[filepath.Dir(path)] != "" {
+		// A new revision can remove its last attachment. Keep tracking the
+		// directory so files retired by that revision don't linger.
+		r.files = []nativeSkillFile{{Path: "SKILL.md", Data: []byte(r.Content)}}
+	}
+	bundle := r.files != nil
+	if bundle {
+		path, label = filepath.Dir(path), strings.TrimSuffix(label, "/SKILL.md")
+	}
+	old, current, err := readNativeResource(path, bundle)
 	if err != nil {
 		return HarnessSyncResult{}, err
 	}
-	output, changedKeys, err := syncMergeSettings(r.TargetID, old, []byte(r.Content))
+	var output []byte
+	var changedKeys []string
 	safeToAutoApply := false
-	if r.TargetID == vendor+"-user-mcp" {
+	switch {
+	case bundle:
+		output, err = encodeNativeSkill(r.files)
+	case r.TargetID == vendor+"-user-mcp":
 		output, safeToAutoApply, err = syncMergeMCP(vendor, old, []byte(r.Content))
-		changedKeys = nil
+	default:
+		output, changedKeys, err = syncMergeSettings(r.TargetID, old, []byte(r.Content))
 	}
 	if err != nil {
 		return HarnessSyncResult{}, err
@@ -728,12 +785,23 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 	if current == "absent" {
 		result.Summary = "Create this instruction file"
 	}
-	if r.ResourceKind == "skill" {
-		result.SafeToAutoApply = current == "absent" || bytes.Equal(old, output)
-		result.Summary = "Save the single-file skill; supporting scripts and attachments are not installed."
-		if vendor == "antigravity" {
-			result.Warnings = append(result.Warnings, "A same-named skill in a CLI-specific directory can take precedence over this shared skill. Start a new native conversation or use /skills reload to refresh slash commands.")
+	upgrading := bundle && disk.managedSingle(path, old)
+	if bundle {
+		owned := current == "absent" || current == disk.ManagedSkills[path] || upgrading
+		result.CanApply = owned
+		result.SafeToAutoApply = current == "absent" || upgrading
+		result.Summary = "Install the complete skill directory"
+		result.Diff = nativeSkillDiff(old, r.files)
+		if !owned {
+			result.Summary = "Local skill is unmanaged or was edited. Move it aside or restore its original files before syncing."
+			result.Diff = "The local directory will be left unchanged."
 		}
+	} else if r.ResourceKind == "skill" {
+		result.SafeToAutoApply = current == "absent" || bytes.Equal(old, output)
+		result.Summary = "Save the single-file skill"
+	}
+	if (bundle || r.ResourceKind == "skill") && vendor == "antigravity" {
+		result.Warnings = append(result.Warnings, "A same-named skill in a CLI-specific directory can take precedence over this shared skill. Start a new native conversation or use /skills reload to refresh slash commands.")
 	}
 	if r.TargetID == vendor+"-user-mcp" {
 		result.Summary = "Merge the selected HTTP MCP server; preserve other native entries and settings"
@@ -751,7 +819,7 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 	if r.Action != "preview" {
 		result.SafeToAutoApply = false
 	}
-	receipt := resourceSyncReceipt{Fingerprint: fingerprint, Vendor: vendor, TargetID: r.TargetID, Path: path, Before: current, After: result.ResultHash, CreatedAt: s.now().UTC(), Result: result}
+	receipt := resourceSyncReceipt{Fingerprint: fingerprint, Vendor: vendor, TargetID: r.TargetID, Path: path, Before: current, After: result.ResultHash, CreatedAt: s.now().UTC(), Result: result, Bundle: bundle}
 	if r.Action == "preview" {
 		disk.Receipts[r.OperationID] = receipt
 		if err := s.save(disk); err != nil {
@@ -759,11 +827,14 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 		}
 		return result, nil
 	}
+	if r.ExpectedResultHash != "" && r.ExpectedResultHash != result.ResultHash {
+		return HarnessSyncResult{}, errors.New("resource result hash differs from the approved preview")
+	}
 	source, ok := disk.Receipts[r.SourceOperationID]
 	if !ok || source.Pending || source.Failed || source.Result.Action != "preview" || source.Vendor != vendor || source.TargetID != r.TargetID || source.Path != path || source.Result.ContentHash != r.ContentHash || source.After != result.ResultHash || source.Before != r.ExpectedTargetHash || s.now().Sub(source.CreatedAt) > 10*time.Minute {
 		return HarnessSyncResult{}, errors.New("preview is stale or does not match this exact resource and target")
 	}
-	if current != r.ExpectedTargetHash {
+	if !source.Result.CanApply || !result.CanApply || source.Bundle != bundle || current != r.ExpectedTargetHash {
 		return HarnessSyncResult{}, errors.New("native resource changed after preview; refresh the preview")
 	}
 	for _, v := range disk.Receipts {
@@ -775,6 +846,7 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 	receipt.BackupID = backupID
 	receipt.SourceID = r.SourceOperationID
 	receipt.Pending = true
+	receipt.OwnedSingle = !bundle && r.ResourceKind == "skill" && disk.ManagedSkills[path] == current
 	result.AppliedHash = result.ResultHash
 	result.BackupID = backupID
 	result.CanApply = false
@@ -784,6 +856,10 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 		if err := syncAtomic(filepath.Join(s.dir, backupID+".bin"), old); err != nil {
 			return HarnessSyncResult{}, err
 		}
+	}
+	if bundle {
+		receipt.UpgradedSingle = upgrading
+		return s.commitBundle(ctx, &disk, r.OperationID, receipt, r.files)
 	}
 	disk.Receipts[r.OperationID] = receipt
 	if err := s.save(disk); err != nil {
@@ -809,7 +885,7 @@ func (s *ResourceSync) Handle(ctx context.Context, profile HarnessConfig, payloa
 		return HarnessSyncResult{}, err
 	}
 	receipt.Pending = false
-	disk.Receipts[r.OperationID] = receipt
+	disk.recordInstall(r.OperationID, receipt)
 	if err := s.save(disk); err != nil {
 		return HarnessSyncResult{}, err
 	}
@@ -833,7 +909,10 @@ func (s *ResourceSync) rollback(ctx context.Context, disk *resourceSyncDisk, ven
 			return HarnessSyncResult{}, errors.New("this operation was already rolled back")
 		}
 	}
-	_, current, err := syncRead(source.Path, false)
+	if !source.Bundle && disk.ManagedSkills[filepath.Dir(source.Path)] != "" {
+		return HarnessSyncResult{}, errors.New("this skill is now managed as a directory; roll back its latest bundle instead")
+	}
+	_, current, err := readNativeResource(source.Path, source.Bundle)
 	if err != nil {
 		return HarnessSyncResult{}, err
 	}
@@ -843,7 +922,13 @@ func (s *ResourceSync) rollback(ctx context.Context, disk *resourceSyncDisk, ven
 	var old []byte
 	if source.Before != "absent" {
 		var hash string
-		old, hash, err = syncRead(filepath.Join(s.dir, r.BackupID+".bin"), true)
+		backup := filepath.Join(s.dir, r.BackupID+".bin")
+		if source.Bundle {
+			old, err = readNativeSkillBackup(backup)
+			hash = syncHash(old)
+		} else {
+			old, hash, err = syncRead(backup, true)
+		}
 		if err != nil {
 			return HarnessSyncResult{}, err
 		}
@@ -853,6 +938,14 @@ func (s *ResourceSync) rollback(ctx context.Context, disk *resourceSyncDisk, ven
 	}
 	result := HarnessSyncResult{Action: "rollback", Supported: true, TargetID: r.TargetID, Scope: r.Scope, PathLabel: source.Result.PathLabel, CurrentHash: current, AppliedHash: source.Before, BackupID: r.BackupID, RolledBack: true, Summary: "Previous resource restored on the selected device"}
 	receipt := resourceSyncReceipt{Fingerprint: fingerprint, Vendor: vendor, TargetID: r.TargetID, Path: source.Path, Before: current, After: source.Before, BackupID: r.BackupID, CreatedAt: s.now().UTC(), SourceID: r.SourceOperationID, Pending: true, Result: result}
+	if source.Bundle {
+		var files []nativeSkillFile
+		if old != nil && json.Unmarshal(old, &files) != nil {
+			return HarnessSyncResult{}, errors.New("invalid native skill backup")
+		}
+		receipt.Bundle = true
+		return s.commitBundle(ctx, disk, r.OperationID, receipt, files)
+	}
 	disk.Receipts[r.OperationID] = receipt
 	if err := s.save(*disk); err != nil {
 		return HarnessSyncResult{}, err
@@ -885,7 +978,7 @@ func (s *ResourceSync) rollback(ctx context.Context, disk *resourceSyncDisk, ven
 		return HarnessSyncResult{}, err
 	}
 	receipt.Pending = false
-	disk.Receipts[r.OperationID] = receipt
+	disk.recordInstall(r.OperationID, receipt)
 	if err := s.save(*disk); err != nil {
 		return HarnessSyncResult{}, err
 	}

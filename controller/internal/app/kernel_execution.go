@@ -176,7 +176,7 @@ func caseCwd(ctx context.Context, tx pgx.Tx, c kernel.Case, m fleet.Machine) (st
  AND NOT deleted AND NOT needs_rebuild AND status='ready' AND pending_command_id IS NULL
  AND (worker_machine_id IS NULL OR (worker_machine_id=$2 AND worker_instance_id=$6)) FOR SHARE`, c.WorkspaceID, m.ID, m.ClusterID, projectID(c.Scope), c.RunAs, m.InstanceID).Scan(&cwd)
 	case c.Scope.Scope == "project":
-		err = tx.QueryRow(ctx, `SELECT record->>'cwd' FROM aib_cp_locations WHERE project_id=$1 AND machine_id IN ($2,NULLIF($3,'')) AND record->>'cwd'<>''
+		err = tx.QueryRow(ctx, `SELECT record->>'cwd' FROM aib_cp_bound_locations WHERE project_id=$1 AND machine_id IN ($2,NULLIF($3,'')) AND record->>'cwd'<>''
  ORDER BY machine_id=$2 DESC,id LIMIT 1 FOR SHARE`, c.Scope.ID, m.ID, m.ClusterID).Scan(&cwd)
 	case len(m.Roots) > 0:
 		cwd = m.Roots[0]

@@ -360,11 +360,14 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     return id && !projectMap.has(id) && !claimedByResidentSessionIds.has(session.id)
       && sessionMatches(session, machineMap.get(session.machineId))
   })
-  const machineScopedSessions = activeSessions.filter(
-    (session) => !projectGroupId(session) && !claimedByResidentSessionIds.has(session.id),
-  )
+  // A machine is a second entry point for project sessions, including delegated work.
+  // Keep sessions with missing project metadata in the unresolved group until it arrives.
+  const machineScopedSessions = activeSessions.filter((session) => {
+    const id = projectGroupId(session)
+    return id ? projectMap.has(id) : !claimedByResidentSessionIds.has(session.id)
+  })
   const orphanSessions = machineScopedSessions.filter(
-    (session) => !machineMap.has(session.machineId) && sessionMatches(session),
+    (session) => !projectGroupId(session) && !machineMap.has(session.machineId) && sessionMatches(session),
   )
   const visibleMachineGroups = visibleMachines.flatMap((machine) => {
     const machineSessions = machineScopedSessions.filter((session) => session.machineId === machine.id)
@@ -696,6 +699,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const isSelected = selected?.kind === 'session' && selected.sessionId === session.id
     const harness = resolvedMachine?.harnesses.find((item) => item.id === session.harnessId) ?? { id: session.harnessId }
     const unread = unreadSessionIds?.has(session.id)
+    const nodeKey = `${keyPrefix}:${session.id}`
     const descId = `${statusId}-${keyPrefix}-${encodeURIComponent(session.id)}`
     const hasChildren = children.length > 0
     const menuItems = sessionMenuItems(session)
@@ -709,14 +713,14 @@ export const WorkspaceRail = memo(function WorkspaceRail({
       isExpanded = hasQuery
         ? true
         : hasActiveChild
-          ? collapsedActiveParents.get(session.id) !== activeSignature
-          : expandedIdleParents.has(session.id)
+          ? collapsedActiveParents.get(nodeKey) !== activeSignature
+          : expandedIdleParents.has(nodeKey)
     }
 
     return (
       <NavTreeItem
         key={session.id}
-        nodeKey={`${keyPrefix}:${session.id}`}
+        nodeKey={nodeKey}
         label={session.title}
         ariaLabel={session.title}
         ariaDescribedBy={descId}
@@ -737,7 +741,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                 : `展开 ${session.title} 的 ${children.length} 个子会话`)
             : undefined
         }
-        onToggle={hasChildren ? () => toggleDelegationChildren(session.id, isExpanded, hasActiveChild, activeSignature) : undefined}
+        onToggle={hasChildren ? () => toggleDelegationChildren(nodeKey, isExpanded, hasActiveChild, activeSignature) : undefined}
         groupLabel={hasChildren ? `${session.title} 的子会话` : undefined}
         meta={
           <>
@@ -1077,6 +1081,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   <NavTreeItem
                     key={project.id}
                     nodeKey={`project:${project.id}`}
+                    groupLabel={`${project.name} 的会话`}
                     emphasis="root"
                     label={project.name}
                     icon={<FolderKanban size={15} aria-hidden="true" />}
@@ -1134,6 +1139,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   <NavTreeItem
                     key={machine.id}
                     nodeKey={`machine:${machine.id}`}
+                    groupLabel={`${machine.name} 的会话`}
                     emphasis="root"
                     label={machine.name}
                     ariaLabel={machine.name}

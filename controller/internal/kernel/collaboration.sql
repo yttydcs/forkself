@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS aib_work_tasks (
     FOREIGN KEY (case_id,assignee_session_id) REFERENCES aib_work_sessions
 );
 CREATE INDEX IF NOT EXISTS aib_work_findings ON aib_work_tasks(case_id,origin_review_id);
+CREATE INDEX IF NOT EXISTS aib_work_mine ON aib_work_tasks(case_id,assignee_session_id,id)
+    WHERE state IN ('working','changes_requested');
 
 CREATE TABLE IF NOT EXISTS aib_work_dependencies (
     case_id text NOT NULL,
@@ -52,6 +54,7 @@ CREATE TABLE IF NOT EXISTS aib_work_dependencies (
     CHECK (task_id <> prerequisite_id)
 );
 
+CREATE INDEX IF NOT EXISTS aib_work_downstream ON aib_work_dependencies(case_id,prerequisite_id,task_id);
 CREATE TABLE IF NOT EXISTS aib_work_submissions (
     case_id text NOT NULL,
     task_id text NOT NULL,
@@ -87,6 +90,8 @@ CREATE TABLE IF NOT EXISTS aib_work_reviews (
     FOREIGN KEY (case_id,original_session_id) REFERENCES aib_work_sessions,
     FOREIGN KEY (case_id,assigned_session_id) REFERENCES aib_work_sessions
 );
+CREATE INDEX IF NOT EXISTS aib_work_pending_reviews ON aib_work_reviews(case_id,assigned_session_id,task_id)
+    WHERE status='pending';
 DO $links$
 BEGIN
 IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='aib_work_tasks'::regclass AND conname='aib_work_current') THEN
@@ -125,6 +130,10 @@ CREATE TABLE IF NOT EXISTS aib_work_notices (
     FOREIGN KEY (case_id,recipient_session_id) REFERENCES aib_work_sessions
 );
 CREATE INDEX IF NOT EXISTS aib_work_pending ON aib_work_notices(not_before,case_id) WHERE status='pending';
+ALTER TABLE aib_work_notices ADD COLUMN IF NOT EXISTS delivery_id text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS aib_work_unrouted ON aib_work_notices(not_before,case_id) WHERE status='pending' AND delivery_id='';
+CREATE INDEX IF NOT EXISTS aib_work_task_notices ON aib_work_notices(case_id,task_id)
+    WHERE status IN ('pending','sent');
 CREATE INDEX IF NOT EXISTS aib_work_assignments ON aib_work_notices(case_id,seq)
     WHERE kind='task_assigned' AND status='sent';
 

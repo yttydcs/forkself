@@ -20,20 +20,23 @@ func (r *Repository) ListResidents(ctx context.Context, viewer Viewer, project s
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Resident, error) { return scanResident(row) })
 }
 
+type residentRecord struct {
+	ResidentDetails
+	Scope              string `json:"scope"`
+	RuntimeWorkspaceID string `json:"runtimeWorkspaceId,omitempty"`
+}
+
 func scanResident(row pgx.Row) (Resident, error) {
 	var a Resident
 	var raw json.RawMessage
 	if err := row.Scan(&a.ID, &a.OwnerID, &a.ProjectID, &a.MachineID, &a.Epoch, &a.ActiveSessionID, &raw); err != nil {
 		return a, missingRow(err)
 	}
-	var body struct {
-		ResidentDetails
-		Scope string `json:"scope"`
-	}
+	var body residentRecord
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return a, err
 	}
-	a.Scope, a.Details = body.Scope, body.ResidentDetails
+	a.Scope, a.Details, a.RuntimeWorkspaceID = body.Scope, body.ResidentDetails, body.RuntimeWorkspaceID
 	return a, nil
 }
 
@@ -53,7 +56,7 @@ func (r *Repository) ChangeResident(ctx context.Context, owner, id string, detai
 				return invalid("Invalid Resident name.")
 			}
 			a.Details = *details
-			_, err = tx.Exec(ctx, `UPDATE aib_cp_resident_agents SET record=$2::jsonb||jsonb_build_object('scope',$3::text),updated_at=$4 WHERE id=$1`, id, a.Details, a.Scope, now)
+			_, err = tx.Exec(ctx, `UPDATE aib_cp_resident_agents SET record=$2,updated_at=$3 WHERE id=$1`, id, residentRecord{a.Details, a.Scope, a.RuntimeWorkspaceID}, now)
 			return err
 		}
 		if a.ActiveSessionID != "" {

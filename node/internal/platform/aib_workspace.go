@@ -136,7 +136,7 @@ func decodeAIBWorkspace(raw []byte) (workspaceDisk, error) {
 
 func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("use forkself workspace info, diff or fork")
+		return errors.New("use forkself workspace info, diff, checkout or fork")
 	}
 	action, args := args[0], args[1:]
 	flags := flag.NewFlagSet("forkself workspace "+action, flag.ContinueOnError)
@@ -146,6 +146,12 @@ func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 	if action == "fork" {
 		flags.StringVar(&name, "name", "", "new workspace name")
 		flags.StringVar(&branch, "branch", "", "branch name")
+	}
+	if action == "checkout" {
+		flags.Usage = func() {
+			fmt.Fprintln(out, "Usage: forkself workspace checkout [flags]\nInitialize the empty current workspace from the project Git manifest. Non-empty directories are left untouched.")
+			flags.PrintDefaults()
+		}
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -157,24 +163,29 @@ func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("invalid workspace flags")
 	}
 	switch action {
-	case "info", "fork":
+	case "info", "fork", "checkout":
 		var raw json.RawMessage
 		var err error
 		if action == "info" {
 			raw, err = aibWorkspaceMetadata(ctx)
 		} else {
-			if strings.TrimSpace(name) == "" {
+			if action == "fork" && strings.TrimSpace(name) == "" {
 				return errors.New("workspace fork requires --name")
 			}
 			creds, ok := injectedAIBCredentials()
 			if !ok {
-				return errors.New("workspace fork requires an active ForkSelf session")
+				return errors.New("workspace " + action + " requires an active ForkSelf session")
 			}
 			client, err := newAIBClient(creds)
 			if err != nil {
 				return err
 			}
-			raw, _, err = client.request(ctx, http.MethodPost, "/runtime/workspace/fork", map[string]string{"name": name, "branchName": branch})
+			if action == "checkout" {
+				client.http.Timeout = 6 * time.Minute
+				raw, _, err = client.request(ctx, http.MethodPost, "/runtime/workspace/checkout", struct{}{})
+			} else {
+				raw, _, err = client.request(ctx, http.MethodPost, "/runtime/workspace/fork", map[string]string{"name": name, "branchName": branch})
+			}
 			if err != nil {
 				return err
 			}
@@ -191,7 +202,8 @@ func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 		}
 		var view struct {
 			Workspace struct {
-				ActiveSessions []struct{ SessionID, Title, Status string } `json:"activeSessions"`
+				LogicalWorkspaceID string                                      `json:"logicalWorkspaceId"`
+				ActiveSessions     []struct{ SessionID, Title, Status string } `json:"activeSessions"`
 			} `json:"workspace"`
 		}
 		if err := json.Unmarshal(raw, &view); err != nil {
@@ -199,6 +211,9 @@ func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 		}
 		var text strings.Builder
 		fmt.Fprintf(&text, "%s (%s) %s\n%s\n", w.Name, w.Kind, w.ID, w.Path)
+		if view.Workspace.LogicalWorkspaceID != "" {
+			fmt.Fprintln(&text, "Logical workspace:", aibTerminalText(view.Workspace.LogicalWorkspaceID))
+		}
 		if w.OriginPath != "" {
 			fmt.Fprintf(&text, "Origin: %s (%s)\nBranch: %s\nBaseline: %s\n", w.OriginPath, w.ParentWorkspaceID, w.BranchName, w.BaseRef)
 		}
@@ -246,7 +261,7 @@ func runAIBWorkspace(ctx context.Context, args []string, out io.Writer) error {
 		_, err = io.WriteString(out, text.String())
 		return err
 	default:
-		return errors.New("use forkself workspace info, diff or fork")
+		return errors.New("use forkself workspace info, diff, checkout or fork")
 	}
 }
 

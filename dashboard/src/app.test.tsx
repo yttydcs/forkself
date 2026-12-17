@@ -513,7 +513,8 @@ describe('live conversation-first workspace', () => {
     const scopedSession = { ...session, projectId: project.id, cwd: 'C:\\Projects\\second' }
     const fetcher = setup({ currentSession: scopedSession, sessions: [scopedSession], events: [] })
     await waitForWorkspace()
-    fireEvent.click(screen.getByRole('button', { name: session.title }))
+    const machineSessions = within(screen.getByRole('group', { name: `${machine.name} 的会话` }))
+    fireEvent.click(machineSessions.getByRole('button', { name: session.title }))
     fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '会话详情' })).getByRole('button', { name: machine.name }))
     expect(await screen.findByRole('tabpanel', { name: '详情' }, { timeout: 5000 })).toBeTruthy()

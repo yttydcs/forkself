@@ -237,6 +237,12 @@ func (h *Handler) openResident(ctx context.Context, v sessions.Resident, m fleet
 			return sessions.Rolled{}, err
 		}
 		for _, x := range items {
+			if v.RuntimeWorkspaceID != "" && v.RuntimeWorkspaceID != x.ID {
+				continue
+			}
+			if v.RuntimeWorkspaceID != "" && !contract.MachinePathWithin(x.Path, v.Details.Cwd, m.OS == "windows") {
+				continue
+			}
 			if x.MachineID == m.ID && x.Status == "ready" && !x.NeedsRebuild && contract.MachinePathWithin(v.Details.Cwd, x.Path, m.OS == "windows") {
 				workspace, managed = x.ID, len(x.BootstrapManifest) > 0
 				break
@@ -258,6 +264,9 @@ func (h *Handler) openResident(ctx context.Context, v sessions.Resident, m fleet
 	}
 	id := newID("session_")
 	payload := map[string]any{"cwd": v.Details.Cwd, "harnessId": v.Details.HarnessID, "modelId": v.Details.ModelID, "configOptions": v.Details.ConfigOptions, "title": v.Details.Name}
+	if v.RuntimeWorkspaceID != "" {
+		payload["projectId"], payload["scopeCwd"] = v.ProjectID, v.Details.Cwd
+	}
 	var expected string
 	if v.Details.DefaultWorktree {
 		if !m.AIBRuntime {

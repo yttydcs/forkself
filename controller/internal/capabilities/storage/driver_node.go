@@ -111,6 +111,10 @@ func (d *NodeStorage) OpenRange(ctx context.Context, p string, offset, length in
 	if node == nil {
 		return nil, RawEntryInfo{}, "", StorageNodeOffline()
 	}
+	return d.openStream(ctx, node, StorageNodeRequest{Op: "open_read", BasePath: d.Base, RelPath: RelativePath(p), Offset: offset, Length: length})
+}
+
+func (d *NodeStorage) openStream(ctx context.Context, node *StorageNodeConnection, req StorageNodeRequest) (io.ReadCloser, RawEntryInfo, string, error) {
 	pr, pw := io.Pipe()
 	ctx, cancel := context.WithCancel(ctx)
 	t := &storageTransfer{Node: node, Ctx: ctx, Read: pw, Ready: make(chan RawEntryInfo, 1)}
@@ -125,7 +129,8 @@ func (d *NodeStorage) OpenRange(ctx context.Context, p string, offset, length in
 	stopPipe := context.AfterFunc(ctx, func() { pw.CloseWithError(ctx.Err()) })
 	cleanup := func() { stopNode(); cancel(); stopPipe(); remove() }
 	body := storageNodeReadBody{pr, cleanup}
-	res, err := node.call(ctx, StorageNodeRequest{Op: "open_read", BasePath: d.Base, RelPath: RelativePath(p), TransferID: id, Offset: offset, Length: length})
+	req.TransferID = id
+	res, err := node.call(ctx, req)
 	if err != nil {
 		body.Close()
 		return nil, RawEntryInfo{}, "", err
@@ -134,7 +139,7 @@ func (d *NodeStorage) OpenRange(ctx context.Context, p string, offset, length in
 	defer timer.Stop()
 	select {
 	case info := <-t.Ready:
-		info.Name, info.ETag = path.Base(p), res.Entry.ETag
+		info.Name, info.ETag = path.Base(req.RelPath), res.Entry.ETag
 		return body, info, "", nil
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -158,6 +163,10 @@ func (d *NodeStorage) PutStream(ctx context.Context, p string, r io.Reader, over
 	if node == nil {
 		return RawEntryInfo{}, StorageNodeOffline()
 	}
+	return d.putStream(ctx, node, StorageNodeRequest{Op: "open_write", BasePath: d.Base, RelPath: RelativePath(p), Overwrite: overwrite}, r)
+}
+
+func (d *NodeStorage) putStream(ctx context.Context, node *StorageNodeConnection, req StorageNodeRequest, r io.Reader) (RawEntryInfo, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(node.Ctx, cancel)
@@ -170,7 +179,8 @@ func (d *NodeStorage) PutStream(ctx context.Context, p string, r io.Reader, over
 		return RawEntryInfo{}, err
 	}
 	defer remove()
-	if _, err := node.call(ctx, StorageNodeRequest{Op: "open_write", BasePath: d.Base, RelPath: RelativePath(p), TransferID: id, Overwrite: overwrite}); err != nil {
+	req.TransferID = id
+	if _, err := node.call(ctx, req); err != nil {
 		return RawEntryInfo{}, err
 	}
 	startCtx, startCancel := context.WithTimeout(ctx, 30*time.Second)
@@ -189,16 +199,23 @@ func (d *NodeStorage) PutStream(ctx context.Context, p string, r io.Reader, over
 			return RawEntryInfo{}, err
 		}
 	}
-	ackCtx, ackCancel := context.WithTimeout(ctx, 30*time.Second)
+	ackTimeout := 30 * time.Second
+	if req.Op == "workspace_write" {
+		ackTimeout = 4 * time.Minute
+	}
+	ackCtx, ackCancel := context.WithTimeout(ctx, ackTimeout)
 	defer ackCancel()
 	select {
 	case <-ackCtx.Done():
 		return RawEntryInfo{}, ackCtx.Err()
 	case receipt := <-t.Completed:
+		if req.Op == "workspace_write" && !receipt.OK {
+			return RawEntryInfo{}, workspaceFailure(receipt.Error, "")
+		}
 		if !receipt.OK || receipt.Size != reader.n || receipt.SHA256 != hex.EncodeToString(h.Sum(nil)) {
 			return RawEntryInfo{}, problem(502, "STORAGE_TRANSFER_FAILED", "The Node could not confirm the storage write.")
 		}
-		return RawEntryInfo{Name: path.Base(p), Size: receipt.Size, SHA256: receipt.SHA256, ModTimeUnixMS: receipt.MtimeUnixMS}, nil
+		return RawEntryInfo{Name: path.Base(req.RelPath), Size: receipt.Size, SHA256: receipt.SHA256, ModTimeUnixMS: receipt.MtimeUnixMS}, nil
 	}
 }
 

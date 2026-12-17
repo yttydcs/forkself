@@ -58,8 +58,19 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 			node.request("POST", base+"/commands/"+msg["id"].(string)+"/result", `{"ok":true}`, token, "", 200)
 			check(1)
 			check(1)
-			inbox, err := a.control.Sessions.Inbox(ctx, lead, 5)
-			require(t, err)
+			// The Case pump publishes a durable event. Its consumer can be
+			// processing a previous job when the pump returns.
+			var inbox []sessions.InboxEntry
+			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+				_, err := a.messageStore.DeliverNextEvent(ctx)
+				require(t, err)
+				inbox, err = a.control.Sessions.Inbox(ctx, lead, 5)
+				require(t, err)
+				if len(inbox) > 0 {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 			if len(inbox) != 1 || inbox[0].Source != "work_case" || !strings.Contains(inbox[0].Text, task) || strings.Contains(inbox[0].Text, "restricted command") {
 				t.Fatal("expected one system pointer to the failed task")
 			}
@@ -75,7 +86,7 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 				// A newer turn during a budget wait makes the already queued hint obsolete.
 				events(`{"eventId":"next","type":"user_message","text":"Continued"}`)
 			}
-			_, err = a.control.Sessions.DeliverInbox(ctx, lead, []string{entry.ID}, time.Now(), nil, nil, currentWorkReminder)
+			_, err := a.control.Sessions.DeliverInbox(ctx, lead, []string{entry.ID}, time.Now(), nil, nil, currentWorkReminder)
 			require(t, err)
 			check(1)
 			var notices, messages, interactions int

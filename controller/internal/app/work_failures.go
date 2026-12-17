@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/kernel"
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
@@ -57,9 +58,9 @@ SELECT n.case_id,n.seq,n.task_id,n.recipient_session_id,
 			continue
 		}
 		err := pgutil.WithTransaction(ctx, p.app.state, func(ctx context.Context, tx pgx.Tx) error {
-			var owner string
-			err := tx.QueryRow(ctx, `SELECT owner_session_id FROM aib_work_cases
- WHERE id=$1 AND status='active' AND owner_session_id IS NOT NULL FOR UPDATE SKIP LOCKED`, ref.CaseID).Scan(&owner)
+			var owner, project, creator string
+			err := tx.QueryRow(ctx, `SELECT owner_session_id,project_id,created_by FROM aib_work_cases
+ WHERE id=$1 AND status='active' AND owner_session_id IS NOT NULL FOR UPDATE SKIP LOCKED`, ref.CaseID).Scan(&owner, &project, &creator)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -71,8 +72,11 @@ SELECT n.case_id,n.seq,n.task_id,n.recipient_session_id,
 			}
 			// The original assignment already identifies its generation. Its second
 			// recipient is the owner; the existing notice key makes this one-shot.
-			_, err = tx.Exec(ctx, `INSERT INTO aib_work_notices(case_id,seq,recipient_session_id,kind,task_id,payload)
+			tag, err := tx.Exec(ctx, `INSERT INTO aib_work_notices(case_id,seq,recipient_session_id,kind,task_id,payload)
  VALUES($1,$2,$3,'task_turn_failed',$4,$5) ON CONFLICT DO NOTHING`, ref.CaseID, ref.WorkSeq, owner, ref.Failure.TaskID, ref.Failure)
+			if err == nil && tag.RowsAffected() == 1 {
+				return p.publishWorkEvent(ctx, tx, kernel.WorkEvent{ProjectID: project, CreatorID: creator, CaseID: ref.CaseID, Kind: "task.turn_failed", SubjectID: ref.Failure.TaskID, Seq: ref.WorkSeq, Recipients: []string{owner}})
+			}
 			return err
 		})
 		failures = errors.Join(failures, err)
@@ -111,8 +115,8 @@ func currentFailedAssignment(ctx context.Context, tx pgx.Tx, ref workInteraction
  AND failed.event_json->>'type'='tool_result' AND failed.event_json#>>'{data,status}'='failed'
  AND NOT EXISTS(SELECT FROM aib_cp_session_events later WHERE later.session_id=s.id AND later.sequence>failed.sequence
    AND (later.event_json->>'type',later.event_json#>>'{data,status}') IS DISTINCT FROM ('status','idle'))
- AND cmd.kind='message' AND NOT cmd.retired AND cmd.result->>'ok'='true' AND cmd.record#>>'{command,payload,text}'=$8
- AND sent.event_json->>'text'=$8 AND (
+ AND cmd.kind='message' AND NOT cmd.retired AND cmd.result->>'ok'='true' AND cmd.record#>>'{command,payload,text}' IN ($8,$9)
+ AND sent.event_json->>'text'=cmd.record#>>'{command,payload,text}' AND (
    (sent.event_json#>>'{data,source}'='work_case' AND sent.event_json#>>'{data,envelopeId}'=receipt.entity_id)
    OR (sent.event_json#>>'{data,source}' IS NULL AND sent.event_json#>>'{data,envelopeId}' IS NULL
      AND cmd.record#>>'{command,payload,controllerMessage}' IS NULL))
@@ -122,7 +126,7 @@ func currentFailedAssignment(ctx context.Context, tx pgx.Tx, ref workInteraction
  AND NOT EXISTS(SELECT FROM aib_work_notices WHERE recipient_session_id=s.id AND status='pending')
  AND NOT EXISTS(SELECT FROM aib_work_events WHERE case_id=c.id AND seq>n.seq AND kind='case.assign_owner')
 )`, ref.CaseID, ref.WorkSeq, f.TaskID, f.Assignee, owner, f.ResultSeq, workNoticeReceipt(key),
-		workNoticeText(ref.CaseID, "task_assigned", f.TaskID, "")).Scan(&live)
+		workNoticeText(ref.CaseID, "task_assigned", f.TaskID, ""), previousAssignmentText(ref.CaseID, f.TaskID)).Scan(&live)
 	if err != nil || !live {
 		return false, err
 	}

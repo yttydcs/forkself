@@ -683,6 +683,39 @@ describe('NewConversationPage', () => {
     expect(onStart.mock.calls[0]?.[0]?.worktree).toBeUndefined()
   })
 
+  it.each(['shared', 'owned'])('uses a workspace on a %s machine without exposing a parent or adding a checkout', async (scope) => {
+    const targetProject: Project = { ...project, myRole: scope === 'shared' ? 'editor' : 'owner' }
+    const machine = { ...ownedMachine, ownerId: scope === 'shared' ? 'u-2' : 'u-1' }
+    const ws = {
+      id: 'ws_replica', machineId: machine.id, projectId: project.id, name: '远程副本', isDefault: true,
+      kind: 'main' as const, status: 'ready' as const, path: 'C:\\Projects\\.forkself\\projects\\p-1\\workspaces\\ws_replica',
+      createdAt: project.createdAt, updatedAt: project.updatedAt,
+    }
+    const onStart = vi.fn().mockResolvedValue(true)
+    const onEnsureCatalog = vi.fn()
+    const onLoadWorkspaces = vi.fn().mockResolvedValue(undefined)
+    const props = {
+      machines: [machine], sessions: [], projects: [targetProject], currentUserId: 'u-1', initialProjectId: targetProject.id,
+      projectDetails: { [project.id]: { project: targetProject, members: [], locations: [] } },
+      draft: '检查现有文件', onDraftChange: vi.fn(), inspectCache: {}, onLoadProject: vi.fn(), onLoadWorkspaces,
+      onEnsureCatalog, onStart, onCreateProject: vi.fn(), onOpenProject: vi.fn(), onOpenMachines: vi.fn(), onOpenHarnesses: vi.fn(),
+    }
+    const view = render(<NewConversationPage {...props} />)
+    expect(onLoadWorkspaces).toHaveBeenCalledWith({ projectId: project.id })
+    expect(onEnsureCatalog).not.toHaveBeenCalled()
+    view.rerender(<NewConversationPage {...props} workspaces={[ws]} />)
+    await waitFor(() => expect(onEnsureCatalog).toHaveBeenCalledWith(expect.objectContaining({ cwd: ws.path })))
+    fireEvent.click(screen.getByRole('button', { name: '工作区 远程副本' }))
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('option', { name: /远程副本/ }))
+    fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
+    await waitFor(() => expect(onStart).toHaveBeenCalledWith(
+      expect.objectContaining({ machineId: machine.id, workspaceId: ws.id, cwd: ws.path }),
+      expect.objectContaining({ text: '检查现有文件' }),
+    ))
+    expect(onLoadWorkspaces).toHaveBeenCalledTimes(1)
+  })
+
   it('allows starting a conversation on an owned machine for a repo-only project with zero bound locations', async () => {
     const onStart = vi.fn().mockResolvedValue(true)
     const zeroLocProject: Project = {

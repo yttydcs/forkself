@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,14 +13,17 @@ import (
 )
 
 type Resident struct {
-	ID              string `json:"id"`
-	Scope           string `json:"scope"`
-	OwnerID         string `json:"ownerId"`
-	ProjectID       string `json:"projectId"`
-	MachineID       string `json:"machineId"`
-	Epoch           int64  `json:"epoch"`
-	ActiveSessionID string `json:"activeSessionId"`
-	Details         ResidentDetails
+	// RuntimeWorkspaceID is assigned only by the project configuration runtime.
+	// Keep it out of the account-writable ResidentDetails.
+	RuntimeWorkspaceID string `json:"-"`
+	ID                 string `json:"id"`
+	Scope              string `json:"scope"`
+	OwnerID            string `json:"ownerId"`
+	ProjectID          string `json:"projectId"`
+	MachineID          string `json:"machineId"`
+	Epoch              int64  `json:"epoch"`
+	ActiveSessionID    string `json:"activeSessionId"`
+	Details            ResidentDetails
 }
 type ResidentDevice struct {
 	DeviceID string    `json:"deviceId"`
@@ -65,21 +67,7 @@ func readResident(ctx context.Context, tx pgx.Tx, id string, lock bool) (Residen
 	if lock {
 		q += ` FOR UPDATE`
 	}
-	var a Resident
-	var raw json.RawMessage
-	err := tx.QueryRow(ctx, q, id).Scan(&a.ID, &a.OwnerID, &a.ProjectID, &a.MachineID, &a.Epoch, &a.ActiveSessionID, &raw)
-	if err != nil {
-		return Resident{}, missingRow(err)
-	}
-	var description struct {
-		ResidentDetails
-		Scope string `json:"scope"`
-	}
-	if err := json.Unmarshal(raw, &description); err != nil {
-		return Resident{}, err
-	}
-	a.Scope, a.Details = description.Scope, description.ResidentDetails
-	return a, nil
+	return scanResident(tx.QueryRow(ctx, q, id))
 }
 
 func (r *Repository) CreateResidentTx(ctx context.Context, tx pgx.Tx, a Resident, now time.Time) (Resident, contract.CommittedChanges, error) {
@@ -94,7 +82,7 @@ func (r *Repository) CreateResidentTx(ctx context.Context, tx pgx.Tx, a Resident
 	}
 	a.Epoch, a.ActiveSessionID = 0, ""
 	_, err := tx.Exec(ctx, `INSERT INTO aib_cp_resident_agents(id,owner_id,project_id,machine_id,record,updated_at)
-        VALUES($1,$2,$3,$4,$5::jsonb || jsonb_build_object('scope',$6::text),$7)`, a.ID, a.OwnerID, a.ProjectID, a.MachineID, a.Details, a.Scope, now)
+        VALUES($1,$2,$3,$4,$5,$6)`, a.ID, a.OwnerID, a.ProjectID, a.MachineID, residentRecord{a.Details, a.Scope, a.RuntimeWorkspaceID}, now)
 	if err != nil {
 		return Resident{}, nil, err
 	}
@@ -187,8 +175,18 @@ func (r *Repository) RolloverTx(ctx context.Context, tx pgx.Tx, in Rollover, now
 	if !contract.EntityID(in.SessionID).Valid() {
 		return Rolled{}, invalid("Invalid replacement session identity.")
 	}
+	depth := 0
+	if a.RuntimeWorkspaceID != "" {
+		// Only top-level interactive sessions can issue these delegations.
+		// A later ensure/rollover must not reset a delegated session to depth 0.
+		depth = 1
+		if a.RuntimeWorkspaceID != in.WorkspaceID {
+			return Rolled{}, conflict("RESIDENT_WORKSPACE_CHANGED", "The delegated workspace is no longer available.")
+		}
+	}
 	s, err := insertSession(ctx, tx, Start{ID: in.SessionID, OwnerID: a.OwnerID, ProjectID: a.ProjectID, MachineID: a.MachineID,
 		HarnessID: a.Details.HarnessID, WorkspaceID: in.WorkspaceID, ResidentID: a.ID, ResidentEpoch: a.Epoch, Target: in.Target, ExpectedWorktreePath: in.ExpectedWorktreePath, Details: Details{
+			DelegationDepth:  depth,
 			AutomationScopes: in.AutomationScopes, Title: a.Details.Name, Cwd: a.Details.Cwd, ModelID: a.Details.ModelID, ResidentScope: a.Scope, HandoffFromSessionID: before, ConfigOptions: a.Details.ConfigOptions, Worktree: in.ExpectedWorktreePath != "",
 		}}, now)
 	if err != nil {
@@ -232,6 +230,15 @@ func (r *Repository) RolloverTx(ctx context.Context, tx pgx.Tx, in Rollover, now
 			}
 		}
 		out.Changes = append(out.Changes, commandChange(command)...)
+	}
+	if a.RuntimeWorkspaceID != "" && a.Details.Instructions != "" {
+		_, changes, err := r.EnqueueInboxTx(ctx, tx, s.ID, s.ID, InboxEntry{
+			Kind: "message", Source: "delegation", Text: a.Details.Instructions, SenderUserID: a.OwnerID,
+		}, now)
+		if err != nil {
+			return Rolled{}, err
+		}
+		out.Changes = append(out.Changes, changes...)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE aib_cp_resident_agents SET active_session_id=$2,epoch=$3,updated_at=$4 WHERE id=$1`,
 		a.ID, s.ID, a.Epoch, now); err != nil {

@@ -54,7 +54,7 @@ func (s *Store) Sources(ctx context.Context, a Actor, r Request, hooks SourceHoo
 		if err != nil {
 			return 0, nil, err
 		}
-		if a.Role(src.Scope, src.OwnerID, src.ProjectID) == "" {
+		if src.OriginKind == "timer" && src.OwnerID != a.UserID || a.Role(src.Scope, src.OwnerID, src.ProjectID) == "" {
 			return 0, nil, missing()
 		}
 		e.SourceName = src.Name
@@ -74,7 +74,7 @@ func (s *Store) Sources(ctx context.Context, a Actor, r Request, hooks SourceHoo
 			if a.Role(scope, a.UserID, project) == "" {
 				return 0, nil, Forbidden()
 			}
-			rows, err := db.Query(ctx, SourceSelect+" WHERE s.deleted_at IS NULL AND s.project_id=$1 AND s.scope=$3 AND ($3<>'personal' OR s.owner_id=$2) ORDER BY s.created_at DESC,s.id", project, a.UserID, scope)
+			rows, err := db.Query(ctx, SourceSelect+" WHERE s.deleted_at IS NULL AND s.origin_kind<>'timer' AND s.project_id=$1 AND s.scope=$3 AND ($3<>'personal' OR s.owner_id=$2) ORDER BY s.created_at DESC,s.id", project, a.UserID, scope)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -111,6 +111,9 @@ func (s *Store) Sources(ctx context.Context, a Actor, r Request, hooks SourceHoo
 	if err != nil {
 		return 0, nil, err
 	}
+	if src.OriginKind == "timer" {
+		return 0, nil, missing()
+	}
 	if err := a.CheckScope(src.Scope, src.ProjectID); err != nil {
 		return 0, nil, err
 	}
@@ -118,8 +121,9 @@ func (s *Store) Sources(ctx context.Context, a Actor, r Request, hooks SourceHoo
 	if role == "" {
 		return 0, nil, missing()
 	}
-	canEdit := a.Write && (manageable(role) || editable(role) && src.OwnerID == a.UserID)
-	canEmit := a.Write && editable(role)
+	canEdit := src.OriginKind != "work_case" && a.Write && (manageable(role) || editable(role) && src.OwnerID == a.UserID)
+	canSubscribe := a.Write && editable(role)
+	canEmit := canSubscribe && src.OriginKind != "work_case"
 	switch pattern {
 	case "GET /api/v1/event-sources/{id}":
 		src, err = ScanEventSource(db.QueryRow(ctx, SourceSelect+" WHERE s.id=$1 AND s.deleted_at IS NULL", id))
@@ -215,12 +219,12 @@ func (s *Store) Sources(ctx context.Context, a Actor, r Request, hooks SourceHoo
 		subs, err := s.ListSubscriptions(ctx, id)
 		return 200, map[string]any{"subscriptions": subs}, err
 	case "POST /api/v1/event-sources/{id}/subscriptions":
-		if !canEmit {
+		if !canSubscribe {
 			return 0, nil, Forbidden()
 		}
 		return s.changeSubscription(ctx, a, src, EventSubscription{}, raw, false, hooks.Target)
 	case "POST /api/v1/event-sources/{id}/create-standard-table":
-		if !canEmit {
+		if !canSubscribe {
 			return 0, nil, Forbidden()
 		}
 		return hooks.StandardTable(ctx, src)
@@ -230,7 +234,7 @@ func (s *Store) Sources(ctx context.Context, a Actor, r Request, hooks SourceHoo
 
 func (s *Store) VisibleSources(ctx context.Context, a Actor, includeDeleted bool, scope, project string) ([]string, error) {
 	access := a.Visible(scope, project)
-	rows, err := s.Pool.Query(ctx, "SELECT id FROM aib_event_sources WHERE ($4 OR deleted_at IS NULL) AND (($1 AND scope='personal' AND project_id='' AND owner_id=$2) OR (scope='project' AND project_id=ANY($3)) OR ($5 AND scope='system' AND project_id=''))",
+	rows, err := s.Pool.Query(ctx, "SELECT id FROM aib_event_sources WHERE origin_kind<>'timer' AND ($4 OR deleted_at IS NULL) AND (($1 AND scope='personal' AND project_id='' AND owner_id=$2) OR (scope='project' AND project_id=ANY($3)) OR ($5 AND scope='system' AND project_id=''))",
 		access.Personal, a.UserID, access.Projects, includeDeleted, access.System)
 	if err != nil {
 		return nil, err
@@ -239,6 +243,9 @@ func (s *Store) VisibleSources(ctx context.Context, a Actor, includeDeleted bool
 }
 
 func (s *Store) authorizeSubscriptionEdit(a Actor, src EventSource, sub EventSubscription) error {
+	if src.OriginKind == "timer" {
+		return Forbidden()
+	}
 	if err := a.CheckScope(src.Scope, src.ProjectID); err != nil {
 		return err
 	}

@@ -69,7 +69,7 @@ func (s *Handler) InitOfficialSkills(repo, branch, rawBase string, interval time
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	rt := &officialSkillsRuntime{
-		enabled:    repo != "" && !strings.EqualFold(repo, "off") && !strings.EqualFold(repo, "disabled"),
+		enabled:    !strings.EqualFold(repo, "off") && !strings.EqualFold(repo, "disabled"),
 		repo:       repo,
 		branch:     branch,
 		rawBase:    deriveOfficialSkillsRawBase(repo, branch, rawBase),
@@ -130,9 +130,23 @@ func (s *Handler) StopOfficialChecker() {
 }
 
 func (rt *officialSkillsRuntime) fetchUpstreamSnapshots(ctx context.Context) ([]resources.OfficialSkillSnapshot, error) {
+	if rt.rawBase == "" {
+		return slices.Clone(rt.embedded), nil
+	}
 	snapshots, err := resources.FetchOfficialSkills(ctx, rt.rawBase, rt.httpClient)
 	if err != nil {
 		return nil, err
+	}
+	// A checkout can ship new built-ins before the remote catalog is updated.
+	// Never let a partial remote catalog hide them from newly created accounts.
+	covered := make(map[string]bool, len(snapshots))
+	for _, snap := range snapshots {
+		covered[snap.Key] = true
+	}
+	for _, snap := range rt.embedded {
+		if !covered[snap.Key] {
+			snapshots = append(snapshots, snap)
+		}
 	}
 	rt.mu.Lock()
 	rt.cached = snapshots
@@ -147,6 +161,21 @@ func (rt *officialSkillsRuntime) activeSnapshots() []resources.OfficialSkillSnap
 		return slices.Clone(rt.cached)
 	}
 	return slices.Clone(rt.embedded)
+}
+
+// A same-name personal skill belongs to its author, even when a later
+// Controller release ships a built-in with the same slug.
+func officialSlotTaken(records map[string]resources.Record, userID string, snap resources.OfficialSkillSnapshot) bool {
+	for _, rec := range records {
+		if rec.OwnerID != userID || rec.ProjectID != "" || !resources.IsCloudSkill(rec) {
+			continue
+		}
+		slug, _, _ := resources.InferSkillMeta(rec, nil)
+		if slug == snap.Slug || rec.OfficialSkill != nil && rec.OfficialSkill.Key == snap.Key {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Handler) EnsureOfficialSkills(userID string) error {
@@ -167,14 +196,7 @@ func (s *Handler) EnsureOfficialSkills(userID string) error {
 	s.resources.Lock()
 	missingAny := false
 	for _, snap := range autoSnaps {
-		found := false
-		for _, rec := range s.resources.Current().Records {
-			if rec.OwnerID == userID && rec.ProjectID == "" && rec.OfficialSkill != nil && rec.OfficialSkill.Key == snap.Key {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !officialSlotTaken(s.resources.Current().Records, userID, snap) {
 			missingAny = true
 			break
 		}
@@ -203,46 +225,7 @@ func (s *Handler) EnsureOfficialSkills(userID string) error {
 	var initPolicies []resources.Record
 
 	for _, snap := range autoSnaps {
-		already := false
-		var adoptID string
-		for id, rec := range next.Records {
-			if rec.OwnerID != userID || rec.ProjectID != "" || !resources.IsCloudSkill(rec) {
-				continue
-			}
-			if rec.OfficialSkill != nil && rec.OfficialSkill.Key == snap.Key {
-				already = true
-				break
-			}
-			slug, _, _ := resources.InferSkillMeta(rec, nil)
-			if slug == snap.Slug && adoptID == "" {
-				adoptID = id
-			}
-		}
-		if already {
-			continue
-		}
-		if adoptID != "" {
-			rec := next.Records[adoptID]
-			meta := &resources.OfficialSkillMeta{
-				Key:          snap.Key,
-				Repo:         s.officialSkills.repo,
-				Branch:       s.officialSkills.branch,
-				Path:         snap.Path,
-				Protected:    true,
-				AutoUpdate:   true,
-				SyncToNode:   snap.DefaultSyncToNode,
-				SyncedHash:   rec.Hash,
-				LastSyncedAt: &now,
-			}
-			if rec.Hash != snap.Hash {
-				meta.AvailableHash = snap.Hash
-			}
-			rec.OfficialSkill = meta
-			next.Records[adoptID] = rec
-			changedResources = true
-			if s.control.SupportsConfigurationSync(rec) && !s.control.HasConfigurationPolicy(rec.ID) {
-				initPolicies = append(initPolicies, rec)
-			}
+		if officialSlotTaken(next.Records, userID, snap) {
 			continue
 		}
 

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Monitor, RefreshCw, Undo2 } from 'lucide-react'
 import type { PlatformApi } from './api'
-import type { Configuration } from './resource-contract'
-import type { SyncOperation, SyncResult, SyncTarget } from './resource-sync-contract'
+import type { SyncConfiguration, SyncOperation, SyncResult, SyncTarget } from './resource-sync-contract'
+import { inlineSyncLimit } from './resource-sync-contract'
 import type { Machine } from './types'
 import { FormField } from './form-controls'
 import { HarnessIcon } from './harness-icon'
@@ -13,9 +13,16 @@ import { Button, ConfirmDialog, Modal, Notice } from './ui'
 import { errorMessage } from './use-platform'
 
 export type SavedSyncReceipt = { operationId: string; resourceVersion: number }
+
+function incompatibleTarget(target: SyncTarget, kind: SyncConfiguration['kind'], size: number) {
+  if (!target.scopes.includes('user')) return '暂不支持此范围'
+  if (!target.kinds.includes(kind) || (kind === 'skill_bundle' && !target.id.endsWith('-user-skills'))) return '不支持此配置类型'
+  if (size > target.maxBytes || (kind !== 'skill_bundle' && size > inlineSyncLimit)) return '文件超过同步大小限制'
+}
+
 type Props = {
   api: PlatformApi
-  configuration: Configuration
+  configuration: SyncConfiguration
   machines: Machine[]
   open: boolean
   close: () => void
@@ -73,7 +80,8 @@ function ResourceSyncContent({
   const target = targets.find(value => value.id === targetId)
   const pending = submitting || operation?.status === 'pending'
   const supportedMachine = Boolean(machine?.online && !machine.revoked && machine.resourceSync === true)
-  const validTarget = Boolean(target?.scopes.includes('user') && target.kinds.includes(configuration.kind) && configuration.size <= target.maxBytes)
+  const bundle = configuration.kind === 'skill_bundle'
+  const validTarget = target && !incompatibleTarget(target, configuration.kind, configuration.size)
   const result = operation?.result
   const finishedApply = operation?.status === 'succeeded' && operation.action === 'apply'
 
@@ -120,7 +128,7 @@ function ResourceSyncContent({
     if (!targets.length || targetId || !pendingTargetIdRef.current) return
     const preferred = pendingTargetIdRef.current
     pendingTargetIdRef.current = undefined
-    const matched = targets.find(item => item.id === preferred && item.scopes.includes('user') && item.kinds.includes(configuration.kind) && configuration.size <= item.maxBytes)
+    const matched = targets.find(item => item.id === preferred && !incompatibleTarget(item, configuration.kind, configuration.size))
     if (matched) setTargetId(matched.id)
   }, [targets, targetId, configuration.kind, configuration.size])
 
@@ -211,7 +219,10 @@ function ResourceSyncContent({
       : appliedReceipt.harnessId
     : ''
   const canRestore = Boolean(receiptVerified && receiptMachine?.online && !receiptMachine.revoked && receiptMachine.resourceSync === true)
-  const targetOptions = targets.map(value => ({ value: value.id, label: value.label, disabled: !value.scopes.includes('user') || !value.kinds.includes(configuration.kind) || configuration.size > value.maxBytes, description: !value.kinds.includes(configuration.kind) ? '不支持此配置类型' : configuration.size > value.maxBytes ? '文件超过同步大小限制' : !value.scopes.includes('user') ? '暂不支持此范围' : undefined }))
+  const targetOptions = targets.map(value => {
+    const description = incompatibleTarget(value, configuration.kind, configuration.size)
+    return { value: value.id, label: value.label, disabled: Boolean(description), description }
+  })
   const showingPreview = Boolean(preview?.result && !finishedApply && operation?.action !== 'rollback')
   function summary(previewResult: SyncResult) {
     return (
@@ -226,7 +237,9 @@ function ResourceSyncContent({
   return <>
     <Modal title={`同步「${configuration.name}」`} wide close={close}>
       <div className="dialog-body resource-sync-body">
-        <p className="rail-hint">先预览差异再同步，同步时会自动替换配置中的 {'{{...}}'} 变量并在写入前备份；写入后需对应 Harness 重新加载。</p>
+        <p className="rail-hint">{bundle
+          ? '先预览完整 Skill 包的变更。确认后会备份本地版本，再写入所选客户端的用户目录。'
+          : '先预览差异再同步。同步时会替换配置中的 {{...}} 变量并在写入前备份。写入后需对应 Harness 重新加载。'}</p>
         <div className="profile-fields">
           <FormField label="同步设备" required>
             <SelectControl label="同步设备" value={machineId} placeholder="选择你的设备" disabled={pending} options={machines.filter(value => value.ownerId === api.currentUser?.id).map(value => ({ value: value.id, label: value.name, icon: <Monitor size={15} />, disabled: !value.online || value.revoked || value.resourceSync !== true, description: value.revoked ? '已撤销' : !value.online ? '离线' : value.resourceSync !== true ? '设备端版本不支持配置同步' : undefined }))} onChange={value => { setMachineId(value); setHarnessId('') }} />
@@ -236,8 +249,16 @@ function ResourceSyncContent({
           </FormField>
         </div>
         {!machine ? <p className="rail-hint">仅可同步到当前账户下支持配置同步的设备。</p> : !supportedMachine ? <Notice>设备当前不可同步，请检查在线状态与设备端版本。</Notice> : null}
-        {supportedMachine && harness?.available ? <Button variant="quiet" size="sm" disabled={pending} onClick={() => { targetsRequestRef.current = `${api.identityKey}:${configuration.id}:${configuration.version}:${machineId}:${harnessId}`; void submit(signal => api.resourceSyncTargets({ machineId, harnessId }, signal)) }}><RefreshCw size={15} />刷新位置</Button> : null}
+        {supportedMachine && harness?.available ? <Button variant="quiet" size="sm" disabled={pending} onClick={() => {
+          setPreview(null)
+          setTargets([])
+          targetsRequestRef.current = `${api.identityKey}:${configuration.id}:${configuration.version}:${machineId}:${harnessId}`
+          void submit(signal => api.resourceSyncTargets({ machineId, harnessId }, signal))
+        }}><RefreshCw size={15} />刷新位置</Button> : null}
         {operation?.action === 'targets' && operation.status === 'succeeded' && !targets.length ? <p className="rail-hint">此 Harness 尚未提供可用的同步位置。</p> : null}
+        {bundle && targets.some(item => item.kinds.includes('skill')) && !targets.some(item => item.kinds.includes('skill_bundle')) ? (
+          <Notice>此设备仅支持单文件 Skill。请升级 Node 后刷新位置，以安装完整技能包。</Notice>
+        ) : null}
         {targets.length ? (
           <FormField label="同步位置" required>
             <SelectControl label="同步位置" value={targetId} placeholder="选择设备支持的位置" disabled={pending} options={targetOptions} onChange={value => { setTargetId(value); setPreview(null); setOperation(null); setError(null) }} />
@@ -267,7 +288,7 @@ function ResourceSyncContent({
           {!finishedApply && operation?.action !== 'rollback' ? (
             <>
               <Button disabled={pending || !supportedMachine || !harness?.available || !validTarget} onClick={() => { setPreview(null); void submit(signal => api.resourceSyncPreview({ resourceId: configuration.id, expectedVersion: configuration.version, machineId, harnessId, targetId, scope: 'user' }, signal)) }}>预览变更</Button>
-              <Button variant="primary" disabled={pending || !supportedMachine || !validTarget || preview?.status !== 'succeeded' || preview.result?.supported !== true || preview.result.canApply !== true} onClick={() => { if (preview) void submit(signal => api.resourceSyncApply(preview.id, signal)) }}>确认同步</Button>
+              <Button variant="primary" disabled={pending || !supportedMachine || !harness?.available || !validTarget || preview?.status !== 'succeeded' || preview.result?.supported !== true || preview.result.canApply !== true} onClick={() => { if (preview) void submit(signal => api.resourceSyncApply(preview.id, signal)) }}>确认同步</Button>
             </>
           ) : null}
         </div>

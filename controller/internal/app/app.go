@@ -168,6 +168,9 @@ func (a *App) open(ctx context.Context, c Config) error {
 		}
 		return relayRepo.Prune(ctx, c.Now())
 	})
+	a.start(workerCtx, time.Hour, func(ctx context.Context) error {
+		return a.control.PruneFileDeliveries(ctx, c.Now())
+	})
 	a.start(workerCtx, time.Second, func(ctx context.Context) error {
 		ids, err := a.control.Sessions.ReadyInboxSessions(ctx, 32)
 		if err != nil {

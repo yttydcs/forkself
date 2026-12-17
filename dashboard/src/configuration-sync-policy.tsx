@@ -44,7 +44,8 @@ export type ManualSyncTarget = { machineId: string; harnessId: string; targetId?
 
 type Props = {
   api: PlatformApi
-  configuration: Configuration
+  configuration: Pick<Configuration, 'id' | 'version'>
+  autoSyncLabel?: string
   machines: Machine[]
   active: boolean
   contentDirty?: boolean
@@ -67,6 +68,7 @@ export function ConfigurationSyncPolicyPanel(props: Props) {
 function ConfigurationSyncPolicyPanelContent({
   api,
   configuration,
+  autoSyncLabel = '自动同步此配置',
   machines,
   active,
   contentDirty = false,
@@ -179,7 +181,7 @@ function ConfigurationSyncPolicyPanelContent({
             variant="quiet"
             size="sm"
             title={manualSyncTitle}
-            disabled={manualSyncDisabled}
+            disabled={manualSyncDisabled || saving}
             onClick={() => onOpenManualSync()}
           >
             <SendToBack size={15} />
@@ -215,7 +217,7 @@ function ConfigurationSyncPolicyPanelContent({
     {loading && !state ? <p role="status">正在读取同步设置…</p> : null}
     {draft ? <fieldset disabled={saving || contentDirty}>
       <SwitchControl className="sync-policy-toggle" checked={draft.autoSync} onChange={event => update({ autoSync: event.target.checked })}>
-        自动同步此配置{dirty ? <small>未保存</small> : null}
+        {autoSyncLabel}{dirty ? <small>未保存</small> : null}
       </SwitchControl>
       <div className={`sync-policy-scope${draft.autoSync ? '' : ' is-inactive'}`}>
         <FormField label="自动同步范围">
@@ -296,6 +298,7 @@ function ConfigurationSyncPolicyPanelContent({
                   <Button
                     size="sm"
                     variant="quiet"
+                    disabled={manualSyncDisabled || saving}
                     onClick={() => onOpenManualSync({ machineId: item.machineId, harnessId: item.harnessId, ...(item.targetId ? { targetId: item.targetId } : {}) })}
                   >
                     手动预览同步
@@ -314,7 +317,7 @@ function ConfigurationSyncPolicyPanelContent({
         })}
       </div>
     ) : state && !loading ? <p className="rail-hint">尚无自动同步送达记录。</p> : null}
-    <p className="rail-hint">写入设备用户目录后，需对应 Harness 重新加载生效；关闭自动同步仍可手动同步。</p>
+    <p className="rail-hint">写入设备用户目录后，需对应 Harness 重新加载生效。关闭自动同步会保留设备上的文件，仍可手动同步。</p>
     <DiscardConfirmDialog
       open={discardOpen && active}
       title="放弃未保存的同步设置？"

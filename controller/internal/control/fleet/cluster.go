@@ -535,6 +535,8 @@ func (r *Repository) VerifyReconciliation(ctx context.Context, lease ReconcileLe
 func (r *Repository) LockClusterWorker(ctx context.Context, tx pgx.Tx, cluster, harness, workspace, nowCwd string, now time.Time) (Machine, error) {
 	rows, err := tx.Query(ctx, `SELECT m.id FROM aib_cp_cluster_workers w JOIN aib_cp_machines m ON m.id=w.machine_id
         WHERE w.cluster_id=$1 AND w.phase='ready' AND NOT m.revoked AND m.instance_id<>'' AND m.last_seen>=$4 AND aib_cp_occupied(m.id)=0
+        AND (m.record#>>'{machine,workspaceExchange}'='true' OR
+            NOT EXISTS(SELECT 1 FROM aib_cp_workspaces WHERE id=$3 AND auto_directory))
         AND ($2='' AND m.record#>>'{machine,workspaceRuntime}'='true' OR EXISTS(
             SELECT 1 FROM jsonb_array_elements(m.record#>'{machine,harnesses}') h WHERE h->>'id'=$2 AND h->>'available'='true'))
         AND NOT EXISTS(SELECT 1 FROM aib_cp_sessions s WHERE s.worker_machine_id=m.id AND s.archived_at IS NULL

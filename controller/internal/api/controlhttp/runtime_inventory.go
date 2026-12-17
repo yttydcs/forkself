@@ -50,18 +50,23 @@ func (h *Handler) registerRuntimeInventory(r api.Registrar) {
 	r.HandleHTTP("GET /api/v1/runtime/targets", h.runtimeTargets)
 	r.HandleHTTP("GET /api/v1/runtime/workspace", h.runtimeWorkspace)
 	r.Handle("POST /api/v1/runtime/workspace/fork", controlJSON, h.forkRuntimeWorkspace)
+	r.Handle("POST /api/v1/runtime/workspace/checkout", controlJSON, h.forkRuntimeCheckout)
 	r.Handle("POST /api/v1/runtime/git-credential", controlJSON, h.gitCredentialHTTP)
 }
 
 type runtimeTarget struct {
-	MachineID      string          `json:"machineId"`
-	MachineName    string          `json:"machineName"`
-	OS             string          `json:"os"`
-	Online         bool            `json:"online"`
-	Capacity       int             `json:"capacity"`
-	ActiveSessions int             `json:"activeSessions"`
-	Cwd            string          `json:"cwd"`
-	Harnesses      []fleet.Harness `json:"harnesses"`
+	WorkspaceID        string          `json:"workspaceId,omitempty"`
+	LogicalWorkspaceID string          `json:"logicalWorkspaceId,omitempty"`
+	WorkspaceName      string          `json:"workspaceName,omitempty"`
+	CanCreate          bool            `json:"canCreate,omitempty"`
+	MachineID          string          `json:"machineId"`
+	MachineName        string          `json:"machineName"`
+	OS                 string          `json:"os"`
+	Online             bool            `json:"online"`
+	Capacity           int             `json:"capacity"`
+	ActiveSessions     int             `json:"activeSessions"`
+	Cwd                string          `json:"cwd"`
+	Harnesses          []fleet.Harness `json:"harnesses"`
 }
 
 func (h *Handler) runtimeTargets(w http.ResponseWriter, r *http.Request) {
@@ -95,37 +100,86 @@ func (h *Handler) runtimeTargets(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, err)
 		return
 	}
-	targetID := r.URL.Query().Get("machineId")
-	directories := map[string]string{}
+	targetID, err := runtimeMachineID(machines, r.URL.Query().Get("machineId"))
+	if err != nil {
+		api.WriteError(w, err)
+		return
+	}
+	inspect := r.URL.Query().Get("inspectHarnessId")
+	var current string
+	var canCreate bool
+	var logical []workspaces.Logical
+	byMachine := map[string][]workspaces.Record{}
 	if project != "" {
-		ws, err := h.Control.Workspaces.List(ctx, user, project)
+		spaces, err := h.Control.Workspaces.List(ctx, user, project)
 		if err != nil {
 			api.WriteError(w, err)
 			return
 		}
-		for _, space := range ws {
-			if space.ProjectID == project && space.Status == "ready" && !space.NeedsRebuild && directories[space.MachineID] == "" {
-				directories[space.MachineID] = space.Path
+		logical, err = h.Control.Workspaces.Logical(ctx, user, project)
+		if err != nil {
+			api.WriteError(w, err)
+			return
+		}
+		canCreate, err = h.Control.Workspaces.CanProvision(ctx, user, project)
+		if err != nil {
+			api.WriteError(w, err)
+			return
+		}
+		for _, space := range spaces {
+			byMachine[space.MachineID] = append(byMachine[space.MachineID], space)
+			if space.ID == actor.source.WorkspaceID {
+				current = space.LogicalWorkspaceID
 			}
 		}
 	}
 	targets := []runtimeTarget{}
 	for _, m := range machines {
-		if !m.Online || targetID != "" && targetID != m.ID {
+		if !targetOnline(m) || targetID != "" && targetID != m.ID || inspect != "" && !availableHarness(m, inspect) {
 			continue
 		}
-		cwd := directories[m.ID]
-		if project == "" && m.OwnerID == user && len(m.Roots) > 0 {
-			cwd = m.Roots[0]
+		t := runtimeTarget{MachineID: m.ID, MachineName: m.Name, OS: m.OS, Online: m.Online, Capacity: m.Capacity, ActiveSessions: len(m.ActiveSessionIDs), Harnesses: m.Harnesses}
+		if project == "" {
+			if m.OwnerID != user || len(m.Roots) == 0 {
+				continue
+			}
+			t.Cwd = m.Roots[0]
+			if actor.source.MachineID == m.ID && actor.source.Cwd != "" {
+				t.Cwd = actor.source.Cwd
+			}
+			targets = append(targets, t)
+			continue
 		}
-		if actor.secret != "" && actor.source.MachineID == m.ID && actor.source.Cwd != "" && cwd != "" {
-			cwd = actor.source.Cwd
+		spaces := byMachine[m.ID]
+		for _, space := range distinctReplicas(spaces, m, actor.source.WorkspaceID) {
+			entry := t
+			entry.Cwd, entry.WorkspaceID, entry.LogicalWorkspaceID, entry.WorkspaceName = space.Path, space.ID, space.LogicalWorkspaceID, space.Name
+			targets = append(targets, entry)
 		}
-		if cwd != "" {
-			targets = append(targets, runtimeTarget{m.ID, m.Name, m.OS, true, m.Capacity, len(m.ActiveSessionIDs), cwd, m.Harnesses})
+		if canCreate && current != "" && autoWorkspaceEligible(m, user) {
+			hasReplica := false
+			for _, space := range spaces {
+				if space.LogicalWorkspaceID == current {
+					hasReplica = true
+					break
+				}
+			}
+			if !hasReplica {
+				t.CanCreate, t.LogicalWorkspaceID = true, current
+				targets = append(targets, t)
+			}
 		}
 	}
-	respond(w, 200, map[string]any{"targets": targets, "projectId": project}, nil)
+	respond(w, 200, map[string]any{"targets": targets, "projectId": project, "logicalWorkspaces": logical}, nil)
+}
+
+func availableHarness(m fleet.Machine, id string) bool {
+	for _, h := range m.Harnesses {
+		if h.ID == id && h.Available {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) authorizeRuntimeWorkspace(secret, project, owner string) workspaces.Authorize {

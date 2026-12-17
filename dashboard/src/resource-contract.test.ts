@@ -30,4 +30,14 @@ describe('private resource response boundaries', () => {
     const result = { action: 'preview', supported: true, currentHash: 'absent', contentHash: 'a'.repeat(64), canApply: true, pathLabel: '~/.agents/skills/example/SKILL.md' }
     expect(parseSyncOperation({ operation: { ...operation, result } }).result?.pathLabel).toBe(result.pathLabel)
   })
+  it('accepts native bundles and limits an absent applied hash to confirmed rollbacks', () => {
+    const target = { id: 'codex-user-skills', label: 'Skills', scopes: ['user'], kinds: ['skill', 'skill_bundle'], maxBytes: 9 << 20 }
+    const targets = (value: typeof target) => parseSyncOperation({ operation: { ...operation, action: 'targets', result: { action: 'targets', supported: true, targets: [value] } } })
+    expect(targets(target).result?.targets).toEqual([target])
+    expect(() => targets({ ...target, kinds: ['unrecognized'] })).toThrow(ResourceContractError)
+    const reply = (action: string, rolledBack: boolean) => parseSyncOperation({ operation: { ...operation, action, result: { action, supported: true, appliedHash: 'absent', rolledBack } } })
+    expect(reply('rollback', true).result?.appliedHash).toBe('absent')
+    expect(() => reply('rollback', false)).toThrow(ResourceContractError)
+    expect(() => reply('apply', true)).toThrow(ResourceContractError)
+  })
 })

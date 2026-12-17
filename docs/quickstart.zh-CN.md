@@ -4,7 +4,7 @@
 
 在仓库根目录运行以下命令。先用 Docker 和支持 [`up --wait`](https://docs.docker.com/reference/cli/docker/compose/up/) 的 Compose 启动 PostgreSQL 16、Controller 和 Dashboard。接入本机 Node 时再安装 Go 1.26 或更高版本。
 
-已有部署请先看[已有安装](#已有安装)。如果要试用 `$case-drive`，可在首次启动前[启用官方技能](#官方技能)。
+已有部署请先看[已有安装](#已有安装)。Controller 已随附[官方技能](#官方技能)。
 
 ## 1. 启动工作台
 
@@ -69,13 +69,17 @@ try {
 
 ## 官方技能
 
-要使用 `$case-drive` 和 `$kb-curator`，请在 `.env` 中加入以下配置并重新运行启动命令。Controller 会先加载随附的技能，再定期从 GitHub 检查更新。未配置时不启用此来源。
+默认提供 `$case-drive`、`$kb-curator`、`$team-management`、`$continuous-work` 和 `$large-scale`，可以按账号逐项关闭。项目技能按需加载。[协作与持续维护](collaboration.zh-CN.md)介绍了如何分派、复查、配置长期角色和停止定时任务。
+
+留空使用随附版本。设置 `FORKSELF_OFFICIAL_SKILLS_REPO=off` 可停止自动安装。若要定期从 GitHub 检查更新，在 `.env` 中加入以下配置并重新运行启动命令。
 
 ```dotenv
 FORKSELF_OFFICIAL_SKILLS_REPO=https://github.com/yttydcs/forkself-skills
 ```
 
 Node 在受支持的编程会话中提供 `forkself` 命令。你可以让会话运行 `forkself status` 确认项目身份。普通终端里可用 `forkself-node forkself --help` 查看命令。访问项目还需要有效身份。
+
+如需让另一台机器上的会话协作、批量对比目录或按需传输文件，请参阅[跨机器派发与文件交付](cross-machine.zh-CN.md)。
 
 ## 已有安装
 

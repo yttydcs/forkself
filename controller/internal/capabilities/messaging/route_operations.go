@@ -362,7 +362,7 @@ func (s *Store) topology(ctx context.Context, a Actor, scopeParam, projectID str
 	subRows, err := db.Query(ctx, `SELECT b.id,b.source_id,s.name,b.target_kind,b.target_id,b.enabled,b.paused_auth
  FROM aib_event_subscriptions b
  JOIN aib_event_sources s ON s.id = b.source_id
- WHERE s.deleted_at IS NULL AND s.project_id=$1 AND s.scope=$3 AND ($3<>'personal' OR s.owner_id=$2)
+ WHERE s.deleted_at IS NULL AND s.origin_kind<>'timer' AND s.project_id=$1 AND s.scope=$3 AND ($3<>'personal' OR s.owner_id=$2)
  ORDER BY b.created_at DESC,b.id`, projectID, a.UserID, scope)
 	if err != nil {
 		return 0, nil, err
@@ -423,7 +423,7 @@ func (s *Store) routeSource(ctx context.Context, a Actor, route MessageRoute, in
 		if err != nil {
 			return RouteSourceBinding{}, err
 		}
-		if src.Scope != route.Scope || src.ProjectID != route.ProjectID || a.Role(src.Scope, src.OwnerID, src.ProjectID) == "" ||
+		if src.OriginKind == "timer" || src.Scope != route.Scope || src.ProjectID != route.ProjectID || a.Role(src.Scope, src.OwnerID, src.ProjectID) == "" ||
 			src.OriginKind == "session" && !hooks.CanBindSession(src.OriginRef, route.ProjectID, "") {
 			return RouteSourceBinding{}, Forbidden()
 		}

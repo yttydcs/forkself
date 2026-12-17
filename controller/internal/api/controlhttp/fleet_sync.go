@@ -22,6 +22,7 @@ func (h *Handler) registerFleetSync(r api.Registrar) {
 	for _, action := range []string{"targets", "preview", "apply", "rollback"} {
 		h.account(r, "POST /api/v1/resource-sync/"+action, Account, true, h.resourceSync(action))
 	}
+	r.HandleHTTP("GET /api/v1/machines/{id}/resource-sync/{opId}/archive", h.downloadSyncArchive)
 	h.account(r, "GET /api/v1/account-sync/bindings", Account, false, func(req *http.Request, a Actor, _ []byte) (int, any, error) {
 		data, err := f.Bindings(req.Context(), a.Principal.UserID, req.URL.Query().Get("machineId"))
 		if err != nil {
@@ -71,7 +72,7 @@ func (h *Handler) registerFleetSync(r api.Registrar) {
 		}
 		value, changes, err := f.SetConfigurationPolicy(req.Context(), a.Principal.UserID, fleet.ConfigurationPolicy{ResourceID: req.PathValue("id"), Version: *in.ExpectedVersion, AutoSync: *in.AutoSync, Scope: in.Scope, MachineIDs: in.MachineIDs, Harnesses: in.Harnesses}, func(ctx context.Context, tx pgx.Tx, owner, id string) error {
 			rec, err := h.ConfigurationResource(ctx, owner, id, true)
-			if err == nil && *in.AutoSync && (rec.SkillBundle || resources.Category(rec) != "skill" && resources.Category(rec) != "mcp") {
+			if err == nil && *in.AutoSync && resources.Category(rec) != "skill" && resources.Category(rec) != "mcp" {
 				return problem(422, "SYNC_TARGET_UNSUPPORTED", "Only native Skills and MCP configurations support automatic synchronization.")
 			}
 			return err

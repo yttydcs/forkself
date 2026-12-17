@@ -126,6 +126,9 @@ func NewRuntime(cfg Config, statePath string) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := recoverInstalledSkills(statePath); err != nil {
+		slog.Warn("native skill recovery failed", "error", err)
+	}
 	aibPath, err := prepareAIB(statePath)
 	if err != nil {
 		s.Close()
@@ -182,7 +185,7 @@ func (r *Runtime) machinePayload() map[string]any {
 		}
 		hs[i].Capabilities.Inspect = hs[i].Available
 	}
-	return map[string]any{"name": r.cfg.Name, "controllerUrl": r.cfg.ControllerURL, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": BuildVersion, "nodeChannel": BuildChannel, "nodeCommit": BuildCommit, "buildTime": BuildTime, "selfUpdateMode": r.updateMode, "selfUpdate": true, "signedSelfUpdate": signedSelfUpdateEnabled(), "instanceId": r.instance, "caseExecutionVersion": 1, "capacity": settings.Capacity, "settingsVersion": settings.SettingsVersion, "machineSettings": true, "resources": collector.snapshot(), "roots": r.cfg.Roots, "harnesses": hs, "activeSessionIds": ids, "sessionConfig": true, "catalogProbe": true, "resourceSync": true, "accountSync": true, "workspaceProbe": true, "workspaceRuntime": true, "gitProxyRuntime": true, "worktreeIfGit": true, "aibRuntime": true, "cloudSkills": true, "scriptExecution": true, "nodeStorage": true, "storage": r.storageReport()}
+	return map[string]any{"name": r.cfg.Name, "controllerUrl": r.cfg.ControllerURL, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": BuildVersion, "nodeChannel": BuildChannel, "nodeCommit": BuildCommit, "buildTime": BuildTime, "selfUpdateMode": r.updateMode, "selfUpdate": true, "signedSelfUpdate": signedSelfUpdateEnabled(), "instanceId": r.instance, "caseExecutionVersion": 1, "capacity": settings.Capacity, "settingsVersion": settings.SettingsVersion, "machineSettings": true, "resources": collector.snapshot(), "roots": r.cfg.Roots, "harnesses": hs, "activeSessionIds": ids, "sessionConfig": true, "catalogProbe": true, "resourceSync": true, "accountSync": true, "workspaceProbe": true, "workspaceRuntime": true, "workspaceExchange": true, "gitProxyRuntime": true, "worktreeIfGit": true, "aibRuntime": true, "cloudSkills": true, "scriptExecution": true, "nodeStorage": true, "storage": r.storageReport()}
 }
 func (r *Runtime) refreshProfile(profile HarnessConfig) {
 	found := r.probe([]HarnessConfig{profile})
@@ -838,7 +841,7 @@ func payloadKeys(p map[string]any, allowed ...string) error {
 func (r *Runtime) open(c Command) error { return r.openWithConfig(c, nil) }
 
 func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error {
-	if err := payloadKeys(c.Payload, "harnessId", "cwd", "title", "resumeSessionId", "suppressReplay", "projectId", "scopeCwd", "modelId", "configOptions", "runtimeEndpoint", "sessionToken", "worktree", "worktreeIfGit", "locationMode", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "gitProxyHosts", "uncommittedPatch", "autoApprove", "resetAutoApprove", "persistArchive", "restoreArchive", "restoreNativeOnly", "archiveWorktreeSource", "archiveMode", "workspace", "caseId", "caseExecution", "caseGitRef", "caseConflictHead", "caseCandidate"); err != nil {
+	if err := payloadKeys(c.Payload, "harnessId", "cwd", "title", "resumeSessionId", "suppressReplay", "projectId", "scopeCwd", "modelId", "configOptions", "runtimeEndpoint", "sessionToken", "worktree", "worktreeIfGit", "locationMode", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "gitProxyHosts", "uncommittedPatch", "autoApprove", "resetAutoApprove", "persistArchive", "restoreArchive", "restoreNativeOnly", "archiveWorktreeSource", "archiveMode", "workspace", "caseId", "caseExecution", "caseGitRef", "caseConflictHead", "caseCandidate", "createDirectory"); err != nil {
 		return err
 	}
 	if value, ok := c.Payload["autoApprove"]; ok {
@@ -872,7 +875,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			return errors.New("suppressReplay must be a boolean")
 		}
 	}
-	for _, key := range []string{"persistArchive", "restoreArchive", "restoreNativeOnly", "worktreeIfGit"} {
+	for _, key := range []string{"persistArchive", "restoreArchive", "restoreNativeOnly", "worktreeIfGit", "createDirectory"} {
 		if value, exists := c.Payload[key]; exists {
 			if _, ok := value.(bool); !ok {
 				return errors.New(key + " must be a boolean")
@@ -894,6 +897,11 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	if value, ok := c.Payload["worktree"]; ok {
 		if _, ok := value.(bool); !ok {
 			return errors.New("worktree must be a boolean")
+		}
+	}
+	if boolValue(c.Payload, "createDirectory") {
+		if err := r.prepareEmptyReplica(c); err != nil {
+			return err
 		}
 	}
 	if boolValue(c.Payload, "restoreArchive") && restoreMode != "native_only" && boolValue(c.Payload, "worktree") {

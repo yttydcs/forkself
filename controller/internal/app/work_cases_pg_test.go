@@ -105,7 +105,17 @@ func TestWorkSessionScopes(t *testing.T) {
 }
 
 func TestWorkDelegateAwakensAfterCreatorReleasesSingleSlot(t *testing.T) {
+	t.Run("same machine", func(t *testing.T) { checkDeferredWorkDelegate(t, false) })
+	t.Run("remote empty replica", func(t *testing.T) { checkDeferredWorkDelegate(t, true) })
+}
+
+func checkDeferredWorkDelegate(t *testing.T, remote bool) {
 	_, owner, node, base, token, project, open := setupWorkProject(t)
+	target, targetBase, targetToken, machine := node, base, token, ""
+	if remote {
+		target, machine, targetToken = replicaNode(t, owner, "Remote")
+		targetBase = "/api/v1/machines/" + machine
+	}
 	owner.account("/api/v1/projects/"+project+"/session-budget", `{"scope":"user","maxSessions":1,"foregroundReserve":0,"maxPerAccount":1}`, 200)
 	dev, devToken := open("Developer")
 	msg := owner.account("/api/v1/sessions/"+dev+"/messages", `{"text":"Start the Case"}`, 202)
@@ -117,7 +127,7 @@ func TestWorkDelegateAwakensAfterCreatorReleasesSingleSlot(t *testing.T) {
 	if item["running"] != 1.0 {
 		t.Fatalf("creator missing from Case usage: %v", item)
 	}
-	_, pending := node.request("POST", "/api/v1/runtime/sessions/start", `{"title":"Worker","harnessId":"codex","prompt":"Process assigned changes"}`, devToken, "2e3d8ae9-efc3-4973-92a5-000000000002", 201)
+	_, pending := node.request("POST", "/api/v1/runtime/sessions/start", fmt.Sprintf(`{"machineId":%q,"title":"Worker","harnessId":"codex","prompt":"Process assigned changes"}`, machine), devToken, "2e3d8ae9-efc3-4973-92a5-000000000002", 201)
 	if pending["queued"] != true || pending["watching"] != true {
 		t.Fatal("delegation should return immediately with a queued child and a watch")
 	}
@@ -128,12 +138,20 @@ func TestWorkDelegateAwakensAfterCreatorReleasesSingleSlot(t *testing.T) {
 		t.Fatalf("unexpected pending delegation: %v", detail)
 	}
 	node.request("POST", events, `{"events":[{"eventId":"end","type":"status","data":{"status":"idle"}}]}`, token, "", 200)
-	cmd := waitNodeCommand(t, node, base, token, "open")
+	cmd := waitNodeCommand(t, target, targetBase, targetToken, "open")
 	if cmd["sessionId"] != child {
 		t.Fatal("deferred opening targeted another session")
 	}
-	node.request("POST", base+"/commands/"+cmd["id"].(string)+"/result", `{"ok":true}`, token, "", 200)
-	next := waitNodeCommand(t, node, base, token, "message")
+	if remote {
+		payload := cmd["payload"].(map[string]any)
+		workspace := pending["session"].(map[string]any)["workspaceId"].(string)
+		want := "/remote/.forkself/projects/" + project + "/workspaces/" + workspace
+		if payload["createDirectory"] != true || payload["cwd"] != want || payload["scopeCwd"] != want || payload["repoManifest"] != nil {
+			t.Fatal("a queued delegation lost its empty workspace or directory scope")
+		}
+	}
+	target.request("POST", targetBase+"/commands/"+cmd["id"].(string)+"/result", `{"ok":true}`, targetToken, "", 200)
+	next := waitNodeCommand(t, target, targetBase, targetToken, "message")
 	if next["sessionId"] != child {
 		t.Fatal("deferred prompt targeted another session")
 	}

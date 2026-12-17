@@ -526,6 +526,9 @@ func messageSessionScope(v sessions.Session) string {
 
 func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, release func()) (string, bool, error) {
 	defer release()
+	if in.Delivery.TargetKind == "work_notice" {
+		return m.deliverWorkNotice(ctx, in)
+	}
 	a := m.app
 	target := in.Delivery.TargetID
 	user := in.Subscription.AuthorizedBy
@@ -545,10 +548,22 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 	if target == "" {
 		return "", false, messaging.ErrInboxBackpressure
 	}
+	if in.Source.OriginKind == "work_case" && in.Subscription.TargetKind == "resident_agent" {
+		// A resident resolves to a concrete session only at delivery time.
+		var assigned bool
+		err := a.state.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_event_deliveries WHERE event_id=$1 AND target_kind='work_notice' AND target_id=$2)`, in.Event.ID, target).Scan(&assigned)
+		if err != nil {
+			return "", false, err
+		}
+		if assigned {
+			return "", true, m.store.SkipEventDelivery(ctx, in.Delivery, "Case assignment already notifies this session.")
+		}
+	}
 	if in.Interaction.WorkCaseID != "" {
 		return m.deliverWorkInteraction(ctx, in, target)
 	}
 	var entry sessions.InboxEntry
+	var skipTimer bool
 	err := pgutil.WithTransaction(ctx, a.state, func(ctx context.Context, tx pgx.Tx) error {
 		var scope, project, owner string
 		if err := tx.QueryRow(ctx, `SELECT coalesce(nullif(meta#>>'{session,residentScope}',''),
@@ -568,7 +583,21 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 		if user == "" || scope == "personal" && user != owner {
 			return messagingDenied()
 		}
-		if err := lockMessagingScope(ctx, tx, user, scope, project); err != nil {
+		if in.Source.OriginKind == "timer" {
+			message, err := messaging.TimerMessageTx(ctx, tx, in)
+			if err != nil {
+				return err
+			}
+			ok, err := timerRecipient(ctx, tx, messaging.TimerScope{OwnerID: user, ProjectID: project, TargetKind: in.Subscription.TargetKind, TargetID: in.Subscription.TargetID}, target)
+			if err != nil {
+				return err
+			}
+			if message == "" || !ok || owner != user {
+				skipTimer = true
+				return nil
+			}
+			in.Event.Summary = message
+		} else if err := lockMessagingScope(ctx, tx, user, scope, project); err != nil {
 			return err
 		}
 		data, err := json.Marshal(in.Event)
@@ -583,6 +612,9 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 		}
 		return err
 	})
+	if err == nil && skipTimer {
+		return "", true, m.store.SkipEventDelivery(ctx, in.Delivery, "The timer or recipient is no longer active.")
+	}
 	if err == nil && in.Route.DeliveryClass == "conversation" && in.Source.ChannelID != "" && in.Delivery.IngressWSVerified {
 		err = m.store.LinkResidentConversation(ctx, in.Source.ChannelID, in.Delivery.IngressAppID, target, in.Delivery.RouteTargetID, in.Event)
 	}

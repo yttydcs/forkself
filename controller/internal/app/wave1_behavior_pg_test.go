@@ -197,6 +197,11 @@ type clusterFixture struct {
 
 func newClusterFixture(t *testing.T, owner *client, pools string, beforeEnroll func(string)) clusterFixture {
 	t.Helper()
+	return newClusterFixtureWithReport(t, owner, pools, workerReport(owner.url, "worker-one"), beforeEnroll)
+}
+
+func newClusterFixtureWithReport(t *testing.T, owner *client, pools, report string, beforeEnroll func(string)) clusterFixture {
+	t.Helper()
 	f := clusterFixture{owner: owner, worker: &client{testing: t, url: owner.url}}
 	_, f.relayID, f.relayToken = extensionNode(t, owner)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -220,13 +225,13 @@ func newClusterFixture(t *testing.T, owner *client, pools string, beforeEnroll f
 	}
 	spec := operation["clusterPod"].(map[string]any)
 	require(t, wsjson.Write(ctx, socket, map[string]any{"type": "operation_result", "operationId": frame["operationId"], "result": map[string]any{"phase": "Running"}}))
-	_, auth := f.worker.request("POST", "/api/v1/machines/enroll", workerReport(owner.url, "worker-one"), spec["enrollmentToken"].(string), "", 201)
+	_, auth := f.worker.request("POST", "/api/v1/machines/enroll", report, spec["enrollmentToken"].(string), "", 201)
 	f.machine, f.token = auth["machineId"].(string), auth["nodeToken"].(string)
 	return f
 }
 
 func workerReport(url, instance string) string {
-	return fmt.Sprintf(`{"name":"Worker","instanceId":%q,"controllerUrl":%q,"version":"1.0.0","os":"linux","arch":"amd64","capacity":1,"accountSync":true,"aibRuntime":true,"workspaceRuntime":true,"roots":["/workspace"],"harnesses":[{"id":"codex","name":"Codex","available":true,"protocol":"codex-app-server"}]}`, instance, url)
+	return fmt.Sprintf(`{"name":"Worker","instanceId":%q,"controllerUrl":%q,"version":"1.0.0","os":"linux","arch":"amd64","capacity":1,"accountSync":true,"aibRuntime":true,"workspaceRuntime":true,"workspaceExchange":true,"roots":["/workspace"],"harnesses":[{"id":"codex","name":"Codex","available":true,"protocol":"codex-app-server"}]}`, instance, url)
 }
 
 func TestAppPostgresClusterWorkspaceArchiveRecovery(t *testing.T) {

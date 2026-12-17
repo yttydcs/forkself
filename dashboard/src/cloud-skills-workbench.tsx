@@ -8,10 +8,12 @@ import type { CloudSkillDetail, CloudSkillFileEntry, CloudSkillLimits, CloudSkil
 import { makeFolderDraft, normalizeSkillFilePath, readSkillFiles, skillEntryPath, skillTextFile, validateSkillPackage, verifySkillEntry } from './cloud-skill-files'
 import { canCreateProjectSession, encodeFileToBase64, formatAttachmentSize } from './composer-helpers'
 import { ConfigurationContentEditor } from './configuration-content-editor'
+import type { SavedSyncReceipt } from './resource-sync'
+import { SkillNativeSync } from './skill-native-sync'
 import { FormField, SwitchControl } from './form-controls'
 import { SelectControl } from './select-control'
 import { EnsureToastProvider, useToast } from './toast'
-import type { Project } from './types'
+import type { Machine, Project } from './types'
 import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, Tooltip } from './ui'
 import { Input, UIButton } from '@/components/ui'
 import { errorMessage } from './use-platform'
@@ -19,6 +21,8 @@ import './cloud-skills-workbench.css'
 
 type Props = {
   api: PlatformApi
+  active?: boolean
+  machines?: Machine[]
   skills: readonly CloudSkillSummary[]
   limits?: CloudSkillLimits
   listError?: string | null
@@ -133,7 +137,7 @@ function SkillLibrary({ skills, filter, busy, open, copy, download, remove }: {
                 </> : null}
                 {skill.official ? <>
                   <span className="cloud-skill-badge cloud-skill-badge-accent">官方内置</span>
-                  {!skill.official.syncToNode ? <span className="cloud-skill-badge">未同步到节点</span> : null}
+                  {!skill.official.syncToNode ? <span className="cloud-skill-badge">已停用</span> : null}
                   {skill.official.locallyModified ? <span className="cloud-skill-badge">已自定义</span> : null}
                   {skill.official.updateAvailable ? <span className="cloud-skill-badge cloud-skill-badge-accent">有更新</span> : null}
                 </> : null}
@@ -169,7 +173,7 @@ export function CloudSkillWorkbench(props: Props) {
 }
 
 function CloudSkillWorkbenchContent({
-  api, skills, limits, listError, onRetryList, filter = '', projects = noProjects, selectedId,
+  api, active = true, machines = [], skills, limits, listError, onRetryList, filter = '', projects = noProjects, selectedId,
   onSelect, onSaved, onSkillsReplaced, onDeleted, onDirtyChange, onBusyChange, onCreatingChange, onOpenNavigation,
 }: Props) {
   const toast = useToast()
@@ -177,7 +181,10 @@ function CloudSkillWorkbenchContent({
   const [retry, setRetry] = useState(0)
   const [newDraft, setNewDraft] = useState<ParsedCloudSkillZip | 'empty' | null>(null)
   const [dirty, setDirty] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const [syncPending, setSyncPending] = useState(false)
+  const [receipts, setReceipts] = useState<Record<string, SavedSyncReceipt>>({})
+  const busy = working || syncPending
   const [error, setError] = useState<string | null>(null)
   const [discard, setDiscard] = useState(false)
   const [deleting, setDeleting] = useState<CloudSkillSummary | null>(null)
@@ -225,7 +232,7 @@ function CloudSkillWorkbenchContent({
   const heading = overview ? '云端 Skill 库' : creating ? '新建 Skill' : detail?.name ?? '云端 Skill'
 
   const run: RunAction = async action => {
-    if (operation.current) return
+    if (operation.current || syncPending) return
     const controller = new AbortController()
     operation.current = controller
     setBusy(true)
@@ -326,7 +333,7 @@ function CloudSkillWorkbenchContent({
       } else if (result.skills.some(skill => skill.official?.updateAvailable)) {
         toast.success('检测到官方 Skill 有新版本，已保留你的自定义内容，可在详情中手动更新。')
       } else {
-        toast.success('官方 Skill 已是最新版本。')
+        toast.success(hasUpstream ? '官方 Skill 已是最新版本。' : '已检查内置版本。')
       }
     })
   }
@@ -338,9 +345,9 @@ function CloudSkillWorkbenchContent({
       setDetailState({ id: updated.id, skill: updated })
       onSaved(updated)
       if (input.action === 'apply') {
-        toast.success('已同步到官方最新版本。')
+        toast.success(updated.official?.repo ? '已同步到官方最新版本。' : '已恢复内置版本。')
       } else if (input.syncToNode !== undefined) {
-        toast.success(input.syncToNode ? '已开启同步到节点。' : '已停止同步到节点（平台仍保留此 Skill）。')
+        toast.success(input.syncToNode ? '已在 ForkSelf 中启用。' : '已在 ForkSelf 中停用，设备上的原生安装仍保留。')
       } else if (input.autoUpdate !== undefined) {
         toast.success(input.autoUpdate ? '已开启上游自动更新。' : '已停止上游自动更新。')
       }
@@ -349,6 +356,7 @@ function CloudSkillWorkbenchContent({
   }
 
   const hasOfficialSkills = skills.some(skill => Boolean(skill.official))
+  const hasUpstream = skills.some(skill => Boolean(skill.official?.repo))
 
   return <main className="module-main configuration-workspace-main cloud-skill-main" aria-label={heading} aria-busy={busy}>
     <header className="module-toolbar cloud-skill-toolbar">
@@ -358,11 +366,28 @@ function CloudSkillWorkbenchContent({
       {!overview ? <SkillIconAction label="返回 Skill 库" disabled={busy} onClick={() => dirty ? setDiscard(true) : closeEditor()}><ArrowLeft size={16} aria-hidden="true" /></SkillIconAction> : null}
       <h1>{heading}</h1>
       {overview ? <div className="cloud-skill-actions">
-        {hasOfficialSkills ? <UIButton size="sm" variant="ghost" disabled={busy || !limits} onClick={checkOfficialUpdates}><RefreshCw size={14} aria-hidden="true" />检查官方更新</UIButton> : null}
+        {hasOfficialSkills ? <UIButton size="sm" variant="ghost" disabled={busy || !limits} onClick={checkOfficialUpdates}><RefreshCw size={14} aria-hidden="true" />{hasUpstream ? '检查官方更新' : '检查内置版本'}</UIButton> : null}
         <UIButton size="sm" variant="outline" disabled={busy || !limits} onClick={() => folder.current?.click()}><FolderOpen size={14} aria-hidden="true" />导入文件夹</UIButton>
         <UIButton size="sm" variant="outline" disabled={busy || !limits} onClick={() => zip.current?.click()}><FileArchive size={14} aria-hidden="true" />导入 .zip 包</UIButton>
         <UIButton size="sm" variant="default" disabled={busy || !limits} onClick={() => { setError(null); setNewDraft('empty') }}><Plus size={14} aria-hidden="true" />新建 Skill</UIButton>
       </div> : <div className="cloud-skill-actions">
+        {detail?.scope === 'personal' && !detail.projectId && !detail.storageBinding && detail.ownerId === api.currentUser?.id ? <SkillNativeSync
+          key={detail.id}
+          api={api}
+          active={active}
+          machines={machines}
+          skill={detail}
+          disabled={working || dirty}
+          pending={syncPending}
+          onPendingChange={setSyncPending}
+          receipt={receipts[detail.id]}
+          onReceiptChange={receipt => setReceipts(current => {
+            const next = { ...current }
+            if (receipt) next[detail.id] = receipt
+            else delete next[detail.id]
+            return next
+          })}
+        /> : null}
         {detail ? <Tooltip content="导出已保存的 Skill 包"><UIButton size="sm" variant="outline" disabled={busy} onClick={() => download(detail)}><Download size={14} aria-hidden="true" />导出 .zip</UIButton></Tooltip> : null}
         {detail?.canEdit && !detail.official?.protected ? <UIButton size="sm" variant="ghost" disabled={busy} onClick={() => remove(detail)}><Trash2 size={14} aria-hidden="true" />删除</UIButton> : null}
       </div>}
@@ -526,30 +551,30 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
   }
 
   return <>
-    {detail?.official ? <section className="cloud-skill-official-bar" aria-label="官方 Skill 同步设置">
+    {detail?.official ? <section className="cloud-skill-official-bar" aria-label="官方 Skill 设置">
       <div className="cloud-skill-badges">
         <span className="cloud-skill-badge cloud-skill-badge-accent">官方内置</span>
-        {detail.official.protected ? <span className="cloud-skill-muted">不可删除，可按需停止同步到节点</span> : null}
+        {detail.official.protected ? <span className="cloud-skill-muted">对所有项目生效，可随时停用</span> : null}
         {detail.official.locallyModified ? <span className="cloud-skill-badge">已自定义（已暂停自动覆盖）</span> : null}
-        {detail.official.updateAvailable ? <span className="cloud-skill-badge cloud-skill-badge-accent">上游有新版本</span> : null}
+        {detail.official.updateAvailable ? <span className="cloud-skill-badge cloud-skill-badge-accent">有新版本</span> : null}
       </div>
       <div className="cloud-skill-actions">
         <SwitchControl
           checked={detail.official.syncToNode}
           disabled={busy || !onUpdateOfficial}
           onChange={event => void onUpdateOfficial?.({ syncToNode: event.target.checked })}
-        >同步到节点</SwitchControl>
-        <SwitchControl
+        >在 ForkSelf 中启用</SwitchControl>
+        {detail.official.repo ? <SwitchControl
           checked={detail.official.autoUpdate}
           disabled={busy || !onUpdateOfficial}
           onChange={event => void onUpdateOfficial?.({ autoUpdate: event.target.checked })}
-        >自动检查更新</SwitchControl>
+        >自动检查更新</SwitchControl> : null}
         {detail.official.updateAvailable || detail.official.locallyModified ? <Button
           size="sm"
           variant={detail.official.updateAvailable ? 'primary' : 'quiet'}
           disabled={busy || !onUpdateOfficial}
           onClick={() => detail.official?.locallyModified || dirty ? setConfirmApplyOfficial(true) : void applyOfficialLatest()}
-        ><RefreshCw size={13} aria-hidden="true" />更新到最新</Button> : null}
+        ><RefreshCw size={13} aria-hidden="true" />{detail.official.repo ? '更新到最新' : '使用内置版本'}</Button> : null}
       </div>
     </section> : null}
     <section className="cloud-skill-group" aria-label="基本设置">
@@ -670,7 +695,7 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
     </footer>
     {pathDialog ? <SkillPathDialog path={pathDialog === 'rename' ? activePath : undefined} close={() => setPathDialog(null)} onSubmit={changePath} /> : null}
     {replacement ? <ConfirmDialog title="覆盖 Skill 包文件？" description="压缩包将替换草稿中的所有包内文件。保存 Skill 后变更才会生效。" variant="primary" confirmLabel="覆盖文件" busy={busy} error={error} onCancel={() => { onError(null); setReplacement(null) }} onConfirm={() => replacePackage(replacement)} /> : null}
-    {confirmApplyOfficial ? <ConfirmDialog title="拉取并覆盖为官方最新版本？" description="将用官方仓库的最新内容替换你当前的自定义修改。" variant="primary" confirmLabel="更新到最新" busy={busy} error={error} onCancel={() => { onError(null); setConfirmApplyOfficial(false) }} onConfirm={applyOfficialLatest} /> : null}
+    {confirmApplyOfficial ? <ConfirmDialog title="使用官方版本？" description="这会替换你当前的自定义修改。" variant="primary" confirmLabel={detail?.official?.repo ? '更新到最新' : '使用内置版本'} busy={busy} error={error} onCancel={() => { onError(null); setConfirmApplyOfficial(false) }} onConfirm={applyOfficialLatest} /> : null}
   </>
 }
 

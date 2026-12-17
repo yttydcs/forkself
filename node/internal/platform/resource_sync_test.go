@@ -252,6 +252,29 @@ func TestResourceSyncPublicSkillTargetsAndStrictNativeJSON(t *testing.T) {
 	}
 }
 
+func TestResourceSyncApprovedResultHash(t *testing.T) {
+	s, roots, p := syncFixture(t)
+	path := filepath.Join(roots.Codex, "AGENTS.md")
+	if err := syncAtomic(path, []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	preview := syncPreview("preview", p, "updated")
+	view := mustSync(t, s, p, preview)
+	apply := syncApply("apply", "preview", p, preview, view.CurrentHash)
+	for _, incorrect := range []string{"malformed", syncHash([]byte("unapproved"))} {
+		apply["expectedResultHash"] = incorrect
+		if _, err := s.Handle(t.Context(), p, apply); err == nil {
+			t.Fatal("accepted an unapproved result hash")
+		}
+		assertSyncFile(t, path, "original")
+	}
+	apply["expectedResultHash"] = view.ResultHash
+	if result := mustSync(t, s, p, apply); result.AppliedHash != view.ResultHash {
+		t.Fatal(result)
+	}
+	assertSyncFile(t, path, "updated")
+}
+
 func TestResourceSyncBackupIntegrityCancellationAndExpiredCleanup(t *testing.T) {
 	s, roots, p := syncFixture(t)
 	path := filepath.Join(roots.Codex, "AGENTS.md")

@@ -94,15 +94,19 @@ func (r *Repository) Budget(ctx context.Context, owner, project string) (BudgetS
 }
 
 func (r *Repository) CaseStats(ctx context.Context, project string) (map[string]CaseUsage, error) {
+	return r.CaseStatsFor(ctx, project, "")
+}
+
+func (r *Repository) CaseStatsFor(ctx context.Context, project, caseID string) (map[string]CaseUsage, error) {
 	out := make(map[string]CaseUsage)
 	rows, err := pgutil.Executor(ctx, r.pool).Query(ctx, `SELECT work_id,count(*) FILTER(WHERE active),count(DISTINCT sid) FILTER(WHERE NOT active),coalesce(min(nullif(reason,'')),'')
  FROM (
- SELECT work_case_id AS work_id,id AS sid,true AS active,'' AS reason FROM aib_cp_session_slots WHERE project_id=$1 AND work_case_id<>''
+ SELECT work_case_id AS work_id,id AS sid,true AS active,'' AS reason FROM aib_cp_session_slots WHERE project_id=$1 AND work_case_id<>'' AND ($2='' OR work_case_id=$2)
  UNION ALL
  SELECT i.work_id,i.session_id,false,CASE WHEN s.status='idle' OR s.status='opening' AND coalesce((s.meta->>'hibernated')::boolean,false) THEN i.reason ELSE 'SESSION_BUSY' END
  FROM aib_cp_inbox_schedule i JOIN aib_cp_sessions s ON s.id=i.session_id
- WHERE s.project_id=$1 AND s.archived_at IS NULL AND s.status IN ('idle','opening','running','waiting_permission') AND i.work_id<>''
- ) pending GROUP BY work_id`, project)
+ WHERE s.project_id=$1 AND s.archived_at IS NULL AND s.status IN ('idle','opening','running','waiting_permission') AND i.work_id<>'' AND ($2='' OR i.work_id=$2)
+ ) pending GROUP BY work_id`, project, caseID)
 	if err != nil {
 		return nil, err
 	}

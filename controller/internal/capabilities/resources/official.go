@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed official_skills/manifest.json official_skills/skills/kb-curator/SKILL.md official_skills/skills/case-drive
+//go:embed official_skills/manifest.json official_skills/skills
 var embeddedOfficialSkillsFS embed.FS
 
 const maxOfficialManifestBytes = 256 << 10
@@ -91,16 +91,20 @@ func buildOfficialSnapshot(item officialSkillManifestItem, readFile func(rel str
 			return OfficialSkillSnapshot{}, fmt.Errorf("official skill %q exceeds bundle size limit", slug)
 		}
 		if rel == "SKILL.md" {
+			if !IsSkillText(data) {
+				return OfficialSkillSnapshot{}, fmt.Errorf("invalid SKILL.md in official skill %q: expected UTF-8 text", slug)
+			}
 			hasEntry = true
 			normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
 			data = []byte(normalized)
 		}
 		entries = append(entries, SkillFileEntry{
-			Path:   rel,
-			Size:   int64(len(data)),
-			SHA256: digest(data),
-			IsText: true,
-			Raw:    data,
+			Path:       rel,
+			Size:       int64(len(data)),
+			SHA256:     digest(data),
+			IsText:     IsSkillText(data),
+			Executable: DefaultSkillExecutable(rel),
+			Raw:        data,
 		})
 	}
 	if !hasEntry {

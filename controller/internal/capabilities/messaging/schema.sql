@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS aib_event_subscriptions (
 );
 CREATE INDEX IF NOT EXISTS aib_event_subscriptions_source ON aib_event_subscriptions (source_id);
 CREATE INDEX IF NOT EXISTS aib_event_subscriptions_author ON aib_event_subscriptions (project_id,authorized_by);
+CREATE TABLE IF NOT EXISTS aib_message_timers (
+ id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+ target_kind TEXT NOT NULL CHECK (target_kind IN ('session','resident_agent')), target_id TEXT NOT NULL,
+ message TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('active','paused','completed','disabled','canceled')),
+ cron TEXT NOT NULL, tz TEXT NOT NULL, fire_at TIMESTAMPTZ, next_fire_at TIMESTAMPTZ, last_fired_at TIMESTAMPTZ,
+ created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
+ CHECK ((fire_at IS NULL) = (cron <> '')), CHECK ((status='active') = (next_fire_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS aib_message_timers_due ON aib_message_timers (next_fire_at,id) WHERE status='active';
+CREATE INDEX IF NOT EXISTS aib_message_timers_target ON aib_message_timers (project_id,owner_id,target_kind,target_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS aib_event_deliveries (
  id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES aib_events(id) ON DELETE CASCADE,
  subscription_id TEXT REFERENCES aib_event_subscriptions(id) ON DELETE CASCADE, source_id TEXT NOT NULL,

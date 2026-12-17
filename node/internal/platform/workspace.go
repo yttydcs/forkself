@@ -91,10 +91,10 @@ func (r *Runtime) runWorkspace(c Command) map[string]any {
 }
 
 func (r *Runtime) workspaceOperation(ctx context.Context, c Command) (any, error) {
-	if err := payloadKeys(c.Payload, "workspace", "createDirectory", "includeUncommitted", "force", "strategy", "includeNonGit", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "rebuild", "workspaceArchiveSessionId"); err != nil {
+	if err := payloadKeys(c.Payload, "workspace", "createDirectory", "explicitCheckout", "includeUncommitted", "force", "strategy", "includeNonGit", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "rebuild", "workspaceArchiveSessionId"); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"createDirectory", "includeUncommitted", "force", "includeNonGit", "gitBootstrapProxy", "rebuild"} {
+	for _, key := range []string{"createDirectory", "explicitCheckout", "includeUncommitted", "force", "includeNonGit", "gitBootstrapProxy", "rebuild"} {
 		if value, exists := c.Payload[key]; exists {
 			if _, ok := value.(bool); !ok {
 				return nil, fmt.Errorf("%s must be boolean", key)
@@ -102,6 +102,9 @@ func (r *Runtime) workspaceOperation(ctx context.Context, c Command) (any, error
 		}
 	}
 	var w workspaceDisk
+	if boolValue(c.Payload, "explicitCheckout") && (c.Type != "workspace_prepare" || c.Payload["repoManifest"] == nil || boolValue(c.Payload, "createDirectory") || boolValue(c.Payload, "rebuild")) {
+		return nil, errors.New("explicit checkout requires a project manifest and an existing workspace")
+	}
 	if err := decodeGitValue(c.Payload["workspace"], &w); err != nil || !workspaceIDPattern.MatchString(w.ID) || !filepath.IsAbs(w.Path) || (w.Kind != "main" && w.Kind != "branch") {
 		return nil, errors.New("invalid workspace identity, kind or path")
 	}
@@ -305,6 +308,10 @@ func (r *Runtime) prepareWorkspace(ctx context.Context, c Command, w workspaceDi
 		if err != nil {
 			return w, err
 		}
+		checkout := boolValue(c.Payload, "explicitCheckout")
+		if checkout && len(entries) > 0 {
+			return w, errors.New("checkout requires an empty workspace; existing files were left untouched")
+		}
 		if len(entries) == 0 || boolValue(c.Payload, "rebuild") {
 			manifest, err := parseRepoManifest(raw)
 			if err != nil {
@@ -319,6 +326,21 @@ func (r *Runtime) prepareWorkspace(ctx context.Context, c Command, w workspaceDi
 				return w, err
 			}
 			defer auth.close()
+			if checkout && manifest.PrimaryRemoteURL != "" {
+				// The calling session already has this directory open. Replacing
+				// it by rename would leave the session in a detached directory.
+				remote, err := r.resolveRemoteSource(ctx, manifest.PrimaryRemoteURL)
+				if err != nil {
+					return w, err
+				}
+				env, err := auth.envFor(manifest.PrimaryRemoteURL)
+				if err != nil {
+					return w, err
+				}
+				if err := cloneGitInto(ctx, w.Path, remote, manifest.DefaultBranch, ".", env); err != nil {
+					return w, err
+				}
+			}
 			if err := r.runManagedRepoManifest(ctx, "", w.Path, manifest, auth, false); err != nil {
 				return w, err
 			}

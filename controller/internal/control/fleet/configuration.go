@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -108,6 +109,12 @@ func (p ConfigurationPolicy) Matches(machine, harness string) bool {
 		p.Scope == "harnesses" && slices.Contains(p.Harnesses, ConfigurationHarness{MachineID: machine, HarnessID: harness})
 }
 
+const (
+	SkillBundleKind     = "skill_bundle"
+	SkillBundleFilename = "skill.tar.gz"
+	InlineResourceLimit = 64 << 10
+)
+
 type ResourceIntent struct {
 	TargetID           string `json:"targetId,omitempty"`
 	Scope              string `json:"scope,omitempty"`
@@ -120,6 +127,8 @@ type ResourceIntent struct {
 	ExpectedResultHash string `json:"expectedResultHash,omitempty"`
 	SourceOperationID  string `json:"sourceOperationId,omitempty"`
 	BackupID           string `json:"backupId,omitempty"`
+	ArchiveSize        int    `json:"archiveSize,omitempty"`
+	ArchiveOrigin      string `json:"archiveOrigin,omitempty"`
 }
 
 type ResourceTarget struct {
@@ -128,6 +137,17 @@ type ResourceTarget struct {
 	Kinds    []string `json:"kinds"`
 	Scopes   []string `json:"scopes"`
 	MaxBytes int      `json:"maxBytes"`
+}
+
+func (target ResourceTarget) Supports(kind, scope string) bool {
+	if kind == SkillBundleKind && (scope != "user" || !strings.HasSuffix(target.ID, "-user-skills")) {
+		return false
+	}
+	return slices.Contains(target.Scopes, scope) && slices.Contains(target.Kinds, kind)
+}
+
+func (target ResourceTarget) Fits(kind string, size int) bool {
+	return size <= target.MaxBytes && (kind == SkillBundleKind || size <= InlineResourceLimit)
 }
 
 type ResourceResult struct {
@@ -154,7 +174,12 @@ func resourceCommandPayload(req SyncRequest) (map[string]any, error) {
 	if err := json.Unmarshal(req.Desired, &spec); err != nil {
 		return nil, invalid("Invalid resource synchronization metadata.")
 	}
-	if len(req.Secret) > 64<<10 || len(req.Secret) > 0 && (!utf8.Valid(req.Secret) || spec.ContentHash != hashToken(string(req.Secret))) ||
+	if spec.ResourceKind == SkillBundleKind && (len(req.Secret) != 0 || spec.Filename != SkillBundleFilename ||
+		!validDigest(spec.ContentHash) || spec.ArchiveSize <= 0 ||
+		req.Action != "targets" && (spec.Scope != "user" || !strings.HasSuffix(spec.TargetID, "-user-skills"))) {
+		return nil, invalid("Invalid Skill archive transfer metadata.")
+	}
+	if len(req.Secret) > InlineResourceLimit || len(req.Secret) > 0 && (!utf8.Valid(req.Secret) || spec.ContentHash != hashToken(string(req.Secret))) ||
 		spec.TargetID != "" && !contract.EntityID(spec.TargetID).Valid() ||
 		spec.Scope != "" && spec.Scope != "user" && spec.Scope != "workspace" ||
 		spec.Filename != "" && !contract.ValidFilename(spec.Filename) ||
@@ -165,6 +190,11 @@ func resourceCommandPayload(req SyncRequest) (map[string]any, error) {
 	payload := map[string]any{"operationId": "", "action": req.Action, "harnessId": req.Key.HarnessID}
 	if req.Action == "targets" {
 		return payload, nil
+	}
+	if req.Action == "rollback" {
+		// The Node restores its local backup by receipt. Do not resend resource
+		// metadata which would turn a rollback into an invalid content request.
+		spec.ResourceName, spec.ResourceKind, spec.Filename, spec.ContentHash = "", "", "", ""
 	}
 	for key, value := range map[string]string{"targetId": spec.TargetID, "scope": spec.Scope, "contentHash": spec.ContentHash,
 		"resourceName": spec.ResourceName, "resourceKind": spec.ResourceKind, "filename": spec.Filename,

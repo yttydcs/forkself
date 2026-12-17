@@ -13,8 +13,8 @@ func (r *Repository) List(ctx context.Context, user string, now time.Time) ([]Ma
 	db := pgutil.Executor(ctx, r.pool)
 	rows, err := db.Query(ctx, `SELECT id FROM aib_cp_machines m WHERE cluster_id IS NULL AND (owner_id=$1 OR EXISTS(
         SELECT 1 FROM aib_cp_project_members p JOIN aib_cp_workspaces w ON w.project_id=p.project_id
-        WHERE p.user_id=$1 AND w.machine_id=m.id AND NOT w.deleted
-        UNION ALL SELECT 1 FROM aib_cp_project_members p JOIN aib_cp_locations l ON l.project_id=p.project_id
+        WHERE p.user_id=$1 AND w.machine_id=m.id AND NOT w.deleted AND w.status='ready'
+        UNION ALL SELECT 1 FROM aib_cp_project_members p JOIN aib_cp_bound_locations l ON l.project_id=p.project_id
         WHERE p.user_id=$1 AND l.machine_id=m.id)) ORDER BY id`, user)
 	if err != nil {
 		return nil, err

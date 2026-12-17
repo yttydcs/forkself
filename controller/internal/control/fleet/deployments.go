@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -114,6 +115,8 @@ func (r *Repository) ConfigurationDeployments(ctx context.Context, owner string,
 				switch {
 				case !result.Supported:
 					d.Status = "unsupported"
+				case op.Action == "targets" && spec.ResourceKind == SkillBundleKind && !progress.SupportsBundle():
+					d.Status, d.Error = "unsupported", "Update the Node to a version that supports complete Skill packages for this Harness."
 				case op.Action == "apply" || op.Action == "preview" && result.CurrentHash != "" && result.CurrentHash == result.ResultHash:
 					d.Status, d.SyncedVersion = "synced", spec.ResourceVersion
 				case op.Action == "preview" && !configurationCanApply(result, progress.Applied):
@@ -145,3 +148,9 @@ func configurationCanApply(preview, applied ResourceResult) bool {
 }
 
 func (p ConfigurationProgress) CanApply() bool { return configurationCanApply(p.Result, p.Applied) }
+
+func (p ConfigurationProgress) SupportsBundle() bool {
+	return slices.ContainsFunc(p.Result.Targets, func(t ResourceTarget) bool {
+		return t.Supports(SkillBundleKind, "user") && t.Fits(SkillBundleKind, p.Spec.ArchiveSize)
+	})
+}

@@ -94,6 +94,7 @@ type NodeReport struct {
 	ActiveSessionIDs     []string           `json:"activeSessionIds,omitempty"`
 	ControllerURL        string             `json:"controllerUrl"`
 	WorkspaceRuntime     bool               `json:"workspaceRuntime"`
+	WorkspaceExchange    bool               `json:"workspaceExchange,omitempty"`
 	GitProxyRuntime      bool               `json:"gitProxyRuntime"`
 	WorkspaceProbe       bool               `json:"workspaceProbe"`
 	WorktreeIfGit        bool               `json:"worktreeIfGit"`
@@ -210,6 +211,11 @@ func scanMachine(row pgx.Row, now time.Time, extra ...any) (Machine, error) {
 	saved.ID, saved.OwnerID, saved.Kind, saved.Revoked = m.ID, m.OwnerID, m.Kind, m.Revoked
 	saved.InstanceID, saved.MetadataVersion, saved.SettingsVersion = instance, version, settings
 	saved.ClusterID, saved.WorkerID = m.ClusterID, m.WorkerID
+	// Older virtual clusters predate the workspace flag and never heartbeat.
+	// Physical worker capabilities are checked separately at dispatch.
+	if saved.Kind == "kubernetes_cluster" && saved.ClusterConfig != nil && saved.ClusterID == "" {
+		saved.WorkspaceRuntime = true
+	}
 	saved.Resources, saved.Storage, saved.ActiveSessionIDs = telemetry, storage, active
 	saved.LastSeen = time.Time{}
 	if lastSeen != nil {
@@ -267,7 +273,7 @@ func (r *Repository) LockOwnedHarnessTx(ctx context.Context, tx pgx.Tx, owner, i
 
 func (r *Repository) Machine(ctx context.Context, user, id string, now time.Time) (Machine, error) {
 	var m Machine
-	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	load := func(tx pgx.Tx) error {
 		var err error
 		m, err = scanMachine(tx.QueryRow(ctx, `SELECT `+machineColumns+` FROM aib_cp_machines m WHERE m.id=$1`, id), now)
 		if err != nil {
@@ -289,7 +295,13 @@ func (r *Repository) Machine(ctx context.Context, user, id string, now time.Time
 		m.Description, m.ControllerURL, m.MetadataVersion = "", "", 0
 		m.ActiveSessionIDs = nil
 		return nil
-	})
+	}
+	var err error
+	if tx := pgutil.CurrentTransaction(ctx, r.pool); tx != nil {
+		err = load(tx)
+	} else {
+		err = pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, load)
+	}
 	if err != nil {
 		return Machine{}, err
 	}
@@ -299,7 +311,7 @@ func (r *Repository) Machine(ctx context.Context, user, id string, now time.Time
 func machineGrants(ctx context.Context, tx pgx.Tx, user, machine, project string) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT w.path FROM aib_cp_project_members p JOIN aib_cp_workspaces w ON w.project_id=p.project_id
         WHERE p.user_id=$1 AND w.machine_id=$2 AND NOT w.deleted AND w.status='ready' AND ($3='' OR p.project_id=$3)
-        UNION SELECT l.record->>'cwd' FROM aib_cp_project_members p JOIN aib_cp_locations l ON l.project_id=p.project_id
+        UNION SELECT l.record->>'cwd' FROM aib_cp_project_members p JOIN aib_cp_bound_locations l ON l.project_id=p.project_id
         WHERE p.user_id=$1 AND l.machine_id=$2 AND l.record->>'cwd'<>'' AND ($3='' OR p.project_id=$3)
         ORDER BY 1`, user, machine, project)
 	if err != nil {

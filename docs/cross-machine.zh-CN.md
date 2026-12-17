@@ -1,0 +1,86 @@
+# 跨机器派发与文件交付
+
+[English](cross-machine.md) · [启动指南](quickstart.zh-CN.md)
+
+在已连接 ForkSelf 的项目会话里执行下列命令。示例中的机器、会话、工作区和交付 ID 要换成实际值。
+
+升级时先更新 Controller 和工作台，再更新参与的 Node 和集群镜像。自动建目录、显式检出及文件比对与传输需要 Node 上报 `workspaceExchange`。老版本仍可在手工绑定的目录启动普通会话。集群中只有老版本节点时，自动副本请求会等待支持该能力的工作节点上线。
+
+## 选择执行环境
+
+```sh
+forkself workspace info --format json
+forkself session targets --inspect codex --format json
+forkself session start --machine machine_linux --harness codex --prompt "检查 Linux 测试环境，先回报可用工具。"
+```
+
+会话默认继承当前项目的逻辑工作区（`logicalWorkspaceId`）。每个物理副本有自己的 `workspaceId`、机器和目录。相同逻辑工作区的文件内容可能不同。已有副本会保留本地改动。
+
+- `session targets` 列出机器、可用工具、容量和工作区。出现 `canCreate` 表示派发时可按需准备空目录。查看列表不会创建目录。派发和文件命令的 `--machine` 接受机器 ID 或唯一名称，重名时请用 ID。
+- 若项目只有拥有者一名成员，且目标是其本人管理、具备工作区能力的机器，首次派发可在允许的根目录下自动登记项目位置和副本。共享项目要先绑定目标机器的工作目录。
+- 有多个候选目录时，用 `session start --workspace ws_...` 选定物理副本。也可以同时指定 `--machine` 与 `--workspace lws_...` 选择逻辑工作区。
+- 发起会话默认订阅子会话事件。若响应中有 `queued: true`，按提示结束当前轮次释放并发名额。
+
+**首次派发不会自动克隆 Git 仓库或复制文件。** 可以让远端会话直接检查环境、获取项目代码，或只接收本次任务需要的文件。
+
+## 按需检出代码
+
+在目标会话的空主工作目录运行 `forkself workspace checkout`，按项目配置的仓库清单及默认分支初始化。未配置仓库清单、目录非空、已有 Git 工作区或隔离的会话 worktree 均不能用这条命令覆盖。原有手动绑定和托管检出的配置继续生效。
+
+要复查某个提交，请先明确仓库、分支和提交 ID，再由目标会话用 Git 获取并核对版本。检出项目默认分支不会带上另一个副本的未提交改动。需要本机分支工作区时可用 `forkself workspace fork --name "独立验证"`。
+
+## 批量比对
+
+```sh
+forkself files list assets --machine machine_linux
+forkself files diff assets --machine machine_linux
+forkself files diff assets --machine machine_linux --details --changed-only --format json
+```
+
+路径相对当前会话的工作区根目录，可指定一个文件或递归目录。`.` 代表整个工作区。比较已有副本需要两台 Node 的存储中继在线。用 `--workspace ws_...` 可明确指定目标副本。比对时，各端在本地计算 SHA-256，只交换清单。文件时间不参与新旧判断。
+
+| 状态 | 含义 |
+| --- | --- |
+| `equal` | 内容一致 |
+| `localOnly` / `remoteOnly` | 只有一侧存在，双方还没有共同基线 |
+| `localChanged` / `remoteChanged` | 与上次传输确认的共同哈希相比，仅一侧有改动 |
+| `conflict` | 双方都改过，或有基线后其中一侧的文件消失 |
+| `unknown` | 内容不同且没有共同基线，无法判断新旧 |
+
+例如，美术在 Windows 发布了「角色素材 v3」，Linux 上的测试会话想确认手里是不是这一版，可以用发布回执中的 ID 执行 `forkself files diff assets --against delivery_123 --details`。核对清单是否包含预期文件，再查看 `summary.equal`、`summary.total` 和 `excluded`。两台机器内容相同也可能都还停留在 v2。对比结果为空、存在排除项或缺少共同基线时，不能据此断言已经是最新版。
+
+`local` 总是指运行命令的一侧。`--details` 展示各路径的状态和哈希。`--changed-only` 从明细中省略相同文件。列表和比对支持 `--offset`、`--limit`，每页默认 500 条，上限 1,000。单侧每次扫描最多 8,000 个文件，清单上限 1.5 MiB。超限时分目录处理。链接、私有元数据和部分敏感路径会被排除，查看 `excluded` 并在传输前检查清单，尤其是包含凭据的目录。
+
+## 显式传输
+
+```sh
+forkself files push assets --machine machine_linux --changed-only
+forkself files pull reports --machine machine_linux --details
+```
+
+`push` 从当前副本写向对端，`pull` 从对端写到当前副本。目录传输保留相对路径，只复制安全的改动，不删除目标端独有的文件。传输会为已确认一致的文件建立或更新基线。只读比对不会推进基线。
+
+若目标也有改动、缺少可用基线或存在冲突，命令会报告跳过的文件并返回非零退出码。已经成功的文件会保留。再次比对并人工或由负责人决定后，可对单个已存在的文件指定预期的**目标端**旧哈希，目标再次发生变化时会拒绝覆盖。
+
+```sh
+forkself files diff assets/icon.png --machine machine_linux --details
+forkself files push assets/icon.png --machine machine_linux --expect-sha256 "$REMOTE_SHA256"
+```
+
+## 发送临时材料或发布项目资产
+
+```sh
+forkself files send reports --to session_reviewer --name "Linux 测试报告"
+forkself files publish assets --name "角色素材 v3"
+```
+
+`send` 将文件交给同一用户、同一项目中的另一个会话，保留 7 天并投递会话通知。`publish` 将文件保存为项目资产。每批最多 256 个常规文件、合计 64 MiB，还受账户配额和项目资产大小限制。下列命令由接收方使用交付 ID 执行。
+
+```sh
+forkself files inbox --format json
+forkself files list --against delivery_123
+forkself files diff reports --against delivery_123 --details
+forkself files pull reports --against delivery_123
+```
+
+收到通知不会写入目录。接收方主动拉取后才会落盘。交付清单保留原路径，与历史交付比对不会改变两台在线机器之间的基线。原有 `forkself file` 命令继续用于管理单个资产和存储卷。

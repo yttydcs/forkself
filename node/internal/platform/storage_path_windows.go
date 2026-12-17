@@ -8,6 +8,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func workspaceSingleLink(file *os.File, _ os.FileInfo) (bool, error) {
+	var meta windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &meta); err != nil {
+		return false, err
+	}
+	return meta.NumberOfLinks == 1 && meta.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0, nil
+}
+
 func evalNodeSymlinks(name string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(name)
 	if err != nil {

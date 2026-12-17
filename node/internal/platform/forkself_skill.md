@@ -1,6 +1,6 @@
 ---
 name: forkself
-description: Use ForkSelf project memory, session inbox and platform resource references through forkself.
+description: Use ForkSelf project memory, session inbox, cross-machine delegation, workspace file comparisons and platform resources through forkself.
 ---
 
 # ForkSelf
@@ -26,10 +26,16 @@ Never store passwords, tokens or private keys in memory, prompts or logs.
 - Use `forkself session read <id> --view turns --from N --to M` (1-based turn numbers) to inspect earlier turns, and `--full` (or `--view events`) only when debugging specific tool calls or errors.
 - When a session is very large (`totalTurns > 30`) or requires digging through raw `--full` tool logs, delegate a lightweight/low-effort read-only session via `forkself session start` to extract only the findings relevant to the current goal instead of flooding the main context.
 
-- Run `forkself skill list` to list cloud Skills available to this session.
+- Run `forkself skill list` to list cloud Skills available to this session. When relevant, use an enabled workflow for organizing sessions (`team-management`), scheduled upkeep (`continuous-work`), or a large backlog (`large-scale`). Only start `case-drive` on explicit request or to follow an existing assignment. A skill does not grant authority.
 - Run `forkself skill pull <slug-or-id> [--dest <dir>]` to unpack one and get its path and file list as JSON.
 
 ## Work with files
+- Discover replicas with `forkself session targets --format json`. Delegate with `forkself session start --machine NAME_OR_ID --harness ID --prompt TEXT`. The child inherits the logical workspace. Use `--workspace ws_...` for a particular physical replica. New replicas start empty. Existing replicas keep their contents.
+- When needed, run `forkself workspace checkout` in an empty workspace to initialize configured repositories. Verify the intended commit independently. Use `forkself workspace fork --name NAME` for an isolated local branch workspace.
+- Inspect paths relative to the workspace root with `forkself files list PATH`. Compare one file or a directory with `forkself files diff PATH --machine NAME_OR_ID --details --changed-only`. The two Nodes exchange SHA-256 manifests. Check exclusions, unknown baselines and conflicting files before choosing a direction. Avoid transmitting credentials.
+- To verify a requested release, compare against its specific commit or published delivery and check that all expected paths were included. Two live replicas can match each other while both are out of date.
+- Transfer selected paths explicitly with `forkself files push PATH --machine NAME_OR_ID` or `forkself files pull PATH --machine NAME_OR_ID`. Review skipped files before retrying. Use `--expect-sha256 HASH` only for a single file after deciding to replace the destination whose hash you verified.
+- Use `forkself files send PATH --to SESSION_ID` for a seven-day delivery or `forkself files publish PATH --name NAME` for project assets. The receiver can run `forkself files inbox`, then `forkself files diff PATH --against DELIVERY_ID` and `forkself files pull PATH --against DELIVERY_ID`.
 - Run `forkself file list` to find file IDs or `forkself file upload <path> [--name <name>]` to share a local file.
 - List and upload default to `AIB_PROJECT_ID`. Use `--project <id>` or `--personal` to choose the scope.
 - Run `forkself file download <id> --out <path>` or `forkself file delete <id> [--expected-version <n>]`. File access follows the session scope and project role.
@@ -51,7 +57,7 @@ Never store passwords, tokens or private keys in memory, prompts or logs.
 - Use `forkself event sources` to find sources and `forkself event read <id>` to inspect referenced events and their deliveries.
 - Use `forkself event emit <sourceId> --summary <text> --payload-file <path>`. Reuse `--dedup-key` when retrying the same event, and use `--severity warning|error|critical` when applicable.
 - Use `forkself event route --key <topic> --title <text> --summary <text>` to send work to a configured route. Add `--severity` or `--details-file` when needed.
-- Reuse `forkself session start --task-key <key>` when retrying the same delegation. Unattended delegation isolates Git workspaces in worktrees.
+- Reuse `forkself session start --task-key <key>` when retrying the same delegation.
 - Use `forkself message channels` and `forkself message send <channelId> --text <text>` for outbound channels. Check failed deliveries with `forkself event deliveries`.
 - For a Feishu app bot, `forkself message send <channelId> --to <target> --text <text>` accepts `oc_...` (group chat), `ou_...` (direct message), `on_...` (union ID), `om_...` or `reply:om_...` (quoted reply), or an email address. Use `payload.ai_builder.replyTo` or `payload.ai_builder.quoteReplyTo` from an inbound Feishu event. Pass a structured message with `--payload-file <path>`, such as `{"msg_type":"post","content":{...}}`.
 
@@ -71,13 +77,13 @@ Honor live project roles, directory boundaries and device confirmation requireme
 
 ## Case、Task 与 Session 协作
 
-- 先用 `forkself case list` 查看当前项目，`forkself case work CASE_ID` 查看参与会话、任务、提交和各轮复查。用 `forkself case budget` 读取用户和项目并发预算。用户和项目预算只能在 Dashboard 中调整。负责人可用 `forkself case configure CASE_ID --priority P1 --max-sessions 2` 设置单个 Case 的优先级与并发上限。个人全局和项目默认不限并发（0），新 Case 默认最多并发 5 个会话。任一层设置为 0 表示该层不限，其他层的限制仍然生效。
+- 先用 `forkself case list --limit 25` 分页查看当前项目。用 `forkself case summary CASE_ID` 看进度，`forkself case focus CASE_ID --view mine` 看个人待办，负责人用 `--view ready` 看可分派任务，按 next 传 `--after TASK_ID` 翻页。用 `forkself task show TASK_ID --case CASE_ID` 看当前成果和复查，小型事项可用 `forkself case work CASE_ID` 查看完整历史。用 `forkself case budget` 读取用户和项目并发预算。用户和项目预算只能在 Dashboard 中调整。负责人可用 `forkself case configure CASE_ID --priority P1 --max-sessions 2` 设置单个 Case 的优先级与并发上限。个人全局和项目默认不限并发（0），新 Case 默认最多并发 5 个会话。任一层设置为 0 表示该层不限，其他层的限制仍然生效。
 - 共享会话可先后处理多个 Case。每次收到通知后，从通知中取得 Case ID，读取最新工作视图，再给任务和复查命令显式传入 `--case CASE_ID`。不要假定共享会话设置了 `AIB_CASE_ID`。遇到已暂停、已取消或改派的工作应停止执行。
 - 业务问题用 `forkself case ask CASE_ID --text "问题"` 提交给 Case 负责人。只有当前接手的会话可以用通知中的交互 ID 执行 `forkself case answer intr_ID --text "答复"`，或在无法决策时用 `forkself case escalate intr_ID --text "原因"` 主动上报。仅在主动上报或当前层级缺席、失效时，问题才按 Case 负责人、项目总控、用户本人的顺序转交。不要定时催办或重复提问。
 - 权限请求必须由用户本人处理，不能代批。用户已绑定飞书时，平台按 3 秒规则提醒本人。
 - 若 `forkself session start` 返回 `queued: true`，表示子会话已排队。阅读 `hint`，结束当前回合以释放并发名额，不要轮询或重复创建。默认开启 watch，`watching: true` 时子会话结束或需要授权会唤醒原会话。若未开启且需要结果，先执行 `forkself session watch CHILD_ID`。
 - 用 `forkself case create --title TEXT --objective-file PATH` 建立事项。按需用 `forkself case join CASE_ID` 加入，或用 `forkself case add-session CASE_ID --session ID` 添加已有会话。
 - 用 `forkself task create --case C1 --title TEXT --assign S2 --review S3 --test S4` 分配任务、代码审查和功能测试。可加 `--depends-on T1,T2` 或重复指定 `--reviewer KEY=SESSION`。未分配的任务可用 `forkself task claim T1 --case C1` 领取。
-- 执行会话用 `forkself task submit T1 --case C1 --artifact-ref REF --summary TEXT` 提交一份不可变成果供所有复查人检查。使用完整提交哈希等固定引用。任务版本和幂等键由 CLI 自动处理，不要自行构造。若结果不明，先用 `forkself case work C1` 核对是否已送达，避免重复提交。修复后换用新的成果引用并加 `--resolves T5,T6`。提交说明不能代替验证证据。
+- 执行会话用 `forkself task submit T1 --case C1 --artifact-ref REF --summary TEXT` 提交一份不可变成果供所有复查人检查。使用完整提交哈希等固定引用。任务版本和幂等键由 CLI 自动处理，不要自行构造。若结果不明，先用 `forkself task show T1 --case C1` 核对是否已送达，避免重复提交。修复后换用新的成果引用并加 `--resolves T5,T6`。提交说明不能代替验证证据。
 - 从工作视图核对当前受派会话、复查 ID、submissionId 和 assignmentRev。仅处理 pending 且 submissionId 与任务 currentSubmissionId 一致的复查。由该会话检查指定成果后运行 `forkself review approve Q1 --case C1 --submission P1 --assignment-rev N --summary TEXT`。退回使用 `request-changes` 和 `--findings-file PATH`，文件为 JSON 数组，每项含 title、可选 acceptance，重复问题带原 taskId。复查原会话无法继续时用 `forkself review reassign Q1 --case C1 --assignment-rev N --session ID --reason TEXT` 正式改派。冲突时重新查看工作视图，勿将旧结论套用到新提交或新指派。
 - 完成验收后用 `forkself case finalize CASE_ID` 结案。自动化配置另用 `forkself automation discover` 及 `validate`、`dry-run`、`apply`，后三项用 `--file JSON` 提供完整请求。

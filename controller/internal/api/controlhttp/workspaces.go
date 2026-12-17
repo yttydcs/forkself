@@ -259,7 +259,7 @@ func (h *Handler) workspaceTicket(kind workspaces.Kind) func(http.ResponseWriter
 				candidates, err = h.Control.Workspaces.List(r.Context(), actor.Principal.UserID, in.ProjectID)
 				for _, c := range candidates {
 					// A location-only probe keeps its existing response unless a workspace was requested.
-					if kind == workspaces.Probe && in.WorkspaceID == "" && c.SourceLocationID != "" && in.Cwd == c.Path && c.Kind == "main" {
+					if kind == workspaces.Probe && in.WorkspaceID == "" && !c.AutoDirectory && c.SourceLocationID != "" && in.Cwd == c.Path && c.Kind == "main" {
 						continue
 					}
 					if c.MachineID == r.PathValue("id") && (in.WorkspaceID != "" && c.ID == in.WorkspaceID || in.WorkspaceID == "" && (in.Cwd == "" || contract.MachinePathWithin(in.Cwd, c.Path, false) || contract.MachinePathWithin(in.Cwd, c.Path, true))) {
@@ -402,11 +402,15 @@ func (h *Handler) workspaceMutation(kind workspaces.Kind) func(http.ResponseWrit
 }
 
 func (h *Handler) waitWorkspace(r *http.Request, actor Actor, id string, timeout time.Duration) (json.RawMessage, error) {
+	return h.waitAuthorizedWorkspace(r, h.workspaceACL(actor), id, timeout)
+}
+
+func (h *Handler) waitAuthorizedWorkspace(r *http.Request, authorize workspaces.Authorize, id string, timeout time.Duration) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	for {
 		wake, release := h.Control.Runtime.Watch(control.WakeKey{Kind: "operation", ID: id})
-		value, err := h.Control.Workspaces.Outcome(ctx, id, h.workspaceACL(actor))
+		value, err := h.Control.Workspaces.Outcome(ctx, id, authorize)
 		var p *contract.Problem
 		if errors.As(err, &p) && p.Code == "WORKSPACE_OPERATION_PENDING" {
 			select {
@@ -454,7 +458,7 @@ func (h *Handler) locationWorkspace(req *http.Request, a Actor) (workspaces.Reco
 		return workspaces.Record{}, err
 	}
 	for _, w := range rows {
-		if w.ProjectID == project && w.SourceLocationID == id && w.Kind == "main" {
+		if !w.AutoDirectory && w.ProjectID == project && w.SourceLocationID == id && w.Kind == "main" {
 			return w, nil
 		}
 	}
@@ -469,7 +473,7 @@ func (h *Handler) locationWorkspace(req *http.Request, a Actor) (workspaces.Reco
 		windows := len(loc.Cwd) > 1 && loc.Cwd[1] == ':'
 		path, ok := contract.MachinePath(loc.Cwd, windows)
 		for _, w := range rows {
-			if w.ProjectID == project && w.Kind == "main" && w.MachineID == loc.MachineID {
+			if !w.AutoDirectory && w.ProjectID == project && w.Kind == "main" && w.MachineID == loc.MachineID {
 				if candidate, valid := contract.MachinePath(w.Path, windows); ok && valid && candidate == path {
 					return w, nil
 				}

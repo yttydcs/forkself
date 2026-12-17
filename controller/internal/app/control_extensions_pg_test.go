@@ -24,7 +24,7 @@ func extensionNode(t *testing.T, owner *client) (*client, string, string) {
 	t.Helper()
 	e := owner.account("/api/v1/enrollment-tokens", `{"name":"Protocol extension"}`, 201)
 	n := &client{testing: t, url: owner.url}
-	_, m := n.request("POST", "/api/v1/machines/enroll", fmt.Sprintf(`{"name":"Protocol extension","controllerUrl":%q,"instanceId":"test-instance","os":"linux","arch":"amd64","version":"1.0.0","capacity":3,"aibRuntime":true,"cloudSkills":true,"accountSync":true,"scriptExecution":true,"catalogProbe":true,"resourceSync":true,"workspaceRuntime":true,"workspaceProbe":true,"machineSettings":true,"roots":["/workspace"],"harnesses":[{"id":"codex","name":"Codex","protocol":"codex-app-server","available":true}]}`, owner.url), e["enrollmentToken"].(string), "", 201)
+	_, m := n.request("POST", "/api/v1/machines/enroll", fmt.Sprintf(`{"name":"Protocol extension","controllerUrl":%q,"instanceId":"test-instance","os":"linux","arch":"amd64","version":"1.0.0","capacity":3,"aibRuntime":true,"cloudSkills":true,"accountSync":true,"scriptExecution":true,"catalogProbe":true,"resourceSync":true,"workspaceRuntime":true,"workspaceExchange":true,"workspaceProbe":true,"machineSettings":true,"roots":["/workspace"],"harnesses":[{"id":"codex","name":"Codex","protocol":"codex-app-server","available":true}]}`, owner.url), e["enrollmentToken"].(string), "", 201)
 	return n, m["machineId"].(string), m["nodeToken"].(string)
 }
 

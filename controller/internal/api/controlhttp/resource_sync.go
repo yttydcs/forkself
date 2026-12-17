@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
+	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control/fleet"
 )
@@ -17,6 +19,18 @@ type ResourceSnapshot struct {
 	Version                        int64
 	Content                        []byte
 }
+
+// Skill archives can exceed a command batch. Bind the operation to the exact
+// rendered artifact, and let the authenticated Node fetch it separately.
+func (s ResourceSnapshot) Bind(spec *fleet.ResourceIntent) []byte {
+	spec.ResourceName, spec.ResourceKind, spec.Filename = s.Name, s.Kind, s.Filename
+	if s.Kind == fleet.SkillBundleKind {
+		spec.ArchiveSize = len(s.Content)
+		return nil
+	}
+	return s.Content
+}
+
 type LoadResourceSnapshot func(context.Context, string, string, fleet.Machine, string) (ResourceSnapshot, error)
 
 func (h *Handler) resourceSync(action string) Endpoint {
@@ -100,9 +114,8 @@ func (h *Handler) resourceSync(action string) Endpoint {
 			if err != nil {
 				return 0, nil, err
 			}
-			content = snapshot.Content
-			hash := digest(content)
-			if spec.ResourceVersion != snapshot.Version || action == "apply" && spec.ContentHash != hash {
+			hash := digest(snapshot.Content)
+			if spec.ResourceVersion != snapshot.Version || action == "apply" && (spec.ContentHash != hash || spec.ResourceKind != snapshot.Kind) {
 				return 0, nil, problem(409, "RESOURCE_CHANGED", "The saved configuration changed. Request a new sync preview.")
 			}
 			if action == "preview" {
@@ -111,16 +124,20 @@ func (h *Handler) resourceSync(action string) Endpoint {
 					return 0, nil, err
 				}
 				i := slices.IndexFunc(discovered, func(v fleet.ResourceTarget) bool {
-					return v.ID == spec.TargetID && slices.Contains(v.Scopes, spec.Scope) && slices.Contains(v.Kinds, snapshot.Kind)
+					return v.ID == spec.TargetID && v.Supports(snapshot.Kind, spec.Scope)
 				})
 				if i < 0 {
+					if snapshot.Kind == fleet.SkillBundleKind {
+						return 0, nil, problem(422, "SYNC_TARGET_UNSUPPORTED", "Discover a user Skill target that supports complete packages. Older Nodes require an update.")
+					}
 					return 0, nil, problem(422, "SYNC_TARGET_UNSUPPORTED", "Discover a compatible target before syncing.")
 				}
-				if len(content) > min(64<<10, discovered[i].MaxBytes) {
+				if !discovered[i].Fits(snapshot.Kind, len(snapshot.Content)) {
 					return 0, nil, problem(413, "SYNC_CONTENT_TOO_LARGE", "The configuration exceeds the selected target's sync limit.")
 				}
 			}
-			spec.ResourceName, spec.ResourceKind, spec.Filename, spec.ContentHash = snapshot.Name, snapshot.Kind, snapshot.Filename, hash
+			spec.ContentHash = hash
+			content = snapshot.Bind(&spec)
 		}
 		state, err := repo.SyncState(ctx, owner, key)
 		if err != nil {
@@ -143,26 +160,87 @@ func (h *Handler) resourceSync(action string) Endpoint {
 }
 
 func resourceOperation(op fleet.SyncIntent, spec fleet.ResourceIntent) map[string]any {
-	return map[string]any{"id": op.ID, "machineId": op.MachineID, "harnessId": op.HarnessID, "status": op.Status, "action": op.Action, "createdAt": op.CreatedAt,
-		"expiresAt": op.ExpiresAt, "targetId": spec.TargetID, "scope": spec.Scope, "resourceId": op.ResourceID, "resourceVersion": spec.ResourceVersion, "sourceOperationId": spec.SourceOperationID, "result": op.Result, "error": op.Error}
+	out := map[string]any{"id": op.ID, "machineId": op.MachineID, "harnessId": op.HarnessID, "status": op.Status, "action": op.Action, "createdAt": op.CreatedAt, "expiresAt": op.ExpiresAt}
+	for k, v := range map[string]string{"targetId": spec.TargetID, "scope": spec.Scope, "resourceId": op.ResourceID, "sourceOperationId": spec.SourceOperationID, "error": op.Error} {
+		if v != "" {
+			out[k] = v
+		}
+	}
+	if spec.ResourceVersion > 0 {
+		out["resourceVersion"] = spec.ResourceVersion
+	}
+	if len(op.Result) != 0 && string(op.Result) != "null" {
+		out["result"] = op.Result
+	}
+	return out
+}
+
+func (h *Handler) downloadSyncArchive(w http.ResponseWriter, r *http.Request) {
+	n, err := h.Node(r)
+	if err != nil {
+		api.WriteError(w, err)
+		return
+	}
+	d, err := h.Control.Fleet.SyncDelivery(r.Context(), n, r.PathValue("opId"), h.now())
+	if err != nil {
+		api.WriteError(w, err)
+		return
+	}
+	op := d.Intent
+	if (op.Domain != fleet.ResourceSync && op.Domain != fleet.ConfigurationSync) || (op.Action != "preview" && op.Action != "apply") {
+		api.WriteError(w, missing())
+		return
+	}
+	var spec fleet.ResourceIntent
+	if err := json.Unmarshal(op.Desired, &spec); err != nil {
+		api.WriteError(w, err)
+		return
+	}
+	if spec.ResourceKind != fleet.SkillBundleKind {
+		api.WriteError(w, missing())
+		return
+	}
+	snapshot, current, err := h.checkedSyncResource(r, n, op, spec)
+	if err != nil {
+		api.WriteError(w, err)
+		return
+	}
+	if !current || len(snapshot.Content) != spec.ArchiveSize {
+		api.WriteError(w, problem(409, "RESOURCE_CHANGED", "The Skill changed. Request a new sync preview."))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Length", strconv.Itoa(len(snapshot.Content)))
+	w.Header().Set("X-Cloud-Skill-Hash", spec.ContentHash)
+	_, _ = w.Write(snapshot.Content)
 }
 
 func (h *Handler) currentSyncResource(r *http.Request, n fleet.Node, op fleet.SyncIntent) (bool, error) {
-	ctx := r.Context()
 	var spec fleet.ResourceIntent
 	if err := json.Unmarshal(op.Desired, &spec); err != nil {
 		return false, err
 	}
+	_, current, err := h.checkedSyncResource(r, n, op, spec)
+	return current, err
+}
+
+func (h *Handler) checkedSyncResource(r *http.Request, n fleet.Node, op fleet.SyncIntent, spec fleet.ResourceIntent) (ResourceSnapshot, bool, error) {
+	ctx := r.Context()
 	m, err := h.Control.Fleet.Authenticate(ctx, n, h.now())
 	if err != nil {
-		return false, err
+		return ResourceSnapshot{}, false, err
 	}
-	snapshot, err := h.ResourceSnapshot(ctx, m.OwnerID, op.ResourceID, m, h.resourceOrigin(r))
+	origin := h.resourceOrigin(r)
+	if spec.ResourceKind == fleet.SkillBundleKind && op.Domain == fleet.ConfigurationSync {
+		origin = spec.ArchiveOrigin
+	}
+	snapshot, err := h.ResourceSnapshot(ctx, m.OwnerID, op.ResourceID, m, origin)
 	var p *contract.Problem
 	if errors.As(err, &p) && (p.Status == 404 || p.Status == 422) {
-		return false, nil
+		return ResourceSnapshot{}, false, nil
 	}
-	return err == nil && snapshot.Version == spec.ResourceVersion && digest(snapshot.Content) == spec.ContentHash, err
+	return snapshot, err == nil && snapshot.Kind == spec.ResourceKind && snapshot.Version == spec.ResourceVersion && digest(snapshot.Content) == spec.ContentHash, err
 }
 
 func (h *Handler) resourceOrigin(r *http.Request) string {

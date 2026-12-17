@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 var errStoragePathForbidden = errors.New("storage path is outside the permitted directory")
@@ -24,9 +25,10 @@ type storageRoot struct {
 }
 
 type NodeSandbox struct {
-	storageDir string
-	roots      []storageRoot
-	statePaths []string
+	workspaceCommitMu sync.Mutex
+	storageDir        string
+	roots             []storageRoot
+	statePaths        []string
 }
 
 func initSandbox(cfg *Config, statePath string) (*NodeSandbox, error) {
@@ -505,6 +507,7 @@ type storageWrite struct {
 	temp      string
 	target    string
 	overwrite bool
+	condition *workspaceWriteCondition
 }
 
 func (s *NodeSandbox) prepareWrite(base, rel string, overwrite bool) (*storageWrite, error) {
@@ -537,6 +540,10 @@ func (s *NodeSandbox) prepareWrite(base, rel string, overwrite bool) (*storageWr
 		dir.Close()
 		return nil, err
 	}
+	return newStorageUpload(dir, target, overwrite)
+}
+
+func newStorageUpload(dir *os.Root, target string, overwrite bool) (*storageWrite, error) {
 	temp := storageUploadPrefix + randomID()
 	file, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -562,12 +569,19 @@ func (w *storageWrite) Close() error {
 
 func (w *storageWrite) WriteStreamAtomic(ctx context.Context, body io.Reader) (storageReceipt, error) {
 	hash := sha256.New()
+	if w.condition != nil {
+		body = io.LimitReader(body, w.condition.request.Length+1)
+	}
 	size, err := io.Copy(io.MultiWriter(w.file, hash), body)
 	if err != nil {
 		return storageReceipt{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return storageReceipt{}, err
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if w.condition != nil && (size != w.condition.request.Length || digest != w.condition.request.SHA256) {
+		return storageReceipt{}, fmt.Errorf("workspace transfer length or SHA-256 does not match its manifest: %w", errWorkspaceConflict)
 	}
 	if err := w.file.Sync(); err != nil {
 		return storageReceipt{}, err
@@ -584,6 +598,15 @@ func (w *storageWrite) WriteStreamAtomic(ctx context.Context, body io.Reader) (s
 	if err := ctx.Err(); err != nil {
 		return storageReceipt{}, err
 	}
+	if w.condition != nil {
+		// Serialize the final check and publish for competing relay requests.
+		guard := &w.condition.runtime.sandbox.workspaceCommitMu
+		guard.Lock()
+		defer guard.Unlock()
+		if err := w.condition.checkPublish(ctx, w, info); err != nil {
+			return storageReceipt{}, err
+		}
+	}
 	if w.overwrite {
 		// Root.Rename replaces an existing file on Windows as well as Unix.
 		if err := w.root.Rename(w.temp, w.target); err != nil {
@@ -591,9 +614,10 @@ func (w *storageWrite) WriteStreamAtomic(ctx context.Context, body io.Reader) (s
 		}
 		w.temp = ""
 	} else {
-		// Publish atomically via hard link when supported; fall back to Lstat+Rename on exFAT/FAT/SMB.
+		// Workspace transfers require atomic create-if-absent. Plain storage
+		// retains its Lstat+Rename fallback on filesystems without hard links.
 		if err := w.root.Link(w.temp, w.target); err != nil {
-			if errors.Is(err, os.ErrExist) {
+			if w.condition != nil || errors.Is(err, os.ErrExist) {
 				return storageReceipt{}, err
 			}
 			if _, statErr := w.root.Lstat(w.target); statErr == nil {
@@ -607,5 +631,5 @@ func (w *storageWrite) WriteStreamAtomic(ctx context.Context, body io.Reader) (s
 			w.temp = ""
 		}
 	}
-	return storageReceipt{OK: true, Size: size, SHA256: hex.EncodeToString(hash.Sum(nil)), MtimeUnixMS: info.ModTime().UnixMilli()}, nil
+	return storageReceipt{OK: true, Size: size, SHA256: digest, MtimeUnixMS: info.ModTime().UnixMilli()}, nil
 }

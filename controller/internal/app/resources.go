@@ -137,24 +137,27 @@ func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registra
 		return record, err
 	}
 	h.ResourceSnapshot = func(ctx context.Context, owner, id string, m fleet.Machine, origin string) (controlhttp.ResourceSnapshot, error) {
-		var rec resources.Record
-		sql := `SELECT record FROM aib_res_records WHERE id=$1 AND record->>'ownerId'=$2`
-		if pgutil.CurrentTransaction(ctx, a.state) != nil {
-			sql += " FOR SHARE"
-		}
-		q := pgutil.Executor(ctx, a.state)
-		err := q.QueryRow(ctx, sql, id, owner).Scan(&rec)
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && !resources.ValidConfigurationKind(rec.Kind) {
-			return controlhttp.ResourceSnapshot{}, contract.NewProblem(404, "NOT_FOUND", "Configuration was not found.")
-		}
+		// Native targets are shared by every project using this Harness.
+		rec, err := h.ConfigurationResource(ctx, owner, id, pgutil.CurrentTransaction(ctx, a.state) != nil)
 		if err != nil {
 			return controlhttp.ResourceSnapshot{}, err
+		}
+		if m.ControllerURL != "" {
+			origin = m.ControllerURL
 		}
 		content, err := db.ReadBlob(rec)
 		if err != nil {
 			return controlhttp.ResourceSnapshot{}, err
 		}
+		if rec.SkillBundle {
+			entries, err := resources.UnpackSkillTarGz(content)
+			if err != nil {
+				return controlhttp.ResourceSnapshot{}, err
+			}
+			return bundleSnapshot(rec, entries, origin)
+		}
 		if bytes.Contains(content, []byte("{{")) {
+			q := pgutil.Executor(ctx, a.state)
 			var vars resources.VariableSet
 			sql := `SELECT record FROM aib_res_config_variables WHERE id=$1`
 			if pgutil.CurrentTransaction(ctx, a.state) != nil {
@@ -167,13 +170,14 @@ func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registra
 			if err != nil {
 				return controlhttp.ResourceSnapshot{}, err
 			}
-			if m.ControllerURL != "" {
-				origin = m.ControllerURL
-			}
 			content, err = resources.RenderTemplate(rec.Kind, content, vars, secrets, m.ID, origin)
 			if err != nil {
 				return controlhttp.ResourceSnapshot{}, contract.NewProblem(422, "UNRESOLVED_CONFIGURATION_VARIABLE", err.Error())
 			}
+		}
+		if rec.Kind == "skill" && len(content) > fleet.InlineResourceLimit {
+			// A large single-file Skill uses the same bounded archive transfer.
+			return bundleSnapshot(rec, []resources.SkillFileEntry{{Path: "SKILL.md", Raw: content, IsText: true, Content: string(content)}}, "")
 		}
 		return controlhttp.ResourceSnapshot{Name: rec.Name, Kind: rec.Kind, Filename: rec.Filename, Category: resources.Category(rec), Version: int64(rec.Version), Content: content}, nil
 	}
@@ -301,34 +305,10 @@ func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registra
 		CommandSkillLocked: func(r *http.Request) (resources.CloudSkillCommandItem, error) {
 			return a.commandSkill(h, r)
 		},
-		SkillEnabledForMachine: func(rec resources.Record, machine string) bool {
-			if rec.OfficialSkill == nil {
-				return true
-			}
-			if !rec.OfficialSkill.SyncToNode {
-				return false
-			}
-			p, err := a.control.Fleet.ConfigurationPolicy(ctx, rec.OwnerID, rec.ID)
-			if err != nil || p.Version != 0 && !p.AutoSync {
-				return false
-			}
-			switch p.Scope {
-			case "all":
-				return true
-			case "machines":
-				for _, id := range p.MachineIDs {
-					if id == machine {
-						return true
-					}
-				}
-			case "harnesses":
-				for _, v := range p.Harnesses {
-					if v.MachineID == machine {
-						return true
-					}
-				}
-			}
-			return false
+		// The historical syncToNode flag controls cloud discovery and use.
+		// Native installation policies are independent and may target other machines.
+		SkillEnabledForMachine: func(rec resources.Record, _ string) bool {
+			return rec.OfficialSkill == nil || rec.OfficialSkill.SyncToNode
 		},
 		RuntimeSkillSessionLocked: func(req *http.Request) (resourceshttp.SkillSession, error) {
 			token, _ := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
@@ -376,6 +356,11 @@ func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registra
 		if err := a.state.QueryRow(ctx, `SELECT owner_id,project_id,machine_id FROM aib_cp_sessions WHERE id=$1`, id).
 			Scan(&v.OwnerID, &v.ProjectID, &v.MachineID); err != nil {
 			return ctx, err
+		}
+		if len(resources.SkillMentions(text)) > 0 {
+			if err := handler.EnsureOfficialSkills(owner); err != nil {
+				return ctx, err
+			}
 		}
 		records, err := func() ([]resources.Record, error) {
 			defer h.MessageSkillsLock()()

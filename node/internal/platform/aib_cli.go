@@ -22,7 +22,8 @@ import (
 const aibHelp = `forkself — ForkSelf project runtime
 Usage:
   forkself status [--format compact|json]
-  forkself workspace info|diff [--format compact|json]
+  forkself workspace info|diff|checkout [--format compact|json]
+      checkout initializes an empty workspace using the configured project Git repositories.
   forkself workspace fork --name NAME [--branch BRANCH] [--format compact|json]
   forkself memory index [--project ID | --library ID | --global]
   forkself memory tree [--project ID | --library ID | --global] [--root ID] [--depth N] [--tag TAG] [--headings]
@@ -34,18 +35,27 @@ Usage:
   forkself session read ID [--view turns|result|events] [--from N --to M] [--full]
   forkself session send ID --message TEXT
   forkself session targets [--machine ID] [--inspect HARNESS]
-  forkself session start --harness ID (--prompt TEXT | --prompt-file PATH) [--title TEXT] [--machine ID] [--cwd DIR] [--model ID] [--option key=val]... [--watch=true|false] [--task-key KEY]
+  forkself session start --harness ID (--prompt TEXT | --prompt-file PATH) [--title TEXT] [--machine ID] [--workspace ID] [--cwd DIR] [--model ID] [--option key=val]... [--watch=true|false] [--task-key KEY]
+      Defaults to the current logical workspace. New replicas start empty. Use files pull or workspace checkout explicitly.
       If queued=true, read hint and end this turn to release capacity. With watching=true,
       the parent resumes on a child event. Otherwise register a watch first if needed.
   forkself session watch ID
   forkself session wait ID [--timeout 20s]
   forkself session answer ID --request ID --option ID
   forkself session cancel ID
-  forkself case list [--project ID] [--status STATUS] [--query TEXT]
+  forkself case list [--project ID] [--status STATUS] [--query TEXT] [--limit N] [--after CASE_ID]
   forkself case budget [--project ID] (read only; change user and project limits in the Dashboard)
   forkself case create --title TEXT (--objective TEXT | --objective-file PATH) [--project ID] [--workspace ID]
       [--owner-session ID] [--parent-case ID] [--priority P0..P3] [--max-sessions 0..128]
-  forkself case show|work CASE_ID
+  forkself case show|work|summary CASE_ID
+  forkself case focus CASE_ID [--view mine|ready|tasks] [--limit N] [--after TASK_ID]
+  forkself timer create --message TEXT (--at RFC3339 | --after DURATION | --cron EXPR --tz ZONE)
+  forkself resident list
+  forkself resident create --name TEXT --instructions TEXT
+  forkself resident ensure ROLE_ID
+  forkself timer list
+  forkself timer pause|resume|cancel TIMER_ID
+  forkself task show TASK_ID --case CASE_ID [--limit N] [--after FINDING_ID]
   forkself case ask CASE_ID --text QUESTION
   forkself case answer INTERACTION_ID --text ANSWER
   forkself case escalate INTERACTION_ID --text REASON
@@ -73,6 +83,14 @@ Usage:
   forkself automation rollback --target-version N --expected-version M [--project ID | --personal | --system]
   forkself skill list
   forkself skill pull SLUG_OR_ID [--dest DIR]
+  forkself files list [PATH] [--machine ID | --workspace ID | --against ID]
+  forkself files diff [PATH] (--machine ID | --workspace ID | --against ID) [--details] [--changed-only]
+  forkself files push PATH (--machine ID | --workspace ID) [--changed-only] [--expect-sha256 HASH]
+  forkself files pull PATH (--machine ID | --workspace ID | --against ID) [--changed-only] [--expect-sha256 HASH]
+  forkself files send PATH --to SESSION_ID [--name NAME]
+  forkself files publish PATH --name NAME
+  forkself files inbox
+      Paths are workspace-relative. Directories are recursive. Transfers skip conflicts and never delete files.
   forkself file list [--project ID | --personal]
   forkself file upload PATH [--name NAME] [--project ID | --personal]
   forkself file download ID --out PATH
@@ -384,11 +402,14 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	if domain == "workspace" {
 		return runAIBWorkspace(ctx, args, out)
 	}
+	if domain == "files" {
+		return runAIBFiles(ctx, args, out)
+	}
 	if domain == "git-credential" {
 		return runAIBGitCredential(ctx, args, in, out)
 	}
 	action := ""
-	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" {
+	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" || domain == "timer" || domain == "resident" {
 		if len(args) == 0 {
 			return errors.New("missing subcommand; run forkself --help")
 		}
@@ -404,6 +425,12 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	}
 	if domain == "automation" {
 		return runAIBAutomation(ctx, action, args, in, out)
+	}
+	if domain == "resident" {
+		return runAIBResident(ctx, action, args, out)
+	}
+	if domain == "timer" {
+		return runAIBTimer(ctx, action, args, out)
 	}
 	if domain == "case" || domain == "task" || domain == "review" {
 		return runAIBCase(ctx, domain, action, args, in, out)

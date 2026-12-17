@@ -25,6 +25,14 @@ func (r *Repository) Role(ctx context.Context, user, project string) (Role, erro
 	return roleFor(ctx, pgutil.Executor(ctx, r.pool), user, project)
 }
 
+func (r *Repository) CheckoutManifest(ctx context.Context, user, project string) (*RepoManifest, error) {
+	var config ProjectConfig
+	err := pgutil.Executor(ctx, r.pool).QueryRow(ctx, `SELECT p.record FROM aib_cp_projects p
+        JOIN aib_cp_project_members m ON m.project_id=p.id
+        WHERE p.id=$1 AND m.user_id=$2 AND m.role IN ('owner','admin','editor') FOR SHARE OF p`, project, user).Scan(&config)
+	return config.RepoManifest, notFound(err)
+}
+
 type Member struct {
 	User     User      `json:"user"`
 	Role     Role      `json:"role"`

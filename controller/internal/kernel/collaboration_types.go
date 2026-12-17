@@ -15,7 +15,21 @@ type CollaborationAccess interface {
 	CheckWorkWorkspaceTx(ctx context.Context, tx pgx.Tx, a Actor, projectID, workspaceID string) error
 }
 
-type Collaboration struct{ Access CollaborationAccess }
+type Collaboration struct {
+	Access  CollaborationAccess
+	Compact bool
+	Publish WorkPublisher
+}
+
+// WorkPublisher records the business event and its collaboration recipients
+// in the mutation transaction. Details and role checks stay in the Case store.
+type WorkPublisher func(context.Context, pgx.Tx, WorkEvent) error
+
+type WorkEvent struct {
+	ProjectID, CreatorID, CaseID, Kind, SubjectID string
+	Seq                                           int64
+	Recipients                                    []string
+}
 
 type WorkCreate struct {
 	ProjectID      string `json:"projectId,omitempty"`
@@ -147,9 +161,14 @@ type BoardReview struct {
 }
 
 type BoardDetail struct {
-	Case        BoardCase         `json:"case"`
-	Sessions    []BoardSession    `json:"sessions"`
-	Tasks       []BoardTask       `json:"tasks"`
-	Submissions []BoardSubmission `json:"submissions"`
-	Reviews     []BoardReview     `json:"reviews"`
+	Partial            bool              `json:"partial,omitempty"`
+	Next               string            `json:"next,omitempty"`
+	ParentTaskID       string            `json:"parentTaskId,omitempty"`
+	Findings           []BoardTask       `json:"findings,omitempty"`
+	SummariesShortened bool              `json:"summariesShortened,omitempty"`
+	Case               BoardCase         `json:"case"`
+	Sessions           []BoardSession    `json:"sessions"`
+	Tasks              []BoardTask       `json:"tasks"`
+	Submissions        []BoardSubmission `json:"submissions"`
+	Reviews            []BoardReview     `json:"reviews"`
 }

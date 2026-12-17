@@ -151,7 +151,7 @@ describe('workspace filters', () => {
     view.rerender(<WorkspaceRail {...input} />)
     expect(screen.queryByText('未同步的项目会话')).toBeNull()
     expect(screen.getByText(history.title)).toBeTruthy()
-    expect(screen.getAllByText(arriving.title)).toHaveLength(1)
+    expect(screen.getAllByText(arriving.title)).toHaveLength(2)
     expect(screen.queryByText(firstMachine.name)).toBeNull()
     view.rerender(<WorkspaceRail {...input} collapsed />)
     expect(screen.queryByRole('button', { name: firstMachine.name })).toBeNull()
@@ -552,8 +552,19 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.queryByRole('tooltip')).toBeNull()
     fireEvent.mouseLeave(projectFilter)
 
-    // All 3 categories coexist in one unified tree without duplicating sessions
-    expect(screen.getAllByRole('button', { name: projectSession.title })).toHaveLength(1)
+    // The same conversation opens from either entry point.
+    const projectGroup = within(screen.getByRole('group', { name: `${project.name} 的会话` }))
+    const machineGroup = within(screen.getByRole('group', { name: `${firstMachine.name} 的会话` }))
+    const projectLink = projectGroup.getByRole('button', { name: projectSession.title })
+    const machineLink = machineGroup.getByRole('button', { name: projectSession.title })
+    expect(projectLink.getAttribute('aria-describedby')).not.toBe(machineLink.getAttribute('aria-describedby'))
+    fireEvent.click(projectLink)
+    fireEvent.click(machineLink)
+    expect(current.onOpen.mock.calls).toEqual([
+      [{ kind: 'session', sessionId: projectSession.id }],
+      [{ kind: 'session', sessionId: projectSession.id }],
+    ])
+    current.onOpen.mockClear()
     expect(screen.getAllByRole('button', { name: personalSession.title })).toHaveLength(1)
     expect(screen.getByRole('button', { name: /已归档/ })).toBeTruthy()
 
@@ -562,15 +573,15 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(current.onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'new', projectId: project.id })
     fireEvent.click(screen.getByRole('button', { name: `查看 ${project.name} 详情` }))
     expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'project', projectId: project.id })
-    expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: projectSession.title })).toHaveLength(2)
 
     // Folding project group via expander hides its sessions while keeping machine sessions visible
     fireEvent.click(screen.getByRole('button', { name: `收起 ${project.name}` }))
-    expect(screen.queryByRole('button', { name: projectSession.title })).toBeNull()
+    expect(screen.getByRole('button', { name: projectSession.title })).toBe(machineLink)
     expect(screen.getByRole('button', { name: personalSession.title })).toBeTruthy()
     expect(current.onOpen).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: `展开 ${project.name}` }))
-    expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: projectSession.title })).toHaveLength(2)
 
     // Toggling off 展示归档 hides the 已归档 tree node; toggling back reveals it
     fireEvent.click(archivedFilter)
@@ -579,11 +590,11 @@ describe('workspace resource rail accessibility, permanent search and navigation
     fireEvent.click(archivedFilter)
     expect(screen.getByRole('button', { name: /已归档/ })).toBeTruthy()
 
-    // Toggling off 展示项目 hides project nodes and falls back project sessions under their machine
+    // Hiding projects leaves the machine entry intact.
     fireEvent.click(projectFilter)
     expect(projectFilter.getAttribute('aria-pressed')).toBe('false')
     expect(screen.queryByRole('button', { name: project.name })).toBeNull()
-    expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
+    expect(screen.getByRole('button', { name: projectSession.title })).toBe(machineLink)
 
     // Session menu groups directional splits inside 分屏打开 submenu
     fireEvent.click(screen.getByRole('button', { name: `${personalSession.title} 打开方式` }))
@@ -640,16 +651,22 @@ describe('workspace resource rail accessibility, permanent search and navigation
       />,
     )
 
-    // With 项目 enabled by default: both idleChild and crossMachineChild share project.id and group under parentSession (collapsed by default); orphanChild (archived parent) renders under its machine.
+    // A remote child remains reachable on its own machine even when its project parent is folded.
+    const projectGroup = within(screen.getByRole('group', { name: `${project.name} 的会话` }))
+    const local = within(screen.getByRole('group', { name: `${firstMachine.name} 的会话` }))
+    const remote = within(screen.getByRole('group', { name: `${secondMachine.name} 的会话` }))
     expect(screen.queryByRole('button', { name: idleChild.title })).toBeNull()
-    expect(screen.queryByRole('button', { name: crossMachineChild.title })).toBeNull()
+    expect(projectGroup.queryByRole('button', { name: crossMachineChild.title })).toBeNull()
+    expect(remote.getByRole('button', { name: crossMachineChild.title })).toBeTruthy()
+    expect(local.queryByRole('button', { name: crossMachineChild.title })).toBeNull()
     expect(screen.getByRole('button', { name: orphanChild.title })).toBeTruthy()
 
     const toggle = screen.getByRole('button', { name: `展开 ${parentSession.title} 的 2 个子会话` })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(toggle)
-    expect(screen.getByRole('button', { name: idleChild.title })).toBeTruthy()
-    expect(screen.getByRole('button', { name: crossMachineChild.title })).toBeTruthy()
+    expect(projectGroup.getByRole('button', { name: idleChild.title })).toBeTruthy()
+    expect(local.queryByRole('button', { name: idleChild.title })).toBeNull()
+    expect(projectGroup.getByRole('button', { name: crossMachineChild.title })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: `收起 ${parentSession.title} 的 2 个子会话` }))
     expect(screen.queryByRole('button', { name: idleChild.title })).toBeNull()
 
@@ -661,7 +678,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
         onHandoffSession={onHandoffSession}
       />,
     )
-    expect(screen.getByRole('button', { name: idleChild.title })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: idleChild.title })).toHaveLength(2)
 
     // Auto-expands when child has unread results
     view.rerender(
@@ -672,7 +689,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
         onHandoffSession={onHandoffSession}
       />,
     )
-    expect(screen.getByRole('button', { name: idleChild.title })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: idleChild.title })).toHaveLength(2)
 
     // Auto-expands when child is selected
     view.rerender(
@@ -683,7 +700,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
         onHandoffSession={onHandoffSession}
       />,
     )
-    expect(screen.getByRole('button', { name: idleChild.title })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: idleChild.title })).toHaveLength(2)
 
     // Toggling off 展示项目 scopes sessions per machine: crossMachineChild appears independently on machine-b while machine-a groups idleChild under parentSession
     fireEvent.click(screen.getByRole('button', { name: '展示项目' }))
@@ -818,12 +835,16 @@ describe('workspace resource rail accessibility, permanent search and navigation
     // Project pinned resident tree renders above ordinary session; activeSessionId is NOT duplicated
     const routerBtn = screen.getByRole('button', { name: '项目总 Router' })
     const healerBtn = screen.getByRole('button', { name: '排障自愈专家' })
-    const workerBtn = screen.getByRole('button', { name: delegatedWorker.title })
-    const ordinaryBtn = screen.getByRole('button', { name: ordinaryProjectSession.title })
+    const projectGroup = within(screen.getByRole('group', { name: `${project.name} 的会话` }))
+    const workerBtn = projectGroup.getByRole('button', { name: delegatedWorker.title })
+    const ordinaryBtn = projectGroup.getByRole('button', { name: ordinaryProjectSession.title })
 
-    expect(screen.queryByRole('button', { name: routerActiveSession.title })).toBeNull()
-    expect(screen.queryByRole('button', { name: healerActiveSession.title })).toBeNull()
-    expect(screen.getAllByRole('button', { name: delegatedWorker.title })).toHaveLength(1)
+    expect(projectGroup.queryByRole('button', { name: routerActiveSession.title })).toBeNull()
+    expect(projectGroup.queryByRole('button', { name: healerActiveSession.title })).toBeNull()
+    expect(projectGroup.getAllByRole('button', { name: delegatedWorker.title })).toHaveLength(1)
+    const machineGroup = within(screen.getByRole('group', { name: `${firstMachine.name} 的会话` }))
+    expect(machineGroup.getByRole('button', { name: healerActiveSession.title })).toBeTruthy()
+    expect(machineGroup.getByRole('button', { name: delegatedWorker.title })).toBeTruthy()
 
     // Verify ordering: Router precedes ordinary session; worker is nested under healer
     expect(Boolean(routerBtn.compareDocumentPosition(ordinaryBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
@@ -918,7 +939,8 @@ describe('workspace resource rail accessibility, permanent search and navigation
     )
 
     // Live epoch-2 session is deduplicated and not repeated in ordinary list
-    expect(screen.queryByRole('button', { name: liveEpoch2Session.title })).toBeNull()
+    const projectGroup = within(screen.getByRole('group', { name: `${project.name} 的会话` }))
+    expect(projectGroup.queryByRole('button', { name: liveEpoch2Session.title })).toBeNull()
     const routerBtn = screen.getByRole('button', { name: '项目总 Router' })
     expect(routerBtn.getAttribute('aria-current')).toBe('page')
     expect(routerBtn.textContent).toContain('休眠')
@@ -927,7 +949,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
     // Child worker spawned by live epoch-2 session is nested beneath 项目总 Router
     const routerGroup = screen.getByRole('group', { name: '项目总 Router 的下级节点与子会话' })
     expect(within(routerGroup).getByRole('button', { name: workerUnderEpoch2.title })).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: workerUnderEpoch2.title })).toHaveLength(1)
+    expect(projectGroup.getAllByRole('button', { name: workerUnderEpoch2.title })).toHaveLength(1)
 
     // Clicking opens with aligned activeSessionId & epoch
     fireEvent.click(routerBtn)
@@ -1043,7 +1065,8 @@ describe('workspace resource rail accessibility, permanent search and navigation
     )
 
     // 1. Active session right-click: split open, popout, archive (preventing native menu)
-    const sessionRow = screen.getByRole('button', { name: projectSession.title }).closest('.nav-tree-row')!
+    const projectGroup = within(screen.getByRole('group', { name: `${project.name} 的会话` }))
+    const sessionRow = projectGroup.getByRole('button', { name: projectSession.title }).closest('.nav-tree-row')!
     const ctxEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 })
     sessionRow.dispatchEvent(ctxEvent)
     expect(ctxEvent.defaultPrevented).toBe(true)
@@ -1083,10 +1106,10 @@ describe('workspace resource rail accessibility, permanent search and navigation
 
     fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
     fireEvent.click(await screen.findByRole('menuitem', { name: '收起项目列表' }))
-    expect(screen.queryByRole('button', { name: projectSession.title })).toBeNull()
+    expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
     fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
     fireEvent.click(await screen.findByRole('menuitem', { name: '展开项目列表' }))
-    expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: projectSession.title })).toHaveLength(2)
 
     // 3. Resident Agent right-click shares ActionMenu items (open, split, edit, rollover, toggle, delete)
     const agentRow = screen.getByRole('button', { name: agent.name }).closest('.nav-tree-row')!

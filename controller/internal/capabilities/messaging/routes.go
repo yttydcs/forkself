@@ -53,7 +53,7 @@ func (d *Store) refreshConsumerIndex(ctx context.Context) error {
  UNION ALL
  SELECT 'event_source',es.id,es.scope,es.project_id,es.owner_id,'{}',es.origin_kind,es.origin_ref
  FROM aib_event_subscriptions sub JOIN aib_event_sources es ON es.id=sub.source_id
- WHERE sub.enabled AND NOT sub.paused_auth AND es.deleted_at IS NULL`)
+ WHERE sub.enabled AND NOT sub.paused_auth AND es.deleted_at IS NULL AND es.origin_kind<>'timer'`)
 	if err != nil {
 		return err
 	}
@@ -435,6 +435,9 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 	var explicitCaseRoute, explicitCoordinator bool
 	cooldowns := map[string]bool{}
 	for _, c := range candidates {
+		if c.targetKind == "session" && in.workRecipients[c.targetID] {
+			continue
+		}
 		if in.caseStage != "" {
 			if !(c.targetKind == in.caseStage || in.caseStage == "human" && c.targetKind == "channel") || c.deliveryClass != "interaction" {
 				continue

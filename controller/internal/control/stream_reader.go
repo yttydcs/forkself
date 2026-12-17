@@ -85,7 +85,7 @@ func (s *Service) ReadOverview(ctx context.Context, actor stream.Actor, changes 
             SELECT 1 FROM aib_cp_machines m WHERE id=ANY($1) AND owner_id=$2
             UNION ALL SELECT 1 FROM aib_cp_project_members p JOIN aib_cp_workspaces w ON w.project_id=p.project_id
                 WHERE p.user_id=$2 AND w.machine_id=ANY($1) AND NOT w.deleted
-            UNION ALL SELECT 1 FROM aib_cp_project_members p JOIN aib_cp_locations l ON l.project_id=p.project_id
+            UNION ALL SELECT 1 FROM aib_cp_project_members p JOIN aib_cp_bound_locations l ON l.project_id=p.project_id
                 WHERE p.user_id=$2 AND l.machine_id=ANY($1))`, machines, actor.UserID).Scan(&out.Machines)
 	})
 	return out, err

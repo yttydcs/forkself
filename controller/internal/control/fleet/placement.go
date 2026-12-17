@@ -110,6 +110,8 @@ func eligible(m Machine, q PlacementQuery) bool {
 }
 
 func placementRows(ctx context.Context, db pgutil.DB, q PlacementQuery, id string, now time.Time, requireCapacity bool) ([]MachineCandidate, error) {
+	// Inventory (nil cutoff) includes replicas. A live Case must pin one by
+	// workspace ID because its internal Location provides no default cwd.
 	var cutoff *time.Time
 	if q.Kind != "" {
 		t := now.Add(-onlineTTL)
@@ -121,8 +123,9 @@ func placementRows(ctx context.Context, db pgutil.DB, q PlacementQuery, id strin
  ($2='personal' AND $4='' AND m.owner_id=$3) OR
  ($2='system' AND $4='' AND EXISTS(SELECT 1 FROM aib_cp_users WHERE id=$3 AND is_site_admin)) OR
  ($2='project' AND EXISTS(SELECT 1 FROM aib_cp_project_members WHERE user_id=$3 AND project_id=$4 AND role<>'viewer')
- AND (EXISTS(SELECT 1 FROM aib_cp_locations WHERE project_id=$4 AND machine_id IN(m.id,m.cluster_id))
- OR EXISTS(SELECT 1 FROM aib_cp_workspaces WHERE project_id=$4 AND NOT deleted AND machine_id IN(m.id,m.cluster_id)))))
+ AND (EXISTS(SELECT 1 FROM aib_cp_bound_locations WHERE project_id=$4 AND machine_id IN(m.id,m.cluster_id))
+ OR EXISTS(SELECT 1 FROM aib_cp_workspaces WHERE project_id=$4 AND NOT deleted AND machine_id IN(m.id,m.cluster_id)
+   AND (NOT auto_directory OR $5<>'' OR $6::timestamptz IS NULL)))))
  AND ($5='' OR EXISTS(SELECT 1 FROM aib_cp_workspaces w WHERE w.id=$5 AND NOT w.deleted AND NOT w.needs_rebuild AND w.status='ready' AND w.pending_command_id IS NULL
  AND w.machine_id IN(m.id,m.cluster_id) AND (w.worker_machine_id IS NULL OR (w.worker_machine_id=m.id AND w.worker_instance_id=m.instance_id))
  AND w.project_id=$4 AND ($4<>'' OR w.owner_id=$3)))`, id, q.Scope, q.RunAs, q.ProjectID, q.WorkspaceID, cutoff)

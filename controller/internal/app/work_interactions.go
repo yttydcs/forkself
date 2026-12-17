@@ -214,12 +214,26 @@ func currentWorkReminder(ctx context.Context, tx pgx.Tx, session sessions.Sessio
 	if (entry.Source != "work_case" && entry.Source != "messaging") || len(entry.Attributes) == 0 {
 		return true, nil
 	}
-	var ref workInteractionRef
+	var ref struct {
+		workInteractionRef
+		EventID     string `json:"id"`
+		SubjectKind string `json:"subjectKind"`
+		SubjectID   string `json:"subjectId"`
+		SourceID    string `json:"sourceId"`
+	}
 	if err := json.Unmarshal(entry.Attributes, &ref); err != nil {
 		return false, err
 	}
+	if entry.Source == "messaging" && ref.SubjectKind == "timer" && ref.SourceID == "evsrc_"+ref.SubjectID {
+		scope := timerScope(session)
+		message, err := messaging.CurrentTimerMessageTx(ctx, tx, scope, ref.SubjectID, ref.EventID)
+		if err != nil || message == "" || message != entry.Text {
+			return false, err
+		}
+		return timerRecipient(ctx, tx, scope, session.ID)
+	}
 	if entry.Source == "work_case" && ref.Failure != nil {
-		return currentFailedAssignment(ctx, tx, ref, session.ID)
+		return currentFailedAssignment(ctx, tx, ref.workInteractionRef, session.ID)
 	}
 	if ref.DeliveryID == "" {
 		return true, nil

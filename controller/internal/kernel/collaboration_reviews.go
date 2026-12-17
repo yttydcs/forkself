@@ -63,7 +63,7 @@ func (s Collaboration) SubmitTx(ctx context.Context, tx pgx.Tx, a Actor, id, tas
 	if !workText(in.ArtifactRef, 2048) || !workText(in.Summary, 32000) {
 		return BoardDetail{}, invalid("An artifact reference and submission summary are required")
 	}
-	w, e := s.lock(ctx, tx, a, id)
+	w, e := s.lockTask(ctx, tx, a, id, taskID, "")
 	if e != nil {
 		return BoardDetail{}, e
 	}
@@ -181,7 +181,7 @@ func (s Collaboration) ReassignTx(ctx context.Context, tx pgx.Tx, a Actor, id, r
 	if !workText(in.Reason, 4096) || in.SessionID == "" {
 		return BoardDetail{}, invalid("Supply a new reviewer and a reason")
 	}
-	w, e := s.lock(ctx, tx, a, id, in.SessionID)
+	w, e := s.lockTask(ctx, tx, a, id, "", reviewID, in.SessionID)
 	if e != nil {
 		return BoardDetail{}, e
 	}
@@ -311,7 +311,7 @@ func (s Collaboration) DecideTx(ctx context.Context, tx pgx.Tx, a Actor, id, rev
 	default:
 		return BoardDetail{}, invalid("Choose approve or changes_requested")
 	}
-	w, e := s.lock(ctx, tx, a, id)
+	w, e := s.lockTask(ctx, tx, a, id, "", reviewID)
 	if e != nil {
 		return BoardDetail{}, e
 	}

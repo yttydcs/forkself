@@ -179,7 +179,7 @@ func (r *Repository) Queue(ctx context.Context, req Request, authorize Authorize
 		default:
 			payload["workspace"] = w.Workspace
 		}
-		if req.Kind == Prepare && len(w.BootstrapManifest) > 0 {
+		if req.Kind == Prepare && payload["explicitCheckout"] != true && len(w.BootstrapManifest) > 0 {
 			payload["repoManifest"] = w.BootstrapManifest
 			payload["createDirectory"] = true
 		}
@@ -234,11 +234,13 @@ func (r *Repository) Settle(ctx context.Context, node Node, id string, result Re
 		}
 		var workspaceID string
 		var kind Kind
-		err = tx.QueryRow(ctx, `SELECT workspace_id,kind FROM aib_cp_commands WHERE id=$1 AND machine_id=$2
+		var explicitCheckout bool
+		err = tx.QueryRow(ctx, `SELECT workspace_id,kind,coalesce(record#>>'{command,payload,explicitCheckout}'='true',false)
+            FROM aib_cp_commands WHERE id=$1 AND machine_id=$2
             AND instance_id=$3 AND workspace_id IS NOT NULL AND NOT retired AND result IS NULL
             AND (depends_on IS NULL OR EXISTS(SELECT 1 FROM aib_cp_commands d
                 WHERE d.id=aib_cp_commands.depends_on AND d.result->>'ok'='true'))`, id, node.MachineID, node.InstanceID).
-			Scan(&workspaceID, &kind)
+			Scan(&workspaceID, &kind, &explicitCheckout)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return stale()
 		}
@@ -263,6 +265,9 @@ func (r *Repository) Settle(ctx context.Context, node Node, id string, result Re
 					return err
 				}
 			}
+		} else if explicitCheckout && kind == Prepare && !result.OK && w.Status == "ready" {
+			// Rejecting a checkout (e.g. a non-empty directory) must not disable a live workspace.
+			w.Error = result.Error
 		} else if err := applyResult(&w, kind, result, windows); err != nil {
 			return err
 		}

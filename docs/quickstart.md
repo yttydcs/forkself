@@ -4,7 +4,7 @@
 
 Run these commands from the repository root. You'll need Docker with a version of Compose that supports [`up --wait`](https://docs.docker.com/reference/cli/docker/compose/up/). Compose starts PostgreSQL 16, the Controller and the Dashboard. Install Go 1.26 or newer when you're ready to connect a local Node.
 
-Upgrading? Read [Existing installations](#existing-installations) first. To try `$case-drive`, you can [enable official skills](#official-skills) before the first start.
+Upgrading? Read [Existing installations](#existing-installations) first. The [official skills](#official-skills) are bundled with the Controller.
 
 ## 1. Start the Dashboard
 
@@ -69,13 +69,17 @@ Before starting a conversation, install and sign in to a supported agent such as
 
 ## Official skills
 
-To use `$case-drive` and `$kb-curator`, add this setting to `.env` and rerun the startup command. The Controller loads its bundled skills and periodically checks GitHub for updates. Leaving this source unset keeps it disabled.
+The Controller includes `$case-drive`, `$kb-curator`, `$team-management`, `$continuous-work` and `$large-scale`. Each account can turn individual workflows off across projects. Start Case management explicitly. Project skills load on demand. Only personal skills can be installed into a native client, including all bundled files. Turning off native sync leaves existing files in place.
+
+Leave the source unset for offline use. Set `FORKSELF_OFFICIAL_SKILLS_REPO=off` to stop automatic provisioning. To check GitHub for updates, add this setting to `.env` and rerun the startup command.
 
 ```dotenv
 FORKSELF_OFFICIAL_SKILLS_REPO=https://github.com/yttydcs/forkself-skills
 ```
 
 In a supported session, ask the agent to run `forkself status` to check its project identity. From a regular terminal, use `forkself-node forkself --help` to browse the commands. Project access requires authentication.
+
+See [Cross-machine delegation and file delivery](cross-machine.md) to start a session on another Node, compare directories and transfer selected files.
 
 ## Existing installations
 

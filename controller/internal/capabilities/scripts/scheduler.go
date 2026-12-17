@@ -60,7 +60,7 @@ func (s *Store) fireDueScripts(ctx context.Context, rt Runtime) error {
 		}
 		for _, d := range due {
 			run := ScriptRun{Scope: d.Scope, TriggeredByUser: d.AuthorizedBy, OwnerID: d.OwnerID, AuthorizedBy: d.AuthorizedBy, ProjectID: d.ProjectID}
-			next, parseErr := nextScriptFire(d.CronExpr, d.CronTZ, now)
+			next, parseErr := NextCronFire(d.CronExpr, d.CronTZ, now)
 			if parseErr != nil || !rt.Authorized(run) {
 				if _, err := tx.Exec(ctx, "UPDATE aib_scripts SET cron_enabled=false,next_fire_at=NULL WHERE id=$1", d.ID); err != nil {
 					return err

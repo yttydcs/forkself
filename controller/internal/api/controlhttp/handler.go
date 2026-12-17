@@ -3,6 +3,7 @@ package controlhttp
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -54,6 +55,9 @@ type Handler struct {
 	GitCredential         GitCredential
 	WorkspaceCredentials  WorkspaceCredentials
 	Assets                AssetLookup
+	WorkspaceFiles        control.WorkspaceRelay
+	FileAssets            *resources.Store
+	FileCipher            cipher.AEAD
 	MessageReferences     ReferencedResources
 	PrefetchReferences    PrefetchReferences
 	PrefetchSkills        PrefetchSkills
@@ -100,6 +104,7 @@ func (h *Handler) Register(r api.Registrar) {
 	h.registerRemote(r)
 	h.registerResident(r)
 	h.registerRuntime(r)
+	h.registerWorkspaceFiles(r)
 	h.registerRuntimeInventory(r)
 	r.HandleHTTP("GET /api/v1/stream", h.Control.StreamHandler(h.AllowsOrigin, h.security.cookie).ServeHTTP)
 }

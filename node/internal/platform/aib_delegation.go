@@ -9,10 +9,21 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 type aibOptions map[string]string
+
+func aibMachineSelector(dest *string) func(string) error {
+	return func(value string) error {
+		if value == "" || len(value) > 256 || !utf8.ValidString(value) || strings.TrimSpace(value) != value || strings.ContainsFunc(value, unicode.IsControl) {
+			return errors.New("use a machine ID or a unique machine name")
+		}
+		*dest = value
+		return nil
+	}
+}
 
 func (o *aibOptions) String() string { return "" }
 func (o *aibOptions) Set(value string) error {
@@ -31,7 +42,7 @@ func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Re
 	f := flag.NewFlagSet("forkself session "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json output")
-	var id, machine, harness, inspect, cwd, title, model, prompt, promptFile, request, option string
+	var id, machine, workspace, harness, inspect, cwd, title, model, prompt, promptFile, request, option string
 	var options aibOptions
 	watch := true
 	var taskKey string
@@ -39,15 +50,16 @@ func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Re
 	timeout := 20 * time.Second
 	switch action {
 	case "targets":
-		f.StringVar(&machine, "machine", "", "filter by machine ID")
-		f.StringVar(&inspect, "inspect", "", "inspect the Harness's real models and config options")
+		f.Func("machine", "filter by machine ID or unique name", aibMachineSelector(&machine))
+		f.StringVar(&inspect, "inspect", "", "filter to machines with this available Harness")
 	case "start":
 		f.StringVar(&harness, "harness", "", "required Harness ID")
 		f.StringVar(&prompt, "prompt", "", "initial prompt (choose prompt or prompt-file)")
 		f.StringVar(&promptFile, "prompt-file", "", "UTF-8 prompt file, or - for stdin")
 		f.StringVar(&title, "title", "", "child session title")
-		f.StringVar(&machine, "machine", "", "target machine (defaults to capability routing)")
-		f.StringVar(&cwd, "cwd", "", "working directory (defaults to scoped inheritance)")
+		f.Func("machine", "target machine ID or unique name (defaults to this session's machine)", aibMachineSelector(&machine))
+		f.StringVar(&workspace, "workspace", "", "target workspace ID or logical workspace ID (defaults to this session's logical workspace)")
+		f.StringVar(&cwd, "cwd", "", "exact target directory for an existing workspace")
 		f.StringVar(&model, "model", "", "native model ID")
 		f.Var(&options, "option", "native config key=val; repeat for multiple options")
 		f.StringVar(&taskKey, "task-key", "", "stable task key for delegation retries")
@@ -74,6 +86,12 @@ func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Re
 			usage += " ID"
 		}
 		io.WriteString(out, "Usage: "+usage+" [flags]\n")
+		if action == "targets" {
+			io.WriteString(out, "Choose a workspaceId for a specific directory, or select a machine with canCreate to prepare an empty replica.\n")
+		}
+		if action == "start" {
+			io.WriteString(out, "Delegation does not clone Git repositories or copy files. Use workspace checkout or files pull explicitly.\n")
+		}
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -105,11 +123,18 @@ func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Re
 		body = nil
 	case "start":
 		promptSet := false
+		workspaceSet := false
 		f.Visit(func(v *flag.Flag) {
 			if v.Name == "prompt" {
 				promptSet = true
 			}
+			if v.Name == "workspace" {
+				workspaceSet = true
+			}
 		})
+		if workspaceSet && !safeID.MatchString(workspace) {
+			return errors.New("--workspace requires a valid workspace ID")
+		}
 		if harness == "" || promptSet == (promptFile != "") {
 			return errors.New("start requires --harness and exactly one of --prompt or --prompt-file")
 		}
@@ -149,6 +174,9 @@ func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Re
 			worktree = true
 		}
 		start := map[string]any{"worktree": worktree, "uncommittedPatch": patch, "harnessId": harness, "prompt": prompt, "title": title, "machineId": machine, "cwd": cwd, "modelId": model, "configOptions": options, "watch": watch}
+		if workspaceSet {
+			start["workspaceId"] = workspace
+		}
 		if taskKey != "" {
 			if !aibRouteKey.MatchString(taskKey) {
 				return errors.New("--task-key must contain 1 to 120 letters, digits, or one of _ . : / -")

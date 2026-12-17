@@ -210,6 +210,7 @@ func LoadEvent(ctx context.Context, db pgutil.DB, id string) (PlatformEvent, err
 }
 
 type EventInput struct {
+	workRecipients                                              map[string]bool
 	threadRouteMatched                                          *bool
 	threadSessionID, threadRouteTargetID, threadCaseID          string
 	Severity                                                    string `json:"severity,omitempty"`
@@ -521,7 +522,7 @@ func (s *Store) enqueueEventDeliveries(ctx context.Context, tx pgx.Tx, src Event
 	enqueueAt := s.now().UTC()
 	batch := &pgx.Batch{}
 	for _, sub := range subs {
-		if in.caseStage != "" || !MatchesEvent(sub.Filter, e) {
+		if in.caseStage != "" || sub.TargetKind == "session" && in.workRecipients[sub.TargetID] || !MatchesEvent(sub.Filter, e) {
 			continue
 		}
 		delivery, err := newID("dlv_")
@@ -531,8 +532,11 @@ func (s *Store) enqueueEventDeliveries(ctx context.Context, tx pgx.Tx, src Event
 		batch.Queue(`INSERT INTO aib_event_deliveries(id,event_id,subscription_id,source_id,target_kind,target_id,lane,status,next_retry_at,created_at,updated_at)
   VALUES($1,$2,$3,$4,$5,$6,'realtime','pending',$7,$7,$7)`, delivery, e.ID, sub.ID, src.ID, sub.TargetKind, sub.TargetID, enqueueAt)
 	}
-	if err := enqueueRouteDeliveriesTx(ctx, tx, batch, src, e, in, enqueueAt); err != nil {
-		return err
+	// A private timer can wake only the subscription of its creator.
+	if src.OriginKind != "timer" {
+		if err := enqueueRouteDeliveriesTx(ctx, tx, batch, src, e, in, enqueueAt); err != nil {
+			return err
+		}
 	}
 	return tx.SendBatch(ctx, batch).Close()
 }

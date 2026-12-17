@@ -38,6 +38,7 @@ type SessionRef struct {
 
 type Workspace struct {
 	ID                  string         `json:"id"`
+	LogicalWorkspaceID  string         `json:"logicalWorkspaceId,omitempty"`
 	ProjectID           string         `json:"projectId"`
 	IsPersonal          bool           `json:"isPersonal,omitempty"`
 	IsDefault           bool           `json:"isDefault,omitempty"`
@@ -65,6 +66,7 @@ type Workspace struct {
 
 type Record struct {
 	Workspace
+	AutoDirectory      bool            `json:"-"`
 	OwnerID            string          `json:"-"`
 	WorkerMachineID    string          `json:"-"`
 	WorkerInstanceID   string          `json:"-"`
@@ -90,17 +92,17 @@ type Scope struct {
 func (w Record) scope() Scope { return Scope{w.ProjectID, w.OwnerID, w.MachineID, w.Path} }
 
 const workspaceColumns = `id,project_id,owner_id,machine_id,coalesce(worker_machine_id,''),coalesce(worker_instance_id,''),coalesce(pending_command_id,''),
-    version,is_default,needs_rebuild,status,path,updated_at,record`
+    version,is_default,needs_rebuild,status,path,updated_at,record,coalesce(logical_workspace_id,''),auto_directory`
 
 func readWorkspace(row pgx.Row) (Record, error) {
 	var w Record
 	var data workspacePayload
-	var id, project, machine, status, cwd string
+	var id, project, machine, status, cwd, logical string
 	var version int64
 	var isDefault, rebuild bool
 	var updated time.Time
 	err := row.Scan(&id, &project, &w.OwnerID, &machine, &w.WorkerMachineID, &w.WorkerInstanceID, &w.PendingCommandID,
-		&version, &isDefault, &rebuild, &status, &cwd, &updated, &data)
+		&version, &isDefault, &rebuild, &status, &cwd, &updated, &data, &logical, &w.AutoDirectory)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Record{}, missing()
 	}
@@ -109,6 +111,7 @@ func readWorkspace(row pgx.Row) (Record, error) {
 	}
 	w.Workspace, w.BootstrapManifest, w.IncludeUncommitted = data.Workspace, data.BootstrapManifest, data.IncludeUncommitted
 	w.ID, w.ProjectID, w.MachineID, w.Path, w.Status = id, project, machine, cwd, status
+	w.LogicalWorkspaceID = logical
 	w.Version, w.IsPersonal, w.IsDefault, w.NeedsRebuild, w.UpdatedAt = version, project == "", isDefault, rebuild, updated
 	if w.Repos == nil {
 		w.Repos = []RepoSnapshot{}
@@ -212,10 +215,27 @@ func (r *Repository) create(ctx context.Context, w Record, authorize Authorize, 
 			}
 			w.OriginPath = parent.Path
 		}
+		// A client cannot bind its own directory into a different logical workspace.
+		if !w.AutoDirectory {
+			w.LogicalWorkspaceID = ""
+			if w.ProjectID != "" {
+				branchID, name := "", "Main"
+				if w.Kind == "branch" {
+					branchID, name = w.ID, w.Name
+				}
+				if err := tx.QueryRow(ctx, `SELECT aib_cp_logical_id($1,$2)`, w.ProjectID, branchID).Scan(&w.LogicalWorkspaceID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_logical_workspaces(project_id,id,kind,name,created_at)
+					VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, w.ProjectID, w.LogicalWorkspaceID, w.Kind, name, now); err != nil {
+					return err
+				}
+			}
+		}
 		data := workspacePayload{Workspace: w.Workspace, BootstrapManifest: w.BootstrapManifest, IncludeUncommitted: w.IncludeUncommitted}
-		tag, err := tx.Exec(ctx, `INSERT INTO aib_cp_workspaces(id,project_id,owner_id,machine_id,is_default,status,path,record,updated_at,parent_workspace_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''))
-            ON CONFLICT DO NOTHING`, w.ID, w.ProjectID, w.OwnerID, w.MachineID, w.IsDefault, w.Status, w.Path, data, now, w.ParentWorkspaceID)
+		tag, err := tx.Exec(ctx, `INSERT INTO aib_cp_workspaces(id,project_id,owner_id,machine_id,is_default,status,path,record,updated_at,parent_workspace_id,logical_workspace_id,auto_directory)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),$12)
+            ON CONFLICT DO NOTHING`, w.ID, w.ProjectID, w.OwnerID, w.MachineID, w.IsDefault, w.Status, w.Path, data, now, w.ParentWorkspaceID, w.LogicalWorkspaceID, w.AutoDirectory)
 		if err != nil || tag.RowsAffected() != 0 {
 			return err
 		}

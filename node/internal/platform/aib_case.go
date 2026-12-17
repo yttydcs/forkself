@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -29,6 +31,8 @@ type caseCommand struct {
 
 	project, caseID, id   string
 	path, status, query   string
+	after, view           string
+	limit                 int
 	body                  map[string]any
 	budgetRead, versioned bool
 	version               int64
@@ -127,6 +131,8 @@ func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, ne
 	}
 	switch op {
 	case "case list":
+		f.StringVar(&cmd.after, "after", "", "case ID from next")
+		f.IntVar(&cmd.limit, "limit", 25, "request a page of 1..100 cases")
 		f.StringVar(&cmd.status, "status", "", "open, active, paused, succeeded or canceled")
 		f.StringVar(&cmd.query, "query", "", "search case ID, title or objective")
 	case "case budget":
@@ -147,7 +153,13 @@ func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, ne
 		field("text", "answerText", "answer a delegated business question", false, true)
 	case "case escalate":
 		field("text", "reason", "reason the next decision maker must handle this business question", false, true)
-	case "case show", "case work":
+	case "case show", "case work", "case summary":
+	case "case focus", "task show":
+		if domain == "case" {
+			f.StringVar(&cmd.view, "view", "mine", "mine, ready or tasks")
+		}
+		f.StringVar(&cmd.after, "after", "", "task ID from next")
+		f.IntVar(&cmd.limit, "limit", 25, "page size (1..100)")
 	case "case join", "case configure", "case pause", "case resume", "case cancel", "case finalize", "case add-session", "case assign-owner", "task claim", "task assign", "task cancel":
 		cmd.versioned = true
 		cmd.body["action"] = strings.ReplaceAll(action, "-", "_")
@@ -219,8 +231,27 @@ func (cmd *caseCommand) prepare(domain, op string, seen map[string]bool, in io.R
 			default:
 				return errors.New("invalid --status; use --help")
 			}
+			if seen["limit"] || seen["after"] {
+				if cmd.limit < 1 || cmd.limit > 100 || cmd.after != "" && !safeID.MatchString(cmd.after) {
+					return errors.New("use --limit 1..100 and a valid --after case ID")
+				}
+				q := url.Values{"view": {"list"}, "limit": {strconv.Itoa(cmd.limit)}}
+				if cmd.after != "" {
+					q.Set("after", cmd.after)
+				}
+				if cmd.query != "" {
+					q.Set("query", cmd.query)
+				}
+				if cmd.status != "" {
+					q.Set("status", cmd.status)
+				}
+				cmd.path += "?" + q.Encode()
+				// The server searches the full objective before it shortens the page.
+				cmd.status, cmd.query = "", ""
+			}
 		} else {
 			cmd.budgetRead = true
+			cmd.path += "?view=budget"
 		}
 	case "case create":
 		cmd.path = "/work-cases"
@@ -256,6 +287,28 @@ func (cmd *caseCommand) prepare(domain, op string, seen map[string]bool, in io.R
 			}
 			cmd.path += strings.TrimPrefix(op, "case ")
 			cmd.body["interactionId"] = cmd.id
+		}
+	case "case summary":
+		cmd.path = base + "/focus?view=summary"
+	case "case focus":
+		if (cmd.view != "mine" && cmd.view != "ready" && cmd.view != "tasks") || cmd.limit < 1 || cmd.limit > 100 || (cmd.after != "" && !safeID.MatchString(cmd.after)) {
+			return errors.New("use --view mine|ready|tasks, --limit 1..100 and a valid --after cursor")
+		}
+		query := url.Values{"view": {cmd.view}, "limit": {strconv.Itoa(cmd.limit)}}
+		if cmd.after != "" {
+			query.Set("after", cmd.after)
+		}
+		cmd.path = base + "/focus?" + query.Encode()
+	case "task show":
+		if cmd.limit < 1 || cmd.limit > 100 || (cmd.after != "" && !safeID.MatchString(cmd.after)) {
+			return errors.New("use --limit 1..100 and a valid --after cursor for findings")
+		}
+		cmd.path = base + "/focus?view=task&task=" + url.QueryEscape(cmd.id)
+		if cmd.limit != 25 {
+			cmd.path += "&limit=" + strconv.Itoa(cmd.limit)
+		}
+		if cmd.after != "" {
+			cmd.path += "&after=" + url.QueryEscape(cmd.after)
 		}
 	case "case show":
 		cmd.path = base
@@ -388,7 +441,11 @@ func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out 
 	client.idempotencyKey = cmd.idempotencyKey
 	if cmd.versioned {
 		if cmd.version == 0 {
-			raw, _, err := client.requestWithLimit(ctx, "GET", prefix+"/work-cases/"+cmd.caseID, nil, caseResponseLimit)
+			path := prefix + "/work-cases/" + cmd.caseID + "/focus?view=summary"
+			if domain == "task" {
+				path = prefix + "/work-cases/" + cmd.caseID + "/focus?view=task&task=" + url.QueryEscape(cmd.id)
+			}
+			raw, _, err := client.requestWithLimit(ctx, "GET", path, nil, caseResponseLimit)
 			if err != nil {
 				return err
 			}
@@ -403,6 +460,9 @@ func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out 
 	var body any
 	if len(cmd.body) > 0 {
 		method, body = "POST", cmd.body
+		if strings.HasPrefix(cmd.path, "/work-cases") {
+			cmd.path += "?result=compact"
+		}
 	}
 	raw, _, err := client.requestWithLimit(ctx, method, prefix+cmd.path, body, caseResponseLimit)
 	if cmd.idempotencyKey != "" && submissionResponseLost(err) && ctx.Err() == nil {
@@ -410,10 +470,18 @@ func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out 
 		// without re-reading the task or superseding a newer review.
 		raw, _, err = client.requestWithLimit(ctx, method, prefix+cmd.path, body, caseResponseLimit)
 		if submissionResponseLost(err) {
-			return fmt.Errorf("submission outcome unknown; check forkself case work %s before resubmitting: %w", cmd.caseID, err)
+			return fmt.Errorf("submission outcome unknown; check forkself task show %s --case %s before resubmitting: %w", cmd.id, cmd.caseID, err)
 		}
 	}
 	if err != nil {
+		if method == "GET" && strings.Contains(err.Error(), "API response exceeds") {
+			if strings.HasSuffix(cmd.path, "/case-board") {
+				return fmt.Errorf("%w. Use forkself case list --limit 25 and follow next with --after", err)
+			}
+			if cmd.caseID != "" {
+				return fmt.Errorf("%w. Use forkself case summary %s or forkself case focus %s --view tasks", err, cmd.caseID, cmd.caseID)
+			}
+		}
 		return err
 	}
 	if cmd.budgetRead || cmd.status != "" || cmd.query != "" {

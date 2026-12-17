@@ -45,7 +45,7 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 	a.caseStore = k
 	h.ProjectTemplates = &projectTemplateService{app: a, cfg: c}
 	kernelhttp.Register(r, kernelhttp.Handler{Store: k, Mutation: api.Mutation{Pool: a.state, Cipher: cipher}, Authorize: func(req *http.Request) (kernel.Actor, error) { return p.actor(req, h) }})
-	work := &kernel.Collaboration{Access: p}
+	work := &kernel.Collaboration{Access: p, Publish: p.publishWorkEvent}
 	h.JoinWorkDelegate = work.JoinDelegateTx
 	kernelhttp.RegisterWork(r, kernelhttp.WorkHandler{
 		Collaboration: work, Sessions: a.control.Sessions,
@@ -121,6 +121,9 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 	}
 	if err := a.messaging(c, h, r, sc, k, sealWith(cipher), openWith(cipher)); err != nil {
 		return err
+	}
+	if a.messageStore != nil {
+		a.registerTimers(workers, r, h, api.Mutation{Pool: a.state, Cipher: cipher}, c.Now)
 	}
 	a.start(workers, time.Second, p.workNoticePump())
 	sc.StartScriptScheduler(func(ctx context.Context) error { return sc.AdvanceScripts(ctx, runtime) })

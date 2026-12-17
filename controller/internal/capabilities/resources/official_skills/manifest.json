@@ -25,6 +25,42 @@
       ],
       "autoInstall": true,
       "defaultSyncToNode": true
+    },
+    {
+      "key": "official-skill:team-management",
+      "slug": "team-management",
+      "name": "组织项目协作",
+      "description": "用户授权组织多人协作、分配职责或建立长期角色时使用。按交付需要选择已有会话、临时会话或常驻角色。",
+      "path": "skills/team-management",
+      "files": [
+        "SKILL.md"
+      ],
+      "autoInstall": true,
+      "defaultSyncToNode": true
+    },
+    {
+      "key": "official-skill:continuous-work",
+      "slug": "continuous-work",
+      "name": "持续维护",
+      "description": "用户委托长期维护、定期复核、按时跟进或一次性提醒时使用。选择唤醒条件、记录进度，并在职责结束时撤销计划。",
+      "path": "skills/continuous-work",
+      "files": [
+        "SKILL.md"
+      ],
+      "autoInstall": true,
+      "defaultSyncToNode": true
+    },
+    {
+      "key": "official-skill:large-scale",
+      "slug": "large-scale",
+      "name": "大规模任务协作",
+      "description": "同一项目有大量并行任务、跨会话依赖或批量复查时使用。按职责读取小批待办，控制并发并核对结果覆盖范围。",
+      "path": "skills/large-scale",
+      "files": [
+        "SKILL.md"
+      ],
+      "autoInstall": true,
+      "defaultSyncToNode": true
     }
   ]
 }

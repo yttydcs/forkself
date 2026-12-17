@@ -209,7 +209,7 @@ describe('CloudSkillWorkbench', () => {
     expect(update).toHaveBeenCalledWith(personal.id, expect.objectContaining({ expectedVersion: 2 }), expect.any(AbortSignal))
   })
 
-  it('protects official skills from deletion, toggles node sync and auto-update, and excludes disabled official skills from $ completion', async () => {
+  it('protects official skills from deletion and excludes disabled official skills from ForkSelf completion', async () => {
     const officialSkill: CloudSkillDetail = {
       ...personal,
       id: 'official-kb',
@@ -249,7 +249,7 @@ describe('CloudSkillWorkbench', () => {
     rerender(<CloudSkillWorkbench {...props} selectedId={officialSkill.id} />)
     await screen.findByRole('heading', { name: officialSkill.name })
     expect(screen.queryByRole('button', { name: '删除' })).toBeNull()
-    fireEvent.click(screen.getByRole('switch', { name: '同步到节点' }))
+    fireEvent.click(screen.getByRole('switch', { name: '在 ForkSelf 中启用' }))
     await waitFor(() => expect(updateOfficial).toHaveBeenCalledWith(
       officialSkill.id,
       { syncToNode: false, expectedVersion: officialSkill.version },
@@ -262,6 +262,89 @@ describe('CloudSkillWorkbench', () => {
 })
 
 describe('cloud skill configuration navigation', () => {
+  it('installs a complete personal bundle through a compatible client even with cloud invocation disabled', async () => {
+    const bundle: CloudSkillDetail = {
+      ...personal, skillBundle: true, hasScripts: true, fileCount: 2, files: shared.files, size: 120000,
+      official: { key: 'official-skill:release-audit', repo: '', branch: '', path: '', protected: true, autoUpdate: true, syncToNode: false, locallyModified: false, updateAvailable: false },
+    }
+    const { api } = fixture([bundle])
+    const machine: Machine = { ...acpMachine, resourceSync: true, harnesses: [{ ...acpMachine.harnesses[0], id: 'codex', protocol: 'codex-app-server', name: 'Codex' }] }
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ id: personal.ownerId, name: 'Owner', email: 'owner@example.test' })
+    vi.spyOn(api, 'cloudSkills').mockResolvedValue({ skills: [bundle], limits })
+    vi.spyOn(api, 'configurations').mockResolvedValue({ configurations: [], limits: libraryLimits })
+    vi.spyOn(api, 'cloudSkill').mockResolvedValue(bundle)
+    const policy = { resourceId: bundle.id, version: 0, scope: 'all' as const, autoSync: false, machineIds: [], harnesses: [] }
+    vi.spyOn(api, 'configurationSyncPolicy').mockResolvedValue({ policy, deployments: [] })
+    const savePolicy = vi.spyOn(api, 'saveConfigurationSyncPolicy').mockResolvedValue({ policy: { ...policy, version: 1, autoSync: true }, deployments: [] })
+    const target = { id: 'codex-user-skills', label: 'Skills', scopes: ['user' as const], maxBytes: 9 << 20 }
+    const job = { machineId: machine.id, harnessId: 'codex', status: 'succeeded' as const, createdAt: time, expiresAt: time }
+    const discover = { ...job, id: 'inspect', action: 'targets' as const }
+    vi.spyOn(api, 'resourceSyncTargets')
+      .mockResolvedValueOnce({ ...discover, result: { action: 'targets', supported: true, targets: [{ ...target, kinds: ['skill'] }] } })
+      .mockResolvedValue({ ...discover, result: { action: 'targets', supported: true, targets: [{ ...target, kinds: ['skill', 'skill_bundle'] }] } })
+    const preview = vi.spyOn(api, 'resourceSyncPreview').mockResolvedValue({ ...job, id: 'preview', action: 'preview', result: { action: 'preview', supported: true, summary: '写入整个目录', canApply: true } })
+    const applied = { ...job, id: 'applied', action: 'apply' as const, result: { action: 'apply' as const, supported: true, backupId: 'backup' } }
+    const apply = vi.spyOn(api, 'resourceSyncApply').mockResolvedValue(applied)
+    vi.spyOn(api, 'resourceSyncOperation').mockResolvedValue(applied)
+    const rollback = vi.spyOn(api, 'resourceSyncRollback').mockResolvedValue({ ...job, id: 'restored', action: 'rollback', result: { action: 'rollback', supported: true, rolledBack: true, appliedHash: 'absent' } })
+
+    render(<ConfigurationWorkspace api={api} active machines={[machine]} sessions={[]} events={{}} enableCloudSkills onDirtyChange={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: '检查内置版本' })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('treeitem', { name: /发布巡检/ }))
+    await screen.findByRole('button', { name: '原生安装' })
+    expect(screen.queryByRole('switch', { name: '自动检查更新' })).toBeNull()
+    click('原生安装')
+    fireEvent.click(await screen.findByRole('switch', { name: /自动同步此 Skill/ }))
+    click('保存同步设置')
+    await waitFor(() => expect(savePolicy).toHaveBeenCalledWith(bundle.id, { expectedVersion: 0, autoSync: true, scope: 'all', machineIds: [], harnesses: [] }, expect.any(AbortSignal)))
+    click('手动同步')
+    const select = async (label: string, name: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp('^' + label) }))
+      fireEvent.click(await screen.findByRole('option', { name }))
+    }
+    await select('同步设备', '本机')
+    await select('同步 Harness', 'Codex CLI')
+    await screen.findByText(/仅支持单文件 Skill/)
+    expect(screen.getByRole('button', { name: '预览变更' }).hasAttribute('disabled')).toBe(true)
+    click('刷新位置')
+    await waitFor(() => expect(screen.queryByText(/仅支持单文件 Skill/)).toBeNull())
+    await select('同步位置', target.label)
+    click('预览变更')
+    await screen.findByText('写入整个目录')
+    expect(preview).toHaveBeenCalledWith({ resourceId: bundle.id, expectedVersion: bundle.version, machineId: machine.id, harnessId: 'codex', targetId: target.id, scope: 'user' }, expect.any(AbortSignal))
+    click('刷新位置')
+    await waitFor(() => expect(screen.getByRole('button', { name: '预览变更' }).hasAttribute('disabled')).toBe(false))
+    expect(screen.getByRole('button', { name: '确认同步' }).hasAttribute('disabled')).toBe(true)
+    click('预览变更')
+    await screen.findByText('写入整个目录')
+    click('确认同步')
+    await screen.findByText('已同步到设备。')
+    expect(apply).toHaveBeenCalledWith('preview', expect.any(AbortSignal))
+    await waitFor(() => expect(screen.getByRole('button', { name: '恢复备份' }).hasAttribute('disabled')).toBe(false))
+    click('恢复备份')
+    click('确认恢复')
+    await screen.findByText('已恢复同步前的版本。')
+    expect(rollback).toHaveBeenCalledWith('applied', expect.any(AbortSignal))
+  }, 15000)
+
+  it('keeps native installation out of project and storage skills, and protects unsaved edits', async () => {
+    const { api, props } = fixture()
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ id: personal.ownerId, name: 'Owner', email: 'owner@example.test' })
+    const storage = { ...personal, id: 'vol-skill', name: '存储 Skill', storageBinding: { volumeId: 'volume', path: 'skill/' } }
+    vi.spyOn(api, 'cloudSkill').mockResolvedValueOnce(shared).mockResolvedValueOnce(storage).mockResolvedValueOnce(personal)
+    const view = render(<CloudSkillWorkbench {...props} selectedId={shared.id} />)
+    await screen.findByRole('heading', { name: shared.name })
+    expect(screen.queryByRole('button', { name: '原生安装' })).toBeNull()
+    view.rerender(<CloudSkillWorkbench {...props} selectedId={storage.id} />)
+    await screen.findByRole('heading', { name: storage.name })
+    expect(screen.queryByRole('button', { name: '原生安装' })).toBeNull()
+    view.rerender(<CloudSkillWorkbench {...props} selectedId={personal.id} />)
+    const install = await screen.findByRole('button', { name: '原生安装' })
+    expect(install.hasAttribute('disabled')).toBe(false)
+    change('用途简介', '未保存')
+    expect(install.hasAttribute('disabled')).toBe(true)
+  })
+
   it('updates the tree and completion list after save and delete, and guards a dirty draft', async () => {
     const { api } = fixture([])
     const publish = vi.fn<(skills: CloudSkillSummary[]) => void>()

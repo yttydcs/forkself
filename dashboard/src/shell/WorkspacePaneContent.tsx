@@ -378,7 +378,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
           setWorkspace((current) => replacePaneResource(current, pane.id, { kind: 'new' }))
         }}
         onLoadProject={(id) => loadProject(id)}
-        onLoadWorkspaces={(params) => { void loadWorkspaces(params) }}
+        onLoadWorkspaces={loadWorkspaces}
         onEnsurePersonalWorkspace={!api.hasLegacyCredential ? ensurePersonalWorkspace : undefined}
         onCreateWorkspace={!api.hasLegacyCredential ? createWorkspaceAction : undefined}
         onProbeMachine={(machineId, cwd, signal) => api.probeMachineWorkspace(machineId, cwd ? { cwd } : {}, signal)}
@@ -430,6 +430,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
           <ProjectView
             key={project.id}
             project={project}
+            timerApi={api.hasLegacyCredential ? undefined : api}
             detail={projectDetails[project.id]}
             detailLoading={Boolean(projectDetailLoading[project.id])}
             detailError={projectDetailErrors[project.id] ?? null}

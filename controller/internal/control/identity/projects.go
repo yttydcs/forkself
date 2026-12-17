@@ -87,6 +87,10 @@ func (r *Repository) CreateProject(ctx context.Context, p Principal, config Proj
 			project.ID, project.OwnerID, config, now); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_logical_workspaces(project_id,id,kind,name,created_at)
+            VALUES($1,aib_cp_logical_id($1),'main','Main',$2)`, project.ID, now); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO aib_cp_project_members(project_id,user_id,role,joined_at) VALUES($1,$2,'owner',$3)`, project.ID, project.OwnerID, now)
 		return err
 	})
@@ -257,7 +261,7 @@ func (r *Repository) EnsureLocation(ctx context.Context, p Principal, v Location
 	}
 	err := r.WithProjectWrite(ctx, p, v.ProjectID, Admin, now, func(tx pgx.Tx) error {
 		// WithProjectWrite holds the project lock across the lookup and insert.
-		rows, err := tx.Query(ctx, `select record from aib_cp_locations where project_id=$1 and machine_id=$2 order by id`, v.ProjectID, v.MachineID)
+		rows, err := tx.Query(ctx, `select record from aib_cp_bound_locations where project_id=$1 and machine_id=$2 order by id`, v.ProjectID, v.MachineID)
 		if err != nil {
 			return err
 		}
@@ -281,7 +285,8 @@ func (r *Repository) EnsureLocation(ctx context.Context, p Principal, v Location
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO aib_cp_locations(id,project_id,machine_id,record,updated_at)
             VALUES($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET machine_id=excluded.machine_id,
-            record=excluded.record,updated_at=excluded.updated_at WHERE aib_cp_locations.project_id=excluded.project_id`,
+            record=excluded.record,updated_at=excluded.updated_at WHERE aib_cp_locations.project_id=excluded.project_id
+            AND aib_cp_locations.record->>'autoDirectory' IS DISTINCT FROM 'true'`,
 			v.ID, v.ProjectID, v.MachineID, v, now)
 		if err == nil && tag.RowsAffected() == 0 {
 			return notFound(pgx.ErrNoRows)
@@ -292,12 +297,12 @@ func (r *Repository) EnsureLocation(ctx context.Context, p Principal, v Location
 }
 
 func (r *Repository) Locations(ctx context.Context, p Principal, project string, now time.Time) ([]Location, error) {
-	return projectRecords[Location](ctx, r, p, project, now, `SELECT record FROM aib_cp_locations WHERE project_id=$1 ORDER BY id`)
+	return projectRecords[Location](ctx, r, p, project, now, `SELECT record FROM aib_cp_bound_locations WHERE project_id=$1 ORDER BY id`)
 }
 
 func (r *Repository) RemoveLocation(ctx context.Context, p Principal, project, id string, now time.Time) error {
 	return r.WithProjectWrite(ctx, p, project, Admin, now, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM aib_cp_locations WHERE id=$1 AND project_id=$2`, id, project)
+		tag, err := tx.Exec(ctx, `DELETE FROM aib_cp_bound_locations WHERE id=$1 AND project_id=$2`, id, project)
 		if err == nil && tag.RowsAffected() == 0 {
 			return notFound(pgx.ErrNoRows)
 		}

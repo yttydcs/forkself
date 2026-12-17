@@ -159,9 +159,11 @@ func authorizeSessionTarget(ctx context.Context, tx pgx.Tx, in sessions.Start) e
 	}
 	var owner, os string
 	var roots []string
-	err = tx.QueryRow(ctx, `SELECT owner_id,coalesce(record#>>'{machine,os}',''),ARRAY(
+	var automaticDirectories bool
+	err = tx.QueryRow(ctx, `SELECT owner_id,coalesce(record#>>'{machine,os}',''),
+            coalesce(record#>>'{machine,workspaceExchange}'='true' OR record#>>'{machine,kind}'='kubernetes_cluster',false),ARRAY(
             SELECT jsonb_array_elements_text(nullif(record#>'{machine,roots}','null'::jsonb)))
-        FROM aib_cp_machines WHERE id=$1 AND NOT revoked`, in.MachineID).Scan(&owner, &os, &roots)
+        FROM aib_cp_machines WHERE id=$1 AND NOT revoked`, in.MachineID).Scan(&owner, &os, &automaticDirectories, &roots)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return contract.NewProblem(404, "NOT_FOUND", "The session machine was not found.")
 	}
@@ -173,13 +175,23 @@ func authorizeSessionTarget(ctx context.Context, tx pgx.Tx, in sessions.Start) e
 		in.Details.AutomationScopes != nil && slices.Contains(*in.Details.AutomationScopes, "automation_config")
 	if in.ProjectID != "" && !configDirectory {
 		var cwd string
-		err = tx.QueryRow(ctx, `SELECT path FROM aib_cp_workspaces WHERE id=$1 AND project_id=$2 AND machine_id=$3
-            AND status='ready' AND NOT deleted FOR SHARE`, in.WorkspaceID, in.ProjectID, in.MachineID).Scan(&cwd)
+		var autoDirectory, managed bool
+		err = tx.QueryRow(ctx, `SELECT path,auto_directory,record ? 'bootstrapManifest' FROM aib_cp_workspaces WHERE id=$1 AND project_id=$2 AND machine_id=$3
+            AND status='ready' AND NOT deleted AND NOT needs_rebuild FOR SHARE`, in.WorkspaceID, in.ProjectID, in.MachineID).Scan(&cwd, &autoDirectory, &managed)
 		windows := os == "windows"
 		if err == nil && contract.MachinePathWithin(in.Details.Cwd, cwd, windows) && contract.MachinePathWithin(cwd, in.Details.Cwd, windows) {
 			if in.OpenPayload != nil {
 				in.OpenPayload["projectId"] = in.ProjectID
 				in.OpenPayload["scopeCwd"] = cwd
+				if autoDirectory && !in.Details.Worktree {
+					if !automaticDirectories {
+						return contract.NewProblem(409, "NODE_UPDATE_REQUIRED", "Update the target Node to open this automatic workspace.")
+					}
+					in.OpenPayload["createDirectory"] = true
+				}
+				if managed && in.Details.Worktree && in.ParentSessionID != "" {
+					in.OpenPayload["locationMode"] = "managed"
+				}
 			}
 			return nil
 		}

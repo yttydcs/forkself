@@ -1,8 +1,11 @@
 import { isPlainObject } from './shared/contract-validators'
 import { ResourceContractError } from './resource-contract'
-import type { ConfigurationKind } from './resource-contract'
+import type { Configuration, ConfigurationKind } from './resource-contract'
 
-export type SyncTarget = { id: string; label: string; scopes: ('user' | 'workspace')[]; kinds: ConfigurationKind[]; maxBytes: number }
+type SyncKind = ConfigurationKind | 'skill_bundle'
+export const inlineSyncLimit = 64 * 1024
+export type SyncConfiguration = Pick<Configuration, 'id' | 'name' | 'version' | 'size'> & { kind: SyncKind }
+export type SyncTarget = { id: string; label: string; scopes: ('user' | 'workspace')[]; kinds: SyncKind[]; maxBytes: number }
 export type SyncResult = { action: SyncAction; supported: boolean; targets?: SyncTarget[]; targetId?: string; scope?: 'user' | 'workspace'; pathLabel?: string; currentHash?: string; contentHash?: string; resultHash?: string; canApply?: boolean; summary?: string; diff?: string; warnings?: string[]; appliedHash?: string; backupId?: string; rolledBack?: boolean }
 export type SyncAction = 'targets' | 'preview' | 'apply' | 'rollback'
 export type SyncOperation = { id: string; action: SyncAction; status: 'pending' | 'succeeded' | 'failed' | 'expired'; machineId: string; harnessId: string; targetId?: string; scope?: 'user' | 'workspace'; resourceId?: string; resourceVersion?: number; sourceOperationId?: string; createdAt: string; expiresAt: string; result?: SyncResult; error?: string }
@@ -22,7 +25,7 @@ function parseResult(value: unknown): SyncResult {
     result.targets = data.targets.map(value => {
       const target = record(value)
       if (!Array.isArray(target.scopes) || !Array.isArray(target.kinds)) invalid()
-      return { id: identifier(target.id), label: text(target.label, 256), scopes: target.scopes.map(value => option(value, ['user', 'workspace'])), kinds: target.kinds.map(value => option(value, ['skill', 'text', 'json'])), maxBytes: integer(target.maxBytes) }
+      return { id: identifier(target.id), label: text(target.label, 256), scopes: target.scopes.map(value => option(value, ['user', 'workspace'])), kinds: target.kinds.map(value => option(value, ['skill', 'skill_bundle', 'text', 'json'])), maxBytes: integer(target.maxBytes) }
     })
   }
   for (const key of ['targetId', 'backupId'] as const) if (data[key] !== undefined) result[key] = identifier(data[key])
@@ -30,7 +33,9 @@ function parseResult(value: unknown): SyncResult {
   if (data.diff !== undefined) result.diff = text(data.diff, 16384)
   if (data.scope !== undefined) result.scope = option(data.scope, ['user', 'workspace'] as const)
   for (const key of ['canApply', 'rolledBack'] as const) if (data[key] !== undefined) result[key] = flag(data[key])
-  for (const key of ['currentHash', 'contentHash', 'resultHash', 'appliedHash'] as const) if (data[key] !== undefined) result[key] = hash(data[key], key === 'currentHash')
+  for (const key of ['currentHash', 'contentHash', 'resultHash', 'appliedHash'] as const) {
+    if (data[key] !== undefined) result[key] = hash(data[key], key === 'currentHash' || key === 'appliedHash' && result.action === 'rollback' && result.rolledBack === true)
+  }
   if (data.warnings !== undefined) { if (!Array.isArray(data.warnings) || data.warnings.length > 20) invalid(); result.warnings = data.warnings.map(value => text(value)) }
   if (!result.supported && (!result.warnings?.length || result.canApply || result.appliedHash)) invalid()
   return result

@@ -48,6 +48,7 @@ func (h *Handler) runtimeViewer(a runtimeActor, id string, token string) session
 }
 
 func (h *Handler) registerRuntime(r api.Registrar) {
+	h.registerRuntimeResidents(r)
 	r.Handle("POST /api/v1/runtime/sessions/start", controlJSON, h.runtimeStart)
 	r.HandleHTTP("GET /api/v1/runtime/status", func(w http.ResponseWriter, req *http.Request) {
 		a, err := h.runtimeActor(req)

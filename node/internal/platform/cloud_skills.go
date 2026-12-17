@@ -195,14 +195,43 @@ func readCloudSkillArchive(resp *http.Response, expectedSize int64, expectedHash
 
 // The caller owns a freshly created, private destination directory.
 func extractCloudSkillArchiveToDir(archiveBytes []byte, destSkillDir string) ([]CloudSkillFileMeta, error) {
-	if len(archiveBytes) > maxNodeCloudSkillArchiveBytes {
-		return nil, errors.New("cloud skill archive exceeds maximum compressed size")
-	}
 	root, err := os.OpenRoot(destSkillDir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	return visitCloudSkillArchive(archiveBytes, func(rel string, raw []byte, executable bool) error {
+		return writeSkillFile(root, rel, raw, executable, false)
+	})
+}
+
+func writeSkillFile(root *os.Root, rel string, raw []byte, executable, durable bool) error {
+	local := filepath.FromSlash(rel)
+	if err := root.MkdirAll(filepath.Dir(local), 0700); err != nil {
+		return err
+	}
+	perm := os.FileMode(0600)
+	if executable {
+		perm = 0700
+	}
+	file, err := root.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(raw)
+	err = errors.Join(writeErr, file.Chmod(perm))
+	if err == nil && durable {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
+}
+
+// Callers must not publish staged files until the entire archive, including
+// its trailer, has passed validation.
+func visitCloudSkillArchive(archiveBytes []byte, visit func(string, []byte, bool) error) ([]CloudSkillFileMeta, error) {
+	if len(archiveBytes) > maxNodeCloudSkillArchiveBytes {
+		return nil, errors.New("cloud skill archive exceeds maximum compressed size")
+	}
 	compressed := bytes.NewReader(archiveBytes)
 	gzr, err := gzip.NewReader(compressed)
 	if err != nil {
@@ -249,21 +278,8 @@ func extractCloudSkillArchiveToDir(archiveBytes []byte, destSkillDir string) ([]
 			}
 			foundMain = true
 		}
-		local := filepath.FromSlash(rel)
-		if err := root.MkdirAll(filepath.Dir(local), 0700); err != nil {
-			return nil, err
-		}
 		isExec := hdr.Mode&0o111 != 0
-		perm := os.FileMode(0600)
-		if isExec {
-			perm = 0700
-		}
-		file, err := root.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-		if err != nil {
-			return nil, err
-		}
-		_, writeErr := file.Write(raw)
-		if err := errors.Join(writeErr, file.Chmod(perm), file.Close()); err != nil {
+		if err := visit(rel, raw, isExec); err != nil {
 			return nil, err
 		}
 		sum := sha256.Sum256(raw)

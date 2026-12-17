@@ -58,28 +58,32 @@ type storageHello struct {
 }
 
 type storageRequest struct {
-	Type       string `json:"type"`
-	ID         string `json:"id"`
-	Op         string `json:"op"`
-	BasePath   string `json:"basePath,omitempty"`
-	RelPath    string `json:"relPath,omitempty"`
-	ToRelPath  string `json:"toRelPath,omitempty"`
-	Recursive  bool   `json:"recursive,omitempty"`
-	TransferID string `json:"transferId,omitempty"`
-	Offset     int64  `json:"offset,omitempty"`
-	Length     int64  `json:"length"`
-	Overwrite  bool   `json:"overwrite,omitempty"`
+	Type           string `json:"type"`
+	ID             string `json:"id"`
+	Op             string `json:"op"`
+	BasePath       string `json:"basePath,omitempty"`
+	RelPath        string `json:"relPath,omitempty"`
+	ToRelPath      string `json:"toRelPath,omitempty"`
+	Recursive      bool   `json:"recursive,omitempty"`
+	TransferID     string `json:"transferId,omitempty"`
+	Offset         int64  `json:"offset,omitempty"`
+	Length         int64  `json:"length"`
+	Overwrite      bool   `json:"overwrite,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	ExpectedSHA256 string `json:"expectedSHA256,omitempty"`
 }
 
 type storageResponse struct {
-	Type    string             `json:"type"`
-	ID      string             `json:"id"`
-	OK      bool               `json:"ok"`
-	Code    string             `json:"code,omitempty"`
-	Error   string             `json:"error,omitempty"`
-	Entry   *StorageRawEntry   `json:"entry,omitempty"`
-	Entries *[]StorageRawEntry `json:"entries,omitempty"`
-	Disk    *NodeStorageReport `json:"disk,omitempty"`
+	Type    string                   `json:"type"`
+	ID      string                   `json:"id"`
+	OK      bool                     `json:"ok"`
+	Code    string                   `json:"code,omitempty"`
+	Error   string                   `json:"error,omitempty"`
+	Entry   *StorageRawEntry         `json:"entry,omitempty"`
+	Entries *[]StorageRawEntry       `json:"entries,omitempty"`
+	Files   *[]workspaceManifestFile `json:"files,omitempty"`
+	Skipped int                      `json:"skipped,omitempty"`
+	Disk    *NodeStorageReport       `json:"disk,omitempty"`
 }
 
 type storageReceipt struct {
@@ -225,11 +229,13 @@ func (r storageRelay) serve(parent context.Context, conn *websocket.Conn) error 
 
 func storageErrorCode(err error) string {
 	switch {
+	case errors.Is(err, errWorkspaceManifestLarge):
+		return "MANIFEST_TOO_LARGE"
 	case errors.Is(err, errStoragePathForbidden):
 		return "STORAGE_PATH_FORBIDDEN"
 	case errors.Is(err, os.ErrNotExist):
 		return "NOT_FOUND"
-	case errors.Is(err, os.ErrExist):
+	case errors.Is(err, os.ErrExist), errors.Is(err, errWorkspaceConflict):
 		return "CONFLICT"
 	}
 	// os.Root's escape error has no exported sentinel.
@@ -290,13 +296,24 @@ func (r storageRelay) handle(ctx, parent context.Context, req storageRequest, re
 		err = sandbox.Delete(base, name, req.Recursive)
 	case "rename":
 		err = sandbox.Rename(base, name, req.ToRelPath)
-	case "open_read", "open_write":
+	case "workspace_manifest":
+		var files []workspaceManifestFile
+		files, res.Skipped, err = r.runtime.workspaceManifest(ctx, base, name)
+		if err == nil {
+			res.Files = &files
+		}
+	case "open_read", "open_write", "workspace_read", "workspace_write":
 		if !safeID.MatchString(req.TransferID) {
 			return fail(errors.New("storage transfer requires a valid transfer ID"))
 		}
 		endpoint := r.transfersURL + req.TransferID
-		if req.Op == "open_read" {
-			read, err := sandbox.OpenReadRange(base, name, req.Offset, req.Length)
+		if req.Op == "open_read" || req.Op == "workspace_read" {
+			var read *storageRead
+			if req.Op == "workspace_read" {
+				read, err = r.runtime.readWorkspaceTransfer(ctx, req)
+			} else {
+				read, err = sandbox.OpenReadRange(base, name, req.Offset, req.Length)
+			}
 			if err != nil {
 				return fail(err)
 			}
@@ -310,7 +327,12 @@ func (r storageRelay) handle(ctx, parent context.Context, req storageRequest, re
 			}
 			return nil
 		}
-		upload, err := sandbox.prepareWrite(base, name, req.Overwrite)
+		var upload *storageWrite
+		if req.Op == "workspace_write" {
+			upload, err = r.runtime.prepareWorkspaceTransfer(ctx, req)
+		} else {
+			upload, err = sandbox.prepareWrite(base, name, req.Overwrite)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -326,6 +348,9 @@ func (r storageRelay) handle(ctx, parent context.Context, req storageRequest, re
 		}
 		if err != nil {
 			receipt = storageReceipt{Error: r.errorText(err)}
+			if req.Op == "workspace_write" {
+				receipt.Error = storageErrorCode(err)
+			}
 		}
 		if err := r.complete(parent, endpoint, receipt); err != nil && parent.Err() == nil {
 			slog.Warn("storage upload receipt failed", "error", err)

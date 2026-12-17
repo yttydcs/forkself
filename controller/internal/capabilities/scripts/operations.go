@@ -88,7 +88,8 @@ func validScriptBranch(branch string) bool {
 	return true
 }
 
-func nextScriptFire(expr, zone string, now time.Time) (time.Time, error) {
+// NextCronFire is shared by script schedules and Session timers.
+func NextCronFire(expr, zone string, now time.Time) (time.Time, error) {
 	if len(strings.Fields(expr)) != 5 || strings.Contains(expr, "=") {
 		return time.Time{}, invalid("cronExpr must have five fields.")
 	}
@@ -298,7 +299,7 @@ func (s *Store) saveScript(ctx context.Context, a Actor, id string, in Input) (i
 		d.allowedScopes = contract.IntersectModuleScopes(d.allowedScopes, a.Scopes)
 	}
 	if d.CronExpr != "" || d.CronEnabled {
-		next, err := nextScriptFire(d.CronExpr, d.CronTZ, now)
+		next, err := NextCronFire(d.CronExpr, d.CronTZ, now)
 		if err != nil {
 			return 0, nil, err
 		}

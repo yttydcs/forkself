@@ -805,6 +805,24 @@ export type RolloverResidentAgentInput = {
 }
 export type ProjectLocationMode = '' | 'attached' | 'managed'
 export type ProjectLocationSyncStatus = 'idle' | 'syncing' | 'ready' | 'failed'
+export type ProjectTimer = {
+  id: string
+  projectId: string
+  targetKind: 'session' | 'resident_agent'
+  targetId: string
+  message: string
+  status: 'active' | 'paused' | 'canceled' | 'completed' | 'disabled'
+  cron?: string
+  tz?: string
+  at?: string
+  nextFireAt?: string
+  lastFiredAt?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type ProjectTimerAction = 'pause' | 'resume' | 'cancel'
+
 export type Project = {
   id: string
   name: string

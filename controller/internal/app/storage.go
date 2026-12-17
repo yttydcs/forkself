@@ -61,6 +61,12 @@ func (a *App) storage(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Ha
 			slog.Error("close storage", "error", err)
 		}
 	})
+	h.WorkspaceFiles = st
+	h.FileCipher, err = keyring.DomainAEAD("forkself-workspace-delivery-v1:")
+	if err != nil {
+		return err
+	}
+	h.FileAssets = inventory
 	pat := func(r *http.Request) (*storage.PAT, bool, error) {
 		if r.Header.Get("Authorization") == "" {
 			return nil, false, nil

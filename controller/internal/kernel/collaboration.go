@@ -14,15 +14,17 @@ import (
 //go:embed collaboration.sql
 var CollaborationSchema string
 
-const boardSelect = `select c.created_by,c.id,c.project_id,c.title,c.objective,c.priority,c.max_sessions,c.status,c.version,
- coalesce(c.owner_session_id,''),coalesce(c.source_session_id,''),coalesce(c.workspace_id,''),coalesce(c.parent_case_id,''),
+const caseFields = `select c.created_by,c.id,c.project_id,c.title,c.objective,c.priority,c.max_sessions,c.status,c.version,
+ coalesce(c.owner_session_id,''),coalesce(c.source_session_id,''),coalesce(c.workspace_id,''),coalesce(c.parent_case_id,''),`
+
+const boardSelect = caseFields + `
  array(select session_id from aib_work_sessions where case_id=c.id order by joined_at,session_id),
  (select count(*) from aib_work_tasks where case_id=c.id),
  (select count(*) from aib_work_tasks where case_id=c.id and state='done'),0,0,'',c.updated_at
  from aib_work_cases c`
 
-func workRows[T any](ctx context.Context, tx pgx.Tx, q, id string) ([]T, error) {
-	rows, e := tx.Query(ctx, q, id)
+func workRows[T any](ctx context.Context, tx pgx.Tx, q string, args ...any) ([]T, error) {
+	rows, e := tx.Query(ctx, q, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -96,6 +98,8 @@ type workChange struct {
 	tx      pgx.Tx
 	actor   Actor
 	manager bool
+	compact bool
+	publish WorkPublisher
 	BoardDetail
 }
 
@@ -135,7 +139,8 @@ func (s Collaboration) lock(ctx context.Context, tx pgx.Tx, a Actor, id string, 
 	if e = tx.QueryRow(ctx, `select created_by from aib_work_cases where id=$1 for update`, id).Scan(&creator); e != nil {
 		return nil, workMissing(e)
 	}
-	d, e := detail(ctx, tx, id)
+	var d BoardDetail
+	d.Case, e = caseHeader(ctx, tx, id, false)
 	if e != nil {
 		return nil, e
 	}
@@ -143,7 +148,7 @@ func (s Collaboration) lock(ctx context.Context, tx pgx.Tx, a Actor, id string, 
 		return nil, conflict("Case is closed")
 	}
 	manager := a.SessionID != "" && a.SessionID == d.Case.OwnerSessionID || a.SessionID == "" && (admin || creator == a.UserID)
-	return &workChange{ctx: ctx, tx: tx, actor: a, manager: manager, BoardDetail: d}, nil
+	return &workChange{ctx: ctx, tx: tx, actor: a, manager: manager, compact: s.Compact, publish: s.Publish, BoardDetail: d}, nil
 }
 
 func (w *workChange) exec(q string, args ...any) error {
@@ -160,7 +165,7 @@ func (w *workChange) join(ids ...string) error {
 		if id == "" || w.member(id) {
 			continue
 		}
-		if e := w.exec(`insert into aib_work_sessions(case_id,session_id) values($1,$2)`, w.Case.ID, id); e != nil {
+		if e := w.exec(`insert into aib_work_sessions(case_id,session_id) values($1,$2) on conflict do nothing`, w.Case.ID, id); e != nil {
 			return e
 		}
 		w.Sessions = append(w.Sessions, BoardSession{id})
@@ -173,23 +178,48 @@ type workNotice struct {
 	payload                any
 }
 
-func (w *workChange) finish(kind, subject string, input any, notices map[string]workNotice) (BoardDetail, error) {
+func (w *workChange) record(kind, subject string, input any, notices map[string]workNotice) error {
 	c := w.Case
 	if e := w.exec(`update aib_work_cases set version=$2,status=$3,owner_session_id=nullif($4,''),priority=$5,max_sessions=$6,updated_at=clock_timestamp() where id=$1`, c.ID, c.Version+1, c.Status, c.OwnerSessionID, c.Priority, c.MaxSessions); e != nil {
-		return BoardDetail{}, e
+		return e
 	}
 	if e := w.exec(`insert into aib_work_events(case_id,seq,actor_user_id,actor_session_id,kind,subject_id,payload)
  values($1,$2,$3,$4,$5,$6,$7)`, c.ID, c.Version+1, w.actor.UserID, w.actor.SessionID, kind, subject, input); e != nil {
-		return BoardDetail{}, e
+		return e
 	}
+	var recipients []string
 	for id, n := range notices {
 		if id == "" {
 			continue
 		}
+		recipients = append(recipients, id)
 		if e := w.exec(`insert into aib_work_notices(case_id,seq,recipient_session_id,kind,task_id,submission_id,payload)
  values($1,$2,$3,$4,$5,$6,$7)`, c.ID, c.Version+1, id, n.kind, n.task, n.submission, n.payload); e != nil {
-			return BoardDetail{}, e
+			return e
 		}
+	}
+	if w.publish != nil {
+		return w.publish(w.ctx, w.tx, WorkEvent{ProjectID: c.ProjectID, CreatorID: c.CreatorID, CaseID: c.ID, Kind: kind, SubjectID: subject, Seq: c.Version + 1, Recipients: recipients})
+	}
+	return nil
+}
+
+func (w *workChange) finish(kind, subject string, input any, notices map[string]workNotice) (BoardDetail, error) {
+	if err := w.record(kind, subject, input, notices); err != nil {
+		return BoardDetail{}, err
+	}
+	c := w.Case
+	if w.compact {
+		q := FocusQuery{View: "summary", Limit: 25}
+		if strings.HasPrefix(kind, "task.") {
+			q.View, q.TaskID = "task", subject
+		} else if strings.HasPrefix(kind, "review.") {
+			q.View = "task"
+			if e := w.tx.QueryRow(w.ctx, `select task_id from aib_work_reviews where case_id=$1 and id=$2`, c.ID, subject).Scan(&q.TaskID); e != nil {
+				return BoardDetail{}, e
+			}
+		}
+		return workFocus(w.ctx, w.tx, c.ID, q)
 	}
 	return detail(w.ctx, w.tx, c.ID)
 }
@@ -243,7 +273,8 @@ func (s Collaboration) CreateTx(ctx context.Context, tx pgx.Tx, a Actor, in Work
 	if c.OwnerSessionID != "" {
 		c.Status = "active"
 	}
-	w := workChange{ctx: ctx, tx: tx, actor: a, BoardDetail: BoardDetail{Case: c}}
+	c.ProjectID, c.CreatorID = in.ProjectID, a.UserID
+	w := workChange{ctx: ctx, tx: tx, actor: a, compact: s.Compact, publish: s.Publish, BoardDetail: BoardDetail{Case: c}}
 	if e := w.exec(`insert into aib_work_cases(id,project_id,title,objective,priority,max_sessions,status,owner_session_id,source_session_id,workspace_id,parent_case_id,created_by)
  values($1,$2,$3,$4,$5,$6,$7,nullif($8,''),nullif($9,''),nullif($10,''),nullif($11,''),$12)`, c.ID, in.ProjectID, in.Title, in.Objective, c.Priority, c.MaxSessions, c.Status, c.OwnerSessionID, a.SessionID, in.WorkspaceID, in.ParentCaseID, a.UserID); e != nil {
 		return BoardDetail{}, e
@@ -328,14 +359,16 @@ func (s Collaboration) ManageTx(ctx context.Context, tx pgx.Tx, a Actor, id stri
 		}
 	case "cancel", "finalize":
 		if in.Action == "finalize" {
-			hasResult := slices.ContainsFunc(w.Tasks, func(t BoardTask) bool { return t.OriginReviewID == "" && t.State == "done" })
+			var hasResult, unfinished bool
+			if e = tx.QueryRow(ctx, `select exists(select from aib_work_tasks where case_id=$1 and origin_review_id is null and state='done'),
+ exists(select from aib_work_tasks where case_id=$1 and state not in ('done','canceled'))`, id).Scan(&hasResult, &unfinished); e != nil {
+				return BoardDetail{}, e
+			}
 			if c.Status == "paused" || !hasResult {
 				return BoardDetail{}, conflict("Need a completed non-repair task on an unpaused case")
 			}
-			for _, t := range w.Tasks {
-				if t.State != "done" && t.State != "canceled" {
-					return BoardDetail{}, conflict("Unfinished tasks remain")
-				}
+			if unfinished {
+				return BoardDetail{}, conflict("Unfinished tasks remain")
 			}
 			c.Status = "succeeded"
 		} else {
@@ -363,22 +396,31 @@ func (s Collaboration) JoinDelegateTx(ctx context.Context, tx pgx.Tx, projectID,
 		return invalid("Invalid delegate identity")
 	}
 	a := Actor{UserID: ownerID, SessionID: parentID, Runtime: true, Scope: ScopeRef{Scope: "project", ID: projectID}}
+	// A delegation adds one participant. Do not rebuild the entire board
+	// before and after each insertion during a large fan-out.
 	w, e := s.lock(ctx, tx, a, caseID, childID)
 	if e != nil {
 		return e
 	}
-	if w.Case.ProjectID != projectID || !w.member(parentID) {
+	if w.Case.ProjectID != projectID {
+		return forbidden()
+	}
+	var parent, child bool
+	if e = tx.QueryRow(ctx, `select exists(select from aib_work_sessions where case_id=$1 and session_id=$2),
+ exists(select from aib_work_sessions where case_id=$1 and session_id=$3)`, caseID, parentID, childID).Scan(&parent, &child); e != nil {
+		return e
+	}
+	if !parent {
 		return forbidden()
 	}
 	if w.Case.Status == "paused" {
 		return conflict("Case is paused")
 	}
-	if w.member(childID) {
+	if child {
 		return nil
 	}
 	if e = w.join(childID); e != nil {
 		return e
 	}
-	_, e = w.finish("case.delegate", childID, object{"childSessionId": childID}, nil)
-	return e
+	return w.record("case.delegate", childID, object{"childSessionId": childID}, nil)
 }

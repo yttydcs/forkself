@@ -464,18 +464,22 @@ func (r *Runtime) cloneRepository(ctx context.Context, cwd, resolvedRemote, bran
 	}
 	defer os.RemoveAll(tmpDir)
 
-	args := []string{"clone", "--single-branch", "--no-tags"}
-	if branch != "" {
-		args = append(args, "--branch", branch)
-	}
-	args = append(args, "--", resolvedRemote, tmpDir)
-	if _, err := runGit(ctx, parent, env, nil, args...); err != nil {
+	if err := cloneGitInto(ctx, parent, resolvedRemote, branch, tmpDir, env); err != nil {
 		return err
 	}
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("prepare checkout target: %w", err)
 	}
 	return os.Rename(tmpDir, target)
+}
+
+func cloneGitInto(ctx context.Context, cwd, resolvedRemote, branch, destination string, env []string) error {
+	args := []string{"clone", "--single-branch", "--no-tags"}
+	if branch != "" {
+		args = append(args, "--branch", branch)
+	}
+	_, err := runGit(ctx, cwd, env, nil, append(args, "--", resolvedRemote, destination)...)
+	return err
 }
 
 func (r *Runtime) cloneRepositoryIfMissing(ctx context.Context, cwd, remote, branch string, env []string) error {

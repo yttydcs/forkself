@@ -100,7 +100,7 @@ type Props = {
   resumeTitle?: string
   onClearResume?: () => void
   onLoadProject: (projectId: string) => void
-  onLoadWorkspaces?: (params: { projectId?: string; machineId?: string }) => void
+  onLoadWorkspaces?: (params: { projectId?: string; machineId?: string }) => Promise<void> | void
   onEnsurePersonalWorkspace?: (machineId: string) => Promise<Workspace | null>
   onCreateWorkspace?: (input: CreateWorkspaceInput) => Promise<Workspace>
   onProbeMachine?: (machineId: string, cwd?: string, signal?: AbortSignal) => Promise<WorkspaceProbeResponse>
@@ -186,6 +186,7 @@ export function NewConversationPage({
   const [modelReviewed, setModelReviewed] = useState(() => snapshot?.modelReviewed ?? !requireModelReview)
   const [workspaceModal, setWorkspaceModal] = useState<'derive' | 'create-main' | null>(null)
   const [ensuredPersonalWorkspace, setEnsuredPersonalWorkspace] = useState<Record<string, Workspace>>({})
+  const [loadedWorkspaceProject, setLoadedWorkspaceProject] = useState('')
   const ensuredPersonalAttemptedRef = useRef<Set<string>>(new Set())
   const [autoApprove, setAutoApprove] = useState(() => {
     if (snapshot?.autoApprove !== undefined) return Boolean(snapshot.autoApprove)
@@ -276,9 +277,12 @@ export function NewConversationPage({
       return machines.filter(isOwnedMachine)
     }
     const allowedIds = new Set((activeProjectDetail?.locations ?? []).map((loc) => loc.machineId))
+    for (const ws of workspaces) {
+      if (!ws.isPersonal && ws.projectId === projectId && ws.status !== 'deleting') allowedIds.add(ws.machineId)
+    }
     const canUseOwnedMachines = Boolean(activeProject && canManageProject(activeProject.myRole))
     return machines.filter((machine) => allowedIds.has(machine.id) || (canUseOwnedMachines && isOwnedMachine(machine)))
-  }, [projectId, machines, currentUserId, activeProjectDetail, activeProject])
+  }, [projectId, machines, currentUserId, activeProjectDetail, activeProject, workspaces])
 
   const preferredMachineId = projectId
     ? (activeProjectDetail?.project.defaultMachineId || activeProject?.defaultMachineId || undefined)
@@ -351,13 +355,23 @@ export function NewConversationPage({
       })
   }, [mergedWorkspaces, selectedMachine, projectId])
 
+  // A shared machine can be reachable solely through a project workspace.
+  // Discover those machines before choosing an unbound checkout directory.
+  const personalMachineId = projectId ? '' : effectiveMachineId
   useEffect(() => {
-    if (!effectiveMachineId || !onLoadWorkspacesRef.current) return
-    onLoadWorkspacesRef.current({
-      projectId: projectId || 'personal',
-      machineId: effectiveMachineId,
+    const load = onLoadWorkspacesRef.current
+    if (!load) return
+    if (!projectId) {
+      if (personalMachineId) void load({ projectId: 'personal', machineId: personalMachineId })
+      return
+    }
+    let active = true
+    void Promise.resolve(load({ projectId })).then(() => {
+      if (active) setLoadedWorkspaceProject(projectId)
     })
-  }, [projectId, effectiveMachineId])
+    return () => { active = false }
+  }, [projectId, personalMachineId])
+  const discoveringWorkspaces = Boolean(projectId && onLoadWorkspaces && loadedWorkspaceProject !== projectId)
 
   const hasPersonalDefaultOnMachine = useMemo(
     () => scopedWorkspaces.some((ws) => isPersonalWorkspace(ws) && ws.kind === 'main' && ws.isDefault),
@@ -404,7 +418,7 @@ export function NewConversationPage({
         label: loc.mode === 'managed' ? (loc.name?.trim() || '默认工作目录（自动检出）') : summarizeDirectoryLabel(loc.cwd, loc.name),
         description: loc.cwd,
       }))
-    if (boundChoices.length > 0) return boundChoices
+    if (boundChoices.length > 0 || scopedWorkspaces.length > 0 || discoveringWorkspaces) return boundChoices
     const isOwned = !currentUserId || !selectedMachine.ownerId || selectedMachine.ownerId === currentUserId
     // A project still loading may already have a binding on this machine.
     const autoRoot = activeProjectDetail && isOwned ? defaultManagedProjectRoot(selectedMachine, projectId) : ''
@@ -416,7 +430,7 @@ export function NewConversationPage({
       }]
     }
     return []
-  }, [selectedMachine, projectId, activeProjectDetail, initialCwd, initialMachineId, currentUserId])
+  }, [selectedMachine, projectId, activeProjectDetail, initialCwd, initialMachineId, currentUserId, scopedWorkspaces, discoveringWorkspaces])
 
   const workspacePickerItems: WorkspacePickerItem[] = useMemo(() => {
     if (!selectedMachine) return []

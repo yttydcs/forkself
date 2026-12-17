@@ -1,3 +1,4 @@
+import type { ProjectTimer, ProjectTimerAction } from './types'
 import {
   machineUpdateStates,
   nodeSelfUpdateModes,
@@ -992,6 +993,30 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
     updatedAt: optionalString(data.updatedAt, '更新时间') ?? '',
   }
 }
+function parseProjectTimer(value: unknown, projectId: string): ProjectTimer {
+  const timer = object(value, '定时任务')
+  if (timer.projectId !== projectId) throw new ApiError('定时任务与请求的项目不一致。', 0, 'INVALID_RESPONSE')
+  const timestamp = (value: unknown) => {
+    const text = identifier(value, '定时任务时间')
+    if (!Number.isFinite(Date.parse(text))) throw new ApiError('定时任务时间无效。', 0, 'INVALID_RESPONSE')
+    return text
+  }
+  const cron = optionalString(timer.cron, '定时表达式')
+  const at = timer.at === undefined ? undefined : timestamp(timer.at)
+  if (Boolean(cron?.trim()) === Boolean(at)) throw new ApiError('定时任务的执行时间不明确。', 0, 'INVALID_RESPONSE')
+  return {
+    id: identifier(timer.id, '定时任务 ID'), projectId,
+    targetKind: oneOf(timer.targetKind, ['session', 'resident_agent'] as const, '定时任务目标类型'),
+    targetId: identifier(timer.targetId, '定时任务目标'),
+    message: identifier(timer.message, '定时任务内容'),
+    status: oneOf(timer.status, ['active', 'paused', 'canceled', 'completed', 'disabled'] as const, '定时任务状态'),
+    cron, at, tz: optionalString(timer.tz, '定时任务时区'),
+    nextFireAt: timer.nextFireAt === undefined ? undefined : timestamp(timer.nextFireAt),
+    lastFiredAt: timer.lastFiredAt === undefined ? undefined : timestamp(timer.lastFiredAt),
+    createdAt: timestamp(timer.createdAt), updatedAt: timestamp(timer.updatedAt),
+  }
+}
+
 function parseProject(value: unknown): Project {
   const data = object(value, '项目')
   const memoryLibraryIds = data.memoryLibraryIds === undefined || data.memoryLibraryIds === null
@@ -2876,6 +2901,16 @@ export class PlatformApi {
   }
   async patchProject(projectId: string, patch: UpdateProjectInput, signal?: AbortSignal): Promise<Project> {
     return this.updateProject(projectId, patch, signal)
+  }
+  async projectTimers(projectId: string, signal?: AbortSignal): Promise<ProjectTimer[]> {
+    const data = object(await this.request(`/projects/${encodeURIComponent(projectId)}/timers`, undefined, signal), '定时任务列表')
+    return array(data.timers, '定时任务列表').map(value => parseProjectTimer(value, projectId))
+  }
+  async changeProjectTimer(projectId: string, timerId: string, action: ProjectTimerAction, signal?: AbortSignal): Promise<ProjectTimer> {
+    const data = object(await this.request(`/projects/${encodeURIComponent(projectId)}/timers/${encodeURIComponent(timerId)}/${action}`, {}, signal), '定时任务更新')
+    const timer = parseProjectTimer(data.timer, projectId)
+    if (timer.id !== timerId) throw new ApiError('定时任务与请求不一致。', 0, 'INVALID_RESPONSE')
+    return timer
   }
   async project(id: string, signal?: AbortSignal): Promise<ProjectDetail> {
     const data = object(await this.request(`/projects/${encodeURIComponent(id)}`, undefined, signal), '项目详情')

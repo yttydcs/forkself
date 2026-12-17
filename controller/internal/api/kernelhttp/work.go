@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,8 +35,10 @@ type limitChange struct {
 }
 
 type boardResponse struct {
-	Cases  []k.BoardCase         `json:"cases"`
-	Budget sessions.BudgetStatus `json:"budget"`
+	Partial bool                  `json:"partial,omitempty"`
+	Next    string                `json:"next,omitempty"`
+	Cases   []k.BoardCase         `json:"cases"`
+	Budget  sessions.BudgetStatus `json:"budget"`
 }
 
 func RegisterWork(r api.Registrar, h WorkHandler) {
@@ -44,6 +47,7 @@ func RegisterWork(r api.Registrar, h WorkHandler) {
 		"POST /projects/{projectId}/session-budget":          "budget",
 		"POST /work-cases":                                   "create",
 		"GET /work-cases/{id}":                               "detail",
+		"GET /work-cases/{id}/focus":                         "focus",
 		"GET /work-cases/{id}/work":                          "detail",
 		"POST /work-cases/{id}/manage":                       "manage",
 		"POST /work-cases/{id}/tasks":                        "task",
@@ -78,7 +82,11 @@ func (h WorkHandler) usage(ctx context.Context, project string, cases []k.BoardC
 	if len(cases) == 0 {
 		return nil
 	}
-	stats, err := h.Sessions.CaseStats(ctx, project)
+	var filter string
+	if len(cases) == 1 {
+		filter = cases[0].ID
+	}
+	stats, err := h.Sessions.CaseStatsFor(ctx, project, filter)
 	if err != nil {
 		return err
 	}
@@ -101,12 +109,38 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 	}
 	ctx := r.Context()
 	project, id := r.PathValue("projectId"), r.PathValue("id")
-	work := h.Collaboration
+	work := *h.Collaboration
+	if r.Method == http.MethodPost {
+		switch r.URL.Query().Get("result") {
+		case "compact":
+			work.Compact = true
+		case "":
+		default:
+			return 0, nil, invalid("Unknown result format")
+		}
+	}
 	if r.Method == http.MethodGet {
 		var out any
 		err = pgutil.WithTransaction(ctx, h.Mutation.Pool, func(ctx context.Context, tx pgx.Tx) error {
 			if op == "board" {
-				cases, e := work.BoardTx(ctx, tx, a, project)
+				var cases []k.BoardCase
+				var next string
+				var e error
+				q := r.URL.Query()
+				switch q.Get("view") {
+				case "budget":
+					_, e = work.Access.AuthorizeWorkTx(ctx, tx, a, project, false)
+				case "list":
+					limit, err := strconv.Atoi(q.Get("limit"))
+					if err != nil {
+						return invalid("Use a numeric limit from 1 to 100")
+					}
+					cases, next, e = work.BoardPageTx(ctx, tx, a, project, q.Get("after"), q.Get("status"), q.Get("query"), limit)
+				case "":
+					cases, e = work.BoardTx(ctx, tx, a, project)
+				default:
+					return invalid("Use list or budget")
+				}
 				if e != nil {
 					return e
 				}
@@ -117,10 +151,29 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 					return e
 				}
 				budget, e := h.Sessions.Budget(ctx, a.UserID, project)
-				out = boardResponse{Cases: cases, Budget: budget}
+				out = boardResponse{Cases: cases, Budget: budget, Partial: q.Get("view") != "", Next: next}
 				return e
 			}
-			d, e := work.DetailTx(ctx, tx, a, id)
+			var d k.BoardDetail
+			var e error
+			if op == "focus" {
+				query := r.URL.Query()
+				q := k.FocusQuery{View: query.Get("view"), TaskID: query.Get("task"), After: query.Get("after"), Limit: 25}
+				for key, values := range query {
+					if len(values) != 1 || (key != "view" && key != "task" && key != "after" && key != "limit") {
+						return invalid("Invalid focus query")
+					}
+				}
+				if query.Has("limit") {
+					q.Limit, e = strconv.Atoi(query.Get("limit"))
+					if e != nil {
+						return invalid("Use a numeric limit from 1 to 100")
+					}
+				}
+				d, e = work.FocusTx(ctx, tx, a, id, q)
+			} else {
+				d, e = work.DetailTx(ctx, tx, a, id)
+			}
 			if e != nil {
 				return e
 			}

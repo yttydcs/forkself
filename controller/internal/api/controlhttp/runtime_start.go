@@ -10,6 +10,7 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
 )
 
 type delegatedStart struct {
@@ -39,7 +40,11 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 		api.WriteError(w, err)
 		return
 	}
-	if strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 100000 || !contract.EntityID(input.HarnessID).Valid() || input.UncommittedPatch != "" {
+	if input.UncommittedPatch != "" {
+		api.WriteError(w, invalid("Inline patches are unsupported. Share a Git commit or use forkself files send after starting the session."))
+		return
+	}
+	if strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 100000 || !contract.EntityID(input.HarnessID).Valid() {
 		api.WriteError(w, invalid("Provide a harness and prompt of at most 100000 characters."))
 		return
 	}
@@ -58,6 +63,11 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 		if err != nil {
 			return err
 		}
+		// An explicitly empty grant may not create an ordinary session with
+		// default permissions. This does not affect the resident's own timer.
+		if source.AutomationScopes != nil && len(*source.AutomationScopes) == 0 {
+			return problem(403, "RUNTIME_SCOPE_DENIED", "This credential cannot delegate to another session.")
+		}
 		if input.ProjectID != "" && input.ProjectID != source.ProjectID || source.DelegationDepth >= 4 || source.ResidentScope == "system" {
 			return problem(403, "RUNTIME_SCOPE_DENIED", "This credential cannot delegate outside its execution scope.")
 		}
@@ -69,22 +79,43 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 		if source.ID != "" {
 			user = source.OwnerID
 			input.ProjectID = source.ProjectID
-			if input.MachineID == "" {
-				input.MachineID = source.MachineID
-			}
-			if input.WorkspaceID == "" {
-				input.WorkspaceID = source.WorkspaceID
-			}
-			if input.Cwd == "" {
-				input.Cwd = source.Cwd
-			}
 		}
-		machine, err := h.Control.Fleet.Machine(ctx, user, input.MachineID, h.now())
+		var workspace workspaces.Record
+		if input.ProjectID != "" {
+			scope := source
+			scope.ProjectID, scope.OwnerID = input.ProjectID, user
+			w, err := h.resolveRuntimeWorkspace(ctx, tx, scope, input.MachineID, input.WorkspaceID, input.Cwd, source.ID != "" && !input.Worktree)
+			if err != nil {
+				return 0, nil, err
+			}
+			workspace = w
+			input.MachineID, input.WorkspaceID, input.Cwd = w.MachineID, w.ID, w.Path
+		} else if input.MachineID == "" {
+			input.MachineID = source.MachineID
+		}
+		machine, err := h.runtimeMachine(ctx, user, input.MachineID)
 		if err != nil {
 			return 0, nil, err
 		}
-		if !machine.Online {
+		if !targetOnline(machine) {
 			return 0, nil, problem(409, "MACHINE_OFFLINE", "The selected Node is offline.")
+		}
+		cluster := machine.Kind == "kubernetes_cluster"
+		if !availableHarness(machine, input.HarnessID) {
+			return 0, nil, problem(409, "HARNESS_UNAVAILABLE", "The Node has no available matching harness.")
+		}
+		if input.ProjectID == "" {
+			if input.WorkspaceID != "" {
+				return 0, nil, invalid("Only project sessions can select a workspace by ID.")
+			}
+			if machine.ID == source.MachineID {
+				input.WorkspaceID = source.WorkspaceID
+				if input.Cwd == "" {
+					input.Cwd = source.Cwd
+				}
+			} else if input.Cwd == "" && machine.OwnerID == user && len(machine.Roots) > 0 {
+				input.Cwd = machine.Roots[0]
+			}
 		}
 		endpoint := ""
 		if machine.AIBRuntime {
@@ -96,14 +127,21 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 				return 0, nil, invalid("The Node must report controllerUrl before using the session runtime.")
 			}
 		}
-		path := ""
+		id := newID("session_")
+		path, origin := "", ""
 		if input.Worktree {
-			path = input.Cwd
+			if !machine.AIBRuntime {
+				return 0, nil, problem(409, "WORKTREE_UNAVAILABLE", "The Node does not advertise worktree support.")
+			}
+			if workspace.AutoDirectory && !workspace.HasGit {
+				return 0, nil, problem(409, "WORKTREE_UNAVAILABLE", "Initialize the remote Git repository explicitly before requesting a worktree.")
+			}
+			path, origin = machine.WorktreePath(input.Cwd, id, len(workspace.BootstrapManifest) > 0), input.Cwd
 		}
-		start := sessions.Start{OwnerID: user, ProjectID: input.ProjectID, HarnessID: input.HarnessID, MachineID: machine.ID, WorkspaceID: input.WorkspaceID,
+		start := sessions.Start{ID: id, DeferredCluster: cluster, OwnerID: user, ProjectID: input.ProjectID, HarnessID: input.HarnessID, MachineID: machine.ID, WorkspaceID: input.WorkspaceID,
 			ParentSessionID: source.ID, ExpectedWorktreePath: path, RuntimeEndpoint: endpoint,
 			Target:      sessions.Instance{MachineID: machine.ID, InstanceID: machine.InstanceID},
-			Details:     sessions.Details{Cwd: input.Cwd, Title: input.Title, ModelID: input.ModelID, ConfigOptions: input.ConfigOptions, Worktree: input.Worktree},
+			Details:     sessions.Details{Cwd: input.Cwd, Title: input.Title, ModelID: input.ModelID, ConfigOptions: input.ConfigOptions, Worktree: input.Worktree, WorktreeSourceCwd: origin, RoutedCrossMachine: source.ID != "" && machine.ID != source.MachineID},
 			OpenPayload: map[string]any{"cwd": input.Cwd, "harnessId": input.HarnessID, "projectId": input.ProjectID, "modelId": input.ModelID, "configOptions": input.ConfigOptions, "worktree": input.Worktree},
 		}
 		var value sessions.Session
@@ -143,6 +181,16 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 			}
 		}
 		response := map[string]any{"session": value, "watching": watched, "envelopeId": entry.ID}
+		if cluster {
+			response["queued"] = true
+			response["hint"] = "Waiting for an available cluster worker. End this turn to release capacity."
+		}
+		if workspace.ID != "" {
+			response["logicalWorkspaceId"] = workspace.LogicalWorkspaceID
+			if workspace.AutoDirectory {
+				response["autoDirectory"] = true
+			}
+		}
 		if value.Hibernated && value.ActiveWorkCaseID != "" {
 			response["queued"] = true
 			response["hint"] = "Waiting for a Session slot. End this turn to release it. Use session watch to receive the result."

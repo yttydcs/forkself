@@ -14,6 +14,7 @@ import { accountPoolStrategyLabels } from './account-sync-contract'
 import type { AccountPool } from './account-sync-contract'
 import { DeviceIcon } from './device-icon'
 import { GitDiffModal } from './git-diff-modal'
+import { ProjectTimers, type ProjectTimerApi } from './project-timers'
 import { UserAvatar } from './user-avatar'
 import { buildInviteUrl, buildRepoManifestFromProbe, canCreateProjectSession, canManageProject, extractInviteTokenInput, roleDescriptions, roleLabels, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import { FormField, SwitchControl } from './form-controls'
@@ -42,11 +43,12 @@ function residentCoordinatorStatus(agent?: ResidentAgent) {
   return `已指定${name}的第 ${agent.epoch} 代会话。`
 }
 
-type ProjectTabId = 'overview' | 'settings' | 'members'
+type ProjectTabId = 'overview' | 'settings' | 'timers' | 'members'
 
 const PROJECT_TABS: readonly { id: ProjectTabId; label: string }[] = [
   { id: 'overview', label: '概览' },
   { id: 'settings', label: '执行与设备' },
+  { id: 'timers', label: '定时任务' },
   { id: 'members', label: '成员' },
 ]
 
@@ -58,6 +60,7 @@ export type MemoryScopeTarget = {
 
 type ProjectViewProps = {
   project: Project
+  timerApi?: ProjectTimerApi
   detail?: ProjectDetail
   detailLoading: boolean
   detailError: string | null
@@ -475,6 +478,7 @@ export function ProjectView(props: ProjectViewProps) {
 
 function ProjectViewInner({
   project,
+  timerApi,
   detail,
   detailLoading,
   detailError,
@@ -627,9 +631,12 @@ function ProjectViewInner({
     [flatResidentNodes],
   )
 
-  const [activeTab, setActiveTab] = useState<ProjectTabId>('overview')
+  const [selectedTab, setActiveTab] = useState<ProjectTabId>('overview')
   const tabId = useId()
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const canUseTimers = timerApi && canCreateSession
+  const tabs = canUseTimers ? PROJECT_TABS : PROJECT_TABS.filter(tab => tab.id !== 'timers')
+  const activeTab = selectedTab === 'timers' && !canUseTimers ? 'overview' : selectedTab
 
   const locCwdId = useId()
   const locNameId = useId()
@@ -2059,7 +2066,7 @@ function ProjectViewInner({
       )}
 
       <div className="machine-view-tabs" role="tablist" aria-label="项目视图">
-        {PROJECT_TABS.map((item, index) => (
+        {tabs.map((item, index) => (
           <button
             key={item.id}
             ref={(node) => { tabRefs.current[index] = node }}
@@ -2073,18 +2080,18 @@ function ProjectViewInner({
             onKeyDown={(event) => {
               const next =
                 event.key === 'ArrowRight'
-                  ? (index + 1) % PROJECT_TABS.length
+                    ? (index + 1) % tabs.length
                   : event.key === 'ArrowLeft'
-                    ? (index + PROJECT_TABS.length - 1) % PROJECT_TABS.length
+                      ? (index + tabs.length - 1) % tabs.length
                     : event.key === 'Home'
                       ? 0
                       : event.key === 'End'
-                        ? PROJECT_TABS.length - 1
+                          ? tabs.length - 1
                         : -1
               if (next < 0) return
               event.preventDefault()
               tabRefs.current[next]?.focus()
-              setActiveTab(PROJECT_TABS[next].id)
+              setActiveTab(tabs[next].id)
             }}
           >
             {item.label}
@@ -2942,6 +2949,9 @@ function ProjectViewInner({
             </>
           ) : null}
 
+          {activeTab === 'timers' && timerApi ? (
+            <ProjectTimers key={`${currentUserId}:${project.id}`} api={timerApi} projectId={project.id} sessions={sessions} residentAgents={residentAgents} />
+          ) : null}
           {activeTab === 'members' ? (
             <>
               <section className="management-section" aria-label="项目成员">

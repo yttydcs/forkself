@@ -31,6 +31,7 @@ type HarnessSyncResult struct {
 }
 
 type harnessSyncRequest struct {
+	files              []nativeSkillFile
 	OperationID        string `json:"operationId"`
 	Action             string `json:"action"`
 	HarnessID          string `json:"harnessId"`
@@ -42,6 +43,7 @@ type harnessSyncRequest struct {
 	Content            string `json:"content,omitempty"`
 	ContentHash        string `json:"contentHash,omitempty"`
 	ExpectedTargetHash string `json:"expectedTargetHash,omitempty"`
+	ExpectedResultHash string `json:"expectedResultHash,omitempty"`
 	SourceOperationID  string `json:"sourceOperationId,omitempty"`
 	BackupID           string `json:"backupId,omitempty"`
 }

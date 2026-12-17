@@ -10,7 +10,7 @@ Say Codex adds a save feature to your game. Claude Code tests it and finds that 
 
 ## Try a project
 
-For small changes, start a chat in your project. With [official skills enabled](docs/quickstart.md#official-skills), try a prompt like this to get a few sessions working together.
+For small changes, start a chat in your project. Try a [built-in skill](docs/quickstart.md#official-skills) to get a few sessions working together.
 
 > `$case-drive` Add a Continue button to the game. Have one session build it and another test it. If I quit on level 3 with 1 HP and two potions in my bag, that's exactly where I want to pick up.
 

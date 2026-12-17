@@ -12,20 +12,25 @@ import (
 )
 
 type StorageNodeRequest struct {
-	Type       string `json:"type"`
-	ID         string `json:"id"`
-	Op         string `json:"op"`
-	BasePath   string `json:"basePath"`
-	RelPath    string `json:"relPath"`
-	ToRelPath  string `json:"toRelPath,omitempty"`
-	Recursive  bool   `json:"recursive,omitempty"`
-	Overwrite  bool   `json:"overwrite,omitempty"`
-	TransferID string `json:"transferId,omitempty"`
-	Offset     int64  `json:"offset"`
-	Length     int64  `json:"length"`
+	SHA256         string `json:"sha256,omitempty"`
+	ExpectedSHA256 string `json:"expectedSHA256,omitempty"`
+	Type           string `json:"type"`
+	ID             string `json:"id"`
+	Op             string `json:"op"`
+	BasePath       string `json:"basePath"`
+	RelPath        string `json:"relPath"`
+	ToRelPath      string `json:"toRelPath,omitempty"`
+	Recursive      bool   `json:"recursive,omitempty"`
+	Overwrite      bool   `json:"overwrite,omitempty"`
+	TransferID     string `json:"transferId,omitempty"`
+	Offset         int64  `json:"offset"`
+	Length         int64  `json:"length"`
 }
 
 type StorageNodeResponse struct {
+	Files   []WorkspaceFile    `json:"files,omitempty"`
+	Skipped int                `json:"skipped,omitempty"`
+	Error   string             `json:"error,omitempty"`
 	Type    string             `json:"type"`
 	ID      string             `json:"id"`
 	OK      bool               `json:"ok"`
@@ -121,7 +126,12 @@ func StorageNodeOffline() error {
 }
 
 func (n *StorageNodeConnection) call(ctx context.Context, req StorageNodeRequest) (StorageNodeResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	timeout := 30 * time.Second
+	workspace := req.Op == "workspace_manifest" || req.Op == "workspace_read" || req.Op == "workspace_write"
+	if workspace {
+		timeout = 4 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	id, err := newID("req_")
 	if err != nil {
@@ -143,6 +153,9 @@ func (n *StorageNodeConnection) call(ctx context.Context, req StorageNodeRequest
 		return StorageNodeResponse{}, StorageNodeOffline()
 	case result := <-ch:
 		if !result.OK {
+			if workspace {
+				return result, workspaceFailure(result.Code, result.Error)
+			}
 			switch result.Code {
 			case "NOT_FOUND":
 				return result, missing()

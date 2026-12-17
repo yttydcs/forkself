@@ -156,8 +156,13 @@ func TestAIBCaseCommands(t *testing.T) {
 	}{
 		{"case list --status open --query build", "/projects/P/case-board", "", "", `{"cases":[{"id":"C","title":"Builder","status":"open","version":9}],"budget":{"project":{"maxPerAccount":2}}}`, false},
 		{"case list --project B", "/projects/B/case-board", "", "", board, false},
-		{"case budget", "/projects/P/case-board", "", "", `{"project":{"maxPerAccount":2}}`, false},
+		{"case budget", "/projects/P/case-board?view=budget", "", "", `{"project":{"maxPerAccount":2}}`, false},
+		{"case list --limit 2 --after C --status active --query build", "/projects/P/case-board?after=C&limit=2&query=build&status=active&view=list", "", "", board, false},
 		{"case create --title Demo --objective-file - --owner-session S --parent-case B --max-sessions 128 --workspace W --priority P0", "/work-cases", `{"projectId":"P","title":"Demo","objective":"需求","ownerSessionId":"S","parentCaseId":"B","maxSessions":128,"workspaceId":"W","priority":"P0"}`, "需求", "", false},
+		{"case focus C --view ready --limit 5 --after T", base + "/focus?after=T&limit=5&view=ready", "", "", "", false},
+		{"case summary C", base + "/focus?view=summary", "", "", "", false},
+		{"task show T", base + "/focus?view=task&task=T", "", "", "", false},
+		{"task show T --limit 2 --after F", base + "/focus?view=task&task=T&limit=2&after=F", "", "", "", false},
 		{"case show C --format json", base, "", "", "", false},
 		{"case work C", base + "/work", "", "", "", false},
 		{"case join C", manage, `{"action":"join","expectedVersion":9}`, "", "", true},
@@ -212,13 +217,21 @@ func TestAIBCaseCommands(t *testing.T) {
 			}
 			var expected []string
 			if tc.lookup {
-				expected = append(expected, "GET /api/v1/runtime"+base)
+				query := "/focus?view=summary"
+				if strings.HasPrefix(tc.args, "task ") {
+					query = "/focus?view=task&task=T"
+				}
+				expected = append(expected, "GET /api/v1/runtime"+base+query)
 			}
 			method := "GET"
 			if tc.body != "" {
 				method = "POST"
 			}
-			expected = append(expected, method+" /api/v1/runtime"+tc.path)
+			path := tc.path
+			if method == "POST" && strings.HasPrefix(path, "/work-cases") {
+				path += "?result=compact"
+			}
+			expected = append(expected, method+" /api/v1/runtime"+path)
 			if !reflect.DeepEqual(paths, expected) {
 				t.Fatalf("%v want %v", paths, expected)
 			}
@@ -275,7 +288,7 @@ func TestAIBCaseSubmitHandlesLostResponse(t *testing.T) {
 		wantErr string
 	}{
 		{"replay", 2, ""},
-		{"still lost", 2, "check forkself case work C"},
+		{"still lost", 2, "check forkself task show T --case C"},
 		{"conflict", 1, "409"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
