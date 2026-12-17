@@ -315,7 +315,7 @@ func TestAppPostgresClusterWorkspaceArchiveRecovery(t *testing.T) {
 }
 
 func TestAppPostgresClusterAccountPoolsBeforeOpen(t *testing.T) {
-	_, owner := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	a, owner := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	owner.signIn("bootstrap", "cluster-account@example.test", "")
 	source, machine, token := extensionNode(t, owner)
 	path := "/api/v1/machines/" + machine
@@ -336,7 +336,7 @@ func TestAppPostgresClusterAccountPoolsBeforeOpen(t *testing.T) {
 		session = owner.account("/api/v1/sessions", fmt.Sprintf(`{"machineId":%q,"harnessId":"codex","cwd":"/workspace","title":"Cluster policy"}`, cluster), 201)["id"].(string)
 	})
 	base := "/api/v1/machines/" + f.machine
-	checkSync := func(session, account string) {
+	checkSync := func(session, account string) map[string]any {
 		t.Helper()
 		sync := waitNodeCommand(t, f.worker, base, f.token, "account_sync")
 		if sync["sessionId"] != "" {
@@ -362,6 +362,7 @@ func TestAppPostgresClusterAccountPoolsBeforeOpen(t *testing.T) {
 			t.Fatal(open)
 		}
 		f.worker.request("POST", base+"/commands/"+open["id"].(string)+"/result", `{"ok":true}`, f.token, "", 200)
+		return open["payload"].(map[string]any)
 	}
 	checkSync(session, clusterAccount)
 	owner.account("/api/v1/sessions/"+session+"/close", `{}`, 202)
@@ -371,8 +372,19 @@ func TestAppPostgresClusterAccountPoolsBeforeOpen(t *testing.T) {
 	w := owner.account("/api/v1/workspaces", fmt.Sprintf(`{"name":"Project workspace","kind":"main","machineId":%q,"projectId":%q,"path":"/workspace"}`, f.cluster, project), 201)["workspace"].(map[string]any)["id"].(string)
 	prep := waitNodeCommand(t, f.worker, base, f.token, "workspace_prepare")
 	f.worker.request("POST", base+"/commands/"+prep["id"].(string)+"/result", fmt.Sprintf(`{"ok":true,"workspaceResult":{"id":%q,"kind":"main","path":"/workspace","repos":[]}}`, w), f.token, "", 200)
+	// A compact workspace record only carries metadata. Identity and path live in columns.
+	var logical string
+	require(t, a.state.QueryRow(t.Context(), `UPDATE aib_cp_workspaces SET record=record
+		#- '{workspace,id}' #- '{workspace,projectId}' #- '{workspace,machineId}' #- '{workspace,path}' #- '{workspace,logicalWorkspaceId}'
+		WHERE id=$1 RETURNING logical_workspace_id`, w).Scan(&logical))
 	session = owner.account("/api/v1/sessions", fmt.Sprintf(`{"machineId":%q,"projectId":%q,"workspaceId":%q,"harnessId":"codex","cwd":"/workspace","title":"Project policy"}`, f.cluster, project, w), 201)["id"].(string)
-	checkSync(session, projectAccount)
+	payload := checkSync(session, projectAccount)
+	workspace, ok := payload["workspace"].(map[string]any)
+	if !ok || workspace["id"] != w || workspace["kind"] != "main" || workspace["projectId"] != project ||
+		workspace["machineId"] != f.cluster || workspace["logicalWorkspaceId"] != logical ||
+		workspace["path"] != "/workspace" || payload["scopeCwd"] != "/workspace" {
+		t.Fatalf("cluster open workspace = %v, scopeCwd = %v", workspace, payload["scopeCwd"])
+	}
 }
 
 func TestAppPostgresElasticsearchMessageTableReference(t *testing.T) {

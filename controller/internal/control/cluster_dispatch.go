@@ -9,6 +9,7 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control/fleet"
 	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
@@ -67,7 +68,7 @@ func (s *Service) DispatchClusterSessions(ctx context.Context, prepare PrepareCl
 			if err != nil || !ready {
 				return err
 			}
-			changes, err := s.Sessions.DispatchClusterOpenTx(ctx, tx, w, sessions.Instance{MachineID: worker.ID, InstanceID: worker.InstanceID}, now)
+			changes, err := s.Sessions.DispatchClusterOpenTx(ctx, tx, w, sessions.Instance{MachineID: worker.ID, InstanceID: worker.InstanceID}, s.bindClusterWorkspace, now)
 			if err == nil {
 				s.publishAfter(ctx, changes)
 			}
@@ -82,6 +83,25 @@ func (s *Service) DispatchClusterSessions(ctx context.Context, prepare PrepareCl
 		failures = errors.Join(failures, err)
 	}
 	return failures
+}
+
+func (s *Service) bindClusterWorkspace(ctx context.Context, tx pgx.Tx, session sessions.Session, target sessions.Instance, payload map[string]any) error {
+	w, ephemeral, err := s.Workspaces.BindClusterReplicaTx(ctx, tx, session.WorkspaceID, session.ProjectID, session.MachineID,
+		workspaces.Node{MachineID: target.MachineID, InstanceID: target.InstanceID})
+	if err != nil {
+		return err
+	}
+	payload["workspace"] = w.Workspace
+	if session.ProjectID != "" {
+		payload["scopeCwd"] = w.Path
+	}
+	if w.AutoDirectory && !session.Worktree {
+		payload["createDirectory"] = true
+	}
+	if session.NeedsArchiveRestore && !session.Worktree && ephemeral {
+		payload["restoreNativeOnly"] = true
+	}
+	return nil
 }
 
 func (s *Service) cancelClusterOpen(ctx context.Context, tx pgx.Tx, id string, now time.Time) error {

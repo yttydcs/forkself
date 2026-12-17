@@ -101,7 +101,9 @@ func (r *Repository) ReopenClusterTx(ctx context.Context, tx pgx.Tx, previous Se
 	return r.EnqueueInboxTx(ctx, tx, s.ID, receipt, in, now)
 }
 
-func (r *Repository) DispatchClusterOpenTx(ctx context.Context, tx pgx.Tx, in ClusterOpen, target Instance, now time.Time) (contract.CommittedChanges, error) {
+type BindClusterWorkspace func(context.Context, pgx.Tx, Session, Instance, map[string]any) error
+
+func (r *Repository) DispatchClusterOpenTx(ctx context.Context, tx pgx.Tx, in ClusterOpen, target Instance, bind BindClusterWorkspace, now time.Time) (contract.CommittedChanges, error) {
 	s, err := readSession(ctx, tx, in.SessionID, true)
 	if err != nil {
 		return nil, err
@@ -124,38 +126,8 @@ func (r *Repository) DispatchClusterOpenTx(ctx context.Context, tx pgx.Tx, in Cl
 	}
 	payload["persistArchive"] = true
 	if s.WorkspaceID != "" {
-		var workspace map[string]any
-		var path, storage string
-		var automatic bool
-		if err := tx.QueryRow(ctx, `SELECT w.record->'workspace',w.path,m.record#>>'{machine,clusterConfig,workspaceStorage}',w.auto_directory
-			FROM aib_cp_workspaces w JOIN aib_cp_machines m ON m.id=w.machine_id WHERE w.id=$1 AND NOT w.deleted FOR UPDATE OF w`,
-			s.WorkspaceID).Scan(&workspace, &path, &storage, &automatic); err != nil {
+		if err := bind(ctx, tx, s, target, payload); err != nil {
 			return nil, err
-		}
-		if automatic {
-			if !s.Worktree {
-				payload["createDirectory"] = true
-			}
-			// Empty replicas have no prepare command to establish ephemeral
-			// worker affinity. Pin them atomically with the very first open.
-			if storage != "pvc" {
-				tag, err := tx.Exec(ctx, `UPDATE aib_cp_workspaces SET worker_machine_id=$2,worker_instance_id=$3
-					WHERE id=$1 AND (worker_machine_id IS NULL OR (worker_machine_id=$2 AND worker_instance_id=$3))`,
-					s.WorkspaceID, target.MachineID, target.InstanceID)
-				if err != nil {
-					return nil, err
-				}
-				if tag.RowsAffected() != 1 {
-					return nil, conflict("WORKSPACE_CHANGED", "The ephemeral workspace moved to another worker.")
-				}
-			}
-		}
-		payload["workspace"] = workspace
-		if s.ProjectID != "" {
-			payload["scopeCwd"] = path
-		}
-		if s.NeedsArchiveRestore && !s.Worktree && storage != "pvc" {
-			payload["restoreNativeOnly"] = true
 		}
 	}
 	command := Command{ID: newID("command_"), MachineID: target.MachineID, SessionID: s.ID, Type: "open", Payload: payload, CreatedAt: now}

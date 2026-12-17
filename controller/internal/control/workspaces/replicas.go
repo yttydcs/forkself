@@ -43,6 +43,35 @@ func (r *Repository) ReplicaTx(ctx context.Context, tx pgx.Tx, project, id strin
 	return readWorkspace(tx.QueryRow(ctx, `SELECT `+workspaceColumns+` FROM aib_cp_workspaces WHERE project_id=$1 AND id=$2 AND NOT deleted FOR SHARE`, project, id))
 }
 
+// BindClusterReplicaTx returns the locked workspace and whether its storage is ephemeral.
+func (r *Repository) BindClusterReplicaTx(ctx context.Context, tx pgx.Tx, id, project, cluster string, target Node) (Record, bool, error) {
+	w, err := read(ctx, tx, id, true)
+	if err != nil {
+		return Record{}, false, err
+	}
+	if w.MachineID != cluster || w.ProjectID != project || w.Status != "ready" || w.NeedsRebuild || w.PendingCommandID != "" {
+		return Record{}, false, conflict("WORKSPACE_CHANGED", "The cluster workspace is no longer ready.")
+	}
+	var ephemeral bool
+	if err := tx.QueryRow(ctx, `SELECT record#>>'{machine,clusterConfig,workspaceStorage}' <> 'pvc'
+		FROM aib_cp_machines WHERE id=$1`, cluster).Scan(&ephemeral); err != nil {
+		return Record{}, false, err
+	}
+	// Empty replicas have no prepare command to establish ephemeral worker affinity.
+	if w.AutoDirectory && ephemeral {
+		tag, err := tx.Exec(ctx, `UPDATE aib_cp_workspaces SET worker_machine_id=$2,worker_instance_id=$3
+			WHERE id=$1 AND (worker_machine_id IS NULL OR (worker_machine_id=$2 AND worker_instance_id=$3))`,
+			id, target.MachineID, target.InstanceID)
+		if err != nil {
+			return Record{}, false, err
+		}
+		if tag.RowsAffected() != 1 {
+			return Record{}, false, conflict("WORKSPACE_CHANGED", "The ephemeral workspace moved to another worker.")
+		}
+	}
+	return w, ephemeral, nil
+}
+
 // CreateReplicaTx is called with the project write lock after checking for an
 // existing physical replica. The directory itself is created on first Node open.
 func (r *Repository) CreateReplicaTx(ctx context.Context, tx pgx.Tx, user, project, machine, logical, workspaceID, locationID string, now time.Time) (Record, error) {
