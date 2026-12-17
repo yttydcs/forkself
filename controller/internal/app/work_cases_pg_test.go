@@ -76,7 +76,12 @@ func TestWorkBoardBudgetAndAccess(t *testing.T) {
 
 func setupWorkProject(t *testing.T) (*App, *client, *client, string, string, string, func(string) (string, string)) {
 	t.Helper()
-	app, owner := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	return setupWorkProjectWithConfig(t, appTestConfig(t, testkit.Postgres(t)))
+}
+
+func setupWorkProjectWithConfig(t *testing.T, cfg Config) (*App, *client, *client, string, string, string, func(string) (string, string)) {
+	t.Helper()
+	app, owner := serveApp(t, cfg)
 	owner.signIn("bootstrap", "workroundtrip@example.test", "")
 	node, machine, token := extensionNode(t, owner)
 	base := "/api/v1/machines/" + machine

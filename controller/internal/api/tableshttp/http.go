@@ -33,12 +33,35 @@ func writeTableResult(w http.ResponseWriter, status int, result any, err error) 
 	writeJSON(w, status, result)
 }
 
+func (s *Handler) tableActor(r *http.Request, action string) (tables.Actor, error) {
+	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !bearer || !strings.HasPrefix(token, "asess_") {
+		return s.control.Actor(r)
+	}
+	if len(r.Header.Values("Authorization")) != 1 || s.control.RuntimeActor == nil {
+		return tables.Actor{}, problem(401, "UNAUTHORIZED", "A single current session credential is required.")
+	}
+	if len(r.Header.Values("X-Share-View-Token")) != 0 {
+		return tables.Actor{}, problem(403, "RUNTIME_SCOPE_DENIED", "Session access cannot be combined with a share.")
+	}
+	// Query is a POST. New routes must opt in before they accept session credentials.
+	write := false
+	switch action {
+	case "list", "schema", "query", "get-row":
+	case "create", "append", "upsert", "patch", "claim", "release":
+		write = true
+	default:
+		return tables.Actor{}, problem(403, "RUNTIME_SCOPE_DENIED", "This table action is unavailable to sessions.")
+	}
+	return s.control.RuntimeActor(r.Context(), token, write)
+}
+
 func (s *Handler) Table(w http.ResponseWriter, r *http.Request, action string) {
 	if s.tables == nil {
 		writeError(w, TablesUnconfigured())
 		return
 	}
-	a, err := s.control.Actor(r)
+	a, err := s.tableActor(r, action)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -75,7 +98,7 @@ func (s *Handler) Table(w http.ResponseWriter, r *http.Request, action string) {
 		writeError(w, missing())
 		return
 	}
-	needCols := action == "schema" || action == "query" || action == "get-row" || a.SessionID != "" && action == "delete-table"
+	needCols := action == "schema" || action == "query" || action == "get-row"
 	t, err := s.tables.Schema(ctx, id, needCols)
 	if err != nil {
 		writeTableResult(w, 0, nil, err)

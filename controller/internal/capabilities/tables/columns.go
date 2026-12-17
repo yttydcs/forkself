@@ -494,7 +494,7 @@ func (d *Store) ModifyColumn(ctx context.Context, actor Actor, id, colID string,
 			_, err := tx.Exec(ctx, `WITH changed AS (
 				UPDATE aib_data_rows SET cells=cells-$2::text,version=version+1,updated_at=now(),updated_by=$4
 				WHERE table_id=$1 AND cells ? $2 RETURNING row_id)
-				INSERT INTO aib_data_outbox(table_id,row_id,revision,op) SELECT $1,row_id,$3,'upsert' FROM changed`, t.ID, c.ID, t.Revision, actor.UserID)
+				INSERT INTO aib_data_outbox(table_id,row_id,revision,op) SELECT $1,row_id,$3,'upsert' FROM changed`, t.ID, c.ID, t.Revision, actor.writerID())
 			if err != nil {
 				return 0, nil, err
 			}

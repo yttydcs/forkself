@@ -406,7 +406,7 @@ func (d *Store) WriteRows(ctx context.Context, actor Actor, id, action string, i
 		return 0, nil, err
 	}
 	defer release()
-	actorID := actor.UserID
+	actorID := actor.writerID()
 	if actor.Share != nil && actor.Share.Mode == "public" {
 		// A visitor ID only identifies a caller within this public capability.
 		actorID = actor.Share.ID + ":" + actorID
@@ -609,7 +609,7 @@ func (d *Store) tableRowsMutation(ctx context.Context, actor Actor, action strin
 					row.Cells[col] = value
 				}
 			}
-			row.UpdatedAt, row.UpdatedBy = t.UpdatedAt, actor.UserID
+			row.UpdatedAt, row.UpdatedBy = t.UpdatedAt, actor.writerID()
 			if exists {
 				updates = append(updates, row)
 			} else {
@@ -916,7 +916,7 @@ func (d *Store) applyRowLease(ctx context.Context, tx pgx.Tx, t *TableSummary, a
 			return 0, nil, invalid("Release requires a claimToken and optional rowIds.")
 		}
 		command := `UPDATE aib_data_rows SET claim_token='',claimed_by='',lease_until=NULL WHERE table_id=$1 AND claim_token=$2 AND claimed_by=$3`
-		args := []any{t.ID, input.ClaimToken, actor.UserID}
+		args := []any{t.ID, input.ClaimToken, actor.writerID()}
 		if len(input.RowIDs) > 0 {
 			command += " AND row_id=ANY($4)"
 			args = append(args, input.RowIDs)
@@ -944,7 +944,7 @@ func (d *Store) applyRowLease(ctx context.Context, tx pgx.Tx, t *TableSummary, a
 	), claimed AS (
 		UPDATE aib_data_rows SET claim_token=$4,claimed_by=$5,lease_until=$6
 		WHERE table_id=$1 AND row_id IN (SELECT row_id FROM candidates) RETURNING *
-	) SELECT `+tableRowFields+" FROM claimed ORDER BY row_seq", t.ID, t.UpdatedAt, input.Limit, Token, actor.UserID, until)
+	) SELECT `+tableRowFields+" FROM claimed ORDER BY row_seq", t.ID, t.UpdatedAt, input.Limit, Token, actor.writerID(), until)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -999,7 +999,7 @@ func (d *Store) rewriteTableColumn(ctx context.Context, tx pgx.Tx, actor Actor, 
 				}
 			}
 			row.Version++
-			row.UpdatedAt, row.UpdatedBy = t.UpdatedAt, actor.UserID
+			row.UpdatedAt, row.UpdatedBy = t.UpdatedAt, actor.writerID()
 		}
 		if err := changes.validateRelations(ctx, tx, actor); err != nil {
 			return schemaConflict(next, page[0].ID)

@@ -22,7 +22,11 @@ func (s *Store) Dispatch(ctx context.Context, req Request, a Actor, t TableSumma
 			} else {
 				t.Columns, err = d.SafeTableColumns(ctx, d.Pg, a, t)
 			}
-			return 200, map[string]any{"table": t, "permissions": a.Permissions(t)}, err
+			permissions := a.Permissions(t)
+			if a.SessionID != "" {
+				permissions.CanManageSchema, permissions.CanShare = false, false
+			}
+			return 200, map[string]any{"table": t, "permissions": permissions}, err
 		case "query":
 			var q TableQuery
 			if err = req.Decode(raw, &q); err != nil {

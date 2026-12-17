@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/kernel"
 	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
@@ -127,7 +129,7 @@ func TestAppPostgresCasePreparation(t *testing.T) {
 		t.Fatal(v)
 	}
 	scope := fmt.Sprintf(`{"scope":"project","id":%q}`, project)
-	changes := fmt.Sprintf(`{"profiles":[{"schemaVersion":1,"id":"worker","name":"Worker","scope":%s,"defaults":{"systemPrompt":"Review","preferences":[{"harnessId":"codex","modelId":"native","effort":"high"}],"skills":[],"mcp":[],"allowedScripts":[],"machineLabels":["os:linux"],"canWriteCode":false,"canSpawnChild":false,"capabilities":{"messaging":"none","knowledge":"none","tables":"none","storage":"none"}}}],"protocols":[{"schemaVersion":1,"id":"agent/v1","entry":"run","maxLoops":0,"wakeBudgetPerHour":2,"judgePaths":[],"observe":{"seconds":0,"onRegression":"fail"},"autonomy":"L0","nodes":{"run":{"kind":"agent","profile":{"id":"worker","version":1},"timeoutSeconds":300,"next":{"reported":"$succeeded","error":"$failed"}}}}]}`, scope)
+	changes := fmt.Sprintf(`{"profiles":[{"schemaVersion":1,"id":"worker","name":"Worker","scope":%s,"defaults":{"systemPrompt":"Review","preferences":[{"harnessId":"codex","modelId":"native","effort":"high"}],"skills":[],"mcp":[],"allowedScripts":[],"machineLabels":["os:linux"],"canWriteCode":false,"canSpawnChild":false,"capabilities":{"messaging":"none","knowledge":"none","tables":"read","storage":"none"}}}],"protocols":[{"schemaVersion":1,"id":"agent/v1","entry":"run","maxLoops":0,"wakeBudgetPerHour":2,"judgePaths":[],"observe":{"seconds":0,"onRegression":"fail"},"autonomy":"L0","nodes":{"run":{"kind":"agent","profile":{"id":"worker","version":1},"timeoutSeconds":300,"next":{"reported":"$succeeded","error":"$failed"}}}}]}`, scope)
 	body := fmt.Sprintf(`{"scope":%s,"baseVersion":0,"changes":%s}`, scope, changes)
 	_, err = a.state.Exec(ctx, `INSERT INTO aib_res_account_pools(id,record) VALUES('pool','{"ownerId":"poolOwner","provider":"codex","accountIds":["one","two"]}');
  UPDATE aib_cp_projects SET record=jsonb_set(record,'{accountPoolIds}','{"codex":"pool"}')`)
@@ -217,6 +219,26 @@ func TestAppPostgresCasePreparation(t *testing.T) {
 			t.Fatal("Case session and open command must both enable autoApprove")
 		}
 		ack(open, `{"ok":true}`)
+		if report {
+			secret := payload["sessionToken"].(string)
+			actor, err := a.runtimeTableActor(ctx, secret, false)
+			require(t, err)
+			if actor.SessionID != open["sessionId"] || actor.Roles[project] != "viewer" {
+				t.Fatal("the read-only Case profile must cap the project owner's table privileges")
+			}
+			var problem *contract.Problem
+			if _, err := a.runtimeTableActor(ctx, secret, true); !errors.As(err, &problem) || problem.Status != 403 {
+				t.Fatalf("write with a read-only Case profile: %v", err)
+			}
+			// Move only the authorization clock forward so the scheduler cannot retire this execution.
+			deadline := *load(id).LeaseUntil
+			expired := &App{state: a.state, control: a.control, caseStore: &kernel.Store{
+				Access: ports, Clock: func() time.Time { return deadline.Add(time.Hour) },
+			}}
+			if _, err := expired.runtimeTableActor(ctx, secret, false); !errors.As(err, &problem) || problem.Code != "CASE_LEASE_STALE" {
+				t.Fatalf("read after Case lease expiry: %v", err)
+			}
+		}
 		for i := 0; i < 2; i++ {
 			msg := waitNodeCommand(t, node, base, token, "message")
 			text := msg["payload"].(map[string]any)["text"].(string)

@@ -16,13 +16,14 @@ import (
 )
 
 type Control struct {
-	Actor      func(*http.Request) (tables.Actor, error)
-	Activity   func(context.Context, tables.Actor, tables.TableSummary, string, string, any, error)
-	Attachment func(http.ResponseWriter, string, bool)
-	Browser    func(*http.Request) error
-	Origin     func(*http.Request) bool
-	Sign       func(share, table, viewer string) string
-	ViewerName func(user string) string
+	Actor        func(*http.Request) (tables.Actor, error)
+	RuntimeActor func(context.Context, string, bool) (tables.Actor, error)
+	Activity     func(context.Context, tables.Actor, tables.TableSummary, string, string, any, error)
+	Attachment   func(http.ResponseWriter, string, bool)
+	Browser      func(*http.Request) error
+	Origin       func(*http.Request) bool
+	Sign         func(share, table, viewer string) string
+	ViewerName   func(user string) string
 }
 
 type Handler struct {

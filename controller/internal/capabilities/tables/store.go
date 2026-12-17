@@ -569,6 +569,15 @@ type Actor struct {
 	Share                    *TableShare
 }
 
+// Sessions share their owner's permissions, but not write attribution, leases
+// or idempotency keys.
+func (a Actor) writerID() string {
+	if a.SessionID != "" {
+		return a.SessionID
+	}
+	return a.UserID
+}
+
 type tablePermissions struct {
 	CanWriteRows    bool `json:"canWriteRows"`
 	CanManageSchema bool `json:"canManageSchema"`

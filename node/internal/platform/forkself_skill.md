@@ -41,11 +41,11 @@ Never store passwords, tokens or private keys in memory, prompts or logs.
 - Run `forkself file download <id> --out <path>` or `forkself file delete <id> [--expected-version <n>]`. File access follows the session scope and project role.
 
 ## Work with data tables
-- Use `forkself table list` and `forkself table schema <id>` to find tables and columns. List and create default to `AIB_PROJECT_ID`; use `--personal` for personal tables.
+- Use `forkself table list` and `forkself table schema <id>` to find tables and columns. Project sessions can access only their own project, subject to project roles and Case permissions. List and create default to `AIB_PROJECT_ID`. Never switch to `--personal` or request account credentials to work around denied access.
 - Use `forkself table query <id> --limit 50` for compact TSV, or `--format json` for typed cells. Page with `--cursor` and pass a write's `revision` to `--min-revision` when you need to see it in search.
 - Use `forkself table append|upsert|patch <id> --file <path>` with JSON cells keyed by column name or ID. Read the schema before writing. Upsert can select a unique `--key-column`.
 - Use `forkself table claim <id>` and `forkself table release <id> --claim-token <token>` for leased row work.
-- Use `forkself table delete <id>` only when deleting an entire table is explicitly requested.
+- Sessions can create tables and write rows when authorized. Sharing, changing existing columns and deleting tables or rows require a separate authorized account action.
 
 ## Run hosted scripts
 - Use `forkself script list` and `forkself script show <id>` to find approved scripts. List and new scripts default to the current project, with `--personal` for personal scripts.

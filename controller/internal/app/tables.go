@@ -2,14 +2,51 @@ package app
 
 import (
 	"context"
+	"net/http"
+
 	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
 	"github.com/yttydcs/forkself/controller/internal/api/tableshttp"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/crypto"
-	"net/http"
 )
+
+func (a *App) runtimeTableActor(ctx context.Context, secret string, write bool) (tables.Actor, error) {
+	s, err := a.control.Sessions.Runtime(ctx, secret)
+	if err != nil {
+		return tables.Actor{}, err
+	}
+	if s.ProjectID == "" || s.Hibernated || s.ResidentScope == "system" {
+		return tables.Actor{}, contract.NewProblem(403, "RUNTIME_SCOPE_DENIED", "Table access requires an active project session.")
+	}
+	var scopes []string
+	if s.AutomationScopes != nil {
+		scopes = *s.AutomationScopes
+		if !contract.AllowsModule(scopes, "tables") {
+			return tables.Actor{}, contract.NewProblem(403, "RUNTIME_SCOPE_DENIED", "Tables are outside this session's granted scope.")
+		}
+	}
+	settings, err := a.caseModuleSettings(ctx, s, "tables", write)
+	if err != nil {
+		return tables.Actor{}, err
+	}
+	role, err := a.control.Identity.Role(ctx, s.OwnerID, s.ProjectID)
+	if err != nil {
+		return tables.Actor{}, err
+	}
+	// Schema reads must advertise the same write ceiling as mutations.
+	if s.CaseExecution != nil && settings.Capabilities["tables"] != "write" {
+		role = "viewer"
+	}
+	if write && role == "viewer" {
+		return tables.Actor{}, contract.NewProblem(403, "PROJECT_READ_ONLY", "The current project role does not allow runtime writes.")
+	}
+	return tables.Actor{
+		UserID: s.OwnerID, Roles: map[string]string{s.ProjectID: string(role)},
+		RuntimeProject: &s.ProjectID, SessionID: s.ID, SessionScopes: scopes,
+	}, nil
+}
 
 func (a *App) tables(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Handler, r api.Registrar) error {
 	cipher, err := keyring.DomainAEAD("ai-builder-idempotency-v1:")
@@ -46,6 +83,7 @@ func (a *App) tables(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Han
 		db.MessageRowsChanged = a.emitTableMessageChange
 	}
 	table := tableshttp.NewHandler(db, tableshttp.Control{
+		RuntimeActor: a.runtimeTableActor,
 		Actor: func(r *http.Request) (tables.Actor, error) {
 			actor, token, err := modulePAT(r, h, "tables")
 			if err != nil {

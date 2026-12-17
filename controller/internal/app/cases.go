@@ -27,10 +27,16 @@ type casePorts struct {
 }
 
 func (a *App) caseModule(ctx context.Context, s sessions.Session, module string, write bool) error {
+	_, err := a.caseModuleSettings(ctx, s, module, write)
+	return err
+}
+
+func (a *App) caseModuleSettings(ctx context.Context, s sessions.Session, module string, write bool) (kernel.Settings, error) {
 	if s.CaseExecution == nil {
-		return nil
+		return kernel.Settings{}, nil
 	}
-	return pgx.BeginFunc(ctx, a.state, func(tx pgx.Tx) error {
+	var settings kernel.Settings
+	err := pgx.BeginFunc(ctx, a.state, func(tx pgx.Tx) error {
 		c, e := kernel.Load(ctx, tx, s.CaseID, false)
 		if e != nil {
 			return e
@@ -38,8 +44,13 @@ func (a *App) caseModule(ctx context.Context, s sessions.Session, module string,
 		if c.Execution == nil || c.Execution.ExternalID != s.ID || c.Execution.Attempt != s.CaseExecution.Attempt || c.Execution.LeaseEpoch != s.CaseExecution.LeaseEpoch {
 			return messagingDenied()
 		}
-		return a.caseStore.RuntimeAccessTx(ctx, tx, kernel.Actor{Runtime: true, Scope: c.Scope, UserID: s.OwnerID, SessionID: s.ID, Execution: c.Execution}, module, write, nil)
+		if err := a.caseStore.RuntimeAccessTx(ctx, tx, kernel.Actor{Runtime: true, Scope: c.Scope, UserID: s.OwnerID, SessionID: s.ID, Execution: c.Execution}, module, write, nil); err != nil {
+			return err
+		}
+		settings = c.Snapshot.Profiles[c.NodeID]
+		return nil
 	})
+	return settings, err
 }
 func projectID(s kernel.ScopeRef) string {
 	if s.Scope == "project" {

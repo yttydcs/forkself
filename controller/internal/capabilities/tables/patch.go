@@ -276,7 +276,7 @@ func (d *Store) commitTablePatchGroup(id string, patches []PreparedTablePatch) (
 		for _, in := range p.inputs {
 			row := current[in.ID]
 			row.Version++
-			row.UpdatedAt, row.UpdatedBy = t.UpdatedAt, p.Waiter.Actor.UserID
+			row.UpdatedAt, row.UpdatedBy = t.UpdatedAt, p.Waiter.Actor.writerID()
 			for col, value := range in.cells {
 				if c, unique := uniqueCols[col]; unique {
 					before, err := MatchesTableUnique(c, row.Cells[col])
@@ -312,7 +312,7 @@ func (d *Store) commitTablePatchGroup(id string, patches []PreparedTablePatch) (
 		p.Updated = len(p.inputs)
 		if survivors == 0 {
 			actor = p.Waiter.Actor
-		} else if actor.UserID != p.Waiter.Actor.UserID {
+		} else if actor.writerID() != p.Waiter.Actor.writerID() {
 			actor = Actor{}
 		}
 		survivors++

@@ -16,6 +16,40 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
 )
 
+func TestRuntimeTableActions(t *testing.T) {
+	var writes []bool
+	handler := NewHandler(nil, Control{
+		RuntimeActor: func(_ context.Context, _ string, write bool) (tables.Actor, error) {
+			writes = append(writes, write)
+			return tables.Actor{SessionID: "session_test"}, nil
+		},
+	}, time.Now)
+	request := httptest.NewRequest("POST", "/api/v1/tables", nil)
+	request.Header.Set("Authorization", "Bearer asess_fixture")
+	for _, action := range []string{"list", "schema", "get-row", "query", "create", "append", "patch", "upsert", "claim", "release"} {
+		if _, err := handler.tableActor(request, action); err != nil {
+			t.Fatal(action, err)
+		}
+	}
+	if !reflect.DeepEqual(writes, []bool{false, false, false, false, true, true, true, true, true, true}) {
+		t.Fatal(writes)
+	}
+	for _, action := range []string{"future-route", "delete", "create-share", "delete-table", "presence"} {
+		if _, err := handler.tableActor(request, action); err == nil {
+			t.Fatal("permitted restricted action", action)
+		}
+	}
+	request.Header.Set("X-Share-View-Token", "share")
+	if _, err := handler.tableActor(request, "append"); err == nil {
+		t.Fatal("accepted mixed session and share authorization")
+	}
+	request.Header.Del("X-Share-View-Token")
+	request.Header.Add("Authorization", "Bearer asess_other")
+	if _, err := handler.tableActor(request, "query"); err == nil {
+		t.Fatal("accepted ambiguous credentials")
+	}
+}
+
 func TestTableGzipBodyLimits(t *testing.T) {
 	compress := func(body string) []byte {
 		var raw bytes.Buffer

@@ -138,9 +138,11 @@ func TestTableLinkedTitleCacheRequiresFreshTargetACL(t *testing.T) {
 	if searches.Load() != 1 {
 		t.Fatal("linked results did not reuse revision cache")
 	}
+	project := "prj_source"
 	for _, denied := range []Actor{
 		{UserID: actor.UserID}, // ACL revoked since warming the shared cache
 		{UserID: actor.UserID, Roles: actor.Roles, Token: &TokenScope{ProjectIDs: []string{"prj_source"}}},
+		{UserID: actor.UserID, Roles: actor.Roles, SessionID: "session_source", RuntimeProject: &project},
 		{UserID: "public:visitor", Share: &TableShare{TableID: source.ID}},
 	} {
 		if err := compile(denied); err == nil {

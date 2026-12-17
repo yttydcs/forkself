@@ -233,11 +233,17 @@ func (c tableCountedMutationCell) MarshalJSON() ([]byte, error) {
 func TestTableCollabBroadcastMutation(t *testing.T) {
 	const table = "tbl_collab"
 	for _, tc := range []struct {
-		actor        string
+		actor        Actor
+		writer       string
 		publicPeers  int
 		wantMarshals int32
-	}{{"user_editor", 0, 1}, {"user_editor", 2, 2}, {"", 2, 1}} {
-		t.Run(fmt.Sprintf("actor=%s/public=%d", tc.actor, tc.publicPeers), func(t *testing.T) {
+	}{
+		{Actor{UserID: "user_editor"}, "user_editor", 0, 1},
+		{Actor{UserID: "user_editor"}, "user_editor", 2, 2},
+		{Actor{UserID: "user_editor", SessionID: "session_editor"}, "session_editor", 2, 2},
+		{Actor{}, "", 2, 1},
+	} {
+		t.Run(fmt.Sprintf("actor=%s/public=%d", tc.writer, tc.publicPeers), func(t *testing.T) {
 			d := &Store{Collab: NewTableCollabHub(), Now: time.Now}
 			peers := map[*TableCollabPeer]struct{}{}
 			for i := 0; i <= tc.publicPeers; i++ {
@@ -248,7 +254,7 @@ func TestTableCollabBroadcastMutation(t *testing.T) {
 			peers[expired] = struct{}{}
 			d.Collab.rooms[table] = &tableCollabRoom{peers: peers}
 			var calls atomic.Int32
-			d.BroadcastTableMutation(table, Actor{UserID: tc.actor}, TableMutationNotice{
+			d.BroadcastTableMutation(table, tc.actor, TableMutationNotice{
 				Kind: "rows", Revision: 7, ScalarPatches: []TableRowScalarPatch{{RowID: "row_one", Version: 2, Cells: map[string]any{"title": tableCountedMutationCell{&calls}}}},
 			})
 			for peer := range peers {
@@ -258,7 +264,7 @@ func TestTableCollabBroadcastMutation(t *testing.T) {
 						t.Fatal("expired public peer received mutation")
 					}
 					var event TableMutationNotice
-					wantActor := tc.actor
+					wantActor := tc.writer
 					if peer.IsPublic && wantActor != "" {
 						wantActor = TablePublicPeerID(table, wantActor)
 					}

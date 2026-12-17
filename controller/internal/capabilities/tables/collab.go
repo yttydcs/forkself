@@ -506,13 +506,14 @@ func (d *Store) BroadcastTableMutation(tableID string, actor Actor, notice Table
 		return
 	}
 
+	writer := actor.writerID()
 	wsEvent := map[string]any{
 		"type":          "mutated",
 		"kind":          notice.Kind,
 		"revision":      notice.Revision,
 		"schemaVersion": notice.SchemaVersion,
 		"rowEstimate":   notice.RowEstimate,
-		"actorId":       actor.UserID,
+		"actorId":       writer,
 	}
 	if notice.DefaultHeight > 0 {
 		wsEvent["defaultRowHeight"] = notice.DefaultHeight
@@ -531,9 +532,9 @@ func (d *Store) BroadcastTableMutation(tableID string, actor Actor, notice Table
 	var pubRaw []byte
 	for _, p := range peers {
 		raw := wsRaw
-		if p.IsPublic && actor.UserID != "" {
+		if p.IsPublic && writer != "" {
 			if pubRaw == nil {
-				wsEvent["actorId"] = TablePublicPeerID(tableID, actor.UserID)
+				wsEvent["actorId"] = TablePublicPeerID(tableID, writer)
 				pubRaw, _ = json.Marshal(wsEvent)
 			}
 			raw = pubRaw
