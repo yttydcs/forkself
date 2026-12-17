@@ -894,7 +894,7 @@ func (s *AccountSync) Apply(ctx context.Context, profile HarnessConfig, payload 
 			warnings = append(warnings, codexKeyringGuidance)
 		}
 	}
-	return s.mutate(ctx, profile, "push", mode, changes, keyringChanges, warnings, cwd, &payload, selected)
+	return s.mutate(ctx, profile, "push", mode, changes, keyringChanges, warnings, cwd, &payload, selected, changes[paths.Config])
 }
 
 func (s *AccountSync) Clear(ctx context.Context, profile HarnessConfig, selected []string, cwd string) (AccountSyncResult, error) {
@@ -966,5 +966,5 @@ func (s *AccountSync) Clear(ctx context.Context, profile HarnessConfig, selected
 	default:
 		changes[paths.Auth] = nil
 	}
-	return s.mutate(ctx, profile, "clear", "", changes, keyringChanges, warnings, cwd, nil, nil)
+	return s.mutate(ctx, profile, "clear", "", changes, keyringChanges, warnings, cwd, nil, nil, nil)
 }

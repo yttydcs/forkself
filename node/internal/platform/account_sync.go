@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -115,7 +116,7 @@ func (s *AccountSync) payloadStatePath(harnessID string) string {
 	return filepath.Join(s.dir, "managed-files", harnessID, "payload-state.json")
 }
 
-func (s *AccountSync) recordPayloadState(profile HarnessConfig, payload AccountPayloadEnvelope, selected []string) error {
+func (s *AccountSync) recordPayloadState(profile HarnessConfig, payload AccountPayloadEnvelope, selected []string, appliedConfig []byte) error {
 	if !safeID.MatchString(profile.ID) {
 		return errors.New("invalid account sync Harness identity")
 	}
@@ -142,6 +143,17 @@ func (s *AccountSync) recordPayloadState(profile HarnessConfig, payload AccountP
 	case "codex_api_key_v1":
 		native.Format, native.Token = "codex_auth_json_v1", ""
 		native.RawJSON, _ = json.Marshal(map[string]string{"OPENAI_API_KEY": payload.Token})
+	case "pi_auth_providers_v1":
+		// Push may add provider keys. Compare the exact planned file in the
+		// same canonical form used by capture, keeping the cloud bytes intact.
+		if appliedConfig != nil {
+			models, err := normalizedAccountJSON(appliedConfig)
+			if err != nil {
+				return err
+			}
+			native.ConfigFields = maps.Clone(payload.ConfigFields)
+			native.ConfigFields["modelsJson"] = string(models)
+		}
 	case "qwen_oauth_v1":
 		selectedType := payload.ConfigFields["selectedType"]
 		if selectedType == "" {
@@ -172,7 +184,7 @@ func (s *AccountSync) recordPayloadState(profile HarnessConfig, payload AccountP
 func (s *AccountSync) RecordCapturedPayload(profile HarnessConfig, payload AccountPayloadEnvelope) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.recordPayloadState(profile, payload, nil)
+	return s.recordPayloadState(profile, payload, nil, nil)
 }
 
 func (s *AccountSync) observedPayloadHash(profile HarnessConfig, payload AccountPayloadEnvelope) (string, error) {
@@ -377,7 +389,7 @@ func (s *AccountSync) restoreAccountBackup(b accountBackup) error {
 	return errs
 }
 
-func (s *AccountSync) mutate(ctx context.Context, profile HarnessConfig, action, mode string, changes accountChanges, keyringChanges accountKeyringChanges, warnings []string, cwd string, payload *AccountPayloadEnvelope, selected []string) (AccountSyncResult, error) {
+func (s *AccountSync) mutate(ctx context.Context, profile HarnessConfig, action, mode string, changes accountChanges, keyringChanges accountKeyringChanges, warnings []string, cwd string, payload *AccountPayloadEnvelope, selected []string, appliedConfig []byte) (AccountSyncResult, error) {
 	result := AccountSyncResult{Action: action, Vendor: accountVendor(profile), Supported: true, PushMode: mode, Warnings: warnings}
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -413,7 +425,7 @@ func (s *AccountSync) mutate(ctx context.Context, profile HarnessConfig, action,
 		}
 	}
 	if payload != nil {
-		if err := s.recordPayloadState(profile, *payload, selected); err != nil {
+		if err := s.recordPayloadState(profile, *payload, selected, appliedConfig); err != nil {
 			return result, errors.Join(err, s.restoreAccountBackup(backup))
 		}
 	}

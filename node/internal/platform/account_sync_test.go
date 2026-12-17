@@ -211,6 +211,51 @@ func TestAccountSyncAllDriversLifecycle(t *testing.T) {
 	}
 }
 
+func TestAccountSyncPiModelsNativeHash(t *testing.T) {
+	f := newAccountSyncFixture(t)
+	profile := HarnessConfig{ID: "pi"}
+	paths, _ := f.engine.resolve(profile)
+	const models = `{"providers":{"custom-one":{"models":[{"name":"Example","id":"demo"}]},"other":{"apiKey":"EXISTING_KEY"}}}`
+	writeAccountFixture(t, paths.Auth, `{"custom-one":{"type":"api_key","key":"fixture-key"},"other":{"type":"api_key","key":"other-key"}}`)
+	writeAccountFixture(t, paths.Config, models)
+	selected := []string{"custom-one"}
+	payload, err := f.engine.Capture(t.Context(), profile, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.engine.RecordCapturedPayload(profile, payload); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := payload.PayloadHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := f.engine.Inspect(t.Context(), profile, "")
+	if err != nil || state.LocalPayloadHash != hash {
+		t.Fatal("capture changed the expected native Pi configuration", err)
+	}
+
+	// An older cloud payload may also contain unsorted nested model keys.
+	payload.ConfigFields["modelsJson"] = models
+	hash, err = payload.PayloadHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.engine.Apply(t.Context(), profile, payload, selected, "")
+	if err != nil || !result.Applied || result.State.LocalPayloadHash != hash || payload.ConfigFields["modelsJson"] != models {
+		t.Fatal("Pi push did not preserve the original cloud payload and hash", err)
+	}
+	native := string(readAccountFixture(t, paths.Config))
+	if !strings.Contains(native, `"apiKey":"AIB_PI_CUSTOM_ONE_API_KEY"`) || !strings.Contains(native, `"apiKey":"EXISTING_KEY"`) {
+		t.Fatal("expected a placeholder only for the missing provider key")
+	}
+	writeAccountFixture(t, paths.Config, strings.Replace(native, `"demo"`, `"changed"`, 1))
+	state, err = f.engine.Inspect(t.Context(), profile, "")
+	if err != nil || state.LocalPayloadHash == hash {
+		t.Fatal("Pi model configuration drift was hidden", err)
+	}
+}
+
 func TestAccountSyncProviderPartialPullMergeClearAndDrift(t *testing.T) {
 	for _, vendor := range []string{"pi", "opencode"} {
 		t.Run(vendor, func(t *testing.T) {

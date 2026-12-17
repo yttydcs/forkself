@@ -222,6 +222,9 @@ func (r *Repository) StartTx(ctx context.Context, tx pgx.Tx, in Start, now time.
 		if err := reserveClusterOpen(ctx, tx, in.MachineID, in.HarnessID, now); err != nil {
 			return Session{}, nil, err
 		}
+		// Only dispatch can bind an execution instance. A virtual cluster may
+		// have its own instance ID, but it cannot receive the open command.
+		in.Target = Instance{}
 	} else if err := lockTarget(ctx, tx, in.MachineID, in.Target); err != nil {
 		return Session{}, nil, err
 	}

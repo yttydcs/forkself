@@ -138,6 +138,14 @@ func (h *Handler) runtimeTargets(w http.ResponseWriter, r *http.Request) {
 		if !targetOnline(m) || targetID != "" && targetID != m.ID || inspect != "" && !availableHarness(m, inspect) {
 			continue
 		}
+		// Virtual clusters have no heartbeat. Use the same worker and relay
+		// availability as the machine list, after applying target filters.
+		if m.ClusterConfig != nil {
+			if err := h.clusterView(ctx, &m); err != nil {
+				api.WriteError(w, err)
+				return
+			}
+		}
 		t := runtimeTarget{MachineID: m.ID, MachineName: m.Name, OS: m.OS, Online: m.Online, Capacity: m.Capacity, ActiveSessions: len(m.ActiveSessionIDs), Harnesses: m.Harnesses}
 		if project == "" {
 			if m.OwnerID != user || len(m.Roots) == 0 {

@@ -117,8 +117,12 @@ func (r *Repository) DispatchClusterOpenTx(ctx context.Context, tx pgx.Tx, in Cl
 	if err != nil {
 		return nil, err
 	}
-	if s.InstanceID != "" || s.Status != "opening" || s.ArchivedAt != nil {
+	if s.Status != "opening" || s.ArchivedAt != nil {
 		return nil, nil
+	}
+	if s.InstanceID != "" || s.WorkerMachineID != "" {
+		// Roll back the dequeue instead of stranding a still-opening session.
+		return nil, conflict("SESSION_CHANGED", "The queued cluster session already has an execution target.")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET worker_machine_id=$2,instance_id=$3,version=version+1,updated_at=$4 WHERE id=$1`,
 		s.ID, target.MachineID, target.InstanceID, now); err != nil {

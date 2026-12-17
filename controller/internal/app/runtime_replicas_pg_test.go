@@ -197,6 +197,19 @@ func TestRuntimeWorkspaceTargetAuthorizationPG(t *testing.T) {
 	}
 }
 
+func TestRuntimeClusterTargetAvailability(t *testing.T) {
+	_, owner, node, _, _, _, open := setupWorkProject(t)
+	_, secret := open("Source")
+	cred := owner.account("/api/v1/credentials", `{"name":"Disconnected","type":"api_key","secret":"fixture"}`, 201)["credential"].(map[string]any)["id"]
+	dev := owner.account("/api/v1/device-resources", fmt.Sprintf(`{"name":"Disconnected","type":"kubernetes","endpoint":"https://192.0.2.1:6443","namespace":"agents","credentialId":%q}`, cred), 201)["device"].(map[string]any)["id"]
+	cluster := owner.account("/api/v1/machines/clusters", fmt.Sprintf(`{"name":"Offline","clusterConfig":{"deviceResourceId":%q,"controllerUrl":%q,"maxReplicas":1}}`, dev, owner.url), 201)["machine"].(map[string]any)["id"].(string)
+	_, listing := node.request("GET", "/api/v1/runtime/targets?machineId="+cluster, "", secret, "", 200)
+	targets := listing["targets"].([]any)
+	if len(targets) != 1 || targets[0].(map[string]any)["online"] != false {
+		t.Fatal("a cluster without a worker or relay must stay offline")
+	}
+}
+
 func TestRuntimeWorkspaceClusterReplicaPG(t *testing.T) {
 	app, owner := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	owner.signIn("bootstrap", "cluster-replica@example.test", "")
@@ -216,13 +229,17 @@ func TestRuntimeWorkspaceClusterReplicaPG(t *testing.T) {
 	f := newClusterFixtureWithReport(t, owner, "{}", legacy, func(cluster string) {
 		// Only the virtual cluster can infer workspace support from its role.
 		_, err := app.state.Exec(t.Context(), `UPDATE aib_cp_machines
-			SET record=jsonb_set(record,'{machine,workspaceRuntime}','false')
+			SET record=jsonb_set(record,'{machine,workspaceRuntime}','false'),
+				instance_id=CASE WHEN id=$1 THEN 'virtual-instance' ELSE instance_id END
 			WHERE id IN ($1,$2)`, cluster, physical)
 		require(t, err)
 		_, listing := node.request("GET", "/api/v1/runtime/targets?machineId="+cluster, "", secret, "", 200)
 		targets := listing["targets"].([]any)
 		if len(targets) != 1 || targets[0].(map[string]any)["canCreate"] != true {
 			t.Fatal("legacy cluster missing from workspace creation targets")
+		}
+		if targets[0].(map[string]any)["online"] != true {
+			t.Fatal("a cold cluster with a connected relay should be online")
 		}
 		_, unavailable := node.request("GET", "/api/v1/runtime/targets?machineId="+physical, "", secret, "", 200)
 		if len(unavailable["targets"].([]any)) != 0 {
