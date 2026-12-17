@@ -113,6 +113,65 @@ const storageKey = workspaceFilterKey(`${api.origin}::user-1`)
 describe('workspace filters', () => {
   afterEach(() => { localStorage.removeItem(storageKey) })
 
+  it('keeps the visible rows stationary during activity updates, insertions and removals in a long delegation', () => {
+    const current = props()
+    const parent = { ...firstSession, projectId: project.id }
+    const children: Session[] = Array.from({ length: 60 }, (_, index) => ({
+      ...parent, parentSessionId: parent.id, id: `worker-${index}`, title: `采集 ${index}`, status: 'running',
+    }))
+    const selected = { kind: 'session', sessionId: children[0].id } as const
+    const view = render(<WorkspaceRail {...current} selected={selected} sessions={[parent, ...children]} />)
+    const viewport = view.container.querySelector<HTMLElement>('.rail-resources')!
+    const rows = () => [...viewport.querySelectorAll<HTMLElement>('[data-nav-tree-row]')]
+    const original = rows()
+    expect(original).toHaveLength(62)
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === viewport) return new DOMRect(0, 20, 240, 300)
+      const index = rows().indexOf(this)
+      return new DOMRect(0, 20 + index * 32 - viewport.scrollTop, 240, 32)
+    })
+    try {
+      viewport.scrollTop = 30 * 32 + 7
+      const visible = original[30]
+      const next = original[31]
+      const nextTop = next.getBoundingClientRect().top
+      const updated: Session[] = [...children].reverse().map((child, index) => ({
+        ...child, updatedAt: new Date(1799000000000 - index * 1000).toISOString(), status: 'idle',
+      }))
+      view.rerender(<WorkspaceRail {...current} selected={{ ...selected }} sessions={[...updated, parent]} />)
+      expect(rows().every((row, index) => row === original[index])).toBe(true)
+      expect(viewport.querySelector('.session-working')).toBeNull()
+      expect(viewport.scrollTop).toBe(30 * 32 + 7)
+
+      const added = { ...children[0], id: 'new-child', createdAt: '2026-12-01T00:00:00Z' }
+      view.rerender(<WorkspaceRail {...current} selected={selected} sessions={[parent, added, ...updated]} />)
+      expect(viewport.scrollTop).toBe(31 * 32 + 7)
+      expect(next.getBoundingClientRect().top).toBe(nextTop)
+      const remaining = updated.filter(child => child.title !== visible.querySelector('.nav-tree-label')?.textContent)
+      view.rerender(<WorkspaceRail {...current} selected={selected} sessions={[parent, ...remaining]} />)
+      expect(viewport.contains(visible)).toBe(false)
+      expect(next.getBoundingClientRect().top).toBe(nextTop)
+      const top = viewport.scrollTop
+      view.rerender(<WorkspaceRail {...current} selected={{ kind: 'new', projectId: project.id }} sessions={[parent, added, ...remaining]} />)
+      expect(viewport.scrollTop).toBe(top)
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
+  it('respects a manual fold during worker updates and reveals a newly selected descendant', () => {
+    const current = props()
+    const parent = { ...firstSession, projectId: project.id }
+    const child: Session = { ...parent, id: 'child', title: '子会话', parentSessionId: parent.id, status: 'opening' }
+    const view = render(<WorkspaceRail {...current} sessions={[parent, child]} />)
+    fireEvent.click(screen.getByRole('button', { name: `收起 ${parent.title} 的 1 个子会话` }))
+    const sessions: Session[] = [parent, { ...child, status: 'running' }]
+    view.rerender(<WorkspaceRail {...current} sessions={sessions} />)
+    expect(screen.queryByRole('button', { name: child.title })).toBeNull()
+    view.rerender(<WorkspaceRail {...current} sessions={sessions} selected={{ kind: 'session', sessionId: child.id }} />)
+    expect(screen.getByRole('button', { name: child.title }).getAttribute('aria-current')).toBe('page')
+  })
+
   it('starts with projects only and remembers explicit choices per account', () => {
     const current = props()
     const view = render(<WorkspaceRail {...current} />)

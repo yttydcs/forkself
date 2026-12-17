@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useRef, useState } from 'react'
+import { Component, createRef, memo, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
@@ -107,6 +107,52 @@ type RailContextMenu = {
 }
 
 const EMPTY_RESIDENT_AGENTS: ResidentAgent[] = []
+
+type RailScrollProps = Pick<Props, 'sessions' | 'unreadSessionIds'> & { viewKey: string; children: ReactNode }
+type RailAnchor = { row: HTMLElement; top: number }
+
+// Capture the rows the user is reading before React inserts or removes siblings.
+// An effect after the update would only see their new positions.
+class RailScrollArea extends Component<RailScrollProps, object, RailAnchor[]> {
+  private viewport = createRef<HTMLDivElement>()
+
+  getSnapshotBeforeUpdate(previous: RailScrollProps) {
+    const viewport = this.viewport.current
+    if (!viewport || viewport.scrollTop <= 0 || previous.viewKey !== this.props.viewKey ||
+        (previous.sessions === this.props.sessions && previous.unreadSessionIds === this.props.unreadSessionIds)) return null
+
+    const bounds = viewport.getBoundingClientRect()
+    const rows = viewport.querySelectorAll<HTMLElement>('[data-nav-tree-row]')
+    // Rows are in vertical order. Avoid measuring every offscreen row in large projects.
+    let first = 0
+    let end = rows.length
+    while (first < end) {
+      const mid = (first + end) >>> 1
+      if (rows[mid].getBoundingClientRect().bottom <= bounds.top) first = mid + 1
+      else end = mid
+    }
+    const anchors: RailAnchor[] = []
+    for (let i = first; i < rows.length; i++) {
+      const top = rows[i].getBoundingClientRect().top
+      if (top >= bounds.bottom) break
+      anchors.push({ row: rows[i], top: top - bounds.top })
+    }
+    return anchors
+  }
+
+  componentDidUpdate(_previous: RailScrollProps, _state: object, anchors?: RailAnchor[] | null) {
+    const viewport = this.viewport.current
+    if (!viewport) return
+    const anchor = anchors?.find(({ row }) => viewport.contains(row))
+    if (!anchor) return
+    const delta = anchor.row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.top
+    if (Math.abs(delta) >= 0.5) viewport.scrollTop += delta
+  }
+
+  render() {
+    return <div ref={this.viewport} className="rail-resources">{this.props.children}</div>
+  }
+}
 
 export const WorkspaceRail = memo(function WorkspaceRail({
   remote,
@@ -225,7 +271,11 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     return true
   }
 
-  const activeSessions = sessions.filter((session) => !session.archivedAt && isVisibleRegularSession(session))
+  // The overview is ordered by last activity. Keep siblings in the tree stable
+  // as streamed events update their timestamps, including simultaneous starts.
+  const activeSessions = sessions
+    .filter((session) => !session.archivedAt && isVisibleRegularSession(session))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
   const archivedSessions = sessions.filter((session) => Boolean(session.archivedAt) && isVisibleRegularSession(session))
 
   const isSiteAdmin = Boolean(user?.isSiteAdmin)
@@ -643,7 +693,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     })
   }
 
-  function toggleDelegationChildren(parentId: string, currentlyExpanded: boolean, autoActive: boolean, activeSignature: string) {
+  function toggleDelegationChildren(parentId: string, currentlyExpanded: boolean, autoActive: boolean, selectedChild: string) {
     if (currentlyExpanded) {
       setExpandedIdleParents((current) => {
         if (!current.has(parentId)) return current
@@ -654,7 +704,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
       if (autoActive) {
         setCollapsedActiveParents((current) => {
           const next = new Map(current)
-          next.set(parentId, activeSignature)
+          next.set(parentId, selectedChild)
           return next
         })
       }
@@ -665,32 +715,22 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         next.delete(parentId)
         return next
       })
-      if (!autoActive) {
-        setExpandedIdleParents((current) => new Set([...current, parentId]))
-      }
+      setExpandedIdleParents((current) => new Set([...current, parentId]))
     }
   }
 
-  function collectActiveDescendantTokens(nodes: readonly SessionTreeNode[]): string[] {
-    const tokens: string[] = []
-    for (const node of nodes) {
-      const item = node.session
-      const isUnread = Boolean(unreadSessionIds?.has(item.id))
-      const isSelected = selected?.kind === 'session' && selected.sessionId === item.id
-      if (
-        item.status === 'opening' ||
-        item.status === 'running' ||
-        item.status === 'waiting_permission' ||
-        isUnread ||
-        isSelected
-      ) {
-        tokens.push(`${item.id}:${item.status}:${isUnread ? 1 : 0}:${isSelected ? 1 : 0}`)
+  function descendantActivity(nodes: readonly SessionTreeNode[], result = { active: false, selectedChild: '' }) {
+    for (const { session, children } of nodes) {
+      if (selected?.kind === 'session' && selected.sessionId === session.id) {
+        result.selectedChild = session.id
+        result.active = true
+        break
       }
-      if (node.children.length > 0) {
-        tokens.push(...collectActiveDescendantTokens(node.children))
-      }
+      if (session.status === 'opening' || session.status === 'running' || session.status === 'waiting_permission' || unreadSessionIds?.has(session.id)) result.active = true
+      if (children.length) descendantActivity(children, result)
+      if (result.selectedChild) break
     }
-    return tokens
+    return result
   }
 
   function renderSessionNode(node: SessionTreeNode, keyPrefix: string, machine?: Machine, showMachinePrefix = false): ReactNode {
@@ -704,18 +744,12 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const hasChildren = children.length > 0
     const menuItems = sessionMenuItems(session)
 
-    let isExpanded = false
-    let activeSignature = ''
-    let hasActiveChild = false
-    if (hasChildren) {
-      activeSignature = collectActiveDescendantTokens(children).sort().join('|')
-      hasActiveChild = activeSignature.length > 0
-      isExpanded = hasQuery
-        ? true
-        : hasActiveChild
-          ? collapsedActiveParents.get(nodeKey) !== activeSignature
-          : expandedIdleParents.has(nodeKey)
-    }
+    const { active, selectedChild } = descendantActivity(children)
+    // Explicitly folded active branches stay put as work progresses. Navigating
+    // to a different descendant still reveals its path.
+    const foldedAt = collapsedActiveParents.get(nodeKey)
+    const isExpanded = hasQuery || expandedIdleParents.has(nodeKey) ||
+      (active && (foldedAt === undefined || Boolean(selectedChild && selectedChild !== foldedAt)))
 
     return (
       <NavTreeItem
@@ -741,7 +775,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                 : `展开 ${session.title} 的 ${children.length} 个子会话`)
             : undefined
         }
-        onToggle={hasChildren ? () => toggleDelegationChildren(nodeKey, isExpanded, hasActiveChild, activeSignature) : undefined}
+        onToggle={hasChildren ? () => toggleDelegationChildren(nodeKey, isExpanded, active, selectedChild) : undefined}
         groupLabel={hasChildren ? `${session.title} 的子会话` : undefined}
         meta={
           <>
@@ -964,7 +998,11 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         ) : null}
       </div>
 
-      <div className="rail-resources">
+      <RailScrollArea
+        viewKey={JSON.stringify([scope, collapsed, query, showProjects, showMachines, showArchived, selected])}
+        sessions={sessions}
+        unreadSessionIds={unreadSessionIds}
+      >
         {collapsed ? (
           <>
             {showProjects ? visibleProjects.map((project) => (
@@ -1278,7 +1316,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             ) : null}
           </>
         )}
-      </div>
+      </RailScrollArea>
 
       {onCollapse ? (
         <footer className="rail-account">
