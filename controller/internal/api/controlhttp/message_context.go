@@ -259,11 +259,15 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 		return 0, nil, err
 	}
 	waitingWorker := session.InstanceID == "" && session.Status == "opening" && m.Kind == "kubernetes_cluster"
-	steer := in.Steer && session.Status == "running"
+	waking := session.Hibernated && !reopening && (session.Status == "idle" || session.Status == "running")
+	if waking && (session.CaseExecution != nil || !session.Capabilities.Resume || session.NativeSessionID == "") {
+		return 0, nil, problem(409, "SESSION_NOT_RESUMABLE", "The hibernated session cannot resume its native history.")
+	}
+	steer := in.Steer && session.Status == "running" && !session.Hibernated
 	if steer && !m.Online {
 		return 0, nil, problem(409, "MACHINE_OFFLINE", "The selected Node is offline.")
 	}
-	if steer || reopening || waitingWorker || in.QueueIfBusy && session.Status != "idle" {
+	if steer || reopening || waking || waitingWorker || in.QueueIfBusy && session.Status != "idle" {
 		receipt := digest([]byte(user + "\n" + r.Header.Get("Idempotency-Key")))
 		inbox := sessions.InboxEntry{Kind: "message", Text: in.Text, SenderUserID: user, SenderShareID: share, SenderName: senderName, Source: "web", Message: raw}
 		if steer {

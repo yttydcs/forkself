@@ -127,6 +127,11 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 	if terminal(s.Status) || s.Status == "closing" || s.ArchivedAt != nil {
 		return InboxEntry{}, nil, conflict("SESSION_TERMINAL", "The session has ended.")
 	}
+	if in.Source == "web" && s.WorkerMachineID == "" && s.Hibernated && s.Status == "running" {
+		if err := recoverHibernatedSend(ctx, tx, s, now); err != nil {
+			return InboxEntry{}, nil, err
+		}
+	}
 	in.ID, in.CreatedAt = newID("inbox_"), now
 	changes := sessionChanges(s)
 	if locked.InstanceID != "" && canSteerInbox(s) && checkExecution(s, locked) == nil {
@@ -146,6 +151,26 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 		return InboxEntry{}, nil, err
 	}
 	return in, changes, nil
+}
+
+// A direct send to a reclaimed Node could mark a sleeping session running
+// before the Node rejected the command. Under the session lock, only wake for
+// the new envelope. Never replay the failed command.
+func recoverHibernatedSend(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error {
+	var rejected bool
+	err := tx.QueryRow(ctx, `SELECT
+		coalesce((SELECT result->>'ok'='false' FROM aib_cp_commands
+		 WHERE session_id=$1 AND session_epoch=$2 AND kind='message' AND NOT retired ORDER BY ord DESC LIMIT 1),false)
+		AND NOT EXISTS (SELECT FROM aib_cp_commands WHERE session_id=$1 AND NOT retired AND result IS NULL)
+		AND NOT EXISTS (SELECT FROM aib_cp_session_permissions WHERE session_id=$1)`, s.ID, s.ExecutionEpoch).Scan(&rejected)
+	if err != nil {
+		return err
+	}
+	if !rejected || s.turnStarted || s.CaseExecution != nil || !s.Capabilities.Resume || s.NativeSessionID == "" {
+		return conflict("SESSION_BUSY", "The sleeping session has no confirmed pre-turn failure.")
+	}
+	s.Status = "idle"
+	return saveSession(ctx, tx, s, now)
 }
 
 func (r *Repository) Inbox(ctx context.Context, id string, limit int) ([]InboxEntry, error) {

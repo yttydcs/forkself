@@ -70,6 +70,9 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 			return saveSession(ctx, tx, s, now)
 		}
 		if kind == "message" {
+			if s.Hibernated {
+				return conflict("SESSION_CHANGED", "The session hibernated during submission. Retry to wake it.")
+			}
 			if s.Status != "idle" {
 				return conflict("SESSION_BUSY", "The session is processing a message.")
 			}
