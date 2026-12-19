@@ -1,0 +1,297 @@
+.work-overview {
+  --wo-blue: light-dark(oklch(0.49 0.125 257), oklch(0.74 0.11 257));
+  --wo-amber: light-dark(oklch(0.56 0.125 56), oklch(0.79 0.12 65));
+  --wo-purple: light-dark(oklch(0.5 0.13 315), oklch(0.78 0.12 315));
+  --wo-teal: light-dark(oklch(0.51 0.09 190), oklch(0.78 0.1 190));
+  container: overview / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--background);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+.wo-header, .wo-header > div, .wo-head, .wo-meta, .wo-project-label, .wo-people, .wo-link {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.wo-header {
+  flex: none;
+  height: var(--page-header-height);
+  padding-inline: var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.wo-header > div:last-child { margin-left: auto; flex: none; gap: 0 }
+.wo-header time { font-size: var(--text-sm); color: var(--muted-foreground) }
+.wo-header h2, .wo-content :is(h2, h3) { margin: 0; font-size: var(--text-title); line-height: var(--leading-title); font-weight: 600 }
+.wo-scroll { overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0 }
+.wo-content {
+  width: min(100%, calc(var(--measure-overview) + var(--space-6) * 2));
+  margin: auto;
+  padding: var(--space-6) var(--space-6) var(--space-8);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.wo-content h1 { margin: 0; font-size: var(--text-display); line-height: var(--leading-display); font-weight: 600 }
+.wo-empty-projects {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-inline: auto;
+  padding-block: var(--space-8);
+  max-width: 360px;
+  text-align: center;
+  text-wrap: balance;
+}
+.wo-empty-projects p {
+  margin: var(--space-5) 0 var(--space-4);
+  color: var(--muted-foreground);
+}
+.wo-project-mark {
+  display: flex;
+  align-items: center;
+}
+.wo-project-mark svg {
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--muted-foreground);
+  background: var(--surface-subtle);
+  box-shadow: var(--shadow-xs);
+}
+.wo-project-mark svg:first-child { transform: translateY(5px) rotate(-12deg) }
+.wo-project-mark svg:last-child { transform: translateY(5px) rotate(12deg) }
+.wo-project-mark svg:nth-child(2) {
+  position: relative;
+  z-index: var(--z-base);
+  margin-inline: -7px;
+  width: 44px;
+  height: 44px;
+  color: var(--wo-blue);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.work-overview-grid, .wo-projects {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wo-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: var(--space-5);
+  gap: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.work-overview-grid .wo-card { min-height: 212px }
+.wo-link {
+  font: inherit;
+  background: none;
+  padding: 0;
+  border: 0;
+  text-align: left;
+  max-width: 100%;
+  color: inherit;
+  border-radius: var(--radius-xs);
+}
+.wo-link:not(:disabled):hover { text-decoration: underline }
+.wo-head, .wo-head h3 { font-size: var(--text-body); line-height: var(--leading-body); font-weight: 600 }
+.wo-head, .wo-meta, .wo-project-label { justify-content: space-between; flex-wrap: wrap }
+.wo-head { min-height: var(--control-sm) }
+.wo-head svg, .wo-meta, .wo-secondary, .wo-empty, .wo-list small, .wo-project-label, .wo-axis, .wo-latest > span > span { color: var(--muted-foreground) }
+.wo-secondary, .wo-meta, .wo-empty, .wo-list small, .wo-project-label, .wo-latest > span > span {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 400;
+}
+.wo-empty { text-align: center; margin: auto; padding-block: var(--space-5) }
+.wo-empty-assignment { display: grid; gap: var(--space-3) }
+.wo-empty-assignment span {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in oklab, var(--muted-foreground) 65%, var(--surface));
+}
+.wo-empty-assignment span::before, .wo-empty-assignment span::after {
+  content: '';
+  width: var(--space-8);
+  border-top: 1px dashed var(--border);
+}
+.wo-text, .wo-card td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.wo-distribution { display: flex; align-items: center; justify-content: center; gap: var(--space-6); flex: 1 }
+.wo-ring {
+  flex: none;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  position: relative;
+  width: min(40%, 110px);
+  aspect-ratio: 1;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+}
+.wo-ring svg { position: absolute; inset: 0; width: 100%; transform: rotate(-90deg) }
+.wo-ring:hover { background: var(--surface-subtle) }
+.wo-legend { min-width: 0; margin: 0; padding: 0; list-style: none }
+.wo-legend .wo-link { min-height: var(--control-md) }
+.wo-ring strong, .wo-meta strong { font-size: 20px; font-weight: 600; line-height: var(--leading-title); color: var(--foreground) }
+.wo-card table { width: 100%; min-width: 0; flex: 1; table-layout: fixed; border-collapse: collapse; font-size: var(--text-sm) }
+.wo-card th { color: var(--muted-foreground); font-weight: 400; text-align: left; height: 26px }
+.wo-card td { height: 36px }
+.wo-card td .wo-link { min-height: var(--control-sm) }
+.wo-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50% }
+.wo-assignment :is(th, td):first-child { width: 27% }
+.wo-assignment :is(th, td):nth-child(2) { width: 34%; color: var(--muted-foreground) }
+.wo-assignment td:not(:last-child) { padding-right: var(--space-2) }
+.wo-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  flex: none;
+  border-radius: 50%;
+  background: color-mix(in oklab, currentColor 12%, var(--surface));
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.wo-chart .wo-head .wo-link { gap: var(--space-1) }
+.wo-chart .wo-meta { align-items: baseline; gap: var(--space-1) }
+.wo-plot {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 68px;
+  color: var(--wo-blue);
+  border-bottom: 1px solid var(--border);
+}
+.wo-plot::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 50%;
+  border-block: 1px dashed var(--border);
+}
+.wo-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.wo-plot-empty svg { overflow: visible }
+.wo-plot-empty .wo-point { top: 100% }
+.wo-plot-empty:not(:has(svg)) .wo-period::after {
+  content: '';
+  width: 62%;
+  border-bottom: 2px solid var(--border);
+}
+.wo-point {
+  position: absolute;
+  top: 7.5%;
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+}
+.wo-period {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.wo-period:is(:hover, :focus-visible) { background: color-mix(in oklab, var(--wo-blue) 10%, transparent) }
+.wo-period i { display: block; width: 62%; border-radius: 2px }
+.wo-axis { display: flex; justify-content: space-between; font-size: var(--text-xs); line-height: var(--leading-xs); margin-top: calc(-1 * var(--space-1)) }
+.wo-project-heading { margin-top: var(--space-4) }
+.wo-projects { margin-top: calc(-1 * var(--space-1)) }
+.wo-project { min-height: 214px; gap: var(--space-2) }
+.wo-project-label { flex-wrap: nowrap; min-height: var(--space-6) }
+.wo-people { flex: none; gap: var(--space-1) }
+.wo-people .wo-avatar { outline: 2px solid var(--surface) }
+.wo-people .wo-avatar + .wo-avatar { margin-left: -8px }
+.wo-project h3 { margin: var(--space-1) 0 var(--space-2) }
+.wo-project progress {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  appearance: none;
+  background: var(--border);
+}
+.wo-project progress::-webkit-progress-bar { background: var(--border) }
+.wo-project progress::-webkit-progress-value { background: currentColor; border-radius: var(--radius-pill) }
+.wo-project progress::-moz-progress-bar { background: currentColor }
+.wo-latest { margin-top: auto; align-items: end; padding-top: var(--space-3); justify-content: space-between }
+.wo-latest > span > span { display: block; margin-bottom: var(--space-1) }
+.wo-latest time { margin-left: var(--space-2) }
+.wo-latest svg { color: var(--muted-foreground); margin-block: 3px }
+.wo-list { padding: var(--space-3) var(--space-4); display: grid; grid-template-columns: minmax(0,1fr) }
+.wo-list .wo-link { padding: var(--space-3) var(--space-2); gap: var(--space-3); overflow-wrap: anywhere }
+.wo-list .wo-link:hover { background: var(--surface-subtle); text-decoration: none }
+.wo-list small { display: block }
+.wo-list svg { margin-left: auto; color: var(--muted-foreground) }
+.wo-modal .dialog-header h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+@container overview (max-width: 955px) {
+  .wo-card { padding: var(--space-4) }
+  .wo-distribution { gap: var(--space-4) }
+  .wo-legend { font-size: var(--text-sm) }
+  .wo-assignment td:first-child .wo-link { gap: var(--space-1) }
+  .wo-assignment :is(th, td):first-child { width: 30% }
+  .wo-assignment :is(th, td):nth-child(2) { width: 30% }
+}
+@container overview (max-width: 810px) {
+  .work-overview-grid, .wo-projects { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) }
+  .wo-assignment { grid-column: 1 / -1 }
+}
+@container overview (max-width: 640px) {
+  .wo-content { padding: var(--space-4); gap: var(--space-3) }
+  .wo-header time { display: none }
+  .wo-content h1 { font-size: var(--text-title); line-height: var(--leading-title) }
+  .wo-projects { grid-template-columns: minmax(0, 1fr) }
+  .wo-project { min-height: 188px }
+  .wo-distribution { gap: var(--space-2) }
+  .wo-legend .wo-link { min-height: var(--control-sm); gap: var(--space-1) }
+  .wo-chart .segment-control.is-sm button { padding-inline: 6px }
+  .wo-chart .wo-head { gap: var(--space-1) }
+  .wo-chart .wo-head .wo-link svg { display: none }
+  .wo-chart .wo-meta { flex-direction: column }
+  .wo-card:not(.wo-assignment, .wo-project) { padding: var(--space-3); gap: var(--space-2) }
+  .wo-card.wo-assignment { min-height: 0 }
+  .wo-assignment :is(th, td):first-child { width: 28% }
+  .wo-assignment :is(th, td):nth-child(2) { width: 33% }
+  .wo-assignment td { height: var(--control-md) }
+}
+@container overview (max-width: 480px) {
+  .work-overview-grid { grid-template-columns: minmax(0,1fr) }
+  .wo-distribution { gap: var(--space-6) }
+  .wo-ring { width: min(40%, 92px) }
+  .wo-legend .wo-link { gap: var(--space-2) }
+  .wo-chart .wo-meta { flex-direction: row }
+  .work-overview-grid .wo-card:not(.wo-chart) { min-height: 0 }
+  .work-overview-grid .wo-chart { min-height: 180px }
+}
+@container overview (max-width: 354px) {
+  .wo-people { display: none }
+  .wo-assignment .wo-avatar { display: none }
+  .wo-assignment :is(th, td):first-child { width: 22% }
+}

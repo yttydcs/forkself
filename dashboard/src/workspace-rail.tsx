@@ -1,6 +1,6 @@
 import { Component, createRef, memo, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, LayoutDashboard, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
 import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
@@ -933,6 +933,19 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           <SquarePen size={15} />
           <span>新建对话</span>
         </Button>
+
+        {!isLegacy ? (
+          <Button
+            variant="quiet"
+            className={`${collapsed ? 'rail-collapsed-icon' : ''}${selected?.kind === 'work-overview' ? ' resource-selected' : ''}`}
+            aria-label="工作总览"
+            aria-current={selected?.kind === 'work-overview' ? 'page' : undefined}
+            onClick={() => onOpen({ kind: 'work-overview' })}
+          >
+            <LayoutDashboard size={15} aria-hidden="true" />
+            {!collapsed ? <span>工作总览</span> : null}
+          </Button>
+        ) : null}
 
         {collapsed ? (
           <Button

@@ -365,6 +365,29 @@ describe('workspace resource rail accessibility, permanent search and navigation
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('搜索工作区')))
   })
 
+  it('opens work overview from the full and compact rail only for account users', () => {
+    const current = props()
+    const overview = { kind: 'work-overview' } as const
+    const view = render(<WorkspaceRail {...current} />)
+    const link = screen.getByRole('button', { name: '工作总览' })
+    expect(link.getAttribute('aria-current')).toBeNull()
+    fireEvent.click(link)
+    expect(current.onOpen).toHaveBeenCalledExactlyOnceWith(overview)
+
+    view.rerender(<WorkspaceRail {...current} selected={overview} collapsed />)
+    const icon = screen.getByRole('button', { name: '工作总览' })
+    expect(icon.getAttribute('aria-current')).toBe('page')
+    expect(icon.textContent).toBe('')
+    fireEvent.click(icon)
+    expect(current.onOpen).toHaveBeenCalledTimes(2)
+    expect(current.onOpen).toHaveBeenLastCalledWith(overview)
+
+    view.rerender(<WorkspaceRail {...current} isLegacy />)
+    expect(screen.queryByRole('button', { name: '工作总览' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '新建对话' }))
+    expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'new' })
+  })
+
   it('opens the project home for viewers in both rail layouts and keeps details separate', () => {
     const current = props()
     const projects: Project[] = [{ ...project, myRole: 'viewer' }]

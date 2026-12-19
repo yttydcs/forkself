@@ -14,6 +14,7 @@ import {
   focusView,
   mergeTabIntoPane,
   movePaneToPane,
+  openOrFocusWorkOverview,
   openResource,
   panesOf,
   reorderTabs,
@@ -24,6 +25,23 @@ import {
 import type { Split } from './workspace-state'
 
 describe('workspace layout state', () => {
+  it('opens work overview separately and refocuses its pane even after splitting and switching tabs', () => {
+    const initial = createWorkspaceState()
+    const overview = openOrFocusWorkOverview(initial)
+    expect(overview.tabs).toHaveLength(2)
+    expect(overview.tabs[0]).toBe(initial.tabs[0])
+    const pane = panesOf(activeWorkspace(overview).root)[0]
+    expect(pane.resource).toEqual({ kind: 'work-overview' })
+    expect(openOrFocusWorkOverview(overview)).toBe(overview)
+
+    const split = openResource(overview, { kind: 'session', sessionId: 'worker' }, 'right')
+    const returned = openOrFocusWorkOverview(activateTab(split, initial.activeTabId))
+    expect(returned.activeTabId).toBe(overview.activeTabId)
+    expect(activeWorkspace(returned).focusedPaneId).toBe(pane.id)
+    expect(returned.tabs).toHaveLength(2)
+    expect(panesOf(activeWorkspace(returned).root)).toHaveLength(2)
+  })
+
   it('finds a case tab from a worker tab without replacing the source conversation', () => {
     const source = openResource(createWorkspaceState(), { kind: 'session', sessionId: 'source' })
     const room = openResource(source, { kind: 'case', caseId: 'm1' }, 'tab')

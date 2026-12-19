@@ -2,8 +2,10 @@ package kernelhttp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +23,7 @@ type WorkHandler struct {
 	Sessions      *sessions.Repository
 	Mutation      api.Mutation
 	Authorize     Authorize
+	Overview      func(context.Context, string, time.Time, time.Time) (json.RawMessage, error)
 	Reauthorize   func(context.Context, pgx.Tx, *http.Request, k.Actor, string, bool) (bool, error)
 	Publish       func(contract.CommittedChanges)
 	Now           func() time.Time
@@ -43,6 +46,7 @@ type boardResponse struct {
 
 func RegisterWork(r api.Registrar, h WorkHandler) {
 	for pattern, op := range map[string]string{
+		"GET /work-overview":                                 "overview",
 		"GET /projects/{projectId}/case-board":               "board",
 		"POST /projects/{projectId}/session-budget":          "budget",
 		"POST /work-cases":                                   "create",
@@ -74,7 +78,9 @@ func RegisterWork(r api.Registrar, h WorkHandler) {
 			api.WriteJSON(w, status, out)
 		}
 		r.Handle(method+" /api/v1"+path, policy, handle)
-		r.Handle(method+" /api/v1/runtime"+path, policy, handle)
+		if op != "overview" {
+			r.Handle(method+" /api/v1/runtime"+path, policy, handle)
+		}
 	}
 }
 
@@ -108,6 +114,22 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 		return 0, nil, denied()
 	}
 	ctx := r.Context()
+	if op == "overview" {
+		if a.Runtime || a.SessionID != "" || a.UserID == "" || a.Via != "web" {
+			return 0, nil, denied()
+		}
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(q) != 1 || len(q["since"]) != 1 {
+			return 0, nil, invalid("Provide a single RFC3339 since timestamp.")
+		}
+		now := h.Now()
+		since, err := time.Parse(time.RFC3339, q.Get("since"))
+		if err != nil || since.Before(now.Add(-26*time.Hour)) || since.After(now.Add(5*time.Minute)) {
+			return 0, nil, invalid("Use an RFC3339 day start within the last 26 hours.")
+		}
+		result, err := h.Overview(ctx, a.UserID, since, now)
+		return http.StatusOK, result, err
+	}
 	project, id := r.PathValue("projectId"), r.PathValue("id")
 	work := *h.Collaboration
 	if r.Method == http.MethodPost {

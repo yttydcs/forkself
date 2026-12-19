@@ -1421,6 +1421,7 @@ export class ConversationStartError extends ApiError {
 }
 
 import { parseCaseBoard, parseBoardDetail, parseBudget } from './case-board-contract'
+import { parseWorkOverview } from './work-overview-contract'
 import type { BudgetInput, CaseCommand, NewTask, NewWorkCase, TaskCommand, ReassignReview } from './case-board-contract'
 
 export class PlatformApi {
@@ -3883,6 +3884,9 @@ export class PlatformApi {
       const data = object(value, '移除常驻智能体结果')
       return { ok: data.ok === undefined ? true : boolean(data.ok, '移除状态') }
     })
+  }
+  getWorkOverview(since: Date, signal?: AbortSignal) {
+    return this.request(`/work-overview?since=${encodeURIComponent(since.toISOString())}`, undefined, signal, parseWorkOverview)
   }
   getCaseBoard(projectId: string, signal?: AbortSignal) {
     return this.request(`/projects/${encodeURIComponent(projectId)}/case-board`, undefined, signal, value => parseCaseBoard(value, projectId))

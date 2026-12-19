@@ -51,6 +51,7 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 		Collaboration: work, Sessions: a.control.Sessions,
 		Mutation: api.Mutation{Pool: a.state, Cipher: cipher}, Now: c.Now, Publish: a.control.Publish,
 		Authorize:   func(req *http.Request) (kernel.Actor, error) { return p.actor(req, h) },
+		Overview:    p.workOverview,
 		Reauthorize: p.reauthorizeWork,
 	})
 	ext := scriptNode{a, h, sc, c}

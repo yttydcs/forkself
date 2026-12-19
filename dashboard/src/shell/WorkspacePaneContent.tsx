@@ -43,6 +43,7 @@ import {
   RemoteSessionPane,
   ScriptRunPane,
   TableSplitPane,
+  WorkOverview,
 } from './lazy-views'
 import type {
   ComposerReferencesApi,
@@ -190,6 +191,17 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     markReadThrough,
     sessionViewSharedProps, hasMemorySaveTarget, toast,
   } = ctx
+
+  if (resource.kind === 'work-overview') {
+    if (api.hasLegacyCredential || accountLocked) {
+      return <div className="pane-unavailable">{actions}<Notice>请登录后查看工作总览。</Notice></div>
+    }
+    return <LazyBoundary fallback={<ModuleLoadingFallback />}>
+      <WorkOverview key={identityKey} api={api} projects={projects} residents={residentAgents} sessions={allSessions}
+        active={section === 'workspace' && pane.id === activeFocusedPaneId}
+        actions={actions} dragHandle={dragHandle} open={open} />
+    </LazyBoundary>
+  }
 
   if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') {
     return (

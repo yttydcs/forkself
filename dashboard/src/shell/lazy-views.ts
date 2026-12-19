@@ -1,5 +1,9 @@
 import { lazyRetryable } from '@/lazy-boundary'
 
+export const WorkOverview = lazyRetryable(() =>
+  import('@/work-overview').then((m) => ({ default: m.WorkOverview })),
+)
+
 export const AccountTokensPanel = lazyRetryable(() =>
   import('@/account-tokens-panel').then((m) => ({ default: m.AccountTokensPanel })),
 )

@@ -24,6 +24,7 @@ import {
   findTableView,
   focusView,
   hasExplicitNewContext,
+  openOrFocusWorkOverview,
   openResource,
   panesOf,
   remoteResourceKey,
@@ -168,6 +169,7 @@ export function useShellNavigation({
       return resource.target?.name ?? resource.namespace ?? remoteDevices.find((item) => item.id === resource.deviceId)?.name ?? '集群资源'
     }
     if (resource.kind === 'new') return resource.resumeTitle ? `继续 ${resource.resumeTitle}` : '新对话'
+    if (resource.kind === 'work-overview') return '工作总览'
     if (resource.kind === 'session') return allSessions.find((item) => item.id === resource.sessionId)?.title ?? '对话'
     if (resource.kind === 'case') return resource.title || 'Case 看板'
     if (resource.kind === 'project') return projects.find((item) => item.id === resource.projectId)?.name ?? '项目'
@@ -509,6 +511,12 @@ export function useWorkspaceRouting({
         selectSection('devices')
         return
       }
+      if (resource.kind === 'work-overview' && !placement) {
+        setWorkspace(openOrFocusWorkOverview)
+        selectSection('workspace')
+        setMobileRail(false)
+        return
+      }
       const currentWorkspace = workspaceRef.current
       if (!placement && remoteResourceKey(resource)) {
         const existing = findRemoteView(currentWorkspace, resource as RemoteResource)
@@ -540,7 +548,8 @@ export function useWorkspaceRouting({
         const currentActive = activeWorkspace(currentWorkspace)
         const currentPanes = panesOf(currentActive.root)
         const focusedPane = currentPanes.find((pane) => pane.id === currentActive.focusedPaneId) ?? currentPanes[0]
-        if (focusedPane && focusedPane.resource.kind === 'new' && !isDisposableNewPane(focusedPane)) {
+        if ((!placement && focusedPane?.resource.kind === 'work-overview') ||
+          (focusedPane && focusedPane.resource.kind === 'new' && !isDisposableNewPane(focusedPane))) {
           targetPlacement = 'tab'
         } else if (focusedPane) {
           bumpPaneRevision(focusedPane.id)
