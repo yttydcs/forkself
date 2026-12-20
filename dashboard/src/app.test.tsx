@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import { workspaceFilterKey } from './use-workspace-filters'
+import { createWorkspaceState, focusPane, openResource } from './workspace-state'
+import type { LayoutSnapshot } from './workspace-layout'
 import { publishKernelHintBatch } from './kernel-hints'
 import { ApiError, ConversationStartError, PlatformApi } from './api'
 import { pendingPermissions, transcript } from './conversation'
@@ -72,6 +74,7 @@ beforeEach(() => {
 afterEach(() => { localStorage.removeItem(railKey); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 function setup(options: {
+  layout?: LayoutSnapshot
   authenticated?: boolean
   setupRequired?: boolean
   currentSession?: Session
@@ -89,6 +92,10 @@ function setup(options: {
   const events = options.events ?? []
   const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input)
+    if (url.pathname.endsWith('/workspace-layout')) {
+      if (init?.method === 'POST') return response({ revision: JSON.parse(String(init.body)).revision + 1 })
+      return response(options.layout ?? { revision: 0, layout: null })
+    }
     if (url.pathname.endsWith('/auth/status')) return response({ setupRequired: options.setupRequired ?? false, registration: 'invitation', loginMethods: ['password'] })
     if (url.pathname.endsWith('/auth/me')) return authed ? response({ user: { id: 'user-1', email: 'owner@example.com', name: 'Owner' }, csrfToken: 'csrf-1' }) : response({ error: { code: 'UNAUTHORIZED', message: '未登录' } }, 401)
     if (url.pathname.endsWith('/auth/login')) { authed = true; return response({ user: { id: 'user-1', email: 'owner@example.com', name: 'Owner' }, csrfToken: 'csrf-2' }) }
@@ -143,6 +150,42 @@ async function waitForWorkspace() {
 }
 
 describe('live conversation-first workspace', () => {
+  it('restores focus to the saved split without the last mounted composer publishing a new focus', async () => {
+    const single = createWorkspaceState()
+    const split = openResource(single, { kind: 'new' }, 'right')
+    const layout = focusPane(split, single.tabs[0].focusedPaneId!)
+    const fetcher = setup({ layout: { revision: 1, layout } })
+    await waitForWorkspace()
+    await waitFor(() => expect(screen.getAllByLabelText('新对话消息')).toHaveLength(2))
+    expect(document.activeElement).toBe(screen.getAllByLabelText('新对话消息')[0])
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)) })
+    expect(fetcher.mock.calls.some(([url, init]) => url.endsWith('/workspace-layout') && init?.method === 'POST')).toBe(false)
+  })
+
+  it('restores the account workspace, reconciles its own hints and sends only a local focus change', async () => {
+    const initial = openResource(createWorkspaceState(), { kind: 'session', sessionId: session.id }, 'tab')
+    const options = { layout: { revision: 7, layout: initial } }
+    const fetcher = setup(options)
+    const requests = () => fetcher.mock.calls.filter(([url]) => url.includes('/workspace-layout'))
+    const writes = () => requests().filter(([, init]) => init?.method === 'POST')
+    await waitForWorkspace()
+    const tabs = within(screen.getByRole('tablist', { name: '工作区标签' }))
+    await waitFor(() => expect(tabs.getByRole('tab', { name: session.title }).getAttribute('aria-selected')).toBe('true'))
+    const count = requests().length
+    options.layout = { revision: 8, layout: openResource(initial, { kind: 'new' }, 'tab') }
+    act(() => publishKernelHintBatch({ hints: [{ kind: 'workspace_layout', id: 'another-user', seq: 8 }] }))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)) })
+    expect(requests()).toHaveLength(count)
+    act(() => publishKernelHintBatch({ hints: [{ kind: 'workspace_layout', id: 'user-1', seq: 8 }] }))
+    await waitFor(() => expect(tabs.getAllByRole('tab')).toHaveLength(3))
+    expect(requests().at(-1)?.[0]).toContain('/workspace-layout?since=7')
+    expect(tabs.getByRole('tab', { name: session.title }).getAttribute('aria-selected')).toBe('true')
+    expect(writes()).toHaveLength(0)
+    fireEvent.click(tabs.getAllByRole('tab')[0])
+    await waitFor(() => expect(writes()).toHaveLength(1))
+    expect(JSON.parse(String(writes()[0][1]?.body))).toEqual({ revision: 8, activeTabId: initial.tabs[0].id })
+  })
+
   it('reconciles a new session project once and leaves only the project visible on first use', async () => {
     localStorage.removeItem(railKey)
     const fetcher = setup({ projects: [], sessions: [{ ...session, projectId: project.id }] })

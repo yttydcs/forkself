@@ -106,6 +106,7 @@ function SshBranch({ remote, device, selected, open, drag, search }: {
       setExpanded(true)
     } catch (caught) {
       setError(errorMessage(caught))
+      setExpanded(true)
     } finally {
       setBusy(false)
     }

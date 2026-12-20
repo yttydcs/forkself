@@ -24,6 +24,7 @@ import {
   openResource,
   panesOf,
   replacePaneResourceIfMatch,
+  workspaceOpenLimit,
 } from '@/workspace-state'
 import type { OpenPlacement, Resource, WorkspaceState } from '@/workspace-state'
 import type { AuthPhase, HandoffTarget, PlatformRefreshFn, SharedOpenStatus } from './types'
@@ -45,6 +46,7 @@ export type UseSessionActionsParams = {
   platformSessions: readonly Session[]
   eventsBySession: Readonly<Record<string, SessionEvent[]>>
   openSessionIdSet: ReadonlySet<string>
+  foregroundSessionIds: readonly string[]
   openSessionIdSetRef: MutableRefObject<ReadonlySet<string>>
   sharedOpenState: Record<string, SharedOpenStatus>
   setSharedOpenState: Dispatch<SetStateAction<Record<string, SharedOpenStatus>>>
@@ -74,6 +76,7 @@ export function useSessionActions({
   platformSessions,
   eventsBySession,
   openSessionIdSet,
+  foregroundSessionIds,
   openSessionIdSetRef,
   sharedOpenState,
   setSharedOpenState,
@@ -217,11 +220,19 @@ export function useSessionActions({
     [api],
   )
 
+  const platformById = useMemo(() => {
+    const byId = new Map<string, Session>()
+    for (const session of platformSessions) byId.set(session.id, session)
+    return byId
+  }, [platformSessions])
+
   useEffect(() => {
     if (api.hasLegacyCredential || authPhase !== 'authenticated' || accountLocked || !activeUser?.id) return
     const currentUserId = activeUser.id
-    for (const id of openSessionIdSet) {
-      const session = platformSessions.find((item) => item.id === id)
+    // Opening consumes a shared view. Restoring hidden tabs must not spend any.
+    for (const id of new Set(foregroundSessionIds)) {
+      if (!openSessionIdSet.has(id)) continue
+      const session = platformById.get(id)
       if (!session || !session.ownerId || session.ownerId === currentUserId) continue
       if (sharedOpenState[id] === 'ready') {
         setRetainedSharedSessions((current) => (current[id] === session ? current : { ...current, [id]: session }))
@@ -254,7 +265,7 @@ export function useSessionActions({
           sharedOpenInFlightRef.current.delete(id)
         })
     }
-  }, [api, authPhase, accountLocked, activeUser?.id, openSessionIdSet, openSessionIdSetRef, platformSessions, sharedOpenState])
+  }, [api, authPhase, accountLocked, activeUser?.id, foregroundSessionIds, openSessionIdSet, openSessionIdSetRef, platformById, sharedOpenState])
 
   useEffect(() => {
     const closed: string[] = []
@@ -285,24 +296,23 @@ export function useSessionActions({
   }, [api, openSessionIdSet])
 
   const allSessions = useMemo(() => {
-    const byId = new Map<string, Session>()
-    for (const session of platformSessions) byId.set(session.id, session)
+    const extra = new Map<string, Session>()
     for (const [id, session] of Object.entries(retainedSharedSessions)) {
-      if (!byId.has(id) && openSessionIdSet.has(id) && api.getShareViewToken(id)) {
-        byId.set(id, session)
+      if (!platformById.has(id) && openSessionIdSet.has(id) && api.getShareViewToken(id)) {
+        extra.set(id, session)
       }
     }
     for (const [id, session] of Object.entries(optimisticSessions)) {
-      if (!byId.has(id)) byId.set(id, session)
+      if (!platformById.has(id) && !extra.has(id)) extra.set(id, session)
     }
-    return [...byId.values()]
+    return [...platformById.values(), ...extra.values()]
       .map((session) =>
         session.id in optimisticAutoApprove
           ? { ...session, autoApprove: optimisticAutoApprove[session.id] }
           : session,
       )
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  }, [platformSessions, retainedSharedSessions, openSessionIdSet, api, optimisticSessions, optimisticAutoApprove])
+  }, [platformById, retainedSharedSessions, openSessionIdSet, api, optimisticSessions, optimisticAutoApprove])
 
   const sessionModelRevision = useCallback(
     (session: Session) => {
@@ -342,6 +352,8 @@ export function useSessionActions({
     (session: Session) => {
       const project = session.projectId ? projects.find((item) => item.id === session.projectId) : undefined
       if (session.projectId && (!project || !canCreateProjectSession(project.myRole))) return
+      const limit = workspaceOpenLimit(workspaceRef.current, 'tab')
+      if (limit) { toast.warning(limit); return }
       const resource: Resource = {
         kind: 'new',
         machineId: session.machineId,
@@ -357,7 +369,7 @@ export function useSessionActions({
       setWorkspace(next)
       setMobileRail(false)
     },
-    [projects, selectedSessionModel, setMobileRail, setWorkspace, workspaceRef],
+    [projects, selectedSessionModel, setMobileRail, setWorkspace, toast, workspaceRef],
   )
 
   const startFromPane = useCallback(

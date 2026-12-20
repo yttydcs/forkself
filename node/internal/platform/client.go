@@ -11,13 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 type Client struct {
-	base  string
-	store *Store
-	http  *http.Client
+	base       string
+	store      *Store
+	http       *http.Client
+	tokenUsage *atomic.Bool // Shared by shallow copies with scoped HTTP timeouts.
 }
 type ControllerError struct {
 	Status  int
@@ -76,7 +78,10 @@ func permanentControllerError(err error) bool {
 }
 
 func NewClient(base string, s *Store) *Client {
-	return &Client{base: base + "/api/v1", store: s, http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("controller redirects are refused") }}}
+	return &Client{
+		base: base + "/api/v1", store: s, tokenUsage: new(atomic.Bool),
+		http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("controller redirects are refused") }},
+	}
 }
 func (c *Client) request(ctx context.Context, method, path, token string, body any, out any) error {
 	var data []byte
@@ -161,9 +166,13 @@ func (c *Client) Heartbeat(ctx context.Context, payload any) error {
 func (c *Client) Commands(ctx context.Context) ([]Command, error) {
 	id, token := c.store.Credentials()
 	var result struct {
-		Commands []Command `json:"commands"`
+		Commands   []Command `json:"commands"`
+		TokenUsage bool      `json:"tokenUsage"`
 	}
 	err := c.request(ctx, http.MethodGet, "/machines/"+id+"/commands", token, nil, &result)
+	if err == nil {
+		c.tokenUsage.Store(result.TokenUsage)
+	}
 	return result.Commands, err
 }
 func (c *Client) FlushOne(ctx context.Context) (bool, error) {

@@ -100,6 +100,7 @@ func (h *Handler) Register(r api.Registrar) {
 	h.registerSessions(r)
 	h.registerAttachments(r)
 	h.registerWorkspaces(r)
+	h.registerWorkspaceLayout(r)
 	h.registerReleases(r)
 	h.registerRemote(r)
 	h.registerResident(r)

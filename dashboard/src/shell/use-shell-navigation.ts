@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { ApiError } from '@/api'
 import type { PlatformApi } from '@/api'
@@ -12,6 +12,7 @@ import type { DeviceResource } from '@/machine-view'
 import type { NewConversationSnapshot } from '@/new-conversation'
 import { buildRemoteWindowUrl } from '@/remote-navigation'
 import { errorMessage } from '@/use-platform'
+import { useToast } from '@/toast'
 import {
   activeWorkspace,
   computeClosedWorkspace,
@@ -22,14 +23,17 @@ import {
   findScriptRunView,
   findSessionView,
   findTableView,
+  findWorkView,
   focusView,
   hasExplicitNewContext,
-  openOrFocusWorkOverview,
+  isWorkView,
+  openOrFocusWorkView,
   openResource,
   panesOf,
   remoteResourceKey,
   replacePaneResource,
   resolveMachineSection,
+  workspaceOpenLimit,
 } from '@/workspace-state'
 import type { OpenPlacement, Pane, PendingLayoutClose, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
 import type { ModalView, PlatformRefreshFn } from './types'
@@ -80,7 +84,7 @@ export type UseShellNavigationParams = {
   cleanupRemovedPanes: (paneIds: readonly string[]) => void
   refreshPlatform: PlatformRefreshFn
   refreshProjects: () => Promise<void>
-  open: (resource: Resource, placement?: OpenPlacement) => void
+  open: (resource: Resource, placement?: OpenPlacement) => void | false
   selectSection: (next: PrimarySection) => void
   exitPopoutToWorkspace: (sessionId?: string) => void
   toast: ToastLike
@@ -161,18 +165,22 @@ export function useShellNavigation({
     }
   }, [api, nodeTargetVersion, refreshPlatform, toast])
 
+  const sessionTitles = useMemo(() => new Map(allSessions.map(session => [session.id, session.title])), [allSessions])
+  const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects])
+  const remoteTitles = useMemo(() => new Map(remoteSessions.map(session => [session.id, session.title])), [remoteSessions])
   const title = useCallback((resource: Resource): string => {
     if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') {
-      return remoteSessions.find((item) => item.id === resource.sessionId)?.title ?? (resource.kind === 'terminal' ? '远程终端' : '容器日志')
+      return remoteTitles.get(resource.sessionId) ?? (resource.kind === 'terminal' ? '远程终端' : '容器日志')
     }
     if (resource.kind === 'kubernetes') {
       return resource.target?.name ?? resource.namespace ?? remoteDevices.find((item) => item.id === resource.deviceId)?.name ?? '集群资源'
     }
     if (resource.kind === 'new') return resource.resumeTitle ? `继续 ${resource.resumeTitle}` : '新对话'
     if (resource.kind === 'work-overview') return '工作总览'
-    if (resource.kind === 'session') return allSessions.find((item) => item.id === resource.sessionId)?.title ?? '对话'
+    if (resource.kind === 'work-usage') return '运行统计'
+    if (resource.kind === 'session') return sessionTitles.get(resource.sessionId) ?? '对话'
     if (resource.kind === 'case') return resource.title || 'Case 看板'
-    if (resource.kind === 'project') return projects.find((item) => item.id === resource.projectId)?.name ?? '项目'
+    if (resource.kind === 'project') return projectNames.get(resource.projectId) ?? '项目'
     if (resource.kind === 'script-run') {
       const label = scriptRunTitles[resource.runId] ?? resource.title
       return label ? `脚本日志 · ${label}` : `脚本运行 · ${resource.runId}`
@@ -181,7 +189,7 @@ export function useShellNavigation({
     if (resource.kind === 'memory') return memoryPaneTitles[resource.memoryId] ?? resource.title ?? `记忆 · ${resource.memoryId}`
     if (resource.kind === 'machines') return resource.machineId ? (machines.find((item) => item.id === resource.machineId)?.name ?? '机器概览') : '机器概览'
     return machines.find((item) => item.id === resource.machineId)?.name ?? '机器详情'
-  }, [allSessions, machines, memoryPaneTitles, projects, remoteDevices, remoteSessions, scriptRunTitles, tablePaneTitles])
+  }, [machines, memoryPaneTitles, projectNames, remoteDevices, remoteTitles, scriptRunTitles, sessionTitles, tablePaneTitles])
 
   const popoutRemote = useCallback((resource: RemoteResource) => {
     if (!authorizedRemote(resource) || api.hasLegacyCredential) { toast.error('请使用对应账户重新打开这项资源。'); return }
@@ -193,13 +201,15 @@ export function useShellNavigation({
   const newRemoteTerminal = useCallback(async (session: ExternalSession) => {
     const device = remoteDevices.find((item) => item.id === session.deviceId)
     if (!device) { toast.error('连接资料不存在，请在「设备」检查。'); return }
+    const limit = workspaceOpenLimit(workspaceRef.current, 'tab')
+    if (limit) { toast.warning(limit); return }
     try {
       const created = await startRemote(device, session.kind === 'ssh' ? 'ssh' : 'kubernetes_exec', session.target)
       open({ kind: 'terminal', sessionId: created.id }, 'tab')
     } catch (caught) {
       toast.error(errorMessage(caught))
     }
-  }, [open, remoteDevices, startRemote, toast])
+  }, [open, remoteDevices, startRemote, toast, workspaceRef])
 
   const reconnectRemoteTerminal = useCallback(async (paneId: string, session: ExternalSession) => {
     const device = remoteDevices.find((item) => item.id === session.deviceId)
@@ -315,29 +325,29 @@ export function useShellNavigation({
   }, [refreshProjects])
 
   const openOrFocusSplitTable = useCallback((tableId: string, label?: string) => {
+    const existing = findTableView(workspaceRef.current, tableId)
+    if (!existing && open({ kind: 'table', tableId, ...(label ? { title: label } : {}) }, 'right') === false) return
     if (isPopoutMode) exitPopoutToWorkspace()
     if (label) setTablePaneTitles((prev) => (prev[tableId] === label ? prev : { ...prev, [tableId]: label }))
-    const existing = findTableView(workspaceRef.current, tableId)
     if (existing) {
       setWorkspace((current) => focusView(current, existing.tabId, existing.paneId))
       selectSection('workspace')
       setMobileRail(false)
       return
     }
-    open({ kind: 'table', tableId, ...(label ? { title: label } : {}) }, 'right')
   }, [exitPopoutToWorkspace, isPopoutMode, open, selectSection, setMobileRail, setTablePaneTitles, setWorkspace, workspaceRef])
 
   const openOrFocusSplitMemory = useCallback((memoryId: string, label?: string) => {
+    const existing = findMemoryView(workspaceRef.current, memoryId)
+    if (!existing && open({ kind: 'memory', memoryId, ...(label ? { title: label } : {}) }, 'right') === false) return
     if (isPopoutMode) exitPopoutToWorkspace()
     if (label) setMemoryPaneTitles((prev) => (prev[memoryId] === label ? prev : { ...prev, [memoryId]: label }))
-    const existing = findMemoryView(workspaceRef.current, memoryId)
     if (existing) {
       setWorkspace((current) => focusView(current, existing.tabId, existing.paneId))
       selectSection('workspace')
       setMobileRail(false)
       return
     }
-    open({ kind: 'memory', memoryId, ...(label ? { title: label } : {}) }, 'right')
   }, [exitPopoutToWorkspace, isPopoutMode, open, selectSection, setMemoryPaneTitles, setMobileRail, setWorkspace, workspaceRef])
 
   const handleOpenResource = useCallback((item: ResourceActivityData) => {
@@ -350,16 +360,16 @@ export function useShellNavigation({
     if (item.resourceKind === 'table') { openOrFocusSplitTable(item.resourceId, item.title); return }
     if (item.resourceKind === 'memory') { openOrFocusSplitMemory(item.resourceId, item.title); return }
     if (item.resourceKind === 'script_run') {
+      const existing = findScriptRunView(workspaceRef.current, item.resourceId)
+      if (!existing && open({ kind: 'script-run', runId: item.resourceId, ...(item.title ? { title: item.title } : {}) }, 'right') === false) return
       if (isPopoutMode) exitPopoutToWorkspace()
       if (item.title) setScriptRunTitles((prev) => (prev[item.resourceId] === item.title ? prev : { ...prev, [item.resourceId]: item.title }))
-      const existing = findScriptRunView(workspaceRef.current, item.resourceId)
       if (existing) {
         setWorkspace((current) => focusView(current, existing.tabId, existing.paneId))
         selectSection('workspace')
         setMobileRail(false)
         return
       }
-      open({ kind: 'script-run', runId: item.resourceId, ...(item.title ? { title: item.title } : {}) }, 'right')
       return
     }
     if (item.resourceKind === 'script') {
@@ -477,6 +487,7 @@ export function useWorkspaceRouting({
   remoteDevices,
   remoteSessions,
 }: UseWorkspaceRoutingParams) {
+  const toast = useToast()
   const selectSection = useCallback((next: PrimarySection) => {
     setSection(next)
     setVisitedSections((current) => (current.has(next) ? current : new Set([...current, next])))
@@ -505,14 +516,19 @@ export function useWorkspaceRouting({
   }, [newComposeRef, newDraftsRef, submittingPaneLocksRef])
 
   const open = useCallback(
-    (resource: Resource, placement?: OpenPlacement) => {
+    (resource: Resource, placement?: OpenPlacement): void | false => {
       if (resource.kind === 'machine' || resource.kind === 'machines') {
         setDeviceResource(resource.kind === 'machine' ? { ...resource, section: resolveMachineSection(resource.section) } : resource)
         selectSection('devices')
         return
       }
-      if (resource.kind === 'work-overview' && !placement) {
-        setWorkspace(openOrFocusWorkOverview)
+      if (isWorkView(resource) && !placement) {
+        const limit = workspaceOpenLimit(workspaceRef.current, 'tab')
+        if (limit && !findWorkView(workspaceRef.current, resource.kind)) {
+          toast.warning(limit)
+          return false
+        }
+        setWorkspace(current => openOrFocusWorkView(current, resource.kind))
         selectSection('workspace')
         setMobileRail(false)
         return
@@ -548,7 +564,7 @@ export function useWorkspaceRouting({
         const currentActive = activeWorkspace(currentWorkspace)
         const currentPanes = panesOf(currentActive.root)
         const focusedPane = currentPanes.find((pane) => pane.id === currentActive.focusedPaneId) ?? currentPanes[0]
-        if ((!placement && focusedPane?.resource.kind === 'work-overview') ||
+        if ((!placement && focusedPane && isWorkView(focusedPane.resource)) ||
           (focusedPane && focusedPane.resource.kind === 'new' && !isDisposableNewPane(focusedPane))) {
           targetPlacement = 'tab'
         } else if (focusedPane) {
@@ -556,11 +572,16 @@ export function useWorkspaceRouting({
           cleanupRemovedPanes([focusedPane.id])
         }
       }
+      const limit = workspaceOpenLimit(currentWorkspace, targetPlacement)
+      if (limit) {
+        toast.warning(limit)
+        return false
+      }
       setWorkspace((current) => openResource(current, resource, targetPlacement))
       selectSection('workspace')
       setMobileRail(false)
     },
-    [bumpPaneRevision, cleanupRemovedPanes, isDisposableNewPane, section, selectSection, setDeviceResource, setMobileRail, setWorkspace, workspaceRef],
+    [bumpPaneRevision, cleanupRemovedPanes, isDisposableNewPane, section, selectSection, setDeviceResource, setMobileRail, setWorkspace, toast, workspaceRef],
   )
 
   const authorizedRemote = useCallback(

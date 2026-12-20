@@ -450,6 +450,21 @@ func TestNativeProtocolPeer(t *testing.T) {
 					part, _ := input[0].(map[string]any)
 					text = stringValue(part, "text")
 				}
+				if text == "usage-early" {
+					for _, id := range []string{"replayed", turnID} {
+						input := 12
+						if id != turnID {
+							input = 1000
+						}
+						notify("thread/tokenUsage/updated", map[string]any{
+							"threadId": nativeID, "turnId": id,
+							"tokenUsage": map[string]any{"total": map[string]any{"inputTokens": input, "outputTokens": 3, "totalTokens": input + 3}},
+						})
+					}
+					complete("completed")
+					reply(request["id"], map[string]any{"turn": map[string]any{"id": turnID, "model": "accepted-model"}})
+					continue
+				}
 				if text == "early" {
 					complete("completed")
 					reply(request["id"], map[string]any{"turn": map[string]any{"id": turnID}})

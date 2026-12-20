@@ -44,6 +44,7 @@ import {
   ScriptRunPane,
   TableSplitPane,
   WorkOverview,
+  WorkUsage,
 } from './lazy-views'
 import type {
   ComposerReferencesApi,
@@ -153,6 +154,7 @@ export type WorkspacePaneContextProps = {
 
 export type WorkspacePaneContentProps = {
   pane: Pane
+  tabActive: boolean
   actions?: ReactNode
   isSplit?: boolean
   dragHandle?: ReactNode
@@ -161,6 +163,7 @@ export type WorkspacePaneContentProps = {
 
 export const WorkspacePaneContent = memo(function WorkspacePaneContent({
   pane,
+  tabActive,
   actions,
   isSplit = false,
   dragHandle,
@@ -192,14 +195,15 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     sessionViewSharedProps, hasMemorySaveTarget, toast,
   } = ctx
 
-  if (resource.kind === 'work-overview') {
+  if (resource.kind === 'work-overview' || resource.kind === 'work-usage') {
     if (api.hasLegacyCredential || accountLocked) {
-      return <div className="pane-unavailable">{actions}<Notice>请登录后查看工作总览。</Notice></div>
+      return <div className="pane-unavailable">{actions}<Notice>请登录后查看{resource.kind === 'work-usage' ? '运行统计' : '工作总览'}。</Notice></div>
     }
+    const props = { api, projects, sessions: allSessions, active: section === 'workspace' && tabActive, actions, dragHandle, open }
     return <LazyBoundary fallback={<ModuleLoadingFallback />}>
-      <WorkOverview key={identityKey} api={api} projects={projects} residents={residentAgents} sessions={allSessions}
-        active={section === 'workspace' && pane.id === activeFocusedPaneId}
-        actions={actions} dragHandle={dragHandle} open={open} />
+      {resource.kind === 'work-usage'
+        ? <WorkUsage key={identityKey} {...props} />
+        : <WorkOverview key={identityKey} {...props} residents={residentAgents} />}
     </LazyBoundary>
   }
 
@@ -333,6 +337,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     }
     return (
       <NewConversationPage
+        autoFocus={pane.id === activeFocusedPaneId && section === 'workspace' && !view && !mobileRail && !accountLocked}
         renderCaseBoard={renderCaseBoard}
         key={`${pane.id}:${JSON.stringify(resource)}`}
         machines={machines}

@@ -4,6 +4,10 @@ export const WorkOverview = lazyRetryable(() =>
   import('@/work-overview').then((m) => ({ default: m.WorkOverview })),
 )
 
+export const WorkUsage = lazyRetryable(() =>
+  import('@/work-usage').then((m) => ({ default: m.WorkUsage })),
+)
+
 export const AccountTokensPanel = lazyRetryable(() =>
   import('@/account-tokens-panel').then((m) => ({ default: m.AccountTokensPanel })),
 )

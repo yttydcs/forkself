@@ -1,11 +1,14 @@
-import { memo, useCallback } from 'react'
-import type { ComponentProps, Dispatch, DragEvent as ReactDragEvent, ReactNode, SetStateAction } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
+import type { ComponentProps, Dispatch, DragEvent as ReactDragEvent, SetStateAction } from 'react'
 import { Button, Notice } from '@/ui'
+import { useToast } from '@/toast'
 import { WorkspaceCanvas } from '@/workspace-canvas'
 import type { ActiveCanvasDrag } from '@/workspace-canvas'
 import { WorkspaceRail } from '@/workspace-rail'
 import {
   activateTab,
+  canAddWorkspacePanes,
+  canAddWorkspaceTab,
   detachPaneToTab,
   focusPane,
   movePaneToPane,
@@ -13,6 +16,8 @@ import {
   remoteResourceKey,
   reorderTabs,
   resizeSplit,
+  WORKSPACE_PANE_LIMIT_MESSAGE,
+  WORKSPACE_TAB_LIMIT_MESSAGE,
 } from '@/workspace-state'
 import type {
   DockPosition,
@@ -22,6 +27,7 @@ import type {
   RemoteResource,
   Resource,
   WorkspaceState,
+  WorkspaceTab,
 } from '@/workspace-state'
 import type { RemoteViewEntry } from '@/use-window-sync'
 import type { WorkspaceDragSource } from './types'
@@ -30,6 +36,50 @@ import { WorkspacePaneContent } from './WorkspacePaneContent'
 import type { WorkspacePaneContextProps } from './WorkspacePaneContent'
 
 export type RailSharedProps = Omit<ComponentProps<typeof WorkspaceRail>, 'collapsed' | 'onCollapse'>
+
+// Mount only visited tabs. Keep live terminals and in-progress editors in addition
+// to the recent tabs; switching tabs must not tear down a local interaction.
+const RECENT_TABS = 3
+
+function keepMounted(tab: WorkspaceTab, ctx: WorkspacePaneContextProps): boolean {
+  const shared = ctx.sessionViewSharedProps
+  return panesOf(tab.root).some(({ id, resource }) => {
+    if (resource.kind === 'new') {
+      return Boolean(ctx.submittingPanes[id] || ctx.newDrafts[id] || ctx.newComposeByPane[id]?.attachments?.length)
+    }
+    if (resource.kind === 'session') {
+      const sid = resource.sessionId
+      return Boolean(shared.busyBySession[sid] || shared.sessionDrafts[sid] || shared.sessionAttachments[sid]?.length)
+    }
+    if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') {
+      return ctx.remote.sessions.some(s => s.id === resource.sessionId && !['closed', 'lost', 'failed'].includes(s.status))
+    }
+    return false
+  })
+}
+
+function useMountedTabs(workspace: WorkspaceState, activeTabId: string, ctx: WorkspacePaneContextProps) {
+  const [recent, setRecent] = useState({ account: ctx.identityKey, ids: [activeTabId], edited: new Set<string>() })
+  const byId = useMemo(() => new Map(workspace.tabs.map(tab => [tab.id, tab])), [workspace.tabs])
+  const mounted: WorkspaceTab[] = []
+  const remember = (id: string) => {
+    const tab = byId.get(id)
+    if (tab && (mounted.length < RECENT_TABS || recent.edited.has(id) || keepMounted(tab, ctx))) mounted.push(tab)
+  }
+  remember(activeTabId)
+  if (recent.account === ctx.identityKey) for (const id of recent.ids) if (id !== activeTabId) remember(id)
+  if (recent.account !== ctx.identityKey || mounted.length !== recent.ids.length || mounted.some((tab, index) => recent.ids[index] !== tab.id)) {
+    const ids = mounted.map(tab => tab.id)
+    const edited = new Set(ids.filter(id => recent.account === ctx.identityKey && recent.edited.has(id)))
+    setRecent({ account: ctx.identityKey, ids, edited })
+  }
+  // Local forms (e.g. Case decisions and table cells) have no shared draft store.
+  // Once edited, retain their tab until it closes. Composer drafts are tracked above.
+  function retainEditor(id: string) {
+    if (!recent.edited.has(id)) setRecent(previous => ({ ...previous, edited: new Set(previous.edited).add(id) }))
+  }
+  return { mounted, retainEditor }
+}
 
 export type WorkspaceSectionProps = {
   hidden: boolean
@@ -106,6 +156,8 @@ export const WorkspaceSection = memo(function WorkspaceSection({
   onRequestCloseRemoteView,
   paneContext,
 }: WorkspaceSectionProps) {
+  const toast = useToast()
+  const { mounted, retainEditor } = useMountedTabs(workspace, activeTabId, paneContext)
   const handleActivateTab = useCallback(
     (tabId: string) => setWorkspace((current) => activateTab(current, tabId)),
     [setWorkspace],
@@ -127,8 +179,14 @@ export const WorkspaceSection = memo(function WorkspaceSection({
     [setWorkspace],
   )
   const handleDetachPane = useCallback(
-    (paneId: string) => setWorkspace((current) => detachPaneToTab(current, paneId)),
-    [setWorkspace],
+    (paneId: string) => {
+      if (!canAddWorkspaceTab(workspace) && workspace.tabs.some(tab => tab.root?.type === 'split' && panesOf(tab.root).some(pane => pane.id === paneId))) {
+        toast.warning(WORKSPACE_TAB_LIMIT_MESSAGE)
+        return
+      }
+      setWorkspace((current) => detachPaneToTab(current, paneId))
+    },
+    [setWorkspace, toast, workspace],
   )
   const handlePopoutResource = useCallback(
     (resource: Resource) => {
@@ -136,18 +194,13 @@ export const WorkspaceSection = memo(function WorkspaceSection({
     },
     [onPopoutRemote],
   )
-  const renderPane = useCallback(
-    (pane: Pane, actions?: ReactNode, isSplit = false, dragHandle?: ReactNode) => (
-      <WorkspacePaneContent
-        pane={pane}
-        actions={actions}
-        isSplit={isSplit}
-        dragHandle={dragHandle}
-        ctx={paneContext}
-      />
-    ),
-    [paneContext],
-  )
+  const renderPane = useMemo(() => {
+    const renderer = (tabActive: boolean): ComponentProps<typeof WorkspaceCanvas>['render'] =>
+      (pane, actions, isSplit, dragHandle) => <WorkspacePaneContent
+        pane={pane} actions={actions} isSplit={isSplit} dragHandle={dragHandle}
+        tabActive={tabActive} ctx={paneContext} />
+    return { active: renderer(true), hidden: renderer(false) }
+  }, [paneContext])
 
   return (
     <div className="primary-section" hidden={hidden}>
@@ -198,22 +251,27 @@ export const WorkspaceSection = memo(function WorkspaceSection({
           </div>
         ) : null}
 
-        {workspace.tabs.map((tab) => {
+        {mounted.map((tab) => {
           const tabPanes = panesOf(tab.root)
-          const adjacentTab = workspace.tabs.find((candidate) => candidate.id !== tab.id && panesOf(candidate.root).length > 0)
+          const adjacentTab = tabPanes.length === 1 ? workspace.tabs.find(candidate => candidate.id !== tab.id && candidate.root) : undefined
           return (
             <section
               className="workspace-surface"
               role="tabpanel"
               aria-labelledby={`tab-${tab.id}`}
               id={`panel-${tab.id}`}
-              key={tab.id}
+              key={`${paneContext.identityKey}:${tab.id}`}
               hidden={tab.id !== activeTabId}
+              onChangeCapture={event => {
+                if (!(event.target instanceof HTMLElement && event.target.classList.contains('composer-input'))) retainEditor(tab.id)
+              }}
+              onDropCapture={event => { if (event.dataTransfer?.files?.length) retainEditor(tab.id) }}
+              onPasteCapture={event => { if (event.clipboardData?.files?.length) retainEditor(tab.id) }}
             >
               <WorkspaceCanvas
                 workspace={tab}
                 title={title}
-                render={renderPane}
+                render={tab.id === activeTabId ? renderPane.active : renderPane.hidden}
                 onFocus={handleFocusPane}
                 onSplit={onSplitWithDuplicatePreserve}
                 onClose={handleClosePane}
@@ -234,6 +292,10 @@ export const WorkspaceSection = memo(function WorkspaceSection({
                   }
                 } : undefined}
                 onCombineIntoAdjacentTab={tabPanes.length === 1 && adjacentTab ? (paneId) => {
+                  if (!canAddWorkspacePanes(adjacentTab)) {
+                    toast.warning(WORKSPACE_PANE_LIMIT_MESSAGE)
+                    return
+                  }
                   const targetPane = panesOf(adjacentTab.root)[0]
                   if (targetPane) setWorkspace((current) => movePaneToPane(current, paneId, targetPane.id, 'right'))
                 } : undefined}

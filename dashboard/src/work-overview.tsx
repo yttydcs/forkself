@@ -83,6 +83,7 @@ export function WorkOverview({ api, active, projects, sessions, residents, actio
   return <section className="work-overview" aria-label="工作总览">
     <header className="wo-header">
       {dragHandle}<h2>工作总览</h2><time dateTime={now.toISOString()}>{time(now.toISOString())}</time>
+      <Button variant="quiet" size="sm" onClick={() => open({ kind: 'work-usage' })}><ChartColumn size={14} />运行统计</Button>
       <div>{actions}</div>
     </header>
     <div className="wo-scroll">

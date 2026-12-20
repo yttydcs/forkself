@@ -12,6 +12,8 @@ import type { ActiveCanvasDrag } from './workspace-canvas'
 import {
   activateTab,
   activeWorkspace,
+  canAddWorkspacePanes,
+  canAddWorkspaceTab,
   detachPaneToTab,
   dockResourceAtPane,
   focusPane,
@@ -19,8 +21,11 @@ import {
   movePaneToPane,
   openResourceAtTabIndex,
   panesOf,
+  remoteResourceKey,
   reorderTabs,
   splitPane,
+  WORKSPACE_PANE_LIMIT_MESSAGE,
+  WORKSPACE_TAB_LIMIT_MESSAGE,
 } from './workspace-state'
 import type { DockPosition, Pane, RemoteResource, WorkspaceState } from './workspace-state'
 import {
@@ -236,33 +241,41 @@ export function useWorkspaceDnd(options: {
       onInjectReference(`pane:${targetPane.id}`, option)
       return
     }
-    if (source.kind === 'rail-resource') {
-      if (!authorizedRemote(source.resource)) {
+    if (source.kind === 'rail-resource' || source.kind === 'rail-session') {
+      if (source.kind === 'rail-resource' && !authorizedRemote(source.resource)) {
         toast.error('远程资源不存在或当前账户无权访问。')
         return
       }
-      const centerMode = isDisposableNewPane(targetPane) ? 'replace' : 'new-tab'
-      setWorkspace((state) => dockResourceAtPane(state, source.resource, targetPaneId, position, centerMode))
-      return
-    }
-    if (source.kind === 'rail-session') {
-      const targetSession = allSessions.find((item) => item.id === source.sessionId)
-      if (!targetSession) {
+      if (source.kind === 'rail-session' && !allSessions.some((item) => item.id === source.sessionId)) {
         toast.error('无法打开该会话：会话不存在或当前账户无权访问。')
         return
       }
+      const resource = source.kind === 'rail-resource' ? source.resource : { kind: 'session' as const, sessionId: source.sessionId }
       const centerMode = isDisposableNewPane(targetPane) ? 'replace' : 'new-tab'
+      const sameRemote = source.kind === 'rail-resource' && remoteResourceKey(source.resource) === remoteResourceKey(targetPane.resource)
+      if (position === 'center' && centerMode === 'new-tab' && !sameRemote && !canAddWorkspaceTab(current)) {
+        toast.warning(WORKSPACE_TAB_LIMIT_MESSAGE)
+        return
+      }
+      if (position !== 'center' && !canAddWorkspacePanes(activeTab)) {
+        toast.warning(WORKSPACE_PANE_LIMIT_MESSAGE)
+        return
+      }
       if (position === 'center' && centerMode === 'replace') {
         bumpPaneRevision(targetPane.id)
         cleanupRemovedPanes([targetPane.id])
       }
-      setWorkspace((state) => dockResourceAtPane(state, { kind: 'session', sessionId: targetSession.id }, targetPaneId, position, centerMode))
+      setWorkspace((state) => dockResourceAtPane(state, resource, targetPaneId, position, centerMode))
       return
     }
     if (source.kind === 'pane') {
-      const exists = current.tabs.some((tab) => panesOf(tab.root).some((pane) => pane.id === source.paneId))
-      if (!exists) {
+      const sourceTab = current.tabs.find((tab) => panesOf(tab.root).some((pane) => pane.id === source.paneId))
+      if (!sourceTab) {
         toast.error('拖动的面板已关闭或不可用。')
+        return
+      }
+      if (position !== 'center' && sourceTab !== activeTab && !canAddWorkspacePanes(activeTab)) {
+        toast.warning(WORKSPACE_PANE_LIMIT_MESSAGE)
         return
       }
       setWorkspace((state) => movePaneToPane(state, source.paneId, targetPaneId, position))
@@ -274,8 +287,13 @@ export function useWorkspaceDnd(options: {
       return
     }
     if (sourceTab.id === activeTab.id) return
-    if (panesOf(sourceTab.root).length > 1 && position === 'center') {
+    const sourceCount = panesOf(sourceTab.root).length
+    if (sourceCount > 1 && position === 'center') {
       toast.warning('包含多个分屏的标签不支持覆盖中心区域，请拖到标签栏排序或面板边缘分屏。')
+      return
+    }
+    if (position !== 'center' && !canAddWorkspacePanes(activeTab, sourceCount)) {
+      toast.warning(WORKSPACE_PANE_LIMIT_MESSAGE)
       return
     }
     setWorkspace((state) => mergeTabIntoPane(state, source.tabId, targetPaneId, position))
@@ -303,6 +321,10 @@ export function useWorkspaceDnd(options: {
     if (!source) return
     if (!await api.confirmAccountActor()) return
     const current = workspaceRef.current
+    if ((source.kind === 'rail-session' || source.kind === 'rail-resource') && !canAddWorkspaceTab(current)) {
+      toast.warning(WORKSPACE_TAB_LIMIT_MESSAGE)
+      return
+    }
     if (source.kind === 'rail-resource') {
       if (!authorizedRemote(source.resource)) {
         toast.error('远程资源不存在或当前账户无权访问。')
@@ -331,9 +353,13 @@ export function useWorkspaceDnd(options: {
       })
       return
     }
-    const exists = current.tabs.some((tab) => panesOf(tab.root).some((pane) => pane.id === source.paneId))
-    if (!exists) {
+    const sourceTab = current.tabs.find((tab) => panesOf(tab.root).some((pane) => pane.id === source.paneId))
+    if (!sourceTab) {
       toast.error('拖动的面板已关闭或不可用。')
+      return
+    }
+    if (sourceTab.root?.type === 'split' && !canAddWorkspaceTab(current)) {
+      toast.warning(WORKSPACE_TAB_LIMIT_MESSAGE)
       return
     }
     setWorkspace((state) => detachPaneToTab(state, source.paneId, targetIndex))
@@ -341,7 +367,12 @@ export function useWorkspaceDnd(options: {
 
   const handleSplitWithDuplicatePreserve = useCallback((paneId: string, direction: 'horizontal' | 'vertical') => {
     const current = workspaceRef.current
-    const sourcePane = panesOf(activeWorkspace(current).root).find((pane) => pane.id === paneId)
+    const active = activeWorkspace(current)
+    const sourcePane = panesOf(active.root).find((pane) => pane.id === paneId)
+    if (sourcePane && !canAddWorkspacePanes(active)) {
+      toast.warning(WORKSPACE_PANE_LIMIT_MESSAGE)
+      return
+    }
     const next = splitPane(current, paneId, direction)
     if (next === current) return
     const newFocusedId = activeWorkspace(next).focusedPaneId
@@ -375,7 +406,7 @@ export function useWorkspaceDnd(options: {
       }
     }
     setWorkspace(next)
-  }, [newComposeRef, newDraftsRef, setNewComposeByPane, setNewDrafts, setWorkspace, workspaceRef])
+  }, [newComposeRef, newDraftsRef, setNewComposeByPane, setNewDrafts, setWorkspace, toast, workspaceRef])
 
   const startMovePane = useCallback((paneId: string) => {
     moveGeneration.current++
@@ -396,9 +427,14 @@ export function useWorkspaceDnd(options: {
     if (!await api.confirmAccountActor()) return
     if (moveGeneration.current !== generation || moveChoice.current !== choice || movingPane.identity !== api.identityKey) return
     const current = workspaceRef.current
-    const allPanes = current.tabs.flatMap((tab) => panesOf(tab.root))
-    if (!allPanes.some((pane) => pane.id === movingPane.paneId) || !allPanes.some((pane) => pane.id === targetPaneId) || movingPane.paneId === targetPaneId) {
+    const source = current.tabs.find(tab => panesOf(tab.root).some(pane => pane.id === movingPane.paneId))
+    const target = current.tabs.find(tab => panesOf(tab.root).some(pane => pane.id === targetPaneId))
+    if (!source || !target || movingPane.paneId === targetPaneId) {
       toast.warning('请选择另一个可用面板作为目标。')
+      return
+    }
+    if (position !== 'center' && source !== target && !canAddWorkspacePanes(target)) {
+      toast.warning(WORKSPACE_PANE_LIMIT_MESSAGE)
       return
     }
     setWorkspace(movePaneToPane(current, movingPane.paneId, targetPaneId, position))

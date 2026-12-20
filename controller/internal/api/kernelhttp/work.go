@@ -48,6 +48,7 @@ type boardResponse struct {
 func RegisterWork(r api.Registrar, h WorkHandler) {
 	for pattern, op := range map[string]string{
 		"GET /work-overview":                                 "overview",
+		"GET /usage":                                         "usage",
 		"GET /projects/{projectId}/case-board":               "board",
 		"POST /projects/{projectId}/session-budget":          "budget",
 		"POST /work-cases":                                   "create",
@@ -115,6 +116,9 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 		return 0, nil, denied()
 	}
 	ctx := r.Context()
+	if op == "usage" {
+		return h.readUsage(r, a)
+	}
 	if op == "overview" {
 		if a.Runtime || a.SessionID != "" || a.UserID == "" || a.Via != "web" {
 			return 0, nil, denied()

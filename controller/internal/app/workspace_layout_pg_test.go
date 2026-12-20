@@ -1,0 +1,226 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
+)
+
+const layoutURL = "/api/v1/workspace-layout"
+
+func layoutFixtureTab(tab, pane int) string {
+	return fmt.Sprintf(`{"id":"%032x","root":{"type":"pane","id":"%032x","resource":{"kind":"session","sessionId":"s%d"}},"focusedPaneId":"%032x"}`, tab, pane, pane, pane)
+}
+
+func firstLayout() string {
+	return fmt.Sprintf(`{"revision":0,"activeTabId":"%032x","order":["%032x","%032x"],"tabs":[%s,%s]}`, 1, 1, 2, layoutFixtureTab(2, 4), layoutFixtureTab(1, 3))
+}
+
+func TestWorkspaceLayoutHTTP(t *testing.T) {
+	cfg := appTestConfig(t, testkit.Postgres(t))
+	a, c := serveApp(t, cfg)
+	c.request("GET", layoutURL, "", "", "", 401)
+	c.signIn("bootstrap", "layout@example.test", "")
+	c.request("GET", layoutURL, "", "asess_invalid", "", 401)
+	get := func(query string) map[string]any {
+		t.Helper()
+		_, data := c.request("GET", layoutURL+query, "", "", "", 200)
+		return data
+	}
+	if d := get(""); len(d) != 2 || d["revision"] != 0.0 || d["layout"] != nil {
+		t.Fatal(d)
+	}
+	for _, q := range []string{"?since=-1", "?since=3&since=3", "?since=1.2", "?userId=other"} {
+		c.request("GET", layoutURL+q, "", "", "", 400)
+	}
+	c.account(layoutURL, `{"revision":0,"userId":"other"}`, 400)
+	c.account(layoutURL, fmt.Sprintf(`{"revision":0,"activeTabId":"%032x","order":["%032x"]}`, 1, 1), 400)
+	const firstKey = "04d08e02-e3d0-46db-99be-5dc1bd209e29"
+	for range 2 {
+		_, data := c.request("POST", layoutURL, firstLayout(), "", firstKey, 200)
+		if len(data) != 1 || data["revision"] != 1.0 {
+			t.Fatal(data)
+		}
+	}
+	if d := c.account(layoutURL, firstLayout(), 409); d["error"].(map[string]any)["code"] != "WORKSPACE_LAYOUT_CONFLICT" {
+		t.Fatal(d)
+	}
+	first := get("")["layout"].(map[string]any)
+	if first["tabs"].([]any)[0].(map[string]any)["id"] != first["activeTabId"] {
+		t.Fatal("tab order lost", first)
+	}
+	if d := get("?since=1"); len(d) != 1 || d["revision"] != 1.0 {
+		t.Fatal("unchanged snapshot expanded", d)
+	}
+	// Collide with an unchanged tab. Its owner, the old copy of the
+	// changed tab and the revision must all survive the failed transaction.
+	c.account(layoutURL, fmt.Sprintf(`{"revision":1,"tabs":[%s]}`, layoutFixtureTab(2, 3)), 400)
+	c.account(layoutURL, fmt.Sprintf(`{"revision":1,"tabs":[%s]}`, layoutFixtureTab(5, 6)), 400)
+	c.account(layoutURL, fmt.Sprintf(`{"revision":1,"order":["%032x"]}`, 2), 400)
+	c.account(layoutURL, fmt.Sprintf(`{"revision":1,"activeTabId":"%032x","order":["%032x","%032x"]}`, 2, 2, 1), 200)
+	if d := get("?since=1"); d["revision"] != 2.0 || d["tabs"] == nil || len(d["tabs"].([]any)) != 0 || d["activeTabId"] != d["order"].([]any)[0] {
+		t.Fatal("order-only update", d)
+	}
+	c.account(layoutURL, fmt.Sprintf(`{"revision":2,"tabs":[%s]}`, layoutFixtureTab(2, 5)), 200)
+	if d := get("?since=2"); d["revision"] != 3.0 || len(d["tabs"].([]any)) != 1 || len(d["order"].([]any)) != 2 {
+		t.Fatal("wrong delta", d)
+	}
+	usageTab := fmt.Sprintf(`{"id":"%032x","focusedPaneId":"%032x","root":{
+		"type":"split","id":"%032x","direction":"horizontal","ratio":0.5,
+		"first":{"type":"pane","id":"%032x","resource":{"kind":"work-overview"}},
+		"second":{"type":"pane","id":"%032x","resource":{"kind":"work-usage"}}
+	}}`, 2, 3, 6, 7, 3)
+	var wantTab map[string]any
+	require(t, json.Unmarshal([]byte(usageTab), &wantTab))
+	c.account(layoutURL, fmt.Sprintf(`{"revision":3,"tabs":[%s,%s]}`, layoutFixtureTab(1, 5), usageTab), 200)
+	c.account(layoutURL, fmt.Sprintf(`{"revision":4,"order":["%032x"]}`, 2), 200)
+	if d := get("?since=1"); d["revision"] != 5.0 || !reflect.DeepEqual(d["tabs"], []any{wantTab}) || len(d["order"].([]any)) != 1 {
+		t.Fatal("expected only the updated usage split in the delta", d)
+	}
+	if d := get("?since=99"); d["layout"] == nil || d["order"] != nil {
+		t.Fatal("stale client cursor requires a full snapshot", d)
+	}
+	a.Close()
+	_, c = serveApp(t, cfg)
+	c.signIn("login", "layout@example.test", "")
+	if d := get(""); d["revision"] != 5.0 || !reflect.DeepEqual(d["layout"].(map[string]any)["tabs"], []any{wantTab}) {
+		t.Fatal("restart lost the saved layout", d)
+	}
+}
+
+func TestWorkspaceLayoutCompareAndSwap(t *testing.T) {
+	a, c := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	c.signIn("bootstrap", "cas-layout@example.test", "")
+	res, _ := c.request("GET", layoutURL, "", "", "", 200)
+	user := res.Header.Get("X-AIBuilder-Actor-Id")
+	start := make(chan struct{})
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() {
+			<-start
+			_, err := a.control.SaveWorkspaceLayout(t.Context(), user, []byte(firstLayout()))
+			results <- err
+		}()
+	}
+	close(start)
+	successes := 0
+	for range cap(results) {
+		err := <-results
+		var p *contract.Problem
+		if err == nil {
+			successes++
+		} else if !errors.As(err, &p) || p.Code != "WORKSPACE_LAYOUT_CONFLICT" {
+			t.Fatal(err)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("%d simultaneous patches committed", successes)
+	}
+}
+
+func TestWorkspaceLayoutStreamIsolation(t *testing.T) {
+	_, owner := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	owner.signIn("bootstrap", "layout-owner@example.test", "")
+	project := owner.account("/api/v1/projects", `{"name":"Shared"}`, 201)["id"].(string)
+	invite := owner.account("/api/v1/projects/"+project+"/invitations", `{"role":"viewer","permanent":true}`, 201)
+	other := &client{testing: t, url: owner.url}
+	other.signIn("register", "layout-viewer@example.test", invite["inviteToken"].(string))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	subscribe := func(c *client) *websocket.Conn {
+		t.Helper()
+		socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(c.url, "http")+"/api/v1/stream", &websocket.DialOptions{
+			HTTPHeader: http.Header{"Origin": {c.url}, "Cookie": {c.cookie.String()}},
+		})
+		require(t, err)
+		t.Cleanup(func() { socket.CloseNow() })
+		require(t, wsjson.Write(ctx, socket, map[string]any{"type": "subscribe", "overview": true}))
+		require(t, wsjson.Write(ctx, socket, map[string]any{"type": "ping"}))
+		for {
+			var f map[string]any
+			require(t, wsjson.Read(ctx, socket, &f))
+			if f["type"] == "pong" {
+				return socket
+			}
+		}
+	}
+	reader, viewer := subscribe(owner), subscribe(other)
+	check := func(c *client, socket *websocket.Conn) {
+		t.Helper()
+		res, blank := c.request("GET", layoutURL, "", "", "", 200)
+		if blank["layout"] != nil || blank["revision"] != 0.0 {
+			t.Fatal("another user's layout was visible")
+		}
+		c.account(layoutURL, firstLayout(), 200)
+		for {
+			var frame struct {
+				Hints []map[string]any `json:"hints"`
+			}
+			require(t, wsjson.Read(ctx, socket, &frame))
+			for _, hint := range frame.Hints {
+				if hint["kind"] != "workspace_layout" {
+					continue
+				}
+				if len(hint) != 3 || hint["seq"] != 1.0 || hint["id"] != res.Header.Get("X-AIBuilder-Actor-Id") {
+					t.Fatal("unexpected layout hint", hint)
+				}
+				return
+			}
+		}
+	}
+	check(owner, reader)
+	check(other, viewer)
+}
+
+func TestWorkspaceLayoutLargeIncrementalSave(t *testing.T) {
+	if testing.Short() {
+		t.Skip("large workspace integration test")
+	}
+	a, c := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	c.signIn("bootstrap", "large-layout@example.test", "")
+	res, _ := c.request("GET", layoutURL, "", "", "", 200)
+	user := res.Header.Get("X-AIBuilder-Actor-Id")
+	var order []string
+	for batch := range 50 {
+		var tabs []json.RawMessage
+		for i := range 20 {
+			n := (batch*20 + i) * 200
+			order = append(order, fmt.Sprintf("%032x", n))
+			var tab strings.Builder
+			fmt.Fprintf(&tab, `{"id":"%032x","focusedPaneId":"%032x","root":`, n, n+1)
+			for j := range 99 {
+				fmt.Fprintf(&tab, `{"type":"split","id":"%032x","direction":"horizontal","ratio":0.5,"first":{"type":"pane","id":"%032x","resource":{"kind":"new"}},"second":`, n+101+j, n+1+j)
+			}
+			fmt.Fprintf(&tab, `{"type":"pane","id":"%032x","resource":{"kind":"new"}}`, n+100)
+			tab.WriteString(strings.Repeat("}", 100))
+			tabs = append(tabs, json.RawMessage(tab.String()))
+		}
+		body, err := json.Marshal(map[string]any{"revision": batch, "activeTabId": order[0], "order": order, "tabs": tabs})
+		require(t, err)
+		if len(body) > 1<<20 {
+			t.Fatal("patch exceeds the HTTP body limit")
+		}
+		c.account(layoutURL, string(body), 200)
+	}
+	data, err := a.control.WorkspaceLayout(t.Context(), user, -1)
+	require(t, err)
+	if data["revision"] != int64(50) || len(data["layout"].(map[string]any)["tabs"].([]json.RawMessage)) != 1000 {
+		t.Fatal("missing tabs in large layout")
+	}
+	c.account(layoutURL, fmt.Sprintf(`{"revision":50,"activeTabId":%q}`, order[999]), 200)
+	_, delta := c.request("GET", layoutURL+"?since=50", "", "", "", 200)
+	if delta["activeTabId"] != order[999] || len(delta["tabs"].([]any)) != 0 {
+		t.Fatal("active tab changes should not transfer pane trees")
+	}
+}

@@ -37,6 +37,7 @@ func TestCoreProtocolPeer(t *testing.T) {
 	scan.Buffer(make([]byte, 65536), 1<<20)
 	enc := json.NewEncoder(os.Stdout)
 	var prompt any
+	var tokenUsage bool
 	const sid = "native-acp-history"
 	write := func(v any) { _ = enc.Encode(v) }
 	reply := func(id, result any) { write(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}) }
@@ -52,6 +53,7 @@ func TestCoreProtocolPeer(t *testing.T) {
 		switch stringValue(m, "method") {
 		case "initialize":
 			caps := objectValue(p, "clientCapabilities")
+			tokenUsage = objectValue(objectValue(caps, "session"), "tokenUsage") != nil
 			fs := objectValue(caps, "fs")
 			if boolValue(caps, "terminal") || boolValue(fs, "readTextFile") || boolValue(fs, "writeTextFile") {
 				os.Exit(4)
@@ -61,6 +63,12 @@ func TestCoreProtocolPeer(t *testing.T) {
 			reply(m["id"], map[string]any{"sessionId": sid})
 		case "session/load":
 			delta("replayed before load response")
+			if stringValue(p, "sessionId") == "history-tools" {
+				for _, kind := range []string{"tool_call", "tool_call_update"} {
+					update := map[string]any{"sessionUpdate": kind, "toolCallId": "old-tool", "status": "failed", "rawOutput": strings.Repeat("x", 110000)}
+					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "history-tools", "update": update}})
+				}
+			}
 			reply(m["id"], map[string]any{})
 		case "session/prompt":
 			prompt = m["id"]
@@ -72,6 +80,14 @@ func TestCoreProtocolPeer(t *testing.T) {
 			}
 			if text == "permission" {
 				write(map[string]any{"jsonrpc": "2.0", "id": "permission:1", "method": "session/request_permission", "params": map[string]any{"sessionId": sid, "toolCall": map[string]any{"toolCallId": "tool/read:file", "rawInput": map[string]any{"path": "README.md"}}, "options": []any{map[string]any{"optionId": "allow:once", "name": "Allow once", "kind": "allow_once"}, map[string]any{"optionId": "reject:once", "name": "Reject", "kind": "reject_once"}}}})
+			} else if text == "usage" {
+				usage := map[string]any{"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}
+				if tokenUsage {
+					update := map[string]any{"sessionUpdate": "token_usage", "model": "m", "usage": usage}
+					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": sid, "update": update}})
+				}
+				reply(prompt, map[string]any{"stopReason": "end_turn", "usage": usage})
+				prompt = nil
 			} else if text != "wait" {
 				delta("你好 " + text)
 				reply(prompt, map[string]any{"stopReason": "end_turn"})

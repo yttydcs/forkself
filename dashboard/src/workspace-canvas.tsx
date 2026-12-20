@@ -293,7 +293,7 @@ function Layout(props: CanvasProps & { node: LayoutNode; isSplit: boolean }) {
     }
   }
 
-  const integratedHeader = ['new', 'project', 'session', 'terminal', 'kubernetes', 'kubernetes-logs', 'script-run', 'table', 'memory'].includes(node.resource.kind)
+  const integratedHeader = ['new', 'project', 'session', 'work-overview', 'work-usage', 'terminal', 'kubernetes', 'kubernetes-logs', 'script-run', 'table', 'memory'].includes(node.resource.kind)
   if (!isSplit || integratedHeader) {
     const singleItems: ActionMenuItem[] = [
       ...(onMovePane ? [{ id: 'move-pane', label: '移动或组合…', ariaLabel: `移动或组合面板 ${name}`, icon: <GripVertical size={14} />, onSelect: () => onMovePane(node.id) }] : []),

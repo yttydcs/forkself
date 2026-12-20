@@ -106,7 +106,7 @@ func (a *App) open(ctx context.Context, c Config) error {
 		return err
 	}
 	a.shutdown = append(a.shutdown, a.lock.Close)
-	if err = schema.Migrate(ctx, a.state, kernel.MigrateTx); err != nil {
+	if err = schema.Migrate(ctx, a.state, kernel.MigrateTx, control.MigrateWorkspaceLayoutTx); err != nil {
 		return fmt.Errorf("migrate control plane: %w", err)
 	}
 	if err = api.InitIdempotency(ctx, a.state); err != nil {

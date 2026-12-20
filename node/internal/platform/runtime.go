@@ -1118,8 +1118,18 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	var opening atomic.Bool
 	opening.Store(true)
 	emit := func(kind, text string, data map[string]any) error {
-		if suppressReplay && opening.Load() && (kind == "user_message" || kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_call" || kind == "tool_result" || kind == "notice") {
-			return nil
+		if opening.Load() {
+			if kind == "token_usage" || suppressReplay && (kind == "user_message" || kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_call" || kind == "tool_result" || kind == "notice") {
+				return nil
+			}
+			// Keep imported tool history visible without charging it to the
+			// current run. The native adapter still owns its original map.
+			if kind == "tool_call" || kind == "tool_result" {
+				history := make(map[string]any, len(data)+1)
+				maps.Copy(history, data)
+				history["replayed"] = true
+				data = history
+			}
 		}
 		return r.emit(c.SessionID, kind, text, data)
 	}
@@ -1417,7 +1427,11 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		closed := s.closed || s.processExited
 		r.mu.Unlock()
 		if !closed && classifyAccountFailure(err, "", false) == nil {
-			_ = r.emit(c.SessionID, "status", "", map[string]any{"status": "idle"})
+			status := map[string]any{"status": "idle"}
+			if err != nil && !errors.Is(err, context.Canceled) {
+				status["turnFailed"] = true
+			}
+			_ = r.emit(c.SessionID, "status", "", status)
 		}
 		close(finished)
 		return err
@@ -1510,6 +1524,11 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	return done, nil
 }
 func (r *Runtime) emit(sessionID, kind, text string, data map[string]any) error {
+	// An older Controller rejects unknown events and would block the durable
+	// outbox. A successful command poll advertises support before dispatch.
+	if kind == "token_usage" && (r.client == nil || !r.client.tokenUsage.Load()) {
+		return nil
+	}
 	r.mu.Lock()
 	if s := r.sessions[sessionID]; s != nil {
 		// Exit diagnostics reach the command future after the wire drains stderr.
@@ -1612,7 +1631,7 @@ func truncateEventData(data map[string]any, raw []byte) map[string]any {
 	for _, key := range []string{
 		"toolCallId", "id", "parentToolCallId", "turnId", "turn_id", "type",
 		"toolName", "name", "tool", "title", "status", "sessionUpdate",
-		"isError", "exitCode", "durationMs",
+		"isError", "exitCode", "durationMs", "replayed",
 	} {
 		value := data[key]
 		switch value := value.(type) {

@@ -93,6 +93,7 @@ type Props = {
   initialMachineId?: string
   initialHarnessId?: string
   initialWorkspaceId?: string
+  autoFocus?: boolean
   initialCwd?: string
   initialModelId?: string
   requireModelReview?: boolean
@@ -143,6 +144,7 @@ export function NewConversationPage({
   initialMachineId = '',
   initialHarnessId = '',
   initialWorkspaceId = '',
+  autoFocus = true,
   initialCwd = '',
   initialModelId = '',
   requireModelReview = false,
@@ -181,6 +183,9 @@ export function NewConversationPage({
   const [machineId, setMachineId] = useState(() => snapshot?.machineId ?? initialMachineId)
   const [harnessId, setHarnessId] = useState(() => snapshot?.harnessId ?? initialHarnessId)
   const [workspaceId, setWorkspaceId] = useState(() => snapshot?.workspaceId ?? initialWorkspaceId)
+  // Restoring several panes must focus just one. Subsequent focus changes
+  // may come from clicking a control, which must retain keyboard focus.
+  const [focusOnMount] = useState(autoFocus)
   const [cwd, setCwd] = useState(() => snapshot?.cwd ?? initialCwd)
   const [modelId, setModelId] = useState(() => snapshot?.modelId ?? initialModelId)
   const [modelReviewed, setModelReviewed] = useState(() => snapshot?.modelReviewed ?? !requireModelReview)
@@ -1005,7 +1010,7 @@ export function NewConversationPage({
             </Button>
           ) : undefined}
           submitLabel="开始对话"
-          autoFocus
+          autoFocus={focusOnMount}
           inputRef={composerInputRef}
         />
 

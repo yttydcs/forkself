@@ -56,6 +56,11 @@ func addReclaimSession(t *testing.T, r *Runtime, id string, lastActive time.Time
 
 func sessionStatusEvents(t *testing.T, r *Runtime, id string) []Event {
 	t.Helper()
+	return sessionEventsOfType(t, r, id, "status")
+}
+
+func sessionEventsOfType(t *testing.T, r *Runtime, id, kind string) []Event {
+	t.Helper()
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	var events []Event
@@ -68,7 +73,7 @@ func sessionStatusEvents(t *testing.T, r *Runtime, id string) []Event {
 			t.Fatal(err)
 		}
 		for _, event := range body.Events {
-			if event.Type == "status" {
+			if event.Type == kind {
 				events = append(events, event)
 			}
 		}

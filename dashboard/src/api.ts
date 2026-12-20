@@ -1300,7 +1300,7 @@ function requestId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; public?: boolean; bearer?: string; sensitive?: boolean; credentials?: RequestCredentials; guardIdentity?: boolean; fingerprint?: string; accountTransition?: boolean; headers?: Record<string, string>; timeoutMs?: number; compressBody?: boolean; idempotencyKey?: string; allowStatuses?: readonly number[] }
+type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; public?: boolean; bearer?: string; sensitive?: boolean; credentials?: RequestCredentials; guardIdentity?: boolean; fingerprint?: string; accountTransition?: boolean; headers?: Record<string, string>; timeoutMs?: number; compressBody?: boolean; keepalive?: boolean; idempotencyKey?: string; allowStatuses?: readonly number[] }
 
 async function maybeGzipJsonBody(serialized: string): Promise<{ body: BodyInit; compressed: boolean }> {
   if (serialized.length < 32 * 1024 || typeof CompressionStream !== 'function' || typeof Response !== 'function') {
@@ -1422,7 +1422,10 @@ export class ConversationStartError extends ApiError {
 }
 
 import { parseCaseBoard, parseBoardDetail, parseBudget } from './case-board-contract'
+import { applyLayoutDelta, parseLayoutSnapshot } from './workspace-layout'
+import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
 import { parseWorkOverview } from './work-overview-contract'
+import { parseWorkUsage, UsageContractError, type UsageQuery } from './work-usage-contract'
 import type { BudgetInput, CaseCommand, NewTask, NewWorkCase, TaskCommand, ReassignReview } from './case-board-contract'
 
 export class PlatformApi {
@@ -1780,7 +1783,9 @@ export class PlatformApi {
         fetchBody = prepared.body
         if (prepared.compressed) headers['Content-Encoding'] = 'gzip'
       }
-      const response = await fetch(`${this.origin}/api/v1${path}`, { method, headers, body: fetchBody, signal: timeout.signal, credentials: options.credentials ?? (this.legacy ? 'omit' : 'include'), redirect: 'error', cache: 'no-store' })
+      // Leave room in the browser's 64 KiB keepalive budget for concurrent requests.
+      const keepalive = options.keepalive && serialized !== undefined && new TextEncoder().encode(serialized).length <= 48 * 1024
+      const response = await fetch(`${this.origin}/api/v1${path}`, { method, headers, body: fetchBody, signal: timeout.signal, credentials: options.credentials ?? (this.legacy ? 'omit' : 'include'), redirect: 'error', cache: 'no-store', ...(keepalive && { keepalive }) })
       const responseArrivedAt = performance.now()
       const responseActor = response.headers?.get('X-AIBuilder-Actor-Id') ?? null
       if (responseActor) this.serverSupportsActorHeader = true
@@ -1852,7 +1857,7 @@ export class PlatformApi {
       if (fingerprint !== undefined) this.pending.delete(fingerprint)
       return result
     } catch (error) {
-      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
+      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError || signal?.aborted) throw error
       throw new ApiError('无法连接服务。请检查网络或稍后重试。')
     } finally {
@@ -3886,8 +3891,30 @@ export class PlatformApi {
       return { ok: data.ok === undefined ? true : boolean(data.ok, '移除状态') }
     })
   }
+  getWorkspaceLayout(base?: LayoutSnapshot, signal?: AbortSignal): Promise<LayoutSnapshot> {
+    const query = base ? '?since=' + base.revision : ''
+    return this.request('/workspace-layout' + query, undefined, signal,
+      raw => base ? applyLayoutDelta(base, raw) : parseLayoutSnapshot(raw))
+  }
+  saveWorkspaceLayout(patch: LayoutPatch, signal?: AbortSignal): Promise<number> {
+    return this.request('/workspace-layout', patch, signal, raw => {
+      const revision = number(object(raw, '工作区布局').revision, '布局版本')
+      if (!Number.isSafeInteger(revision) || revision !== patch.revision + 1) {
+        throw new ApiError('工作区布局版本无效。', 0, 'INVALID_RESPONSE')
+      }
+      return revision
+    }, { sensitive: true, keepalive: true })
+  }
   getWorkOverview(since: Date, signal?: AbortSignal) {
     return this.request(`/work-overview?since=${encodeURIComponent(since.toISOString())}`, undefined, signal, parseWorkOverview)
+  }
+  getWorkUsage(query: UsageQuery, signal?: AbortSignal) {
+    const { projectId, view, since, until, limit, offset, caseId } = query
+    const params = new URLSearchParams({ projectId, view, since, until, limit: String(limit), offset: String(offset) })
+    if (caseId) params.set('caseId', caseId)
+    // Token order is the default. The HTTP credential guard rejects "token" in a URL query.
+    if (query.sort === 'duration') params.set('sort', query.sort)
+    return this.request(`/usage?${params}`, undefined, signal, value => parseWorkUsage(value, query))
   }
   getCaseBoard(projectId: string, signal?: AbortSignal, options?: { includeRecent: boolean }) {
     const query = options?.includeRecent ? '?include=recent' : ''

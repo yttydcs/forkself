@@ -649,6 +649,7 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
         hints: [
           { kind: 'case', id: 'case_1', seq: 4 },
           { kind: 'draft', id: 'draft_1', seq: 1 },
+            { kind: 'workspace_layout', id: 'user-1', seq: 9 },
         ],
       })
       socket.receive({
@@ -669,6 +670,7 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(onOverviewHints).toHaveBeenCalledWith([
       { kind: 'case', id: 'case_1', seq: 7 },
       { kind: 'draft', id: 'draft_1', seq: 1 },
+        { kind: 'workspace_layout', id: 'user-1', seq: 9 },
     ])
 
     // Simulate reconnect

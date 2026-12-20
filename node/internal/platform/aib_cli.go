@@ -22,6 +22,9 @@ import (
 const aibHelp = `forkself — ForkSelf project runtime
 Usage:
   forkself status [--format compact|json]
+  forkself usage summary|sessions|cases|tasks|models|days|residents [--project ID|current] [--case CASE_ID]
+      [--since 7d|RFC3339] [--until RFC3339] [--sort tokens|duration] [--limit N] [--offset N] [--format compact|json]
+      Defaults to AIB_PROJECT_ID and the last 7 days. Use up to 93 days. Tasks sort by elapsed duration only.
   forkself workspace info|diff|checkout [--format compact|json]
       checkout initializes an empty workspace using the configured project Git repositories.
   forkself workspace fork --name NAME [--branch BRANCH] [--format compact|json]
@@ -409,7 +412,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 		return runAIBGitCredential(ctx, args, in, out)
 	}
 	action := ""
-	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" || domain == "timer" || domain == "resident" {
+	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" || domain == "timer" || domain == "resident" || domain == "usage" {
 		if len(args) == 0 {
 			return errors.New("missing subcommand; run forkself --help")
 		}
@@ -425,6 +428,9 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	}
 	if domain == "automation" {
 		return runAIBAutomation(ctx, action, args, in, out)
+	}
+	if domain == "usage" {
+		return runAIBUsage(ctx, action, args, out)
 	}
 	if domain == "resident" {
 		return runAIBResident(ctx, action, args, out)

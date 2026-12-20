@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
-import type { Dispatch, DragEvent as ReactDragEvent, SetStateAction } from 'react'
+import type { Dispatch, DragEvent as ReactDragEvent, MutableRefObject, SetStateAction } from 'react'
 import type { ResidentAgent, Session } from '@/types'
-import type { OpenPlacement, RemoteResource, Resource } from '@/workspace-state'
+import { workspaceOpenLimit } from '@/workspace-state'
+import type { OpenPlacement, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
 import type { MemorySaveTarget, WorkspaceDragSource } from './types'
 import type { RailSharedProps } from './WorkspaceSection'
 import type { WorkspacePaneContextProps } from './WorkspacePaneContent'
@@ -28,6 +29,7 @@ export type UseShellViewPropsParams =
     | 'setOptimisticShared'
     | 'handoffTarget'
   > & {
+    workspaceRef: MutableRefObject<WorkspaceState>
     platformError: string | null
     unreadSessionIds: ReadonlySet<string>
     selected: Resource | undefined
@@ -45,7 +47,7 @@ export type UseShellViewPropsParams =
 export function useShellViewProps(p: UseShellViewPropsParams) {
   const {
     api, identityKey, authPhase, accountLocked, activeUser, isPopoutMode, section,
-    activeFocusedPaneId, view, mobileRail, remote, machines, allSessions, projects,
+    activeFocusedPaneId, view, mobileRail, remote: remoteWorkspace, workspaceRef, machines, allSessions, projects,
     workspaceList, workspacesLoading, workspacesById, setWorkspacesById, cloudSkills,
     projectDetails, projectDetailLoading, projectDetailErrors, projectScriptsByProject,
     setProjectScriptsByProject, projectScriptsLoading,
@@ -82,6 +84,17 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     managedWindowSession, confirmPopoutClose, startWorkspaceDrag, endWorkspaceDrag,
     requestAccountAction, toast,
   } = p
+
+  // SSH and Kubernetes tree actions start a process before opening its tab.
+  // Reconnect uses the original start callback and replaces an existing pane.
+  const remote = useMemo<typeof remoteWorkspace>(() => ({
+    ...remoteWorkspace,
+    async start(...args) {
+      const limit = workspaceOpenLimit(workspaceRef.current, 'tab')
+      if (limit) throw new Error(limit)
+      return remoteWorkspace.start(...args)
+    },
+  }), [remoteWorkspace, workspaceRef])
 
   // Precision memoized railProps: independent of eventsBySession so streaming tokens never re-render WorkspaceRail.
   const railProps = useMemo<RailSharedProps>(() => ({

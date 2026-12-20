@@ -12,6 +12,7 @@ import { useCatalogCache } from './use-catalog-cache'
 import { useComposerReferences } from './use-composer-references'
 import { useWindowSync } from './use-window-sync'
 import { useWorkspaceDnd } from './use-workspace-dnd'
+import { useWorkspaceLayout } from './use-workspace-layout'
 import { usePlatform } from './use-platform'
 import { useSessionUnread } from './use-session-unread'
 import { ToastProvider, useToast } from './toast'
@@ -117,6 +118,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [pendingLayoutClose, setPendingLayoutClose] = useState<PendingLayoutClose | null>(null)
   const [workspace, setWorkspace] = useState(createWorkspaceState)
   const [remoteLaunch, setRemoteLaunch] = useState(() => parseRemoteWindow(window.location.search))
+  const [isRemoteWindow] = useState(() => Boolean(remoteLaunch.resource || remoteLaunch.invalid))
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [mobileRail, setMobileRail] = useState(false)
   const [machineId, setMachineId] = useState<string | null>(null)
@@ -246,6 +248,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     platformSessions: platform.sessions,
     eventsBySession: platform.eventsBySession,
     openSessionIdSet,
+    foregroundSessionIds,
     openSessionIdSetRef,
     sharedOpenState,
     setSharedOpenState,
@@ -362,6 +365,26 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   )
   const hasUnsavedWork = remote.dirty || configurationDirty || scriptsDirty || deviceDirty || memoryDirty || memorySaveDirty || hasReachableNewDraft || Object.values(sessionDrafts).some((value) => Boolean(value.trim())) || Object.values(sessionAttachments).some((list) => list.length > 0)
   unsavedWorkRef.current = hasUnsavedWork
+  useWorkspaceLayout({
+    api: popoutLaunch.mode !== 'none' || isRemoteWindow ? null : liveApi,
+    identityKey,
+    scope: accountViewScope,
+    streamConnected: platform.streamConnected,
+    workspace,
+    toast,
+    apply: (next, removed) => {
+      cleanupRemovedPanes(removed)
+      setWorkspace(next)
+    },
+    protected: ({ id, resource }) => {
+      if (submittingPaneLocksRef.current.has(id)) return true
+      if (resource.kind === 'new') return Boolean(newDraftsRef.current[id]?.trim() || newComposeRef.current[id]?.attachments?.length)
+      if (resource.kind === 'session') {
+        return Boolean(sessionActions.sessionDraftsRef.current[resource.sessionId]?.trim() || sessionAttachmentsRef.current[resource.sessionId]?.length)
+      }
+      return remote.dirty && (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs' || resource.kind === 'kubernetes')
+    },
+  })
 
   const windowSync = useWindowSync({
     api,
@@ -590,6 +613,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const handleOpenMobileRail = useCallback(() => setMobileRail(true), [])
 
   const { railProps, sessionViewSharedProps, paneContext, overlayDialogsProps } = useShellViewProps({
+    workspaceRef,
     api, identityKey, authPhase, accountLocked, activeUser, isPopoutMode, section,
     activeFocusedPaneId: active.focusedPaneId, view, mobileRail, remote,
     machines: platform.machines, allSessions, projects, workspaceList, workspacesLoading,

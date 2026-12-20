@@ -51,7 +51,7 @@ func prepareEvents(in Ingest) ([]proposedEvent, error) {
 			}
 		}
 		switch e.Type {
-		case "status", "native_session", "capabilities", "context_usage", "permission_request", "permission_resolved",
+		case "status", "native_session", "capabilities", "context_usage", "token_usage", "permission_request", "permission_resolved",
 			"worktree_ready", "worktree_not_needed", "error", "assistant_delta", "assistant_message", "tool_call", "tool_result", "user_message", "notice":
 		default:
 			return nil, invalid("Unknown session event type.")
@@ -136,14 +136,17 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 		if e.CreatedAt == "" {
 			e.CreatedAt = now.UTC().Format(time.RFC3339Nano)
 		}
-		priorStatus := s.Status
+		priorStatus, priorTurnStarted := s.Status, s.turnStarted
 		changed, err := applyEvent(ctx, tx, s, e, now)
 		if err != nil {
 			return AppendResult{}, err
 		}
 		overview = overview || changed
-		dirty = true
-		if e.Type == "context_usage" {
+		if err := projectUsage(ctx, tx, s, e, priorStatus, priorTurnStarted, now); err != nil {
+			return AppendResult{}, err
+		}
+		dirty = dirty || e.Type != "token_usage"
+		if e.Type == "context_usage" || e.Type == "token_usage" {
 			// This Node observation has a receipt and updates the aggregate;
 			// the existing browser timeline contains only visible events.
 			if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_session_receipts(session_id,kind,receipt_id,payload_hash)
@@ -192,6 +195,8 @@ func isResult(kind string) bool {
 func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingEvent, now time.Time) (bool, error) {
 	live := s.ArchivedAt == nil && !terminal(s.Status)
 	switch e.Type {
+	case "token_usage":
+		return false, nil
 	case "status":
 		status, ok := e.Data["status"].(string)
 		if !ok || !validStatus(status) {

@@ -88,7 +88,8 @@ Open `http://127.0.0.1:24002`. Choose first-account setup, enter the Controller 
 
 ## Key engineering highlights
 
-- **Canvas workspace.** Drag sessions and workspace panes into tabs or edge splits, swap panes, and detach views. Keyboard and menu actions cover docking operations. Tabs, splits, and drafts stay mounted across module switches. An independent session popout can close while its native session remains active. Mobile uses a bottom navigation rail and resource drawers.
+- **Canvas workspace.** Drag sessions and workspace panes into tabs or edge splits, swap panes, and detach views. Keyboard and menu actions cover docking operations. An independent session popout can close while its native session remains active. Mobile uses a bottom navigation rail and resource drawers.
+- **Resume on another device.** Each signed-in account can keep up to 1,000 tabs with up to 100 panes per tab. The Controller saves tab order, open resource references, split ratios and the last selection. Open windows sync layout changes while keeping their own focus. Unsent text and attachments stay in the current window. Independent popouts have a separate layout.
 - **Realtime collaboration.** Session viewers can share a reading position. Data tables display live cursors and cell focus, with presence traffic throttled separately from mutations. Eligible scalar edits patch loaded rows through WebSocket updates. The Dashboard can reconcile changes that require a refreshed view.
 - **Native agent UI.** Browse machine-specific Harnesses, workspaces, and histories. Model choices and settings come from the native catalog. Streaming transcripts group Pi, ACP, and Codex tool events into cards with status and expandable detail. Read indicators track the last persisted result seen in a focused conversation.
 - **Explicit recovery.** Failed starts retain diagnostics and unsent draft text. Restart opens a new workspace with the original context and waits for the user's send action. Catalog refresh is explicit, cancellable where supported, and can show the last confirmed results when refresh fails.
@@ -99,7 +100,7 @@ Open `http://127.0.0.1:24002`. Choose first-account setup, enter the Controller 
 | Area | Contract |
 | --- | --- |
 | Account sign-in | First account creation requires existing owner proof. Later accounts join by single-use invitation. The client strips invitation fragments promptly. Account sessions use HttpOnly cookies and the client keeps CSRF proof in memory. |
-| Browser storage | Credentials, prompts, and drafts stay out of browser storage. Nonsecret UI preferences and account-scoped read cursors may use local storage. Presence can persist a per-tab identifier in session storage. |
+| Browser storage | Credentials, prompts, and drafts stay out of browser storage. Nonsecret UI preferences and account-scoped read cursors may use local storage. Session storage may hold a presence identifier and pending layout changes for same-window reloads. |
 | Authorization | The Controller authorizes each read and action. Shared machines and directories are scoped to the selected project. Viewers receive read-only controls, and project owners manage membership and invitations. Native execution uses the Node account's OS permissions. |
 | Same-origin deployment | The browser defaults to relative `/api/v1`. Route `/api`, `/dav`, and `/mirrors` at the Dashboard origin and forward WebSocket upgrades. Use HTTPS for non-loopback deployment and set the Controller's exact public browser origin. |
 | Native sync | File delivery status confirms the native write or an equivalent existing version. Native reload, provider sign-in, and MCP connectivity remain managed by each Harness. |

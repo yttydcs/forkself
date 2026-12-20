@@ -5,6 +5,7 @@ import type { PlatformApi } from '@/api'
 import type { AuthStatus, ResidentAgent, Session } from '@/types'
 import type { PrimarySection } from '@/primary-navigation'
 import type { ToastApi } from '@/toast'
+import { MAX_STREAM_SESSIONS } from '@/platform-stream'
 import { errorMessage } from '@/use-platform'
 import { activeWorkspace, openResource, panesOf } from '@/workspace-state'
 import type { RemoteResource, WorkspaceState } from '@/workspace-state'
@@ -48,13 +49,24 @@ export function useShellSessionSubscriptions({
     () => Object.entries(sharedOpenState).filter(([, state]) => state === 'ready').map(([id]) => id),
     [sharedOpenState],
   )
-  const pollableSubscribedIds = useMemo(
-    () => [...openSessionIdSet].filter((id) => {
+  const pollableSubscribedIds = useMemo(() => {
+    // Restoring a large workspace must not start a poll per hidden conversation.
+    const sessions = new Set<string>()
+    function subscribe(id: string) {
       const state = sharedOpenState[id]
-      return !(typeof state === 'object' && state !== null && 'error' in state)
-    }),
-    [openSessionIdSet, sharedOpenState],
-  )
+      if (!(typeof state === 'object' && state !== null && 'error' in state)) sessions.add(id)
+    }
+    if (!isPopoutMode) {
+      for (const pane of panesOf(active.root)) {
+        if (pane.resource.kind === 'session') subscribe(pane.resource.sessionId)
+      }
+    }
+    for (const id of openSessionIdSet) {
+      if (sessions.size >= MAX_STREAM_SESSIONS) break
+      subscribe(id)
+    }
+    return [...sessions]
+  }, [active.root, isPopoutMode, openSessionIdSet, sharedOpenState])
   const pollableSelectedSessionId = effectiveSelectedSessionId && pollableSubscribedIds.includes(effectiveSelectedSessionId)
     ? effectiveSelectedSessionId
     : null

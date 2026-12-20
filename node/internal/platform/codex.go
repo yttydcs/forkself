@@ -24,6 +24,7 @@ type Codex struct {
 	turnID          string
 	turnDone        chan error
 	earlyTurns      map[string]error
+	usage           codexTokenMeter
 	permissions     map[string]codexPermission
 	requestSequence uint64
 	closed          bool
@@ -129,6 +130,11 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 		}
 		method = "thread/resume"
 		params["threadId"] = resumeID
+		// Historical usage may arrive before the resume RPC returns.
+		c.mu.Lock()
+		c.usage.resumingID = resumeID
+		c.usage.needsBaseline = true
+		c.mu.Unlock()
 	}
 	applyEffort := func() {
 		if effort := c.options.ConfigOptions["reasoning_effort"]; effort != "" {
@@ -193,6 +199,7 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	}
 	c.mu.Lock()
 	c.nativeID = id
+	c.usage.resumingID = ""
 	c.mu.Unlock()
 	if resumeID != "" && !c.options.SuppressReplay {
 		if turns, ok := thread["turns"].([]any); ok {
@@ -329,6 +336,7 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 	c.turnDone = done
 	c.turnID = ""
 	c.earlyTurns = map[string]error{}
+	c.usage.pending = nil
 	w, id := c.wire, c.nativeID
 	if selected == nil {
 		selected = cloneSelections(c.options.ConfigOptions)
@@ -441,7 +449,24 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 	}
 	c.turnID = turnID
 	early, completed := c.earlyTurns[turnID]
+	c.usage.model = actual.ModelID
+	if c.usage.model == "" {
+		c.usage.model = c.options.ModelID
+	}
+	var earlyUsage []map[string]any
+	for _, update := range c.usage.pending {
+		if data := c.consumeUsageLocked(update); data != nil {
+			earlyUsage = append(earlyUsage, data)
+		}
+	}
+	c.usage.pending = nil
 	c.mu.Unlock()
+	for _, data := range earlyUsage {
+		if err := c.publish("token_usage", "", data); err != nil {
+			early, completed = err, true
+			break
+		}
+	}
 	completion := make(chan error, 1)
 	go func() {
 		var result error
@@ -636,6 +661,10 @@ func (c *Codex) onMessage(message map[string]any) {
 		return
 	}
 	switch method {
+	case "model/rerouted":
+		if model := stringValue(params, "toModel"); validConfigIdentity(model) {
+			c.observeUsage(params, codexTokenUpdate{model: model})
+		}
 	case "thread/tokenUsage/updated":
 		usage := objectValue(params, "tokenUsage")
 		if usage == nil {
@@ -657,12 +686,9 @@ func (c *Codex) onMessage(message map[string]any) {
 			copyUsageCount(data, "outputTokens", counts, "outputTokens", "output_tokens")
 			_ = c.publish("context_usage", "", data)
 		}
-	case "turn/started":
-		c.mu.Lock()
-		if c.turnDone != nil && c.turnID == "" {
-			c.turnID = stringValue(objectValue(params, "turn"), "id")
+		if total := codexTokenCounts(objectValue(usage, "total")); total.valid() {
+			c.observeUsage(params, codexTokenUpdate{total: total})
 		}
-		c.mu.Unlock()
 	case "turn/completed":
 		turn := objectValue(params, "turn")
 		turnID := stringValue(turn, "id")
@@ -688,7 +714,11 @@ func (c *Codex) onMessage(message map[string]any) {
 		done := c.turnDone
 		if done != nil {
 			if c.turnID == "" {
-				c.earlyTurns[turnID] = err
+				// Only the turn/start RPC reply identifies the submitted turn.
+				// Replayed notifications must not bind it or replace its first result.
+				if _, seen := c.earlyTurns[turnID]; !seen {
+					c.earlyTurns[turnID] = err
+				}
 			} else if c.turnID == turnID {
 				select {
 				case done <- err:

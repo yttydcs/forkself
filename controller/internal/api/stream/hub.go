@@ -170,6 +170,16 @@ func (h *Hub) Publish(changes contract.CommittedChanges) {
 			for s := range h.bySession[string(v.ID)] {
 				s.client.stop()
 			}
+		case "workspace_layout":
+			// Private preferences never enter the site-wide overview queue.
+			key := changeKey{v.Kind, v.ID}
+			for c := range h.byUser[string(v.ID)] {
+				if _, subscribed := h.overview[c]; !subscribed || c.overviewPending[key].LastSequence >= v.LastSequence {
+					continue
+				}
+				c.overviewPending[key] = v
+				wake(c.overviewWake)
+			}
 		case "machine", "session", "case", "draft", "work_case", "work_project":
 			if len(h.overview) > 0 {
 				if len(h.pending) >= overviewCapacity {

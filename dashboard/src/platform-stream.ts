@@ -1,4 +1,5 @@
 import { parseEvent } from './api'
+import type { KernelHint } from './kernel-hints'
 import type { SessionEvent } from './types'
 
 export interface PlatformStreamSessionEvents {
@@ -7,11 +8,7 @@ export interface PlatformStreamSessionEvents {
   hasMore: boolean
 }
 
-export interface PlatformStreamHint {
-  kind: 'case' | 'draft' | 'work_case' | 'work_project'
-  id: string
-  seq: number
-}
+export type PlatformStreamHint = KernelHint
 
 export interface PlatformStreamOverviewChanged {
   machines?: boolean
@@ -306,7 +303,7 @@ export class PlatformStreamClient {
             const kind = rawHint.kind
             const id = typeof rawHint.id === 'string' ? rawHint.id.trim() : ''
             const seq = rawHint.seq
-            if ((kind === 'case' || kind === 'draft' || kind === 'work_case' || kind === 'work_project') && id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
+            if ((kind === 'case' || kind === 'draft' || kind === 'work_case' || kind === 'work_project' || kind === 'workspace_layout') && id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
               hints.push({ kind, id, seq })
             }
           }

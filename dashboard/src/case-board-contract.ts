@@ -6,7 +6,7 @@ const { asObject: object, asBoolean: flag, asIdentifier: id, asOptionalString: o
 export const priorities = ['P0', 'P1', 'P2', 'P3'] as const
 const statuses = ['open', 'active', 'paused', 'succeeded', 'canceled'] as const
 export const boardCaseStatusLabels = { open: '待启动', active: '进行中', paused: '已暂停', succeeded: '已完成', canceled: '已取消' }
-const taskStates = ['open', 'working', 'in_review', 'changes_requested', 'done', 'canceled'] as const
+export const taskStates = ['open', 'working', 'in_review', 'changes_requested', 'done', 'canceled'] as const
 const reviewStates = ['pending', 'approved', 'changes_requested', 'superseded'] as const
 const activityKinds = ['task.completed', 'task.accepted', 'task.submitted', 'task.fixed', 'review.changes_requested',
   'case.created', 'case.pause', 'case.resume', 'case.cancel', 'case.finalize'] as const

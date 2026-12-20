@@ -103,7 +103,11 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 	}
 	a.wire = w
 	close(ready)
-	initialized, err := w.Call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": map[string]any{"name": "forkself-node", "version": "1"}})
+	clientCaps := map[string]any{
+		"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false,
+		"session": map[string]any{"tokenUsage": map[string]any{}},
+	}
+	initialized, err := w.Call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": clientCaps, "clientInfo": map[string]any{"name": "forkself-node", "version": "1"}})
 	if err != nil {
 		_ = a.Close()
 		return "", Capabilities{}, fmt.Errorf("ACP initialization (check local CLI startup, ACP flag and login): %w", err)
@@ -300,6 +304,12 @@ func (a *ACP) receive(m map[string]any) {
 			_ = a.emit("tool_call", "", u)
 		case "tool_call_update":
 			_ = a.emit("tool_result", "", u)
+		case "token_usage":
+			// Only the opt-in per-call update has incremental semantics. The
+			// prompt response's legacy usage can include earlier turns.
+			if data := acpTokenUsage(u); data != nil {
+				_ = a.emit("token_usage", "", data)
+			}
 		case "usage_update":
 			data := map[string]any{}
 			used := copyUsageCount(data, "usedTokens", u, "used", "usedTokens", "used_tokens", "totalTokens", "total_tokens")

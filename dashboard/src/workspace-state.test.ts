@@ -12,30 +12,102 @@ import {
   findSessionView,
   focusPane,
   focusView,
+  MAX_WORKSPACE_PANES,
+  MAX_WORKSPACE_TABS,
   mergeTabIntoPane,
   movePaneToPane,
-  openOrFocusWorkOverview,
+  openOrFocusWorkView,
   openResource,
+  openResourceAtTabIndex,
   panesOf,
   reorderTabs,
   resizeSplit,
   resolveMachineSection,
   splitPane,
+  workspaceOpenLimit,
 } from './workspace-state'
-import type { Split } from './workspace-state'
+import type { LayoutNode, Split, WorkspaceState, WorkspaceTab } from './workspace-state'
+
+function workspaceTab(id: string, count = 1): WorkspaceTab {
+  let root: LayoutNode = { type: 'pane', id: id + '-0', resource: { kind: 'new' } }
+  for (let i = 1; i < count; i++) {
+    root = { type: 'split', id: id + '-s' + i, direction: 'horizontal', ratio: 0.5, first: root,
+      second: { type: 'pane', id: id + '-' + i, resource: { kind: 'session', sessionId: id + '-' + i } } }
+  }
+  return { id, root, focusedPaneId: id + '-0' }
+}
+
+describe('workspace capacity', () => {
+  it('allows exactly 1000 tabs, refuses new tabs and non-destructively detaches or reorders single panes', () => {
+    expect(MAX_WORKSPACE_TABS).toBe(1000)
+    const initial = { tabs: Array.from({ length: MAX_WORKSPACE_TABS - 1 }, (_, i) => workspaceTab('t' + i, i ? 1 : 2)), activeTabId: 't0' }
+    const full = openResourceAtTabIndex(initial, { kind: 'session', sessionId: 'last' }, 17)
+    expect(full.tabs).toHaveLength(MAX_WORKSPACE_TABS)
+    expect(workspaceOpenLimit(full, 'tab')).toContain('1000')
+    expect(openResourceAtTabIndex(full, { kind: 'new' })).toBe(full)
+    expect(openResource(full, { kind: 'new' }, 'tab')).toBe(full)
+    expect(openOrFocusWorkView(full, 'work-overview')).toBe(full)
+    expect(openOrFocusWorkView(full, 'work-usage')).toBe(full)
+    expect(detachPaneToTab(full, 't0-0')).toBe(full)
+    expect(dockResourceAtPane(full, { kind: 'new' }, 't0-0', 'center', 'new-tab')).toBe(full)
+    expect(detachPaneToTab(full, 't3-0', 0).tabs[0].id).toBe('t3')
+    expect(reorderTabs(full, 't7', 1).tabs[1].id).toBe('t7')
+    const withOverview = openResource(full, { kind: 'work-overview' })
+    const focused = openOrFocusWorkView(activateTab(withOverview, 't0'), 'work-overview')
+    expect(focused.activeTabId).toBe(full.activeTabId)
+    expect(focused.tabs).toHaveLength(MAX_WORKSPACE_TABS)
+    expect(openResource(closeTab(full, 't7'), { kind: 'new' }, 'tab').tabs).toHaveLength(MAX_WORKSPACE_TABS)
+  })
+
+  it('counts only leaves and permits replacement, same-tab moves and cross-tab swaps at 100 panes', () => {
+    expect(MAX_WORKSPACE_PANES).toBe(100)
+    const initial: WorkspaceState = { tabs: [workspaceTab('a', MAX_WORKSPACE_PANES - 1), workspaceTab('b', MAX_WORKSPACE_PANES)], activeTabId: 'a' }
+    const full = splitPane(initial, 'a-0', 'horizontal')
+    expect(panesOf(activeWorkspace(full).root)).toHaveLength(MAX_WORKSPACE_PANES)
+    expect(workspaceOpenLimit(full, 'right')).toContain('100')
+    expect(workspaceOpenLimit(full, 'focused')).toBeUndefined()
+    expect(openResource(full, { kind: 'new' }, 'right')).toBe(full)
+    expect(splitPane(full, 'a-0', 'vertical')).toBe(full)
+    expect(dockResourceAtPane(full, { kind: 'new' }, 'a-0', 'top')).toBe(full)
+    expect(movePaneToPane(full, 'b-0', 'a-0', 'left')).toBe(full)
+    const swapped = movePaneToPane(full, 'b-0', 'a-0', 'center')
+    expect(panesOf(swapped.tabs[0].root)[0].id).toBe('b-0')
+    expect(panesOf(swapped.tabs[1].root)[0].id).toBe('a-0')
+    const moved = movePaneToPane(full, 'a-1', 'a-0', 'top')
+    expect(panesOf(moved.tabs[0].root)[0].id).toBe('a-1')
+    expect(panesOf(moved.tabs[0].root)).toHaveLength(MAX_WORKSPACE_PANES)
+    const replaced = dockResourceAtPane(full, { kind: 'work-overview' }, 'a-0', 'center')
+    expect(panesOf(replaced.tabs[0].root)[0].resource.kind).toBe('work-overview')
+    expect(focusPane(full, 'a-88').tabs[0].focusedPaneId).toBe('a-88')
+  })
+
+  it('checks the entire source before merging and preserves the original tab, focus and layout on refusal', () => {
+    const state: WorkspaceState = { tabs: [workspaceTab('target', 98), workspaceTab('source', 3)], activeTabId: 'source' }
+    const snapshot = JSON.stringify(state)
+    expect(mergeTabIntoPane(state, 'source', 'target-0', 'right')).toBe(state)
+    expect(JSON.stringify(state)).toBe(snapshot)
+    const fits = mergeTabIntoPane(closePane(state, 'source-2'), 'source', 'target-0', 'bottom')
+    expect(fits.tabs).toHaveLength(1)
+    expect(panesOf(activeWorkspace(fits).root)).toHaveLength(MAX_WORKSPACE_PANES)
+    expect(activeWorkspace(fits).focusedPaneId).toBe('source-0')
+    const singleSource: WorkspaceState = { ...fits, tabs: [...fits.tabs, workspaceTab('third')] }
+    expect(mergeTabIntoPane(singleSource, 'third', 'target-0', 'right')).toBe(singleSource)
+    expect(mergeTabIntoPane(singleSource, 'third', 'target-0', 'center')).not.toBe(singleSource)
+  })
+})
 
 describe('workspace layout state', () => {
-  it('opens work overview separately and refocuses its pane even after splitting and switching tabs', () => {
+  it.each(['work-overview', 'work-usage'] as const)('opens %s separately and refocuses its pane after splitting and switching tabs', kind => {
     const initial = createWorkspaceState()
-    const overview = openOrFocusWorkOverview(initial)
+    const overview = openOrFocusWorkView(initial, kind)
     expect(overview.tabs).toHaveLength(2)
     expect(overview.tabs[0]).toBe(initial.tabs[0])
     const pane = panesOf(activeWorkspace(overview).root)[0]
-    expect(pane.resource).toEqual({ kind: 'work-overview' })
-    expect(openOrFocusWorkOverview(overview)).toBe(overview)
+    expect(pane.resource).toEqual({ kind })
+    expect(openOrFocusWorkView(overview, kind)).toBe(overview)
 
     const split = openResource(overview, { kind: 'session', sessionId: 'worker' }, 'right')
-    const returned = openOrFocusWorkOverview(activateTab(split, initial.activeTabId))
+    const returned = openOrFocusWorkView(activateTab(split, initial.activeTabId), kind)
     expect(returned.activeTabId).toBe(overview.activeTabId)
     expect(activeWorkspace(returned).focusedPaneId).toBe(pane.id)
     expect(returned.tabs).toHaveLength(2)

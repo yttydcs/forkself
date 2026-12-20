@@ -30,7 +30,7 @@ import { Overview } from '@/overview'
 import { Button, Notice } from '@/ui'
 import { UIButton } from '@/components/ui'
 import { errorMessage } from '@/use-platform'
-import { findScriptRunView, focusView, openResource } from '@/workspace-state'
+import { findScriptRunView, focusView, openResource, workspaceOpenLimit } from '@/workspace-state'
 import type { OpenPlacement, Resource, WorkspaceState } from '@/workspace-state'
 import {
   AccountTokensPanel,
@@ -44,6 +44,7 @@ import type { CancelInspectFn, ModalView, PlatformRefreshFn, RunInspectFn } from
 
 type ToastLike = {
   error: (message: string) => void
+  warning: (message: string) => void
 }
 
 const DevicesSection = memo(function DevicesSection({
@@ -601,20 +602,24 @@ export const PrimarySectionsView = memo(function PrimarySectionsView({
       if (device.type === 'kubernetes') {
         onOpen({ kind: 'kubernetes', deviceId: device.id })
       } else {
+        const limit = workspaceOpenLimit(workspaceRef.current, 'tab')
+        if (limit) { toast.warning(limit); return }
         void startRemote(device, 'ssh')
           .then((session) => onOpen({ kind: 'terminal', sessionId: session.id }, 'tab'))
           .catch((caught) => toast.error(errorMessage(caught)))
       }
     },
-    [onOpen, startRemote, toast],
+    [onOpen, startRemote, toast, workspaceRef],
   )
 
   const handleOpenRunInWorkspace = useCallback(
     (run: ScriptRun) => {
+      const existing = findScriptRunView(workspaceRef.current, run.id)
+      const limit = !existing && workspaceOpenLimit(workspaceRef.current, 'right')
+      if (limit) { toast.warning(limit); return }
       if (run.scriptName) {
         setScriptRunTitles((prev) => ({ ...prev, [run.id]: run.scriptName! }))
       }
-      const existing = findScriptRunView(workspaceRef.current, run.id)
       if (existing) {
         setWorkspace((current) => focusView(current, existing.tabId, existing.paneId))
       } else {
@@ -623,7 +628,7 @@ export const PrimarySectionsView = memo(function PrimarySectionsView({
       selectSection('workspace')
       setMobileRail(false)
     },
-    [selectSection, setMobileRail, setScriptRunTitles, setWorkspace, workspaceRef],
+    [selectSection, setMobileRail, setScriptRunTitles, setWorkspace, toast, workspaceRef],
   )
 
   const handleOpenSessionById = useCallback(

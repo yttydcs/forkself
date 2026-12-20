@@ -391,6 +391,11 @@ func (p *Pi) onMessage(message map[string]any) {
 	case "message_end":
 		final := objectValue(message, "message")
 		if stringValue(final, "role") == "assistant" {
+			// A tool-only or interrupted response may still have measured usage.
+			// turn_end and agent_end echo these same messages.
+			if data := piTokenUsage(final); data != nil {
+				_ = p.publish("token_usage", "", data)
+			}
 			if stringValue(final, "stopReason") == "error" || stringValue(final, "errorMessage") != "" {
 				p.recordTurnError(final)
 			} else {

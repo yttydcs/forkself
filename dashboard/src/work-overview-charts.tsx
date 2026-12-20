@@ -4,6 +4,22 @@ import { SegmentedControl } from './ui'
 import type { WorkOverviewData } from './work-overview-contract'
 import type { WorkGroup } from './use-work-overview'
 
+type RingSlice = { shade: string; count: number }
+
+export function OverviewRing({ slices }: { slices: readonly RingSlice[] }) {
+  const total = slices.reduce((sum, item) => sum + item.count, 0)
+  return <svg viewBox="0 0 100 100" aria-hidden="true">
+    {total === 0 ? <circle cx="50" cy="50" r="43" fill="none" strokeWidth="12" stroke="var(--border)" />
+      : slices.map((item, index) => {
+        const share = 100 * item.count / total
+        const offset = slices.slice(0, index).reduce((sum, it) => sum + it.count, 0)
+        const gap = slices.length > 1 ? Math.min(0.9, share / 3) : 0
+        return <circle key={index} cx="50" cy="50" r="43" fill="none" strokeWidth="12" stroke={item.shade}
+          pathLength="100" strokeDasharray={`${share - gap} 100`} strokeDashoffset={-100 * offset / total} />
+      })}
+  </svg>
+}
+
 export function Distribution({ groups, total, color, show }: {
   groups: readonly WorkGroup[]
   total: number
@@ -20,16 +36,7 @@ export function Distribution({ groups, total, color, show }: {
     <button type="button" className="wo-head wo-link" onClick={() => show()}>会话分布<ChevronRight size={15} /></button>
     <div className="wo-distribution">
       <button type="button" className="wo-ring" onClick={() => show()} aria-label="查看全部会话" aria-description={`共 ${total} 个会话`}>
-        <svg viewBox="0 0 100 100" aria-hidden="true">
-          {total === 0 && <circle cx="50" cy="50" r="43" fill="none" strokeWidth="12" stroke="var(--border)" />}
-          {slices.map((item, index) => {
-            const share = 100 * item.count / total
-            const offset = slices.slice(0, index).reduce((sum, it) => sum + it.count, 0)
-            const gap = slices.length > 1 ? Math.min(0.9, share / 3) : 0
-            return <circle key={item.id ?? 'other'} cx="50" cy="50" r="43" fill="none" strokeWidth="12" stroke={item.shade}
-              pathLength="100" strokeDasharray={`${share - gap} 100`} strokeDashoffset={-100 * offset / total} />
-          })}
-        </svg>
+        <OverviewRing slices={slices} />
         <strong>{total}</strong><span>会话</span>
       </button>
       {total > 0 && <ul className="wo-legend">

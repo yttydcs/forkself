@@ -39,6 +39,10 @@ func (s *Service) ReadOverview(ctx context.Context, actor stream.Actor, changes 
 		var machines []string
 		for _, change := range changes {
 			switch change.Kind {
+			case "workspace_layout":
+				if string(change.ID) == viewer.UserID {
+					out.Hints = append(out.Hints, stream.Hint{Kind: change.Kind, ID: viewer.UserID, Seq: change.LastSequence})
+				}
 			case "work_case", "work_project":
 				var ok bool
 				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_project_members m
