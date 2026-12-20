@@ -362,7 +362,7 @@ func (s *Store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(name, s.path); err != nil {
+	if err = replaceNodeState(name, s.path); err != nil {
 		return fmt.Errorf("atomic node state replacement: %w", err)
 	}
 	return nil
