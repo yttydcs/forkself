@@ -35,6 +35,7 @@ afterEach(() => vi.unstubAllGlobals())
 function setup(myRole: Project['myRole'] = 'owner', initialBudget = budget) {
   const api = {
     currentUser: { id: myRole },
+    listMessageInteractions: vi.fn().mockResolvedValue({ interactions: [], openCount: 0 }),
     getCaseBoard: vi.fn().mockResolvedValue({ cases: [item], budget: initialBudget }),
     getWorkCase: vi.fn().mockResolvedValue(detail),
     manageWorkCase: vi.fn().mockResolvedValue(detail),
@@ -53,11 +54,21 @@ function setup(myRole: Project['myRole'] = 'owner', initialBudget = budget) {
   return { api, onOpenProject }
 }
 
+async function openCaseFilter() {
+  fireEvent.click(screen.getByRole('button', { name: /^筛选 Case/ }))
+  return within(await screen.findByRole('dialog', { name: '搜索与筛选 Case' }))
+}
+
+async function refreshBoard() {
+  const panel = await openCaseFilter()
+  fireEvent.click(panel.getByRole('button', { name: '刷新看板' }))
+}
+
 async function openBudget(label: string) {
   const name = label + ' · 会话预算'
   await screen.findByText(item.title)
-  fireEvent.click(screen.getByRole('button', { name: '看板设置' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name }))
+  const panel = await openCaseFilter()
+  fireEvent.click(panel.getByRole('button', { name }))
   return within(await screen.findByRole('dialog', { name }))
 }
 
@@ -76,6 +87,86 @@ async function openCase() {
 }
 
 describe('Project home', () => {
+  it('separates main work from fixes and links recent activity independently of the Case filter', async () => {
+    const primary = { ...item, taskCount: 6, doneCount: 4, mainTaskCount: 3, mainDoneCount: 1, fixedCount: 3 }
+    const second = { ...primary, status: 'succeeded', id: 'c2', title: '上次交付', doneCount: 6, mainDoneCount: 3 }
+    const recent = [{ id: 'event', caseId: second.id, caseTitle: second.title, kind: 'task.accepted', title: '查看存档', at: now, sessionId: 'reviewer' }]
+    const board = parseCaseBoard({ cases: [primary, second], budget, recent }, project.id)
+    const api = { getCaseBoard: vi.fn().mockResolvedValue(board), getWorkCase: vi.fn() }
+    const onOpenCase = vi.fn()
+    render(<ProjectCaseBoard api={api as unknown as PlatformApi} sessions={sessions} project={project} workspaces={[]}
+      onOpenCase={onOpenCase} onOpenSession={vi.fn()} />)
+    await screen.findByText('主任务 1/3')
+    expect(api.getCaseBoard).toHaveBeenCalledWith(project.id, expect.any(AbortSignal), { includeRecent: true })
+    const metrics = screen.getByRole('group', { name: '项目概况' })
+    expect(metrics.textContent).toContain('已完成主任务4/ 6')
+    expect(screen.getByText(/已修复 3 个问题/)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: '项目时间线' })).toBeNull()
+    expect(within(metrics).getByRole('button', { name: '新建 Case' })).toBeTruthy()
+    expect(metrics.nextElementSibling?.classList.contains('cb-rail')).toBe(true)
+    expect(metrics.nextElementSibling?.querySelector('.cb-tools')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: '搜索 Case' })).toBeNull()
+    const panel = await openCaseFilter()
+    expect(panel.getByRole('button', { name: '全部 2' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(panel.getByRole('button', { name: '进行中 1' }))
+    const trigger = screen.getByRole('button', { name: /筛选 Case，进行中，匹配 1/ })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(metrics.textContent).toContain('已完成主任务4/ 6')
+    const search = (await openCaseFilter()).getByRole('textbox', { name: '搜索 Case' })
+    await waitFor(() => expect(document.activeElement).toBe(search))
+    fireEvent.change(search, { target: { value: '未命中' } })
+    expect(screen.getByText('没有匹配的 Case')).toBeTruthy()
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(screen.queryByRole('textbox', { name: '搜索 Case' })).toBeNull()
+    expect(screen.getByRole('button', { name: /进行中 · 未命中，匹配 0/ })).toBeTruthy()
+    const timeline = within(screen.getByRole('region', { name: '项目时间线' }))
+    fireEvent.click(timeline.getByRole('button', { name: /reviewer.*验收通过 查看存档/ }))
+    expect(onOpenCase).toHaveBeenCalledWith(board.cases[1])
+    expect(api.getWorkCase).not.toHaveBeenCalled()
+    fireEvent.click(within(metrics).getByRole('button', { name: '清除筛选' }))
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(within(metrics).getByText('进行中的 Case')).toBeTruthy()
+    expect(screen.getByText(primary.title)).toBeTruthy()
+  })
+
+  it('keeps search active after pressing Enter and refreshing, then restores the whole rail', async () => {
+    const { api } = setup()
+    await screen.findByText(item.title)
+    const search = (await openCaseFilter()).getByRole('textbox', { name: '搜索 Case' })
+    fireEvent.change(search, { target: { value: ' C1 ' } })
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    expect(screen.getByRole('textbox', { name: '搜索 Case' })).toBe(search)
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(screen.queryByRole('textbox', { name: '搜索 Case' })).toBeNull()
+    api.getCaseBoard.mockResolvedValue({ cases: [item, { ...item, id: 'c2', title: '新增工作' }], budget })
+    await refreshBoard()
+    expect(await screen.findByText('/ 2')).toBeTruthy()
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getByText(item.title)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+    expect(screen.getByText('新增工作')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^筛选 Case/ }))
+  })
+
+  it('shows three avatars but opens the full list of running project sessions and navigates by ID', async () => {
+    const running = Array.from({ length: 4 }, (_, i) => ({ ...sessions[0], status: 'running' as const, title: '成员' + i, id: 's' + i }))
+    const all = [...running, ...sessions, { ...running[0], id: 'other', projectId: 'other' },
+      { ...running[0], id: 'archived', archivedAt: now }, { ...running[0], id: 'sleep', hibernated: true }]
+    const onOpenSession = vi.fn()
+    const api = { getCaseBoard: vi.fn().mockResolvedValue({ cases: [], budget, recent: [] }) }
+    render(<ProjectCaseBoard api={api as unknown as PlatformApi} sessions={all} project={project} workspaces={[]} onOpenSession={onOpenSession} />)
+    await screen.findByText('还没有项目动态')
+    const trigger = screen.getByRole('button', { name: /运行中会话.*4/ })
+    expect(trigger.querySelectorAll('.cb-avatar')).toHaveLength(3)
+    fireEvent.click(trigger)
+    const dialog = within(screen.getByRole('dialog', { name: '运行中会话 · 4' }))
+    expect(dialog.getAllByRole('button', { name: /成员/ })).toHaveLength(4)
+    fireEvent.click(dialog.getByText('成员3'))
+    expect(onOpenSession).toHaveBeenCalledWith('s3')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('keeps the project and board above a separate composer when the board refreshes', async () => {
     const { api, onOpenProject } = setup()
     await screen.findByText(item.title)
@@ -87,7 +178,8 @@ describe('Project home', () => {
     expect(scroll?.textContent).toContain(project.name)
     expect(scroll?.contains(details)).toBe(true)
     expect(scroll?.nextElementSibling).toBe(composer)
-    expect(composer?.contains(screen.getByRole('heading', { name: '开始新对话' }))).toBe(true)
+    expect(composer).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: '开始新对话' })).toBeNull()
     api.getCaseBoard.mockResolvedValue({ cases: [], budget })
     act(() => publishKernelHintBatch({ hints: [{ kind: 'work_project', id: project.id, seq: 6 }] }))
     await waitFor(() => expect(screen.queryByText(item.title)).toBeNull())
@@ -103,7 +195,7 @@ describe('Project home', () => {
     await screen.findByText(item.title)
     const second = { ...item, id: 'c2', title: '修复搜索', objective: '支持中文检索', ownerSessionId: 'executor', doneCount: 1 }
     api.getCaseBoard.mockResolvedValue({ cases: [item, second], budget })
-    fireEvent.click(screen.getByRole('button', { name: '刷新看板' }))
+    await refreshBoard()
     await screen.findByText(second.title)
     const board = screen.getByRole('region', { name: 'Case 看板' })
     const cards = within(board).getAllByRole('article')
@@ -128,7 +220,7 @@ describe('Project home', () => {
     await screen.findByText(item.title)
     const closed = { ...item, status: 'succeeded', running: 0, queued: 0, doneCount: 1 }
     api.getCaseBoard.mockResolvedValue({ cases: [closed, { ...closed, id: 'c2', status: 'canceled', title: '旧方案' }], budget })
-    fireEvent.click(screen.getByRole('button', { name: '刷新看板' }))
+    await refreshBoard()
     await screen.findByText('旧方案')
     expect(screen.getAllByRole('article')).toHaveLength(2)
     expect(screen.queryByText('待领取')).toBeNull()
@@ -168,7 +260,7 @@ describe('Project home', () => {
 
   it.each(['viewer', 'editor'] as const)('prevents %s from managing a different creator’s case or shared budget', async role => {
     setup(role)
-    expect(Boolean(screen.queryByText('新建 Case'))).toBe(role === 'editor')
+    expect(Boolean(screen.queryByRole('button', { name: '新建 Case' }))).toBe(role === 'editor')
     const dialog = await openBudget('项目共享')
     expect(dialog.getByText('3 / 4')).toBeTruthy()
     expect(dialog.queryByRole('spinbutton')).toBeNull()
@@ -225,7 +317,7 @@ describe('Project home', () => {
 
   it('keeps optional limits collapsed and preserves changes after folding them again', async () => {
     const { api } = setup()
-    fireEvent.click(await screen.findByText('新建 Case'))
+    fireEvent.click(await screen.findByRole('button', { name: '新建 Case' }))
     fireEvent.change(screen.getByLabelText('标题'), { target: { value: item.title } })
     fireEvent.change(screen.getByLabelText('目标'), { target: { value: item.objective } })
     await pick('负责人', '筛选助手')
@@ -265,7 +357,7 @@ describe('Project home', () => {
 
   it('creates without a protocol and prevents self-review on new tasks', async () => {
     const { api } = setup()
-    fireEvent.click(await screen.findByText('新建 Case'))
+    fireEvent.click(await screen.findByRole('button', { name: '新建 Case' }))
     fireEvent.change(screen.getByLabelText('标题'), { target: { value: item.title } })
     fireEvent.change(screen.getByLabelText('目标'), { target: { value: item.objective } })
     fireEvent.click(screen.getByText('创建'))
@@ -327,6 +419,29 @@ describe('Project home', () => {
 })
 
 describe('Case board contract', () => {
+  it('checks activity scope, counts and timestamps while accepting boards without a preview', () => {
+    const event = { id: 'e', caseId: item.id, caseTitle: item.title, title: '提交', kind: 'task.submitted', at: now }
+    const parse = (recent: unknown) => parseCaseBoard({ cases: [item], budget, recent }, project.id)
+    expect(parse(undefined).recent).toBeUndefined()
+    expect(() => parse([{ ...event, caseId: 'outside' }])).toThrow('看板外')
+    expect(() => parse([{ ...event, at: 'not-a-date' }])).toThrow('动态时间')
+    expect(() => parse([{ ...event, kind: 'unsupported' }])).toThrow('动态类型')
+    expect(() => parse([event, event])).toThrow('重复')
+    expect(() => parseBoardDetail({ case: { ...item, mainTaskCount: 2 } })).toThrow('主任务数')
+    expect(() => parseBoardDetail({ case: { ...item, taskCount: 2, doneCount: 1, mainTaskCount: 1, mainDoneCount: 1, fixedCount: 1 } })).toThrow('不一致')
+    expect(() => parseBoardDetail({ case: item, submissions: [{ ...detail.submissions[0], createdAt: 'bad' }] })).toThrow('提交时间')
+  })
+
+  it('only requests the timeline for the project page', async () => {
+    const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ cases: [], budget })))
+    vi.stubGlobal('fetch', fetch)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await api.getCaseBoard('a/b')
+    await api.getCaseBoard('a/b', undefined, { includeRecent: true })
+    const url = 'https://controller.example/api/v1/projects/a%2Fb/case-board'
+    expect(fetch.mock.calls.map(call => call[0])).toEqual([url, url + '?include=recent'])
+  })
+
   it('rejects invalid scopes, priorities and counters', () => {
     expect(() => parseCaseBoard({ cases: [item], budget }, 'wrong')).toThrow('其他项目')
     expect(() => parseBoardDetail({ case: { ...item, priority: 'P4' } })).toThrow('优先级')

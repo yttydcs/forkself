@@ -15,6 +15,13 @@ func TestWorkBoardBudgetAndAccess(t *testing.T) {
 	project := owner.account("/api/v1/projects", `{"name":"Pulse"}`, 201)["id"].(string)
 	base := "/api/v1/projects/" + project
 	_, get := owner.request("GET", base+"/case-board", "", "", "", 200)
+	if _, ok := get["recent"]; ok {
+		t.Fatal("conversation board should not request an activity preview", get)
+	}
+	_, empty := owner.request("GET", base+"/case-board?include=recent", "", "", "", 200)
+	if items, ok := empty["recent"].([]any); !ok || len(items) != 0 {
+		t.Fatal("empty project needs an empty activity preview", empty)
+	}
 	if len(get["cases"].([]any)) != 0 || get["budget"].(map[string]any)["user"].(map[string]any)["maxSessions"] != 0.0 || get["budget"].(map[string]any)["project"].(map[string]any)["maxSessions"] != 0.0 {
 		t.Fatal(get)
 	}
@@ -38,8 +45,18 @@ func TestWorkBoardBudgetAndAccess(t *testing.T) {
 	configure := fmt.Sprintf(`{"action":"configure","expectedVersion":%.0f,"priority":"P0","maxSessions":3}`, item["version"])
 	owner.account(path, configure, 200)
 	owner.account(path, configure, 409)
-	_, get = owner.request("GET", base+"/case-board", "", "", "", 200)
+	_, get = owner.request("GET", base+"/case-board?include=recent", "", "", "", 200)
 	cases := get["cases"].([]any)
+	recent := get["recent"].([]any)
+	if len(recent) != 1 || recent[0].(map[string]any)["kind"] != "case.created" || recent[0].(map[string]any)["caseId"] != item["id"] {
+		t.Fatal("replays and configuration must not add delivery updates", recent)
+	}
+	for _, q := range []string{"view=list&limit=5&include=recent", "view=budget&include=recent"} {
+		_, partial := owner.request("GET", base+"/case-board?"+q, "", "", "", 200)
+		if _, ok := partial["recent"]; ok {
+			t.Fatal("unexpected activity preview on partial board", q)
+		}
+	}
 	if len(cases) != 1 || cases[0].(map[string]any)["maxSessions"] != 3.0 || cases[0].(map[string]any)["priority"] != "P0" {
 		t.Fatal(cases)
 	}
@@ -72,6 +89,7 @@ func TestWorkBoardBudgetAndAccess(t *testing.T) {
 		t.Fatal(reset)
 	}
 	viewer.request("GET", "/api/v1/projects/"+other+"/case-board", "", "", "", 404)
+	viewer.request("GET", "/api/v1/projects/"+other+"/case-board?include=recent", "", "", "", 404)
 }
 
 func setupWorkProject(t *testing.T) (*App, *client, *client, string, string, string, func(string) (string, string)) {
@@ -247,6 +265,18 @@ func TestWorkCaseRuntimeReviewRoundTrip(t *testing.T) {
 	}
 	if detail["tasks"].([]any)[0].(map[string]any)["state"] != "done" {
 		t.Fatal(detail)
+	}
+	_, runtimeBoard := node.request("GET", "/api/v1/runtime/projects/"+project+"/case-board?include=recent", "", devToken, "", 200)
+	if _, ok := runtimeBoard["recent"]; ok {
+		t.Fatal("runtime request received the web-only activity preview")
+	}
+	_, web := owner.request("GET", "/api/v1/work-cases/"+id, "", "", "", 200)
+	for _, item := range [][2]string{{"tasks", "createdAt"}, {"tasks", "updatedAt"}, {"reviews", "updatedAt"}, {"submissions", "createdAt"}} {
+		if _, ok := detail[item[0]].([]any)[0].(map[string]any)[item[1]]; ok {
+			t.Fatalf("mutation expanded %s timestamps", item[0])
+		}
+		_, err := time.Parse(time.RFC3339, web[item[0]].([]any)[0].(map[string]any)[item[1]].(string))
+		require(t, err)
 	}
 	var pending int
 	require(t, app.state.QueryRow(t.Context(), `SELECT count(*) FROM aib_cp_session_inbox WHERE session_id IN ($1,$2) AND command_id IS NULL`, reviewer, tester).Scan(&pending))

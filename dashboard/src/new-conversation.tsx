@@ -854,32 +854,38 @@ export function NewConversationPage({
     : undefined
 
   const board = activeProject && !resumeSessionId && renderCaseBoard?.(activeProject)
+  const hasPaneHeader = Boolean(workspaceActions || leadingAction)
+  const projectDetailsButton = board && activeProject && (
+    <Button size="sm" variant="quiet" onClick={() => onOpenProject(activeProject.id)}>项目详情 <ArrowUpRight size={13} /></Button>
+  )
   return (
     <div className="new-chat-shell">
-      {workspaceActions || leadingAction ? (
+      {hasPaneHeader ? (
         <header className="remote-pane-header new-chat-pane-header">
           <div className="remote-pane-title">
             {leadingAction ? <div className="conversation-leading-action">{leadingAction}</div> : null}
-            <MessageSquarePlus size={16} aria-hidden="true" />
-            <strong>{resumeSessionId ? '继续原生对话' : '新对话'}</strong>
+            {board && activeProject ? <><FolderKanban size={16} aria-hidden="true" /><h2>{activeProject.name}</h2></> : <>
+              <MessageSquarePlus size={16} aria-hidden="true" />
+              <strong>{resumeSessionId ? '继续原生对话' : '新对话'}</strong>
+            </>}
           </div>
-          <div className="remote-pane-actions">{workspaceActions ? <div className="remote-inline-actions">{workspaceActions}</div> : null}</div>
+          <div className="remote-pane-actions">{projectDetailsButton}{workspaceActions ? <div className="remote-inline-actions">{workspaceActions}</div> : null}</div>
         </header>
       ) : null}
       <div className={board ? 'new-chat-page cb-home' : 'new-chat-page'}>
       {board && activeProject && (
         <div className="cb-scroll" key={activeProject.id} role="region" aria-label="项目事项" tabIndex={0}>
           <div className="cb-overview">
-            <header className="cb-project">
+            {!hasPaneHeader && <header className="cb-project">
               <h2>{activeProject.name}</h2>
-              <Button size="sm" variant="quiet" onClick={() => onOpenProject(activeProject.id)}>项目详情 <ArrowUpRight size={13} /></Button>
-            </header>
+              {projectDetailsButton}
+            </header>}
             {board}
           </div>
         </div>
       )}
       <div className="new-chat-center">
-        <header className="new-chat-header">
+        {!board && <header className="new-chat-header">
           <h2 className={showTitle ? undefined : 'sr-only'}>{resumeSessionId ? '继续原生对话' : '开始新对话'}</h2>
           {resumeSessionId ? (
             <div className="resume-banner">
@@ -894,7 +900,7 @@ export function NewConversationPage({
               ) : null}
             </div>
           ) : null}
-        </header>
+        </header>}
 
         {statusWarning ? <div className="new-chat-notice">{statusWarning}</div> : null}
         {clusterStandby && !statusWarning ? (

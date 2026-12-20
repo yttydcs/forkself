@@ -66,6 +66,14 @@ describe('session and case navigation', () => {
     expect(onOpenSession).toHaveBeenCalledWith(session.id)
   })
 
+  it('shows an account hold instead of an idle worker on the board', async () => {
+    const api = { getWorkCase: vi.fn().mockResolvedValue(detail) } as unknown as PlatformApi
+    render(<ProjectCaseBoard api={api} project={project} sessions={[{ ...session, accountFailureHold: true }]} workspaces={[]}
+      standalone={{ caseId: 'a', onProject: vi.fn() }} onOpenSession={vi.fn()} />)
+    expect(await screen.findByText('账号受限')).toBeTruthy()
+    expect(screen.queryByText('会话空闲')).toBeNull()
+  })
+
   it('blocks mismatched case details and rejects bad participants', async () => {
     expect(() => parseBoardDetail({ case: { ...sample, sessionIds: [false] } })).toThrow()
     const api = { getWorkCase: vi.fn().mockResolvedValue(detail) } as unknown as PlatformApi

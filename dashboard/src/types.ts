@@ -506,6 +506,7 @@ export type Session = {
   lastResultSequence?: number
   role?: SessionRole
   residentAgentId?: string
+  accountFailureHold?: boolean
   residentEpoch?: number
   residentScope?: ResidentAgentScope
   queuedInboxCount?: number

@@ -115,6 +115,9 @@ type BoardCase struct {
 	SessionIDs      []string  `json:"sessionIds"`
 	TaskCount       int       `json:"taskCount"`
 	DoneCount       int       `json:"doneCount"`
+	MainTaskCount   int       `json:"mainTaskCount"`
+	MainDoneCount   int       `json:"mainDoneCount"`
+	FixedCount      int       `json:"fixedCount"`
 	Running         int       `json:"running"`
 	Queued          int       `json:"queued"`
 	QueueReason     string    `json:"queueReason,omitempty"`
@@ -136,28 +139,32 @@ type BoardTask struct {
 	CurrentSubmissionID string         `json:"currentSubmissionId,omitempty"`
 	OriginReviewID      string         `json:"originReviewId,omitempty"`
 	Reviewers           []WorkReviewer `json:"reviewers,omitempty"`
+	CreatedAt           time.Time      `json:"createdAt,omitzero" db:"-"`
+	UpdatedAt           time.Time      `json:"updatedAt,omitzero" db:"-"`
 }
 
 type BoardSubmission struct {
-	ID          string   `json:"id"`
-	TaskID      string   `json:"taskId"`
-	Revision    int      `json:"revision"`
-	ArtifactRef string   `json:"artifactRef"`
-	Summary     string   `json:"summary"`
-	SubmittedBy string   `json:"submittedBy"`
-	Resolves    []string `json:"resolves,omitempty"`
+	ID          string    `json:"id"`
+	TaskID      string    `json:"taskId"`
+	Revision    int       `json:"revision"`
+	ArtifactRef string    `json:"artifactRef"`
+	Summary     string    `json:"summary"`
+	SubmittedBy string    `json:"submittedBy"`
+	Resolves    []string  `json:"resolves,omitempty"`
+	CreatedAt   time.Time `json:"createdAt,omitzero" db:"-"`
 }
 
 type BoardReview struct {
-	ID                string `json:"id"`
-	TaskID            string `json:"taskId"`
-	SubmissionID      string `json:"submissionId"`
-	Key               string `json:"key"`
-	OriginalSessionID string `json:"originalSessionId"`
-	AssignedSessionID string `json:"assignedSessionId"`
-	AssignmentRev     int64  `json:"assignmentRev"`
-	Status            string `json:"status"`
-	Summary           string `json:"summary,omitempty"`
+	ID                string    `json:"id"`
+	TaskID            string    `json:"taskId"`
+	SubmissionID      string    `json:"submissionId"`
+	Key               string    `json:"key"`
+	OriginalSessionID string    `json:"originalSessionId"`
+	AssignedSessionID string    `json:"assignedSessionId"`
+	AssignmentRev     int64     `json:"assignmentRev"`
+	Status            string    `json:"status"`
+	Summary           string    `json:"summary,omitempty"`
+	UpdatedAt         time.Time `json:"updatedAt,omitzero" db:"-"`
 }
 
 type BoardDetail struct {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { MessageCircleQuestion } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { MessageInteraction } from './message-contract'
@@ -10,6 +10,8 @@ import { errorMessage } from './use-platform'
 import './work-overview-question.css'
 
 type Props = { api: PlatformApi; active: boolean; projects: readonly Project[] }
+type QuestionSummary = { count?: number; limited?: boolean; error?: string; open?: () => void }
+type ProjectTrigger = (summary: QuestionSummary) => ReactNode
 
 function isQuestion(item: MessageInteraction, ownerId: string) {
   // Case questions use agentmsg_ references. Permission requests can also belong to a Case.
@@ -25,15 +27,27 @@ export function WorkOverviewQuestion({ api, active, projects }: Props) {
   return <PendingQuestion key={ownerId} api={api} ownerId={ownerId} projects={projects} />
 }
 
-function PendingQuestion({ api, ownerId, projects }: Omit<Props, 'active'> & { ownerId: string }) {
+export function ProjectQuestions({ api, project, children }: { api: PlatformApi; project: Project; children: ProjectTrigger }) {
+  const ownerId = api.currentUser?.id
+  if (api.hasLegacyCredential || !ownerId) return children({})
+  return <PendingQuestion key={ownerId + ':' + project.id} api={api} ownerId={ownerId}
+    projects={[project]} projectId={project.id} trigger={children} />
+}
+
+function PendingQuestion({ api, ownerId, projects, projectId, trigger }: Omit<Props, 'active'> & {
+  ownerId: string; projectId?: string; trigger?: ProjectTrigger
+}) {
   const [items, setItems] = useState<MessageInteraction[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [limited, setLimited] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState({ id: '', text: '' })
   const [busy, setBusy] = useState(false)
   const toast = useToast()
   const projectNames = useMemo(() => new Map(projects.map(p => [p.id, p.name])), [projects])
-  const item = items.find(entry => entry.projectId && projectNames.has(entry.projectId))
+  const item = items.find(entry => entry.projectId && projectNames.has(entry.projectId) && (!editing || entry.id === draft.id))
   const open = editing && item?.id === draft.id
 
   useEffect(() => {
@@ -45,12 +59,19 @@ function PendingQuestion({ api, ownerId, projects }: Omit<Props, 'active'> & { o
       if (loading || document.visibilityState === 'hidden') return
       loading = true
       try {
-        const result = await api.listMessageInteractions({ scope: 'project', status: 'open', limit: 200 }, signal)
+        const result = await api.listMessageInteractions({ scope: 'project', ...(projectId && { projectId }), status: 'open', limit: 200 }, signal)
         if (signal.aborted) return
-        setItems(result.interactions.filter(entry => isQuestion(entry, ownerId)))
+        const questions = result.interactions.filter(entry => (!projectId || entry.projectId === projectId) && isQuestion(entry, ownerId))
+        if (!questions.length) setChoosing(false)
+        setItems(questions)
+        setLimited(result.openCount > result.interactions.length)
+        setLoaded(true)
         setLoadError('')
       } catch (error) {
-        if (!signal.aborted) setLoadError(errorMessage(error))
+        if (!signal.aborted) {
+          setChoosing(false)
+          setLoadError(errorMessage(error))
+        }
       } finally {
         loading = false
       }
@@ -65,7 +86,7 @@ function PendingQuestion({ api, ownerId, projects }: Omit<Props, 'active'> & { o
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [api, ownerId, open])
+  }, [api, ownerId, open, projectId])
 
   useEffect(() => {
     if (!item?.expiresAt || busy) return
@@ -108,19 +129,34 @@ function PendingQuestion({ api, ownerId, projects }: Omit<Props, 'active'> & { o
     }
   }
 
-  if (loadError) return <Notice tone="error" className="work-question-error">待回复问题加载失败，{loadError}</Notice>
-  if (!item?.projectId) return null
+  function startReply(question: MessageInteraction) {
+    if (draft.id !== question.id) setDraft({ id: question.id, text: '' })
+    setChoosing(false)
+    setEditing(true)
+  }
+
+  if (loadError) return trigger ? trigger({ error: loadError }) : <Notice tone="error" className="work-question-error">待回复问题加载失败，{loadError}</Notice>
+  const summary = trigger?.({ count: loaded ? items.length : undefined, limited,
+    open: item && (() => items.length > 1 ? setChoosing(true) : startReply(item)) })
+  if (!item?.projectId) return <>{summary}</>
   const context = [item.subjectName, projectNames.get(item.projectId), item.createdAt && time(item.createdAt)].filter(Boolean).join(' · ')
-  return <section className="work-question" aria-label="待你回复">
-    <MessageCircleQuestion className="work-question-icon" size={18} aria-hidden="true" />
-    <div className="work-question-copy">
-      <span>{context}</span>
-      <strong>{item.title}</strong>
-    </div>
-    <Button variant="primary" size="sm" onClick={() => {
-      if (draft.id !== item.id) setDraft({ id: item.id, text: '' })
-      setEditing(true)
-    }}>回复</Button>
+  return <>
+    {trigger ? summary : <section className="work-question" aria-label="待你回复">
+      <MessageCircleQuestion className="work-question-icon" size={18} aria-hidden="true" />
+      <div className="work-question-copy">
+        <span>{context}</span>
+        <strong>{item.title}</strong>
+      </div>
+      <Button variant="primary" size="sm" onClick={() => startReply(item)}>回复</Button>
+    </section>}
+    {choosing && <Modal title="等你确认" close={() => setChoosing(false)} dismissOnBackdrop>
+      <div className="dialog-body work-question-list">
+        {items.map(question => <button type="button" key={question.id} onClick={() => startReply(question)}>
+          <strong>{question.title}</strong>
+          <span>{[question.subjectName, question.createdAt && time(question.createdAt)].filter(Boolean).join(' · ')}</span>
+        </button>)}
+      </div>
+    </Modal>}
     {open && <Modal title="回复问题" close={() => setEditing(false)} preventClose={busy}>
       <form className="form work-question-form" onSubmit={event => void reply(event, item)}>
         <p className="form-description">{context}</p>
@@ -136,5 +172,5 @@ function PendingQuestion({ api, ownerId, projects }: Omit<Props, 'active'> & { o
         </div>
       </form>
     </Modal>}
-  </section>
+  </>
 }

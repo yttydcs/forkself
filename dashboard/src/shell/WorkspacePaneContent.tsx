@@ -307,7 +307,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
   }
 
   const renderCaseBoard = !api.hasLegacyCredential ? (project: Project) => (
-    <ProjectCaseBoard key={identityKey + ':' + project.id} api={api} project={project} sessions={allSessions}
+    <ProjectCaseBoard key={identityKey + ':' + project.id} api={api} project={project} sessions={allSessions} residents={residentAgents}
       onOpenCase={item => open({ kind: 'case', caseId: item.id, projectId: project.id, title: item.title })}
       workspaces={workspaceList} onOpenSession={sessionId => open({ kind: 'session', sessionId }, 'tab')} />
   ) : undefined
@@ -318,7 +318,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
       return <div className="pane-unavailable">{actions}<Notice>无法访问该 Case，请从所属项目重新打开。</Notice></div>
     }
     return <ProjectCaseBoard key={identityKey + ':' + project.id + ':' + resource.caseId}
-      api={api} project={project} sessions={allSessions} workspaces={workspaceList}
+      api={api} project={project} sessions={allSessions} residents={residentAgents} workspaces={workspaceList}
       onOpenCase={item => open({ kind: 'case', caseId: item.id, projectId: project.id, title: item.title })}
       standalone={{ caseId: resource.caseId, actions, dragHandle, onProject: () => open({ kind: 'new', projectId: project.id }, 'tab') }}
       onOpenSession={sessionId => open({ kind: 'session', sessionId }, 'tab')} />

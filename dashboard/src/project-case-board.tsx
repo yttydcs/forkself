@@ -1,26 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ListChecks, Plus, RefreshCw, SlidersHorizontal, UserRound } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import type { PlatformApi } from './api'
-import type { Project, Session, Workspace } from './types'
+import type { Project, ResidentAgent, Session, Workspace } from './types'
 import type { BoardCase, BoardDetail, BudgetInput, CaseBoardData } from './case-board-contract'
-import { boardCaseStatusLabels as statusLabels } from './case-board-contract'
-import { SearchInput } from './components/ui/input'
+import { ProjectCaseMetrics } from './project-case-metrics'
+import { allCases, CaseFilterMetric, filterCases, scopeLabels } from './project-case-filter'
+import { ProjectCaseRail, isFinished } from './project-case-rail'
+import { ProjectCaseActivity } from './project-case-activity'
 import { BudgetEditor } from './case-budget-editor'
 import { CaseTasks } from './case-tasks'
 import { WorkCaseDecisions } from './work-case-decisions'
 import { canCreateProjectSession, canManageProject } from './composer-helpers'
 import { subscribeKernelHints } from './kernel-hints'
-import { ActionMenu, Button, Modal, Notice, SegmentedControl } from './ui'
+import { Button, Modal, Notice } from './ui'
 import { errorMessage } from './use-platform'
-import { CaseEditor, priorityLabels } from './work-case-detail'
+import { CaseEditor } from './work-case-detail'
 import type { CaseEdit } from './work-case-detail'
 import './project-case-board.css'
+import './project-case-home.css'
 
 type Props = {
   api: PlatformApi
   project: Project
   sessions: readonly Session[]
+  residents?: readonly ResidentAgent[]
   workspaces: readonly Workspace[]
   onOpenSession: (id: string) => void
   initialCaseId?: string
@@ -32,22 +36,16 @@ const queueReasons: Record<string, string> = {
   SESSION_BUSY: '会话忙碌', CASE_PAUSED: 'Case 已暂停', CASE_INACTIVE: 'Case 未激活', CASE_LIMIT: 'Case 并发已满',
   USER_LIMIT: '用户并发已满', PROJECT_LIMIT: '项目并发已满', FOREGROUND_RESERVED: '剩余名额已预留给前台', ACCOUNT_LIMIT: '账号并发已满',
 }
-function finished(item: BoardCase) {
-  return item.status === 'succeeded' || item.status === 'canceled'
-}
 
 type Scope = BudgetInput['scope']
-const scopes = ['project', 'user'] as const
-const scopeLabels = { project: '项目共享', user: '我的全局' }
 
-export function ProjectCaseBoard({ api, project, sessions, workspaces, onOpenSession, initialCaseId, onOpenCase, standalone }: Props) {
+export function ProjectCaseBoard({ api, project, sessions, residents = [], workspaces, onOpenSession, initialCaseId, onOpenCase, standalone }: Props) {
   const [board, setBoard] = useState<CaseBoardData>()
+  const [filter, setFilter] = useState(allCases)
   const [error, setError] = useState('')
   const [detailError, setDetailError] = useState('')
   const [saving, setSaving] = useState(false)
   const [actionError, setActionError] = useState('')
-  const [filter, setFilter] = useState<'all' | 'live' | 'finished'>('all')
-  const [search, setSearch] = useState('')
   const [scope, setScope] = useState<Scope>()
   const [detailId, setDetailId] = useState(standalone?.caseId ?? initialCaseId)
   const [detail, setDetail] = useState<BoardDetail>()
@@ -55,8 +53,9 @@ export function ProjectCaseBoard({ api, project, sessions, workspaces, onOpenSes
   const [reload, setReload] = useState(0)
   const refresh = useCallback(() => setReload(previous => previous + 1), [])
   const canEdit = canCreateProjectSession(project.myRole)
-  const canManage = (item: BoardCase) => canEdit && !finished(item)
+  const canManage = (item: BoardCase) => canEdit && !isFinished(item)
     && (canManageProject(project.myRole) || item.creatorId === api.currentUser?.id)
+  const residentNames = new Map(residents.filter(r => r.projectId === project.id).map(r => [r.id, r.name]))
   const projectSessions = sessions.filter(session => session.projectId === project.id)
   const projectWorkspaces = workspaces.filter(item => item.projectId === project.id && item.status === 'ready' && !item.needsRebuild)
   const byId = new Map(projectSessions.map(session => [session.id, session]))
@@ -67,7 +66,7 @@ export function ProjectCaseBoard({ api, project, sessions, workspaces, onOpenSes
     if (standaloneId) return
     const controller = new AbortController()
     const { signal } = controller
-    api.getCaseBoard(project.id, signal).then(data => {
+    api.getCaseBoard(project.id, signal, { includeRecent: true }).then(data => {
       if (!signal.aborted) { setBoard(data); setError('') }
     }).catch(error => { if (!signal.aborted) setError(errorMessage(error)) })
     return () => controller.abort()
@@ -141,13 +140,15 @@ export function ProjectCaseBoard({ api, project, sessions, workspaces, onOpenSes
   function toggle(item: BoardCase) {
     void save(() => api.manageWorkCase(item.id, { action: item.status === 'paused' ? 'resume' : 'pause', expectedVersion: item.version }))
   }
-  const query = search.trim().toLowerCase()
-  const visible = board?.cases.filter(item => (filter === 'all' || (filter === 'finished') === finished(item))
-    && (!query || [item.title, item.objective, item.id].some(text => text.toLowerCase().includes(query))))
-    .sort((a, b) => Number(finished(a)) - Number(finished(b)) || a.priority.localeCompare(b.priority))
+  function openCase(item: BoardCase) {
+    setActionError('')
+    if (onOpenCase) onOpenCase(item)
+    else setDetailId(item.id)
+  }
   const modalOpen = scope || edit || detailId
   const message = actionError && <Notice tone="error">{actionError}</Notice>
   const caseTasks = detail && <CaseTasks key={detail.case.id} detail={detail} sessions={byId} canEdit={canManage(detail.case)}
+    ownerName={detail.case.ownerResidentId ? residentNames.get(detail.case.ownerResidentId) : undefined}
     showTitle={Boolean(standalone)} refresh={refresh} toggle={toggle}
     openSession={id => { if (!standalone) close(); onOpenSession(id) }} edit={next => { setActionError(''); setEdit(next) }}
     queueReason={detail.case.queueReason && (queueReasons[detail.case.queueReason] ?? '暂时无法启动')}
@@ -177,47 +178,19 @@ export function ProjectCaseBoard({ api, project, sessions, workspaces, onOpenSes
       </Modal>}
     </section>
   }
+  const visible = filterCases(board?.cases ?? [], filter)
+    .sort((a, b) => Number(isFinished(a)) - Number(isFinished(b)) || a.priority.localeCompare(b.priority))
   return <section className="cb" aria-label="Case 看板">
-    <h3 className="cb-heading">Case 看板</h3>
-    <div className="cb-tools">
-      <SegmentedControl size="sm" ariaLabel="Case 状态" value={filter} onChange={setFilter} options={[
-        { value: 'all', label: '全部' }, { value: 'live', label: '未结束' }, { value: 'finished', label: '已结束' },
-      ]} />
-      <SearchInput className="cb-search" ariaLabel="搜索 Case" placeholder="搜索 Case" value={search} onChange={setSearch} />
-      <Button variant="quiet" size="sm" aria-label="刷新看板" onClick={refresh}><RefreshCw size={14} /></Button>
-      {canEdit && <Button size="sm" variant="primary" onClick={() => { setActionError(''); setEdit({ kind: 'create' }) }}><Plus size={14} />新建 Case</Button>}
-      <ActionMenu label="看板设置" items={scopes.map(key => ({
-        id: key, label: scopeLabels[key] + ' · 会话预算', disabled: !board,
-        icon: <SlidersHorizontal size={14} />, onSelect: () => { setActionError(''); setScope(key) },
-      }))} />
-    </div>
+    <ProjectCaseMetrics api={api} project={project} cases={board?.cases} sessions={byId} residents={residentNames} onOpenSession={onOpenSession}>
+      <CaseFilterMetric cases={board?.cases} filter={filter} matches={visible.length} onFilter={setFilter} onRefresh={refresh}
+        onCreate={canEdit ? () => { setActionError(''); setEdit({ kind: 'create' }) } : undefined}
+        onBudget={key => { setActionError(''); setScope(key) }} />
+    </ProjectCaseMetrics>
     {error && <Notice tone="error">{error}</Notice>}
     {!modalOpen && message}
+    <ProjectCaseRail board={board} visible={visible} filter={filter} sessions={byId} residents={residentNames} openCase={openCase} modal={!onOpenCase} />
     {!board && !error && <p role="status">正在加载 Case…</p>}
-    {board && visible && (
-      <div className="cb-list">
-        {!visible.length && <p>{board.cases.length ? '没有匹配的 Case。' : canEdit ? '还没有 Case。新建一个 Case 来跟踪需求和任务。' : '还没有 Case。'}</p>}
-        {visible.map(item => <article key={item.id} className="cb-card">
-          <button type="button" className="cb-main" aria-haspopup={onOpenCase ? undefined : 'dialog'} onClick={() => {
-            setActionError('')
-            if (onOpenCase) onOpenCase(item)
-            else setDetailId(item.id)
-          }}>
-            <span className="cb-card-title">
-              <strong>{item.title}</strong>
-              <span className={'cb-status cb-status-' + item.status}>{statusLabels[item.status]}</span>
-            </span>
-            <span className="cb-meta">
-              <b className={'cb-priority cb-' + item.priority}>{priorityLabels[item.priority]}{(item.priority === 'P1' || item.priority === 'P3') && '优先级'}</b>
-              <span><ListChecks size={14} />{item.taskCount ? `已完成 ${item.doneCount}/${item.taskCount}` : '未拆分任务'}</span>
-              {(item.ownerSessionId || !finished(item)) && (
-                <span><UserRound size={13} /><span>{item.ownerSessionId ? byId.get(item.ownerSessionId)?.title || '已指派' : '待领取'}</span></span>
-              )}
-            </span>
-          </button>
-        </article>)}
-      </div>
-    )}
+    {board && <ProjectCaseActivity cases={board.cases} recent={board.recent} sessions={byId} residents={residentNames} openCase={openCase} />}
     {modalOpen && <Modal wide={Boolean(detailId && !edit)} className="cb-modal" close={close} preventClose={saving}
       title={scope ? scopeLabels[scope] + ' · 会话预算' : edit ? editTitles[edit.kind] : detail?.case.title ?? 'Case 详情'}>
       <fieldset disabled={saving}>

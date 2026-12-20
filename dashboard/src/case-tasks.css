@@ -1,0 +1,225 @@
+.cb-detail {
+  --cs-blue: light-dark(oklch(0.5 0.135 257), oklch(0.74 0.11 257));
+  --cs-violet: light-dark(oklch(0.5 0.13 303), oklch(0.78 0.12 303));
+  --cs-teal: light-dark(oklch(0.49 0.09 190), oklch(0.78 0.1 190));
+  --cs-amber: light-dark(oklch(0.55 0.13 65), oklch(0.79 0.12 65));
+  --cs-rose: light-dark(oklch(0.54 0.15 355), oklch(0.77 0.13 355));
+}
+.cs-header, .cs-delivery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4) }
+.cs-header .cb-headline { display: flex; flex-wrap: wrap }
+.cs-actions { display: flex; align-items: center; margin-left: auto; gap: var(--space-2); flex-wrap: wrap }
+.cs-header .cb-headline h1 { font-size: var(--text-display); line-height: var(--leading-display) }
+.cs-summary, .cs-deliverable, .cs-history {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.cs-goal, .cs-current { padding: var(--space-5) }
+.cs-compact { border: 0; background: none }
+.cs-compact .cs-goal { padding: 0 }
+.cs-summary h2, .cs-delivery h2, .cs-deliverable strong {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: var(--leading-title);
+}
+.cs-summary h2 { white-space: pre-wrap }
+.cs-summary h2 + .cs-meta { margin-top: var(--space-3) }
+.cs-summary button, .cs-expand, .cs-sources button, .cs-event, button.cs-deliverable {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cs-summary button, .cs-expand, .cs-sources button, .cs-event { padding: 0; border: 0; background: none }
+.cs-summary button:hover, .cs-expand:hover, .cs-sources button:not(:disabled):hover { color: var(--foreground); text-decoration: underline }
+.cs-summary button:focus-visible, .cs-expand:focus-visible, .cs-sources button:focus-visible,
+.cs-event:focus-visible, .cs-deliverable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.cs-meta, .cs-meta > *, .cs-assignment, .cs-live, .cs-next, .cs-title, .cs-result, .cs-credit, .cs-credit > span:last-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.cs-meta, .cs-current p, .cs-assignment small, .cs-delivery p, .cs-brief, .cs-credit, .cs-event time, .cs-unknown, .cs-no-time {
+  color: var(--muted-foreground);
+}
+.cs-meta { flex-wrap: wrap; gap: var(--space-2) var(--space-5); font-variant-numeric: tabular-nums }
+.cs-meta b { font-weight: 600; color: var(--foreground) }
+.cs-meta > button, .cs-meta > span { max-width: 100% }
+.cs-meta > button { white-space: nowrap }
+.cs-meta > button > svg, .cs-next > svg { flex: none }
+.cs-meta > time { margin-left: auto; font-size: var(--text-sm) }
+.cs-meta progress {
+  --fill: var(--cs-blue);
+  width: 112px;
+  max-width: 40cqw;
+  height: 6px;
+  appearance: none;
+  background: var(--secondary);
+  border-radius: var(--radius-pill);
+  border: 0;
+  overflow: hidden;
+}
+.cs-meta progress.cs-done { --fill: var(--success) }
+.cs-meta progress::-webkit-progress-bar { background: var(--secondary) }
+.cs-meta progress::-webkit-progress-value { background: var(--fill); border-radius: var(--radius-pill) }
+.cs-meta progress::-moz-progress-bar { background: var(--fill); border-radius: var(--radius-pill) }
+.cs-live::before, .cs-result small::before, .cb-detail .wcm-column h4::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: var(--cs-blue);
+  border-radius: 50%;
+}
+.cs-assignment .cs-work, .cs-credit > span:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cs-current {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
+  gap: var(--space-6);
+  border-top: 1px solid var(--border);
+}
+.cs-current section + section { padding-left: var(--space-6); border-left: 1px solid var(--border) }
+.cs-current h3 { font-size: var(--text-body); line-height: var(--leading-body); font-weight: 600; margin: 0 0 var(--space-2) }
+.cs-current p, .cs-delivery p { margin: 0; line-height: var(--leading-base) }
+.cs-next { width: 100%; justify-content: space-between; line-height: var(--leading-body) }
+.cs-next + p { margin-top: var(--space-2) }
+.cs-assignment { min-height: var(--control-md); gap: var(--space-3) }
+.cs-assignment > :first-child { max-width: 32% }
+.cs-assignment .cs-work { flex: 1; font-size: var(--text-base) }
+.cs-assignment small { font-size: var(--text-sm); max-width: 36% }
+.cs-assignment small.cs-live { color: var(--cs-blue) }
+.wcm-assignment .cs-live { margin-left: auto; font-size: var(--text-sm); color: var(--cs-blue) }
+.cs-current .cs-expand, .cs-delivery .cs-expand { color: var(--muted-foreground); font-size: var(--text-sm); min-height: var(--control-sm) }
+
+.cs-title, .cs-result { justify-content: space-between }
+.cs-deliveries { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr)); gap: var(--space-3) }
+.cs-deliverable { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) }
+.cs-deliverable:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm) }
+.cs-result { width: 100%; margin-bottom: var(--space-1) }
+.cs-result > span {
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+.cs-result small {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  color: var(--success);
+  background: color-mix(in oklab, currentColor 9%, var(--surface));
+}
+.cs-result small::before { background: currentColor }
+.cs-brief, .cs-deliverable strong, .cs-next > span, .cs-next + p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.cs-brief { margin-bottom: var(--space-2); line-height: var(--leading-base) }
+.cs-credit {
+  margin-top: auto;
+  width: 100%;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.cs-credit time, .cs-credit > span:last-child { flex: none }
+.cs-credit > span:last-child { margin-left: auto; color: var(--foreground); gap: var(--space-1) }
+
+.cs-history { list-style: none; margin: 0; padding: 0 }
+.cs-event {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 92px var(--cs-rail) minmax(0, 1fr) minmax(0, 16%) 14px;
+  column-gap: var(--space-3);
+  width: 100%;
+  min-height: 46px;
+  padding: 0 var(--space-4);
+  outline-offset: -2px;
+}
+.cs-event:hover { background: var(--surface-subtle) }
+.cs-event:focus-visible { outline-offset: -2px }
+.cs-history li:first-child .cs-event { border-radius: var(--radius-lg) var(--radius-lg) 0 0 }
+.cs-history li:last-child .cs-event { border-radius: 0 0 var(--radius-lg) var(--radius-lg) }
+.cs-history li + li .cs-event { box-shadow: inset 0 1px var(--border) }
+.cs-event time, .cs-event .cs-person, .cs-no-time, .cs-unknown { font-size: var(--text-sm) }
+.cs-event time { font-variant-numeric: tabular-nums; white-space: nowrap }
+.cs-event .cs-person, .cs-unknown { justify-self: end; max-width: 100% }
+.cs-event > svg { color: var(--muted-foreground) }
+.cs-description { padding-block: var(--space-2); min-width: 0 }
+.cs-event:has(.cs-end) .cs-description { font-weight: 600 }
+.cs-rail { align-self: stretch; position: relative }
+.cs-rail > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none }
+.cs-rail path { stroke-width: 2px; vector-effect: non-scaling-stroke }
+.cs-rail > span {
+  position: absolute;
+  display: flex;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--cs-ink);
+}
+.cs-dot { width: 10px; height: 10px; border: 2px solid currentColor }
+.cs-rail .cs-end { color: var(--success) }
+
+.cs-sources button { display: block; margin-top: var(--space-2); color: var(--foreground) }
+.cs-sources button:disabled { cursor: default; color: var(--muted-foreground) }
+.cs-sources button svg { display: inline; vertical-align: middle }
+.cs-selection { padding: var(--space-3); background: var(--surface-subtle); border-radius: var(--radius-md) }
+
+.cb-detail .work-case-map { gap: var(--space-4) }
+.cb-detail .wcm-tools .segment-control { max-width: 100%; overflow-x: auto; height: var(--control-md) }
+.cb-detail .wcm-board { gap: var(--space-3) }
+.cb-detail .wcm-column {
+  background: var(--surface-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+.cb-detail .wcm-column[data-state="working"] { --task-color: var(--cs-blue) }
+.cb-detail .wcm-column h4 { padding: var(--space-1) var(--space-2) }
+.cb-detail .wcm-column h4::before { background: var(--task-color) }
+.cb-detail .wcm-column h4 span { margin-left: auto; color: var(--muted-foreground); font-weight: 400 }
+.cb-detail .wcm-column .wcm-card { padding: var(--space-3); border-radius: var(--radius-md) }
+
+@container case-detail (max-width: 720px) {
+  .cs-header .cb-headline h1 { max-width: calc(100% - 64px); font-size: var(--text-title); line-height: var(--leading-title) }
+  .cs-goal, .cs-current { padding: var(--space-4) }
+  .cs-meta { gap: var(--space-2) var(--space-4) }
+  .cs-meta > time { margin-left: 0 }
+  .cs-current { grid-template-columns: minmax(0, 1fr); gap: var(--space-4) }
+  .cs-current section + section { padding: var(--space-4) 0 0; border-left: 0; border-top: 1px solid var(--border) }
+  .cs-event {
+    grid-template-columns: calc(var(--cs-rail) * 0.68) minmax(70px, 1fr) minmax(0, 35%);
+    column-gap: var(--space-2);
+    padding: 0 var(--space-3);
+  }
+  .cs-rail { grid-area: 1 / 1 / 3 / 2 }
+  .cs-event time, .cs-no-time { grid-area: 1 / 2; font-size: var(--text-xs); white-space: normal }
+  .cs-event .cs-person, .cs-unknown { grid-area: 1 / 3; font-size: var(--text-xs) }
+  .cs-event > :is(time, .cs-no-time, .cs-person, .cs-unknown) { margin-top: var(--space-2) }
+  .cs-description { grid-area: 2 / 2 / 3 / -1; padding-top: var(--space-1) }
+  .cs-event > svg { display: none }
+}
+@container case-detail (max-width: 380px) {
+  .cs-actions { gap: var(--space-1) }
+  .cs-assignment { gap: var(--space-2) }
+  .cs-current .cs-work { white-space: normal }
+  .cb-detail .wcm-tools .segment-control.is-sm button { padding-inline: 6px }
+}

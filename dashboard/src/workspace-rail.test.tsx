@@ -800,6 +800,31 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.queryByRole('menuitem', { name: '交接到新会话…' })).toBeNull()
   })
 
+  it('distinguishes the project coordinator and specialist by icon without repeated role badges', () => {
+    const base: ResidentAgent = {
+      id: 'lead', name: '青禾', scope: 'project', projectId: project.id, ownerId: project.ownerId, roleKind: 'router',
+      enabled: true, sortOrder: 0, epoch: 1, createdAt: project.createdAt, updatedAt: project.updatedAt,
+    }
+    const { container } = render(<WorkspaceRail {...props()} residentAgents={[
+      { ...base, id: 'other', name: '分发助手', sortOrder: 2 },
+      { ...base, id: 'worker', name: '林屿', roleKind: 'specialist', sortOrder: 1 },
+      base,
+    ]} />)
+    const lead = screen.getByRole('button', { name: '青禾' })
+    const worker = screen.getByRole('button', { name: '林屿' })
+    expect(lead.querySelector('.nav-tree-icon .lucide-network')).toBeTruthy()
+    expect(worker.querySelector('.nav-tree-icon .lucide-bot')).toBeTruthy()
+    expect(description(lead)).toContain('项目总控 · 状态：待命')
+    expect(description(worker)).toContain('领域专家 · 状态：待命')
+    expect(container.querySelector('.resident-role-tag')).toBeNull()
+    const search = screen.getByLabelText('搜索工作区')
+    fireEvent.change(search, { target: { value: '分发助手' } })
+    expect(description(screen.getByRole('button', { name: '分发助手' }))).toContain('路由分发')
+    fireEvent.change(search, { target: { value: '总控' } })
+    expect(screen.getByRole('button', { name: '青禾' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '分发助手' })).toBeNull()
+  })
+
   it('pins multi-level project resident agents above ordinary sessions, deduplicates activeSessionId, nests child workers beneath the agent, and isolates system guardians to site admins', async () => {
     const routerActiveSession: Session = {
       ...firstSession,

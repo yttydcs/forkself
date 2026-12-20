@@ -41,6 +41,7 @@ type boardResponse struct {
 	Partial bool                  `json:"partial,omitempty"`
 	Next    string                `json:"next,omitempty"`
 	Cases   []k.BoardCase         `json:"cases"`
+	Recent  []k.BoardActivity     `json:"recent,omitzero"`
 	Budget  sessions.BudgetStatus `json:"budget"`
 }
 
@@ -146,6 +147,7 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 		err = pgutil.WithTransaction(ctx, h.Mutation.Pool, func(ctx context.Context, tx pgx.Tx) error {
 			if op == "board" {
 				var cases []k.BoardCase
+				var recent []k.BoardActivity
 				var next string
 				var e error
 				q := r.URL.Query()
@@ -159,7 +161,11 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 					}
 					cases, next, e = work.BoardPageTx(ctx, tx, a, project, q.Get("after"), q.Get("status"), q.Get("query"), limit)
 				case "":
-					cases, e = work.BoardTx(ctx, tx, a, project)
+					if q.Get("include") == "recent" {
+						cases, recent, e = work.ProjectBoardTx(ctx, tx, a, project)
+					} else {
+						cases, e = work.BoardTx(ctx, tx, a, project)
+					}
 				default:
 					return invalid("Use list or budget")
 				}
@@ -173,7 +179,7 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 					return e
 				}
 				budget, e := h.Sessions.Budget(ctx, a.UserID, project)
-				out = boardResponse{Cases: cases, Budget: budget, Partial: q.Get("view") != "", Next: next}
+				out = boardResponse{Cases: cases, Recent: recent, Budget: budget, Partial: q.Get("view") != "", Next: next}
 				return e
 			}
 			var d k.BoardDetail

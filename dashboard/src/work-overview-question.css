@@ -15,6 +15,12 @@
 .work-question-copy strong { font-size: var(--text-base); font-weight: 600 }
 .work-question-form { overflow-wrap: anywhere }
 .work-question-form p { white-space: pre-wrap }
+.work-question-list button {
+  display: grid; width: 100%; text-align: left; gap: var(--space-1); padding: var(--space-3);
+  border: 0; border-radius: var(--radius); background: transparent; overflow-wrap: anywhere;
+}
+.work-question-list button:hover { background: var(--surface-subtle) }
+.work-question-list span { font-size: var(--text-sm); color: var(--muted-foreground) }
 @media (max-width: 767px) {
   .work-question { padding: var(--space-4); gap: var(--space-2) }
   .work-question-icon { display: none }

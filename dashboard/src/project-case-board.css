@@ -1,5 +1,6 @@
 .new-chat-page.cb-home {
-  --cb-width: var(--measure-settings);
+  --cb-width: var(--measure-overview);
+  background: var(--background);
   --cb-gutter: max(var(--space-4), (100% - var(--cb-width)) / 2);
   padding: 0;
   overflow: hidden;
@@ -11,13 +12,15 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable both-edges;
-  mask-image: linear-gradient(black calc(100% - 12px), transparent);
+  container: project-home / size;
 }
 .cb-scroll:focus-visible { outline: 2px solid var(--border-strong); outline-offset: -2px }
-.cb-overview { padding-block: clamp(16px, 3vh, 32px) 20px }
-.cb-project { display: flex; align-items: center; gap: 12px; margin-bottom: 18px }
-.cb-project h2 { margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-display); font-weight: 600; letter-spacing: -0.02em }
-.cb-project .button { color: var(--muted-foreground); flex-shrink: 0 }
+.cb-overview { display: flex; flex-direction: column; height: 100%; padding-top: var(--space-4) }
+.cb-overview > .cb { flex: 1; min-height: 0 }
+.cb-overview > .cb > :not(.cb-activity) { flex: none }
+.cb-project { display: flex; align-items: center; gap: 12px; margin-bottom: 14px }
+.cb-project h2 { margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 19px; font-weight: 600; letter-spacing: -0.02em }
+.cb-project .button { margin-left: auto; color: var(--muted-foreground); flex-shrink: 0 }
 .cb-home > .new-chat-center {
   flex: none;
   margin: 0;
@@ -29,10 +32,7 @@
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable both-edges;
 }
-.cb-home .new-chat-header h2 { font-size: 16px; font-weight: 550; letter-spacing: 0 }
-.cb { container: board / inline-size; display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0, 1fr); font-size: 13px }
-.cb-heading { margin: 0; font-size: 16px; font-weight: 600 }
-.cb-home .cb-heading { font-size: var(--text-title); line-height: 1.4 }
+.cb { container: board / inline-size; display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; font-size: var(--text-base) }
 .cb-room { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; overflow: hidden }
 .cb-room-header { display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-3); height: var(--page-header-height); flex: none; border-bottom: 1px solid var(--border) }
 .cb-room-header > .button { min-width: 0 }
@@ -75,64 +75,21 @@
   .cb-headline h1 { grid-column: 1 / -1; font-size: var(--text-title); line-height: var(--leading-title) }
   .cb-summary { margin-top: var(--space-2); gap: var(--space-2) var(--space-4) }
 }
-.cb-line, .cb-tools, .cb-card-title, .cb-status, .cb-meta, .cb-meta > span { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.cb-line, .cb-tools { flex-wrap: wrap }
-.cb-line > :first-child, .cb-tools > :first-child { margin-right: auto; min-width: 0 }
-.cb-list { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
-.cb-search { width: 12rem; min-width: 0 }
-.cb-card:only-child { grid-column: 1 / -1 }
-.cb-list > p { grid-column: 1 / -1; text-align: center; color: var(--muted-foreground); padding: 36px 8px; margin: 0 }
-.cb-card { display: flex; min-width: 0 }
-.cb-main {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  width: 100%;
-  min-width: 0;
-  padding: var(--space-4);
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  transition: background-color 120ms, border-color 120ms;
-}
-.cb-main:hover, .cb-main:focus-visible { background: var(--surface-subtle); border-color: var(--border-strong) }
-.cb-card-title { justify-content: space-between; gap: 12px; align-items: baseline }
-.cb-card-title strong { overflow-wrap: anywhere; min-width: 0; font-size: var(--text-body); line-height: var(--leading-body); font-weight: 600 }
+.cb-line, .cb-status { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.cb-line { flex-wrap: wrap }
+.cb-line > :first-child { margin-right: auto; min-width: 0 }
 .cb-status { white-space: nowrap; flex: none; gap: 5px; color: var(--muted-foreground); font-size: 12px }
 .cb-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong) }
 .cb-status-active::before, .cb-status-succeeded::before { background: var(--success) }
 .cb-status-paused::before { background: var(--warning) }
-.cb-meta { margin-top: auto; padding-top: var(--space-1); gap: var(--space-3); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted-foreground) }
-.cb-meta > span { gap: 5px }
-.cb-meta > span:first-of-type { flex-shrink: 0 }
-.cb-meta > span + span { margin-left: auto }
-.cb-meta svg { flex-shrink: 0 }
-.cb-meta > span > span { overflow-wrap: anywhere }
-.cb-meta { flex-wrap: wrap }
 .cb-priority { color: var(--muted-foreground); font-weight: 500; flex: none; white-space: nowrap }
 .cb-P0 { color: var(--destructive) }
 .cb-P1 { color: var(--warning) }
 .cb-modal > fieldset { border: none; margin: 0; min-width: 0; padding: 0 }
 .cb-modal > fieldset > .notice { margin: 16px 20px 0 }
 .cb-line, .cb-detail { overflow-wrap: anywhere }
-@container board (max-width: 650px) {
-  .cb-list { grid-template-columns: minmax(0,1fr); gap: 10px }
-  .cb-tools { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 8px }
-  .cb-tools > .button-primary { grid-area: 1 / 2 / 2 / -1; justify-self: end }
-  .cb-tools > .button-quiet, .cb-tools > .action-menu { grid-row: 2; justify-self: end }
-  .cb-search { grid-area: 2 / 1; width: 100%; min-height: var(--control-md) }
-  .cb-search input { width: 100% }
-  .cb-main { padding: 14px }
-  .cb-meta { gap: var(--space-2) }
-}
 @media (max-width: 480px) {
   .new-chat-page.cb-home { --cb-gutter: 10px }
-  .cb-scroll, .cb-home > .new-chat-center { scrollbar-width: thin }
   .cb-overview { padding-top: 16px }
   .cb-project { margin-bottom: 10px }
   .cb-project h2 { font-size: var(--text-title) }

@@ -21,10 +21,8 @@ func (s Collaboration) BoardPageTx(ctx context.Context, tx pgx.Tx, a Actor, proj
 	default:
 		return nil, "", invalid("Unknown case status")
 	}
-	cases, err := workRows[BoardCase](ctx, tx, caseFields+`null::text[],
- (select count(*) from aib_work_tasks where case_id=c.id),
- (select count(*) from aib_work_tasks where case_id=c.id and state='done'),0,0,'',c.updated_at
- from aib_work_cases c where c.project_id=$1 and c.id>$2 and ($3='' or c.status=$3)
+	cases, err := workRows[BoardCase](ctx, tx, caseFields+`null::text[],`+boardTotals+`
+ where c.project_id=$1 and c.id>$2 and ($3='' or c.status=$3)
  and ($4='' or strpos(lower(c.id||' '||c.title||' '||c.objective),lower($4))>0)
  order by c.id limit $5`, project, after, status, strings.TrimSpace(query), limit+1)
 	if err != nil {
@@ -82,12 +80,11 @@ func (s Collaboration) FocusTx(ctx context.Context, tx pgx.Tx, a Actor, id strin
 }
 
 func caseHeader(ctx context.Context, tx pgx.Tx, id string, counts bool) (BoardCase, error) {
-	totals := "0,0"
+	query := lockedCaseFields + " from aib_work_cases c"
 	if counts {
-		totals = `(select count(*) from aib_work_tasks where case_id=c.id),
- (select count(*) from aib_work_tasks where case_id=c.id and state='done')`
+		query = caseFields + "null::text[]," + boardTotals
 	}
-	cases, e := workRows[BoardCase](ctx, tx, caseFields+"null::text[],"+totals+`,0,0,'',c.updated_at from aib_work_cases c where c.id=$1`, id)
+	cases, e := workRows[BoardCase](ctx, tx, query+" where c.id=$1", id)
 	if e != nil {
 		return BoardCase{}, e
 	}

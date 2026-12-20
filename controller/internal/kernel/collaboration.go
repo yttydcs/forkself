@@ -18,10 +18,18 @@ const caseFields = `select c.created_by,c.id,c.project_id,c.title,c.objective,c.
  coalesce(c.owner_session_id,''),coalesce(c.source_session_id,''),coalesce(c.workspace_id,''),coalesce(c.parent_case_id,''),`
 
 const boardSelect = caseFields + `
- array(select session_id from aib_work_sessions where case_id=c.id order by joined_at,session_id),
- (select count(*) from aib_work_tasks where case_id=c.id),
- (select count(*) from aib_work_tasks where case_id=c.id and state='done'),0,0,'',c.updated_at
- from aib_work_cases c`
+ array(select session_id from aib_work_sessions where case_id=c.id order by joined_at,session_id),` + boardTotals
+
+// Sum all progress indicators in one pass over this Case's tasks. Canceled
+// work and repair findings still contribute to the original raw counters.
+const boardTotals = `totals.*,0,0,'',c.updated_at from aib_work_cases c
+ cross join lateral (select count(*),count(*) filter(where state='done'),
+ count(*) filter(where origin_review_id is null and state<>'canceled'),
+ count(*) filter(where origin_review_id is null and state='done'),
+ count(*) filter(where origin_review_id is not null and state='done')
+ from aib_work_tasks where case_id=c.id) totals`
+
+const lockedCaseFields = caseFields + `null::text[],0,0,0,0,0,0,0,'',c.updated_at`
 
 func workRows[T any](ctx context.Context, tx pgx.Tx, q string, args ...any) ([]T, error) {
 	rows, e := tx.Query(ctx, q, args...)
@@ -88,7 +96,13 @@ func (s Collaboration) DetailTx(ctx context.Context, tx pgx.Tx, a Actor, id stri
 	if _, e := tx.Exec(ctx, `select id from aib_work_cases where id=$1 for share`, id); e != nil {
 		return BoardDetail{}, e
 	}
-	return detail(ctx, tx, id)
+	d, err := detail(ctx, tx, id)
+	// The web timeline is read-only. In particular, do not rescan the
+	// Case's history while a full mutation result holds the write lock.
+	if err == nil && webBoardReader(a) && len(d.Tasks) != 0 {
+		err = boardTimes(ctx, tx, &d)
+	}
+	return d, err
 }
 
 // All mutations lock the same case row before examining task and review generations.

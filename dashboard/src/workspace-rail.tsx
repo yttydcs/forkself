@@ -1,9 +1,9 @@
 import { Component, createRef, memo, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, LayoutDashboard, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, LayoutDashboard, MessageSquare, Monitor, Network, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
-import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
+import { residentAgentRoleKindLabels } from './types'
 import type { OpenPlacement, Resource } from './workspace-state'
 import { ActionMenu, Button, ContextMenu, statusNames } from './ui'
 import type { ActionMenuItem } from './ui'
@@ -365,8 +365,10 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     }
   }
 
+  const projectCoordinatorIds = new Set<string>()
   function residentAgentSelfMatches(agent: ResidentAgent): boolean {
     if (!hasQuery) return true
+    if (projectCoordinatorIds.has(agent.id) && '项目总控'.includes(query)) return true
     const activeSession = effectiveSessionByAgentId.get(agent.id)?.session
     const activeMatches = activeSession ? sessionMatches(activeSession, machineMap.get(activeSession.machineId)) : false
     if (activeMatches) return true
@@ -432,6 +434,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   const visibleProjectGroups = visibleProjects.flatMap((project) => {
     const projectAgents = projectAgentsByProject.get(project.id) ?? []
     const projectAgentTree = buildResidentAgentTree(projectAgents)
+    // Resolve the first root router before filtering, so search cannot promote a different router.
+    const coordinator = projectAgentTree.find(({ agent }) => !agent.parentAgentId && agent.roleKind === 'router')
+    if (coordinator) projectCoordinatorIds.add(coordinator.agent.id)
     const matchingAgentTree = filterResidentTree(projectAgentTree)
     const projectSessions = activeSessions.filter(
       (session) => session.projectId === project.id && !claimedByResidentSessionIds.has(session.id),
@@ -581,6 +586,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({
 
   function renderResidentAgentNode(node: ResidentAgentTreeNode, keyPrefix: string): ReactNode {
     const { agent, children } = node
+    const isCoordinator = projectCoordinatorIds.has(agent.id)
+    const roleLabel = isCoordinator ? '项目总控' : residentAgentRoleKindLabels[agent.roleKind]
     const resolved = effectiveSessionByAgentId.get(agent.id)
     const activeSession = resolved?.session
     const effectiveSessionId = resolved?.sessionId
@@ -626,7 +633,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         label={agent.name}
         ariaLabel={agent.name}
         ariaDescribedBy={descId}
-        icon={<ResidentRoleIcon roleKind={agent.roleKind} size={14} />}
+        icon={isCoordinator ? <Network size={14} aria-hidden="true" /> : <ResidentRoleIcon roleKind={agent.roleKind} size={14} />}
         selected={isSelected}
         muted={!agent.enabled}
         onSelect={() => openResidentAgent(agent)}
@@ -643,17 +650,12 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             {isCircuitBroken ? (
               <span className="resident-alert-tag is-broken">已熔断</span>
             ) : null}
-            {!isCircuitBroken ? (
-              <span className={`resident-role-tag is-${agent.roleKind}`} aria-hidden="true">
-                {residentAgentRoleKindShortLabels[agent.roleKind]}
-              </span>
-            ) : null}
             {agent.enabled && isHibernated && !isCircuitBroken ? (
               <span className="resident-hibernated-tag" aria-hidden="true">休眠</span>
             ) : null}
             {!agent.enabled ? <span className="resident-paused-tag" aria-hidden="true">已暂停</span> : null}
             <span className="sr-only" id={descId}>
-              {residentAgentRoleKindLabels[agent.roleKind]} · {agent.enabled ? `状态：${statusSummary}` : '已暂停'}{unread ? ' · 有未读结果' : ''}
+              {roleLabel} · {agent.enabled ? `状态：${statusSummary}` : '已暂停'}{unread ? ' · 有未读结果' : ''}
             </span>
           </>
         }

@@ -39,6 +39,11 @@ describe('optional result sequence compatibility', () => {
 })
 
 describe('Controller boundary', () => {
+  it('distinguishes a suspended account from the automated wake circuit breaker', () => {
+    expect(parseSession(session).accountFailureHold).toBeUndefined()
+    expect(parseSession({ ...session, accountFailureHold: true, circuitBroken: false })).toMatchObject({ accountFailureHold: true, circuitBroken: false })
+    expect(() => parseSession({ ...session, accountFailureHold: 'yes' })).toThrow(ApiError)
+  })
   it('only accepts root HTTP origins without embedded credentials', () => {
     expect(normalizeOrigin(' https://agents.example.com/ ')).toBe('https://agents.example.com')
     for (const origin of ['javascript:alert(1)', 'https://user:secret@agents.example.com', 'https://agents.example.com/api', 'https://agents.example.com?token=private', 'invalid']) expect(() => normalizeOrigin(origin)).toThrow()

@@ -74,13 +74,13 @@
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
+  background-color: var(--scrollbar-hidden, var(--scrollbar-thumb));
   border-radius: 999px;
   border: 3px solid transparent;
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
+  background-color: var(--scrollbar-hidden, var(--scrollbar-thumb-hover));
   border-width: 2px;
 }
 *::-webkit-scrollbar-thumb:active {
@@ -94,6 +94,13 @@
   display: none;
   width: 0;
   height: 0;
+}
+@media (any-hover: hover) and (forced-colors: none) {
+  @supports (-moz-appearance: none) {
+    *:not(:hover) { scrollbar-color: transparent transparent }
+  }
+  *:not(:hover) { --scrollbar-hidden: transparent }
+  *:hover { --scrollbar-hidden: initial }
 }
 [hidden] { display: none !important }
 @layer base {
@@ -489,6 +496,7 @@
   display: grid;
   gap: 8px;
 }
+.workspace-rail:not(.rail-collapsed) .rail-global-actions > .button { justify-content: flex-start; padding-inline: 8px }
 .rail-create-button { width: 100%; min-height: 36px; font-weight: 600 }
 .rail-collapsed-search { width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 8px; justify-content: center }
 

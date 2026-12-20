@@ -1,22 +1,18 @@
 import { useId, useMemo, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { ArrowUpRight, Check, Clock3, Eye, GitFork, Play, Plus, UserRound } from 'lucide-react'
+import { ArrowUpRight, Eye, GitFork, Plus, UserRound } from 'lucide-react'
 import type { BoardDetail } from './case-board-contract'
+import { CasePerson } from './case-person'
 import type { Session } from './types'
 import { Button, Notice, SegmentedControl } from './ui'
 import './work-case-map.css'
 
 type Task = BoardDetail['tasks'][number]
 type SessionLinks = { sessions: ReadonlyMap<string, Session>; onOpenSession: (id: string) => void; onOpenTask: (id: string) => void }
-type Props = SessionLinks & { detail: BoardDetail; decisions?: ReactNode; onCreate?: () => void }
+type Props = SessionLinks & { detail: BoardDetail; decisions?: ReactNode; timeline?: ReactNode; onCreate?: () => void }
 
 export const taskStates = { open: '待处理', working: '执行中', in_review: '复查中', changes_requested: '需修改', done: '已完成', canceled: '已取消' }
-const columns = [
-  { state: 'open', icon: Clock3 },
-  { state: 'working', icon: Play },
-  { state: 'in_review', icon: Eye },
-  { state: 'done', icon: Check },
-] as const
+const columns = ['open', 'working', 'in_review', 'done'] as const
 
 function TaskCard({ task, tasks, sessions, onOpenSession, onOpenTask, inGraph, reviewers }: SessionLinks & {
   task: Task
@@ -25,7 +21,8 @@ function TaskCard({ task, tasks, sessions, onOpenSession, onOpenTask, inGraph, r
   reviewers?: ReadonlySet<string>
 }) {
   const session = task.assigneeSessionId ? sessions.get(task.assigneeSessionId) : undefined
-  const dependencies = [...new Set(task.dependsOn)].map(id => tasks.get(id)?.title ?? '任务不可用')
+  const dependencies = [...new Set(task.dependsOn)].filter(id => inGraph || tasks.get(id)?.state !== 'done')
+    .map(id => tasks.get(id)?.title ?? '任务不可用')
   return <article className="wcm-card" aria-label={task.title} data-state={task.state}>
     {(inGraph || task.state === 'changes_requested') && <span className="wcm-state">{taskStates[task.state]}</span>}
     <button type="button" className="wcm-open" aria-haspopup="dialog" title={inGraph ? task.title : undefined} onClick={() => onOpenTask(task.id)}>
@@ -33,22 +30,25 @@ function TaskCard({ task, tasks, sessions, onOpenSession, onOpenTask, inGraph, r
     </button>
     {dependencies.length > 0 && (inGraph
       ? <span className="wcm-parents">前置任务为{dependencies.join('、')}</span>
-      : <span className="wcm-deps" title={dependencies.join('、')}><GitFork size={14} />有前置任务</span>)}
+      : <span className="wcm-deps" title={dependencies.join('、')}><GitFork size={14} />等待 {dependencies.length} 项前置任务</span>)}
     <div className="wcm-assignment">
       {reviewers?.size ? [...reviewers].map(id => {
         const reviewer = sessions.get(id)
         return reviewer
           ? <button key={id} type="button" className="wcm-session" aria-label={`打开复查会话 ${reviewer.title}`} onClick={() => onOpenSession(id)}>
-            <Eye size={14} /><span>{reviewer.title}</span><ArrowUpRight size={14} />
+            <CasePerson name={reviewer.title} /><ArrowUpRight size={14} />
           </button>
           : <span key={id} className="wcm-session"><Eye size={14} />复查会话不可用</span>
       }) : session ? (
         <button type="button" className="wcm-session" aria-label={`打开执行会话 ${session.title}`} onClick={() => onOpenSession(session.id)}>
-          <UserRound size={14} /><span>{session.title}</span><ArrowUpRight size={14} />
+          {inGraph ? <><UserRound size={14} /><span>{session.title}</span></> : <CasePerson name={session.title} />}
+          <ArrowUpRight size={14} />
         </button>
       ) : <span className="wcm-session"><UserRound size={14} />{task.assigneeSessionId ? '会话不可用' : '待指派'}</span>}
       {session && task.state === 'working' && (session.hibernated || session.status === 'idle') &&
-        <span className="wcm-state wcm-inactive">{session.hibernated ? '会话已休眠' : '会话空闲'}</span>}
+        <span className="wcm-state wcm-inactive">{session.accountFailureHold ? '账号受限' : session.hibernated ? '会话已休眠' : '会话空闲'}</span>}
+      {!inGraph && task.state === 'working' && session?.status === 'running' && !session.hibernated &&
+        <span className="cs-live">运行中</span>}
     </div>
   </article>
 }
@@ -69,11 +69,11 @@ function TaskBoard({ tasks, reviews, ...links }: TaskView & Pick<BoardDetail, 'r
   const card = (task: Task) => <TaskCard key={task.id} task={task} tasks={tasks} reviewers={pending.get(task.id)} {...links} />
   return <>
     <div className="wcm-board">
-      {columns.map(({ state, icon: Icon }) => {
+      {columns.map(state => {
         const group = items.filter(task => task.state === state || (state === 'open' && task.state === 'changes_requested'))
         if (!group.length) return null
         return <section key={state} aria-label={taskStates[state]} className="wcm-column" data-state={state}>
-          <h4><Icon size={16} />{taskStates[state]}</h4>
+          <h4>{taskStates[state]}<span>{group.length}</span></h4>
           {group.map(card)}
         </section>
       })}
@@ -220,20 +220,21 @@ function TaskGraph({ tasks, reviews, ...links }: TaskView & Pick<BoardDetail, 'r
   </>
 }
 
-export function WorkCaseMap({ detail, decisions, onCreate, ...links }: Props) {
-  const [view, setView] = useState<'board' | 'graph' | 'decisions'>('board')
+export function WorkCaseMap({ detail, decisions, timeline, onCreate, ...links }: Props) {
+  const [view, setView] = useState<'board' | 'graph' | 'decisions' | 'timeline'>(timeline ? 'timeline' : 'board')
   const tasks = useMemo(() => new Map(detail.tasks.map(task => [task.id, task])), [detail.tasks])
   if (tasks.size !== detail.tasks.length) return <Notice tone="error">任务记录重复，请刷新后重试。</Notice>
   return <section className="work-case-map" aria-label="任务视图">
     <div className="wcm-tools">
       <SegmentedControl size="sm" ariaLabel="切换任务视图" value={view} onChange={setView} options={[
+        ...(timeline ? [{ value: 'timeline' as const, label: '交付时间线' }] : []),
         { value: 'board', label: '看板' },
         { value: 'graph', label: '依赖图' },
         ...(decisions ? [{ value: 'decisions' as const, label: '决策记录' }] : []),
       ]} />
       {onCreate && view !== 'decisions' && <Button variant="primary" size="sm" onClick={onCreate}><Plus size={14} />新建任务</Button>}
     </div>
-    {view === 'decisions' ? decisions : !tasks.size ? <div className="wcm-empty">尚未拆分任务。</div>
+    {view === 'timeline' ? timeline : view === 'decisions' ? decisions : !tasks.size ? <div className="wcm-empty">尚未拆分任务。</div>
       : view === 'board' ? <TaskBoard tasks={tasks} reviews={detail.reviews} {...links} /> : <TaskGraph tasks={tasks} reviews={detail.reviews} {...links} />}
   </section>
 }

@@ -4,7 +4,7 @@ import type { PlatformApi } from './api'
 import { parseMessageInteraction } from './message-contract'
 import { ToastProvider } from './toast'
 import type { Project } from './types'
-import { WorkOverviewQuestion } from './work-overview-question'
+import { ProjectQuestions, WorkOverviewQuestion } from './work-overview-question'
 
 const now = '2026-12-16T00:00:00Z'
 const projects: Project[] = [{ id: 'p1', name: '研发', myRole: 'owner', ownerId: 'me', createdAt: now, updatedAt: now }]
@@ -30,6 +30,28 @@ describe('work overview questions', () => {
     }
   })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('counts only this project’s human questions and replies to the selected message', async () => {
+    const selected = { ...item, id: 'second', title: '先发布哪个版本？' }
+    const list = vi.fn().mockResolvedValue({ interactions: [
+      item, selected, { ...item, id: 'foreign', projectId: 'p2' }, { ...item, id: 'permission', requestRef: 'devperm_1' },
+      { ...item, id: 'owner', caseStage: 'case_owner' },
+    ], openCount: 5 })
+    const respond = vi.fn().mockResolvedValue({ outcome: 'won' })
+    const api = { currentUser: { id: 'me' }, listMessageInteractions: list, respondMessageInteraction: respond } as unknown as PlatformApi
+    render(<ProjectQuestions api={api} project={projects[0]}>{({ count, open }) =>
+      <button type="button" onClick={open}>待确认 {count}</button>}
+    </ProjectQuestions>)
+    fireEvent.click(await screen.findByRole('button', { name: '待确认 2' }))
+    expect(list).toHaveBeenCalledWith({ scope: 'project', projectId: 'p1', status: 'open', limit: 200 }, expect.any(AbortSignal))
+    fireEvent.click(screen.getByText(selected.title))
+    expect(screen.queryByText(item.title)).toBeNull()
+    fireEvent.change(screen.getByLabelText('你的回复'), { target: { value: '先发 v1' } })
+    list.mockResolvedValue({ interactions: [item], openCount: 1 })
+    fireEvent.click(screen.getByRole('button', { name: '发送回复' }))
+    await screen.findByRole('button', { name: '待确认 1' })
+    expect(respond).toHaveBeenCalledExactlyOnceWith('second', { via: 'web', answerText: '先发 v1' })
+  })
 
   it('does not offer tool approval, non-text, expired, foreign, or un-escalated requests', async () => {
     const { list, view } = fixture([
