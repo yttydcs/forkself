@@ -146,6 +146,7 @@ func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, ne
 		f.StringVar(&cmd.objectiveFile, "objective-file", "", "objective text file or -")
 		field("workspace", "workspaceId", "workspace ID", true, false)
 		field("owner-session", "ownerSessionId", "owner session ID", true, false)
+		field("owner-resident", "ownerResidentId", "follow a project resident across handovers", true, false)
 		field("parent-case", "parentCaseId", "parent case ID", true, false)
 	case "case ask":
 		field("text", "summary", "business question for the current Case owner", false, true)
@@ -164,7 +165,10 @@ func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, ne
 		cmd.versioned = true
 		cmd.body["action"] = strings.ReplaceAll(action, "-", "_")
 		field("reason", "reason", "reason for the action", false, false)
-		if action == "add-session" || action == "assign-owner" || action == "assign" {
+		if action == "assign-owner" {
+			field("session", "sessionId", "pin owner session ID", true, false)
+			field("owner-resident", "ownerResidentId", "follow a project resident across handovers", true, false)
+		} else if action == "add-session" || action == "assign" {
 			session()
 		}
 	case "task create":
@@ -207,6 +211,12 @@ func (cmd *caseCommand) prepare(domain, op string, seen map[string]bool, in io.R
 			return errors.New("provide a positive --assignment-rev")
 		}
 		cmd.body["assignmentRev"] = cmd.assignmentRev
+	}
+	if op == "case create" && seen["owner-session"] && seen["owner-resident"] {
+		return errors.New("choose --owner-session or --owner-resident")
+	}
+	if op == "case assign-owner" && seen["owner-resident"] == seen["session"] {
+		return errors.New("provide exactly one of --session or --owner-resident")
 	}
 	if seen["priority"] {
 		switch cmd.body["priority"] {

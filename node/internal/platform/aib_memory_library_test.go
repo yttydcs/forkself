@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -9,6 +10,32 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestAIBMemoryScopes(t *testing.T) {
+	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
+	t.Setenv("AIB_PROJECT_ID", "project_default")
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != "GET" || r.URL.RequestURI() != "/api/v1/memory/scopes" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"scopes":[{"scope":"library","libraryId":"memlib_hidden","canWrite":false}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	var out bytes.Buffer
+	if err := RunAIB(t.Context(), []string{"memory", "scopes"}, strings.NewReader(""), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "memlib_hidden") || !strings.Contains(out.String(), "canWrite") {
+		t.Fatalf("library ID or access missing: %s", out.String())
+	}
+	if err := RunAIB(t.Context(), []string{"memory", "scopes", "--project", "another"}, strings.NewReader(""), io.Discard); err == nil || requests != 1 {
+		t.Fatal("scopes should only describe the active identity")
+	}
+}
 
 func TestAIBMemoryLibrarySelection(t *testing.T) {
 	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))

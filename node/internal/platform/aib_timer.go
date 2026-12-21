@@ -13,10 +13,12 @@ func runAIBTimer(ctx context.Context, action string, args []string, out io.Write
 	fs := flag.NewFlagSet("forkself timer "+action, flag.ContinueOnError)
 	fs.SetOutput(out)
 	format := fs.String("format", "compact", "compact or json output")
-	var id, message, at, after, cron, tz string
+	var id, message, at, after, cron, tz, mode, handoff string
 	switch action {
 	case "create":
 		fs.StringVar(&message, "message", "", "message to send when due")
+		fs.StringVar(&mode, "mode", "wake", "wake this session or role, run isolated, or start a child with explicit context")
+		fs.StringVar(&handoff, "context", "", "child only: explicit handoff text, up to 8192 bytes")
 		fs.StringVar(&at, "at", "", "one-time RFC3339 timestamp")
 		fs.StringVar(&after, "after", "", "one-time delay, e.g. 30m")
 		fs.StringVar(&cron, "cron", "", "recurring five-field cron expression")
@@ -61,6 +63,23 @@ func runAIBTimer(ctx context.Context, action string, args []string, out io.Write
 		if tz != "" {
 			input["tz"] = tz
 		}
+		switch mode {
+		case "wake", "isolated":
+			if handoff != "" {
+				return errors.New("only --mode child accepts --context")
+			}
+		case "child":
+			handoff = strings.TrimSpace(handoff)
+			if handoff == "" || len(handoff) > 8192 {
+				return errors.New("--mode child requires --context of 1 to 8192 bytes")
+			}
+			input["context"] = handoff
+		default:
+			return errors.New("--mode must be wake, isolated, or child")
+		}
+		if mode != "wake" {
+			input["executionMode"] = mode
+		}
 		body = input
 	case "list":
 		method = "GET"
@@ -76,7 +95,7 @@ func runAIBTimer(ctx context.Context, action string, args []string, out io.Write
 		return err
 	}
 	if !strings.HasPrefix(cred.Token, "asess_") {
-		return errors.New("timers require a project Session credential")
+		return errors.New("timers require a personal or project Session credential")
 	}
 	client, err := newAIBClient(cred)
 	if err != nil {

@@ -28,6 +28,7 @@ Usage:
   forkself workspace info|diff|checkout [--format compact|json]
       checkout initializes an empty workspace using the configured project Git repositories.
   forkself workspace fork --name NAME [--branch BRANCH] [--format compact|json]
+  forkself memory scopes    (list accessible project, personal and library IDs with permissions)
   forkself memory index [--project ID | --library ID | --global]
   forkself memory tree [--project ID | --library ID | --global] [--root ID] [--depth N] [--tag TAG] [--headings]
   forkself memory search --query TEXT [--project ID | --library ID | --global] [--subtree ID] [--expand-links 0|1]
@@ -49,12 +50,18 @@ Usage:
   forkself case list [--project ID] [--status STATUS] [--query TEXT] [--limit N] [--after CASE_ID]
   forkself case budget [--project ID] (read only; change user and project limits in the Dashboard)
   forkself case create --title TEXT (--objective TEXT | --objective-file PATH) [--project ID] [--workspace ID]
-      [--owner-session ID] [--parent-case ID] [--priority P0..P3] [--max-sessions 0..128]
+      [--owner-session ID | --owner-resident ID] [--parent-case ID] [--priority P0..P3] [--max-sessions 0..128]
   forkself case show|work|summary CASE_ID
   forkself case focus CASE_ID [--view mine|ready|tasks] [--limit N] [--after TASK_ID]
   forkself timer create --message TEXT (--at RFC3339 | --after DURATION | --cron EXPR --tz ZONE)
+      [--mode wake|isolated|child] [--context TEXT (child only, 8192 bytes max)]
+  forkself project list [--query TEXT]  (authorized personal router)
+  forkself project send PROJECT_ID --message TEXT
+  forkself project reply REQUEST_ID --message TEXT  (recipient only)
   forkself resident list
   forkself resident create --name TEXT --instructions TEXT
+  forkself resident promote [SESSION_ID|self] --name TEXT --instructions TEXT
+      Keeps the existing conversation. Defaults to the current session.
   forkself resident ensure ROLE_ID
   forkself timer list
   forkself timer pause|resume|cancel TIMER_ID
@@ -68,7 +75,8 @@ Usage:
       User and project limits default to 0 (unlimited). New Cases default to 5.
       Set 0 to remove the Case cap. Any configured user and project limits still apply.
   forkself case join|pause|resume|cancel|finalize CASE_ID [--reason TEXT]
-  forkself case add-session|assign-owner CASE_ID --session ID [--reason TEXT]
+  forkself case add-session CASE_ID --session ID [--reason TEXT]
+  forkself case assign-owner CASE_ID (--session ID | --owner-resident ID) [--reason TEXT]
   forkself task create --case ID --title TEXT [--acceptance TEXT] [--assign ID] [--depends-on T1,T2]
       [--review SESSION] [--test SESSION] [--reviewer KEY=SESSION]...
   forkself task claim|cancel TASK_ID --case ID [--reason TEXT]
@@ -412,7 +420,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 		return runAIBGitCredential(ctx, args, in, out)
 	}
 	action := ""
-	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" || domain == "timer" || domain == "resident" || domain == "usage" {
+	if domain == "memory" || domain == "session" || domain == "auth" || domain == "skill" || domain == "device" || domain == "file" || domain == "table" || domain == "script" || domain == "event" || domain == "message" || domain == "automation" || domain == "case" || domain == "task" || domain == "review" || domain == "timer" || domain == "resident" || domain == "project" || domain == "usage" {
 		if len(args) == 0 {
 			return errors.New("missing subcommand; run forkself --help")
 		}
@@ -428,6 +436,9 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	}
 	if domain == "automation" {
 		return runAIBAutomation(ctx, action, args, in, out)
+	}
+	if domain == "project" {
+		return runAIBProject(ctx, action, args, out)
 	}
 	if domain == "usage" {
 		return runAIBUsage(ctx, action, args, out)
@@ -471,13 +482,15 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	var headings, clearParent, permanent, withSources, clearSources bool
 	from, to = -1, -1
 	if domain == "memory" {
-		f.StringVar(&project, "project", os.Getenv("AIB_PROJECT_ID"), "project ID (defaults to AIB_PROJECT_ID)")
-		f.BoolVar(&global, "global", false, "use owner's global memories")
+		if action != "scopes" {
+			f.StringVar(&project, "project", os.Getenv("AIB_PROJECT_ID"), "project ID (defaults to AIB_PROJECT_ID)")
+			f.BoolVar(&global, "global", false, "select personal memories (personal sessions only)")
+		}
 		if action == "index" || action == "tree" || action == "search" || action == "save" {
 			f.StringVar(&library, "library", "", "independent memory library ID (overrides AIB_PROJECT_ID)")
 		}
 		switch action {
-		case "index":
+		case "scopes", "index":
 		case "tree":
 			f.StringVar(&root, "root", "", "browse the subtree rooted at this memory ID")
 			f.IntVar(&depth, "depth", 6, "maximum tree levels (1..8)")
@@ -604,6 +617,8 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 			scope = "library"
 		}
 		switch action {
+		case "scopes":
+			path = "/memory/scopes"
 		case "index", "tree":
 			params := url.Values{"includeGlobal": {strconv.FormatBool(global || project == "" && library == "")}}
 			if project != "" {

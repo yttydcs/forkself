@@ -170,6 +170,8 @@ func TestAIBCaseCommands(t *testing.T) {
 		{"case configure C --max-sessions 0", manage, `{"action":"configure","maxSessions":0,"expectedVersion":9}`, "", "", true},
 		{"case configure C --priority P3 --max-sessions 1 --expected-version 5", manage, `{"action":"configure","priority":"P3","maxSessions":1,"expectedVersion":5}`, "", "", false},
 		{"case add-session C --session S", manage, `{"action":"add_session","sessionId":"S","expectedVersion":9}`, "", "", true},
+		{"case create --title Demo --objective Ship --owner-resident agt_1", "/work-cases", `{"projectId":"P","title":"Demo","objective":"Ship","ownerResidentId":"agt_1"}`, "", "", false},
+		{"case assign-owner C --owner-resident agt_1", manage, `{"action":"assign_owner","ownerResidentId":"agt_1","expectedVersion":9}`, "", "", true},
 		{"case assign-owner C --session S", manage, `{"action":"assign_owner","sessionId":"S","expectedVersion":9}`, "", "", true},
 		{"case pause C --reason stop", manage, `{"action":"pause","reason":"stop","expectedVersion":9}`, "", "", true},
 		{"case resume C", manage, `{"action":"resume","expectedVersion":9}`, "", "", true},
@@ -254,6 +256,7 @@ func TestAIBCaseRejectsInvalidArguments(t *testing.T) {
 	})
 	for _, args := range []string{
 		"case protocols", "case delegate", "case child C", "case handoff", "case events C", "case report", "case merge-back C", "case list --personal",
+		"case assign-owner C", "case assign-owner C --session S --owner-resident agt_1", "case create --title A --objective X --owner-session S --owner-resident agt_1",
 		"case list --status ready", "case list --project ../p", "case show ../c", "case create --title A", "case create --title A --objective X --objective-file -",
 		"case create --title A --objective X --priority P4", "case configure C", "case configure C --max-sessions 129", "case configure C --max-sessions -1",
 		"case add-session C", "case join C --expected-version 0", "case budget --scope project", "case budget --max-sessions 3",
