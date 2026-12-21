@@ -93,6 +93,8 @@ jobs:
       AIB_TEST_POSTGRES_DSN: postgres://ai_builder:ci-${{ github.run_id }}@127.0.0.1:5432/ai_builder?sslmode=disable
       AIB_TEST_ES_URL: http://127.0.0.1:9200
       AIB_TEST_REQUIRE_SERVICES: '1'
+      AIB_TEST_INBOX_SCALE: '100'
+      AIB_TEST_INFLIGHT: '100'
       GOMAXPROCS: '4'
     services:
       postgres:
