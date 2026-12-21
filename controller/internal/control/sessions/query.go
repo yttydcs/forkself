@@ -196,7 +196,8 @@ type ReferenceTurn struct {
 func (r *Repository) LatestReferenceTurn(ctx context.Context, view View) (int64, ReferenceTurn, error) {
 	var turn ReferenceTurn
 	var total int64
-	var failed, interrupted bool
+	var failed bool
+	var interruption string
 	err := pgutil.Executor(ctx, r.pool).QueryRow(ctx, `WITH marks AS (
 		SELECT count(*) FILTER(WHERE event_json->>'type'='user_message') AS turns,
 			coalesce(max(sequence) FILTER(WHERE event_json->>'type'='user_message'),0) AS latest,
@@ -214,18 +215,21 @@ func (r *Repository) LatestReferenceTurn(ctx context.Context, view View) (int64,
 				ORDER BY sequence DESC LIMIT 1),'') AS assistant,
 			coalesce((SELECT coalesce(nullif(event_json->>'text',''),event_json#>>'{data,message}') FROM recent
 				WHERE kind='error' ORDER BY sequence DESC LIMIT 1),'') AS error_text,
-			coalesce((SELECT kind='error' FROM recent WHERE kind IN('error','assistant_message') ORDER BY sequence DESC LIMIT 1),false) AS failed,
-			EXISTS(SELECT 1 FROM recent WHERE kind='status' AND event_json#>>'{data,status}'='interrupted') AS interrupted
+			coalesce((SELECT kind IN ('error','status') FROM recent WHERE kind IN('error','assistant_message')
+				OR kind='status' AND event_json#>>'{data,turnFailed}'='true' ORDER BY sequence DESC LIMIT 1),false) AS failed,
+			coalesce((SELECT coalesce(event_json#>>'{data,turnOutcome}', 'interrupted') FROM recent
+				WHERE kind='status' AND (event_json#>>'{data,status}'='interrupted' OR event_json#>>'{data,turnOutcome}' IN ('canceled','interrupted'))
+				ORDER BY sequence DESC LIMIT 1),'') AS interruption
 	)
 	SELECT turns+CASE WHEN initial IS NOT NULL AND (first_user IS NULL OR initial<first_user) THEN 1 ELSE 0 END,
-		left(user_text,400), left(assistant,2048), left(error_text,300), length(user_text)>400,length(assistant)>2048, failed, interrupted
-	FROM marks,body`, view.ID, view.LastSequence).Scan(&total, &turn.User, &turn.Assistant, &turn.Error, &turn.UserTruncated, &turn.AssistantTruncated, &failed, &interrupted)
+		left(user_text,400), left(assistant,2048), left(error_text,300), length(user_text)>400,length(assistant)>2048, failed, interruption
+	FROM marks,body`, view.ID, view.LastSequence).Scan(&total, &turn.User, &turn.Assistant, &turn.Error, &turn.UserTruncated, &turn.AssistantTruncated, &failed, &interruption)
 	turn.Status = "completed"
 	if failed {
 		turn.Status = "error"
 	}
-	if interrupted {
-		turn.Status = "interrupted"
+	if interruption != "" {
+		turn.Status = interruption
 	}
 	switch view.Status {
 	case "opening", "running", "closing", "waiting_permission", "interrupted", "error":

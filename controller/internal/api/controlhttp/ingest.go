@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/api"
@@ -27,11 +28,12 @@ func (h *Handler) ingestEvents(project bool) func(http.ResponseWriter, *http.Req
 			return
 		}
 		var in struct {
-			Kind       string `json:"kind"`
-			Source     string `json:"source"`
-			SenderName string `json:"senderName"`
-			Summary    string `json:"summary"`
-			DedupKey   string `json:"dedupKey"`
+			ExpiresAt  *time.Time `json:"expiresAt"`
+			Kind       string     `json:"kind"`
+			Source     string     `json:"source"`
+			SenderName string     `json:"senderName"`
+			Summary    string     `json:"summary"`
+			DedupKey   string     `json:"dedupKey"`
 		}
 		if err := decode(raw, &in); err != nil {
 			api.WriteError(w, err)
@@ -73,7 +75,7 @@ func (h *Handler) ingestEvents(project bool) func(http.ResponseWriter, *http.Req
 		}
 		out, err := h.mutation.Execute(ctx, req, user, raw, h.now(), authorize, func(ctx context.Context) (int, any, error) {
 			entry, changes, err := h.Control.Sessions.EnqueueInboxTx(ctx, tx, id, digest([]byte(in.Source+"\n"+in.DedupKey)), sessions.InboxEntry{
-				Kind: in.Kind, Source: in.Source, SenderName: in.SenderName, SenderUserID: user, Text: in.Summary}, h.now())
+				Kind: in.Kind, ExpiresAt: in.ExpiresAt, Source: in.Source, SenderName: in.SenderName, SenderUserID: user, Text: in.Summary}, h.now())
 			if err != nil {
 				return 0, nil, err
 			}

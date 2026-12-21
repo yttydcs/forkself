@@ -36,7 +36,7 @@ func timerScope(s sessions.Session) messaging.TimerScope {
 
 func (a *App) authorizeTimer(r *http.Request, h *controlhttp.Handler) (messaging.TimerScope, api.Reauthorize, error) {
 	var scope messaging.TimerScope
-	if project := r.PathValue("projectId"); project != "" {
+	if project := r.PathValue("projectId"); project != "" || strings.HasPrefix(r.Pattern, r.Method+" /api/v1/my/timers") {
 		actor, err := h.Actor(r, "")
 		if err != nil {
 			return scope, nil, err
@@ -46,6 +46,9 @@ func (a *App) authorizeTimer(r *http.Request, h *controlhttp.Handler) (messaging
 		}
 		scope.OwnerID, scope.ProjectID = actor.Principal.UserID, project
 		return scope, func(ctx context.Context, tx pgx.Tx) error {
+			if project == "" {
+				return lockMessagingScope(ctx, tx, scope.OwnerID, "personal", "")
+			}
 			return a.control.Identity.AuthorizeProjectWriteTx(ctx, tx, scope.OwnerID, project)
 		}, nil
 	}
@@ -58,7 +61,7 @@ func (a *App) authorizeTimer(r *http.Request, h *controlhttp.Handler) (messaging
 	if err != nil {
 		return scope, nil, err
 	}
-	if source.ProjectID == "" || source.CaseExecution != nil {
+	if source.CaseExecution != nil || source.ResidentScope == "system" {
 		return scope, nil, messagingDenied()
 	}
 	scope = timerScope(source)
@@ -86,7 +89,7 @@ func timerAuthorized(ctx context.Context, tx pgx.Tx, scope messaging.TimerScope)
 }
 
 func timerRecipient(ctx context.Context, tx pgx.Tx, scope messaging.TimerScope, current string) (bool, error) {
-	if err := lockMessagingScope(ctx, tx, scope.OwnerID, "project", scope.ProjectID); err != nil {
+	if err := lockMessagingScope(ctx, tx, scope.OwnerID, scope.Space(), scope.ProjectID); err != nil {
 		var denied *contract.Problem
 		if errors.As(err, &denied) && denied.Status == 403 {
 			return false, nil
@@ -99,22 +102,35 @@ func timerRecipient(ctx context.Context, tx pgx.Tx, scope messaging.TimerScope, 
 		// sessions grant. Restrict this exception to its own managed workspace.
 		err := tx.QueryRow(ctx, `SELECT a.active_session_id FROM aib_cp_resident_agents a
  JOIN aib_cp_sessions s ON s.id=a.active_session_id AND s.resident_id=a.id AND s.owner_id=a.owner_id AND s.project_id=a.project_id
- WHERE a.id=$1 AND a.owner_id=$2 AND a.project_id=$3 AND a.record->>'scope'='project' AND a.record->>'enabled'='true'
+ WHERE a.id=$1 AND a.owner_id=$2 AND a.project_id=$3 AND a.record->>'scope'=$4 AND a.record->>'enabled'='true'
  AND s.archived_at IS NULL AND s.status NOT IN ('closed','closing','error','interrupted') AND s.meta#>>'{session,caseExecution,caseId}' IS NULL
  AND (((a.record->'automationScopes' IS NULL OR a.record->'automationScopes' ? 'sessions')
  AND (s.meta->'automationScopes' IS NULL OR s.meta->'automationScopes' ? 'sessions'))
- OR (a.record->>'runtimeWorkspaceId'=s.workspace_id AND s.workspace_id<>'' AND a.record->'automationScopes'='[]'::jsonb AND s.meta->'automationScopes'='[]'::jsonb))`,
-			scope.TargetID, scope.OwnerID, scope.ProjectID).Scan(&session)
+ OR (a.record->>'runtimeWorkspaceId'=s.workspace_id AND s.workspace_id<>'' AND a.record->'automationScopes'='[]'::jsonb AND s.meta->'automationScopes'='[]'::jsonb)
+ OR ($4='personal' AND a.record->>'roleKind'='router' AND coalesce(a.record->>'parentAgentId','')=''))`,
+			scope.TargetID, scope.OwnerID, scope.ProjectID, scope.Space()).Scan(&session)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
-		return current == "" || current == session, err
-	}
-	if scope.TargetKind != "session" || (current != "" && current != session) {
+		if err != nil || current != "" && current != session {
+			return false, err
+		}
+		if !scope.StartsSession() {
+			return true, nil
+		}
+	} else if scope.TargetKind != "session" || current != "" && current != session {
 		return false, nil
 	}
 	var eligible bool
+	// A pre-promotion timer keeps its original Session target. It never follows
+	// the new role on rollover, and disabling the role still stops delivery.
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_sessions s WHERE s.id=$1 AND s.owner_id=$2 AND s.project_id=$3
- AND coalesce(s.resident_id,'')='' AND `+eligibleWorkSession+`)`, session, scope.OwnerID, scope.ProjectID).Scan(&eligible)
+ AND `+eligibleWorkSession+`
+ AND (s.resident_id IS NULL OR EXISTS (SELECT FROM aib_cp_resident_agents a WHERE a.id=s.resident_id AND a.active_session_id=s.id
+ AND a.owner_id=s.owner_id AND a.project_id=s.project_id AND a.record->>'scope'=$4 AND a.record->>'enabled'='true'
+ AND (a.record->'automationScopes' IS NULL OR a.record->'automationScopes' ? 'sessions')))
+ AND (NOT $5::boolean OR (coalesce((s.meta#>>'{session,delegationDepth}')::int,0)<4
+ AND coalesce((s.meta#>>'{session,worktree}')::boolean,false)=false
+ AND (s.project_id='' OR s.workspace_id<>''))))`, session, scope.OwnerID, scope.ProjectID, scope.Space(), scope.StartsSession()).Scan(&eligible)
 	return eligible, err
 }

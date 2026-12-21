@@ -17,8 +17,9 @@ import (
 )
 
 type Repository struct {
-	pool    *pgxpool.Pool
-	archive cipher.AEAD
+	pool                 *pgxpool.Pool
+	archive              cipher.AEAD
+	TransferResidentWork func(ctx context.Context, tx pgx.Tx, project, owner, resident, previous, next string) ([]string, error)
 }
 
 func New(pool *pgxpool.Pool, archive cipher.AEAD) *Repository {
@@ -55,7 +56,9 @@ type ContextUsage struct {
 }
 
 type Details struct {
+	AccountFailureHold    bool   `json:"accountFailureHold,omitempty"`
 	AutomationTargetScope string `json:"automationTargetScope,omitempty"`
+	ResidentManagement    bool   `json:"residentManagement,omitempty"`
 
 	CaseExecution        *CaseExecution    `json:"caseExecution,omitempty"`
 	AutomationScopes     *[]string         `json:"-"`
@@ -97,20 +100,21 @@ type Details struct {
 }
 
 type Session struct {
-	ID               string     `json:"id"`
-	OwnerID          string     `json:"ownerId,omitempty"`
-	ProjectID        string     `json:"projectId,omitempty"`
-	MachineID        string     `json:"machineId"`
-	HarnessID        string     `json:"harnessId"`
-	WorkspaceID      string     `json:"workspaceId,omitempty"`
-	ParentSessionID  string     `json:"parentSessionId,omitempty"`
-	ResidentID       string     `json:"residentAgentId,omitempty"`
-	ResidentEpoch    int64      `json:"residentEpoch,omitempty"`
-	Status           string     `json:"status"`
-	PlatformArchived bool       `json:"platformArchived,omitempty"`
-	ArchiveUpdatedAt *time.Time `json:"archiveUpdatedAt,omitempty"`
-	ArchivedAt       *time.Time `json:"archivedAt,omitempty"`
-	UpdatedAt        time.Time  `json:"updatedAt"`
+	ID                           string     `json:"id"`
+	OwnerID                      string     `json:"ownerId,omitempty"`
+	ProjectID                    string     `json:"projectId,omitempty"`
+	MachineID                    string     `json:"machineId"`
+	HarnessID                    string     `json:"harnessId"`
+	WorkspaceID                  string     `json:"workspaceId,omitempty"`
+	ParentSessionID              string     `json:"parentSessionId,omitempty"`
+	ResidentID                   string     `json:"residentAgentId,omitempty"`
+	ResidentManagementRestricted bool       `json:"residentManagementRestricted,omitempty"`
+	ResidentEpoch                int64      `json:"residentEpoch,omitempty"`
+	Status                       string     `json:"status"`
+	PlatformArchived             bool       `json:"platformArchived,omitempty"`
+	ArchiveUpdatedAt             *time.Time `json:"archiveUpdatedAt,omitempty"`
+	ArchivedAt                   *time.Time `json:"archivedAt,omitempty"`
+	UpdatedAt                    time.Time  `json:"updatedAt"`
 	Details
 	ActiveWorkCaseID     string `json:"-"`
 	InstanceID           string `json:"-"`
@@ -164,6 +168,7 @@ func scanSession(row pgx.Row) (Session, error) {
 	s.PlatformArchived = s.ArchiveUpdatedAt != nil
 	s.ExpectedWorktreePath, s.PortableThrough = meta.ExpectedWorktreePath, meta.PortableThrough
 	s.AutomationScopes = meta.AutomationScopes
+	s.ResidentManagementRestricted = restrictedBinding(s)
 	// Workspace rebuild already queries this canonical archive data.
 	return s, missingRow(err)
 }
@@ -199,6 +204,7 @@ type Start struct {
 	ResidentEpoch                                                              int64
 	Target                                                                     Instance
 	DeferredCluster                                                            bool
+	Scheduled                                                                  bool
 	InitialInbox                                                               *InboxEntry
 	OpeningNotice                                                              string
 	ExpectedWorktreePath                                                       string
@@ -234,11 +240,10 @@ func (r *Repository) StartTx(ctx context.Context, tx pgx.Tx, in Start, now time.
 	}
 	changes := sessionChanges(s)
 	if in.ParentSessionID != "" {
-		// Only a live parent turn may delegate its Case. A later foreground
-		// conversation in this same session must not inherit an old assignment.
-		if err := tx.QueryRow(ctx, `SELECT CASE WHEN status IN ('opening','running','waiting_permission') THEN work_case_id ELSE '' END
+		// A timer is independent of whatever Case happens to be active when it fires.
+		if err := tx.QueryRow(ctx, `SELECT CASE WHEN NOT $4::boolean AND status IN ('opening','running','waiting_permission') THEN work_case_id ELSE '' END
     FROM aib_cp_sessions WHERE id=$1 AND owner_id=$2 AND project_id=$3 AND archived_at IS NULL FOR SHARE`,
-			in.ParentSessionID, in.OwnerID, in.ProjectID).Scan(&s.ActiveWorkCaseID); err != nil {
+			in.ParentSessionID, in.OwnerID, in.ProjectID, in.Scheduled).Scan(&s.ActiveWorkCaseID); err != nil {
 			return Session{}, nil, missingRow(err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET work_case_id=$2,background_turn=true WHERE id=$1`, s.ID, s.ActiveWorkCaseID); err != nil {

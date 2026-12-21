@@ -168,17 +168,30 @@ func TestAppPostgresMessageContextAndTemporaryGrant(t *testing.T) {
 	node.request("POST", base+"/commands/"+id+"/result", `{"ok":true}`, token, "", 200)
 	node.request("POST", base+"/sessions/"+session+"/events", `{"events":[{"eventId":"idle_after_message","type":"status","data":{"status":"idle"}}]}`, token, "", 200)
 	follow := waitNodeCommand(t, node, base, token, "message")
-	batch := follow["payload"].(map[string]any)
-	batchPrompt := batch["text"].(string)
-	if !strings.Contains(batchPrompt, "Updated with the latest instructions.") || !strings.Contains(batchPrompt, "Wrap up with $another-skill") ||
-		!strings.Contains(batchPrompt, "Check the attachment again") {
-		t.Fatal(follow)
+	finish := func(cmd map[string]any, eventID string) map[string]any {
+		t.Helper()
+		node.request("POST", base+"/commands/"+cmd["id"].(string)+"/result", `{"ok":true}`, token, "", 200)
+		node.request("POST", base+"/sessions/"+session+"/events", fmt.Sprintf(`{"events":[{"eventId":%q,"type":"status","data":{"status":"idle"}}]}`, eventID), token, "", 200)
+		return waitNodeCommand(t, node, base, token, "message")
 	}
-	skills := batch["cloudSkills"].([]any)
+	first := follow["payload"].(map[string]any)
+	if prompt := first["text"].(string); !strings.Contains(prompt, "Updated with the latest instructions.") || !strings.HasSuffix(prompt, "Followup") || len(first["attachments"].([]any)) != 0 || first["cloudSkills"] != nil {
+		t.Fatal("first instruction mixed resources from later turns", first)
+	}
+	next := finish(follow, "idle_after_followup")
+	second := next["payload"].(map[string]any)
+	if second["text"] != "Wrap up with $another-skill" || len(second["attachments"].([]any)) != 0 {
+		t.Fatal("second instruction mixed with another turn", second)
+	}
+	skills := second["cloudSkills"].([]any)
 	if len(skills) != 2 || skills[0].(map[string]any)["id"] != skill || skills[1].(map[string]any)["id"] != secondSkill {
 		t.Fatal(skills)
 	}
-	if got := batch["attachments"].([]any); len(got) != 1 || got[0].(map[string]any)["assetId"] != asset {
+	last := finish(next, "idle_after_skills")["payload"].(map[string]any)
+	if last["text"] != "Check the attachment again" || len(last["cloudSkills"].([]any)) != 1 || last["cloudSkills"].([]any)[0].(map[string]any)["id"] != skill {
+		t.Fatal("third instruction mixed with another turn", last)
+	}
+	if got := last["attachments"].([]any); len(got) != 1 || got[0].(map[string]any)["assetId"] != asset {
 		t.Fatal(got)
 	}
 	owner.account(route+"/close", `{}`, 202)
@@ -289,6 +302,14 @@ func TestAppPostgresClusterWorkspaceArchiveRecovery(t *testing.T) {
 	got := binaryNodeRequest(t, "GET", owner.url+base+"/workspace-commands/"+renew+"/archive", f.token, nil, 200)
 	if !bytes.Equal(got, archive.Bytes()) {
 		t.Fatal("recovery archive changed")
+	}
+	// A later PUT can replace this session's archive between scheduling and fetch.
+	for _, nativeOnly := range []bool{true, false} {
+		_, err = a.state.Exec(t.Context(), "UPDATE aib_cp_session_archives SET native_only=$1 WHERE session_id=$2", nativeOnly, session)
+		require(t, err)
+		if nativeOnly {
+			binaryNodeRequest(t, "GET", owner.url+base+"/workspace-commands/"+renew+"/archive", f.token, nil, 404)
+		}
 	}
 	owner.account("/api/v1/sessions/"+session+"/messages", `{"text":"Continue on the replacement Worker"}`, 202)
 	_, wire := f.worker.request("GET", base+"/commands", "", f.token, "", 200)
@@ -454,9 +475,14 @@ func TestAppPostgresSharedMessageReferencesAndRevocation(t *testing.T) {
 	}
 	device := sender.account("/api/v1/device-resources", `{"name":"Collaborator device","type":"http","endpoint":"https://collaborator.example.test"}`, 201)["device"].(map[string]any)["id"].(string)
 	sender.account(route+"/messages", fmt.Sprintf(`{"text":"Grant my device","references":[{"kind":"device","id":%q}]}`, device), 404)
+	// A writable session share does not attach the sender's personal memory
+	// to this project. A reference within the shared project remains usable.
+	sender.account(route+"/messages", body, 404)
+	item = owner.account("/api/v1/memory/items", fmt.Sprintf(`{"scope":"project","projectId":%q,"title":"Shared note","summary":"Project context","content":"Project collaboration context."}`, project), 201)["item"].(map[string]any)["id"].(string)
+	body = fmt.Sprintf(`{"text":"Use the project note","references":[{"kind":"memory","id":%q}]}`, item)
 	cmd := sender.account(route+"/messages", body, 202)["commandId"].(string)
 	msg := waitNodeCommand(t, node, path, token, "message")
-	if msg["id"] != cmd || !strings.Contains(msg["payload"].(map[string]any)["text"].(string), "Context provided by the collaborator.") {
+	if msg["id"] != cmd || !strings.Contains(msg["payload"].(map[string]any)["text"].(string), "Project collaboration context.") {
 		t.Fatal(msg)
 	}
 	pending := sender.account(route+"/messages", fmt.Sprintf(`{"text":"Wait for my note","queueIfBusy":true,"references":[{"kind":"memory","id":%q}]}`, item), 202)["envelopeId"].(string)

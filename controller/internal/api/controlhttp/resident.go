@@ -31,11 +31,15 @@ func residentView(a sessions.Resident) any {
 
 func (h *Handler) registerResident(r api.Registrar) {
 	repo := h.Control.Sessions
+	h.account(r, "POST /api/v1/sessions/{id}/resident-management", SessionOwner, true, h.setResidentManagement)
 	h.account(r, "GET /api/v1/resident-agents", Account, false, func(req *http.Request, a Actor, _ []byte) (int, any, error) {
 		list, err := repo.ListResidents(req.Context(), sessions.Viewer{UserID: a.Principal.UserID, SiteAdmin: a.SiteAdmin}, req.URL.Query().Get("projectId"))
 		out := make([]any, 0, len(list))
 		for _, v := range list {
 			if scope := req.URL.Query().Get("scope"); scope == "" || scope == v.Scope {
+				if v.OwnerID != a.Principal.UserID {
+					v.Details.MemoryLibraryBindings = nil
+				}
 				out = append(out, residentView(v))
 			}
 		}
@@ -49,7 +53,8 @@ func (h *Handler) registerResident(r api.Registrar) {
 		}
 		var in struct {
 			Scope, ProjectID, MachineID string
-			OpenSession                 bool `json:"openSession"`
+			OpenSession                 bool   `json:"openSession"`
+			BindSessionID               string `json:"bindSessionId"`
 			sessions.ResidentDetails
 		}
 		in.Enabled, in.RoleKind = true, "specialist"
@@ -62,6 +67,10 @@ func (h *Handler) registerResident(r api.Registrar) {
 			if in.ProjectID != "" {
 				in.Scope = "project"
 			}
+		}
+		if in.BindSessionID != "" && (in.OpenSession || !contract.EntityID(in.BindSessionID).Valid() || !in.Enabled || in.Scope == "system") {
+			api.WriteError(w, invalid("Bind an existing session to an enabled personal or project role without opening another session."))
+			return
 		}
 		now := h.now()
 		var tr pgx.Tx
@@ -85,6 +94,15 @@ func (h *Handler) registerResident(r api.Registrar) {
 			if err := h.validateResidentDetails(ctx, tr, "", actor.Principal.UserID, in.Scope, in.ProjectID, in.ResidentDetails); err != nil {
 				return 0, nil, err
 			}
+			agent := sessions.Resident{Scope: in.Scope, OwnerID: actor.Principal.UserID, ProjectID: in.ProjectID, MachineID: in.MachineID, Details: in.ResidentDetails}
+			if in.BindSessionID != "" {
+				bound, err := repo.BindResidentTx(ctx, tr, agent, in.BindSessionID, now)
+				if err != nil {
+					return 0, nil, err
+				}
+				h.changes(req.WithContext(ctx), bound.Changes)
+				return 201, map[string]any{"agent": residentView(bound.Resident), "session": bound.Session}, nil
+			}
 			var machine fleet.Machine
 			if in.MachineID != "" {
 				var err error
@@ -94,7 +112,7 @@ func (h *Handler) registerResident(r api.Registrar) {
 				}
 			}
 
-			value, changes, err := repo.CreateResidentTx(ctx, tr, sessions.Resident{Scope: in.Scope, OwnerID: actor.Principal.UserID, ProjectID: in.ProjectID, MachineID: in.MachineID, Details: in.ResidentDetails}, now)
+			value, changes, err := repo.CreateResidentTx(ctx, tr, agent, now)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -214,6 +232,9 @@ func (h *Handler) residentMachine(ctx context.Context, owner, id, cwd string, no
 	if m.Revoked || m.OwnerID != owner {
 		return m, missing()
 	}
+	if m.Kind == "kubernetes_cluster" {
+		return m, invalid("Use a standalone Node for a Resident so the role can open a replacement session.")
+	}
 	if cwd == "" {
 		return m, nil
 	}
@@ -263,9 +284,9 @@ func (h *Handler) openResident(ctx context.Context, v sessions.Resident, m fleet
 		}
 	}
 	id := newID("session_")
-	payload := map[string]any{"cwd": v.Details.Cwd, "harnessId": v.Details.HarnessID, "modelId": v.Details.ModelID, "configOptions": v.Details.ConfigOptions, "title": v.Details.Name}
+	payload := map[string]any{"cwd": v.Details.Cwd, "harnessId": v.Details.HarnessID, "modelId": v.Details.ModelID, "configOptions": v.Details.ConfigOptions, "title": v.Details.Name, "projectId": v.ProjectID}
 	if v.RuntimeWorkspaceID != "" {
-		payload["projectId"], payload["scopeCwd"] = v.ProjectID, v.Details.Cwd
+		payload["scopeCwd"] = v.Details.Cwd
 	}
 	var expected string
 	if v.Details.DefaultWorktree {
@@ -278,12 +299,32 @@ func (h *Handler) openResident(ctx context.Context, v sessions.Resident, m fleet
 			payload["locationMode"] = "managed"
 		}
 	}
-	return h.Control.Sessions.Rollover(ctx, sessions.Rollover{AutomationScopes: v.Details.AutomationScopes, SessionID: id, AgentID: v.ID, OwnerID: v.OwnerID, ExpectedEpoch: epoch,
+	return h.Control.Sessions.Rollover(ctx, sessions.Rollover{SessionID: id, AgentID: v.ID, OwnerID: v.OwnerID, ExpectedEpoch: epoch,
 		Target: sessions.Instance{MachineID: m.ID, InstanceID: m.InstanceID}, Note: note, WorkspaceID: workspace, RuntimeEndpoint: endpoint, OpenPayload: payload,
 		ExpectedWorktreePath: expected}, h.now())
 }
 
 func (h *Handler) validateResidentDetails(ctx context.Context, tx pgx.Tx, id, owner, scope, project string, in sessions.ResidentDetails) error {
+	if (scope == "project") != (project != "") {
+		return invalid("Only a project role may specify a project ID.")
+	}
+	if in.PersonalMemoryWrite && (scope != "personal" || in.ParentAgentID != "" || in.RoleKind != "router") {
+		return invalid("Only a top-level personal router can maintain personal memory.")
+	}
+	if len(in.MemoryLibraryBindings) > 0 {
+		ids := make([]string, 0, len(in.MemoryLibraryBindings))
+		seen := make(map[string]bool, len(in.MemoryLibraryBindings))
+		for _, b := range in.MemoryLibraryBindings {
+			if b.LibraryID == "" || seen[b.LibraryID] || b.Mode != "read" && b.Mode != "write" {
+				return invalid("Choose distinct memory libraries with read or write access.")
+			}
+			seen[b.LibraryID] = true
+			ids = append(ids, b.LibraryID)
+		}
+		if err := h.validateProjectMemoryLibraries(ctx, owner, ids, nil); err != nil {
+			return err
+		}
+	}
 	if in.AutomationScopes != nil {
 		for _, grant := range *in.AutomationScopes {
 			if grant != "automation_config" && !(grant == "project_delegate" && scope == "personal" && in.ParentAgentID == "" && in.RoleKind == "router") {

@@ -29,17 +29,22 @@ const (
 // generation records the live Project membership revision the snapshot saw so a
 // membership change between snapshot and commit can be detected and refreshed.
 type Access struct {
-	Verify             func() error
-	RuntimeSessionID   string
-	RuntimeScriptToken string
-	UserID             string
-	Cookie             bool
-	Token              *TokenRecord
-	ProjectLibraries   map[string][]string
-	LibraryRoles       map[string]string
-	Roles              map[string]string
-	Names              map[string]string
-	Generation         uint64
+	Verify               func() error
+	RuntimeSessionID     string
+	RuntimeResidentID    string
+	RuntimeResidentEpoch int64
+	PersonalMemoryWrite  bool
+	ResidentLibraries    map[string]string
+	RuntimeScriptToken   string
+	UserID               string
+	Cookie               bool
+	Token                *TokenRecord
+	ProjectLibraries     map[string][]string
+	ProjectLibraryWrites map[string][]string
+	LibraryRoles         map[string]string
+	Roles                map[string]string
+	Names                map[string]string
+	Generation           uint64
 }
 
 func (a *Access) tokenAllowsScope(scope, projectID string, libraryIDs ...string) bool {
@@ -53,6 +58,9 @@ func (a *Access) tokenAllowsScope(scope, projectID string, libraryIDs ...string)
 	}
 	if token.AllScopes {
 		return true
+	}
+	if scope == "library" && a.RuntimeSessionID != "" && a.ResidentLibraries[libraryID] != "" {
+		return a.LibraryRoles[libraryID] != ""
 	}
 	for _, id := range token.ProjectIDs {
 		if scope == "library" {
@@ -74,7 +82,7 @@ func (a *Access) tokenAllowsScope(scope, projectID string, libraryIDs ...string)
 // on top, so `global` and `project` cannot drift apart.
 func (a *Access) capabilities(scope, projectID string, libraryIDs ...string) (canWrite, canDelete bool) {
 	if scope == "global" {
-		canWrite, canDelete = a.RuntimeSessionID == "", a.RuntimeSessionID == ""
+		canWrite, canDelete = a.RuntimeSessionID == "" || a.PersonalMemoryWrite, a.RuntimeSessionID == ""
 	} else {
 		role := a.scopeRole(scope, projectID, LibraryID(libraryIDs))
 		canWrite, canDelete = editable(role), role == "owner"
@@ -114,7 +122,7 @@ func (a *Access) explicitScope(scope, projectID string, libraryIDs ...string) er
 
 func (a *Access) CanCreate(scope, projectID string, libraryIDs ...string) error {
 	libraryID := LibraryID(libraryIDs)
-	if a.RuntimeSessionID != "" && scope == "global" {
+	if a.RuntimeSessionID != "" && scope == "global" && !a.PersonalMemoryWrite {
 		return memoryTokenReadOnly()
 	}
 	if err := a.explicitScope(scope, projectID, libraryID); err != nil {
@@ -130,11 +138,11 @@ func (a *Access) CanCreate(scope, projectID string, libraryIDs ...string) error 
 }
 
 func (a *Access) canModify(item ItemRecord, permanent bool) error {
-	if a.RuntimeSessionID != "" && item.Scope == "global" {
-		return memoryTokenReadOnly()
-	}
 	if !a.canRead(item) {
 		return missing()
+	}
+	if a.RuntimeSessionID != "" && item.Scope == "global" && !a.PersonalMemoryWrite {
+		return memoryTokenReadOnly()
 	}
 	if item.Scope != "global" {
 		role := a.scopeRole(item.Scope, item.ProjectID, item.LibraryID)
@@ -536,7 +544,7 @@ func (s *Service) Scopes(access *Access) (any, error) {
 	scopes := []MemoryScopeInfo{}
 	if access.tokenAllowsScope("global", "") {
 		canWrite, canDelete := access.capabilities("global", "")
-		info := MemoryScopeInfo{Scope: "global", Name: "全局记忆", Role: "owner", CanWrite: canWrite, CanDelete: canDelete}
+		info := MemoryScopeInfo{Scope: "global", Name: "个人空间记忆", Role: "owner", CanWrite: canWrite, CanDelete: canDelete}
 		for _, item := range s.memories.state.Items {
 			if item.Scope != "global" || item.OwnerID != access.UserID {
 				continue
@@ -808,16 +816,22 @@ func (s *Service) Search(access *Access, input SearchInput) (any, error) {
 			}
 		}
 	}
+	// Restrict graph counts and expanded links to the same scopes as search,
+	// without requiring related entries to match the search tags.
+	view.inScope = func(item ItemRecord) bool {
+		if subtree != nil && !subtree[item.ID] {
+			return false
+		}
+		if item.Scope == "global" {
+			return includeGlobal
+		}
+		return item.Scope == "project" && projectSet[item.ProjectID] ||
+			item.Scope == "library" && librarySet[item.LibraryID] ||
+			subtree != nil && input.ProjectID == "" && input.LibraryID == "" && !input.AllProjects
+	}
 	allowed := map[string]bool{}
 	for id, item := range s.memories.state.Items {
-		if item.Status != status || !access.canRead(item) || subtree != nil && !subtree[id] {
-			continue
-		}
-		inGlobal := includeGlobal && item.Scope == "global" && item.OwnerID == access.UserID && access.tokenAllowsScope("global", "")
-		inProject := item.Scope == "project" && projectSet[item.ProjectID] && access.Roles[item.ProjectID] != ""
-		inLibrary := item.Scope == "library" && librarySet[item.LibraryID]
-		subtreeScope := subtree != nil && input.ProjectID == "" && input.LibraryID == "" && !input.AllProjects && item.Scope != "global"
-		if !inGlobal && !inProject && !inLibrary && !subtreeScope {
+		if item.Status != status || !access.canRead(item) || !view.inScope(item) {
 			continue
 		}
 		if len(tags) > 0 {

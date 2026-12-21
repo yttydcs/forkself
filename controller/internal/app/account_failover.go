@@ -32,7 +32,7 @@ func (a *App) reconcileAccountFailures(ctx context.Context, c Config) error {
 			if problem.Code == "VERSION_CONFLICT" || problem.Code == "ACCOUNT_BINDING_CHANGED" {
 				continue
 			}
-			_, err = a.state.Exec(ctx, `UPDATE aib_cp_account_failures SET handled=true WHERE command_id=$1`, id)
+			err = a.abandonAccountSwitch(ctx, id, c.Now())
 		}
 		failures = errors.Join(failures, err)
 	}
@@ -65,12 +65,8 @@ func (a *App) switchFailedAccount(ctx context.Context, c Config, id string) erro
 		if err != nil {
 			return err
 		}
-		deferMark := func() error {
-			_, err := tx.Exec(ctx, `UPDATE aib_cp_account_failures SET handled=true WHERE command_id=$1`, id)
-			return err
-		}
 		if attempt > 3 || !created.Add(5*time.Minute).After(now) || progress && nativeID == "" {
-			return deferMark()
+			return a.abandonAccountSwitch(ctx, id, now)
 		}
 		if project != "" {
 			if err := lockMessagingScope(ctx, tx, sessionOwner, "project", project); err != nil {
@@ -82,7 +78,7 @@ func (a *App) switchFailedAccount(ctx context.Context, c Config, id string) erro
 				}
 			}
 		} else if sessionOwner != machineOwner {
-			return deferMark()
+			return a.abandonAccountSwitch(ctx, id, now)
 		}
 		var newer bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_commands n JOIN aib_cp_commands c ON c.id=$1
@@ -91,14 +87,14 @@ func (a *App) switchFailedAccount(ctx context.Context, c Config, id string) erro
 			if err != nil {
 				return err
 			}
-			return deferMark()
+			return a.abandonAccountSwitch(ctx, id, now)
 		}
 		node, err := a.control.Fleet.Machine(ctx, machineOwner, machine, now)
 		if err != nil {
 			return err
 		}
 		if node.InstanceID != instance || !node.AccountSync {
-			return deferMark()
+			return a.abandonAccountSwitch(ctx, id, now)
 		}
 		if !node.Online {
 			return nil
@@ -111,7 +107,7 @@ func (a *App) switchFailedAccount(ctx context.Context, c Config, id string) erro
 			}
 		}
 		if nativeID != "" && !resume {
-			return deferMark()
+			return a.abandonAccountSwitch(ctx, id, now)
 		}
 		binding, err := a.control.Fleet.Binding(ctx, machineOwner, machine, harness, "default")
 		if err != nil {
@@ -119,7 +115,7 @@ func (a *App) switchFailedAccount(ctx context.Context, c Config, id string) erro
 		}
 		pool, err := resources.OwnedAccountPool(resourcesDB.Current(), machineOwner, binding.PoolID)
 		if err != nil || !pool.AutoFailover || binding.AccountID == "" {
-			return deferMark()
+			return a.abandonAccountSwitch(ctx, id, now)
 		}
 		var busy bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_sessions WHERE coalesce(worker_machine_id,machine_id)=$1
@@ -168,7 +164,7 @@ func (a *App) switchFailedAccount(ctx context.Context, c Config, id string) erro
 		}
 		failed := resourcesDB.Current().Records[binding.AccountID]
 		if failed.Subscription == nil || failed.OwnerID != machineOwner {
-			return deferMark()
+			return a.abandonAccountSwitch(ctx, id, now)
 		}
 		req := fleet.AccountRequest{MachineID: machine, HarnessID: harness, InstanceID: instance, Purpose: "default", PoolID: pool.ID,
 			Action: "push", Mode: "replace", Vendor: pool.Provider, ExpectedVersion: target.DesiredVersion,
@@ -192,6 +188,34 @@ func (a *App) switchFailedAccount(ctx context.Context, c Config, id string) erro
 		if err := resourcesDB.RecordAccountHealthTx(ctx, tx, binding.AccountID, health, now); err != nil {
 			return err
 		}
-		return deferMark()
+		_, err = tx.Exec(ctx, `UPDATE aib_cp_account_failures SET handled=true WHERE command_id=$1`, id)
+		return err
 	})
+}
+
+func (a *App) abandonAccountSwitch(ctx context.Context, commandID string, now time.Time) error {
+	return pgutil.WithTransaction(ctx, a.state, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE aib_cp_account_failures SET handled=true WHERE command_id=$1 AND NOT handled`, commandID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = a.repairHandledAccountFailure(ctx, commandID, now)
+		return err
+	})
+}
+
+// repairHandledAccountFailure accepts one known command receipt. Never requeue
+// the failed message or scan handled history in the periodic worker.
+func (a *App) repairHandledAccountFailure(ctx context.Context, commandID string, now time.Time) (bool, error) {
+	var repaired bool
+	err := pgutil.WithTransaction(ctx, a.state, func(ctx context.Context, tx pgx.Tx) error {
+		changes, err := a.control.Sessions.SettleAccountFailureTx(ctx, tx, commandID, now)
+		if err != nil || len(changes) == 0 {
+			return err
+		}
+		repaired = true
+		pgutil.AfterCommit(ctx, func() { a.control.Publish(changes) })
+		return nil
+	})
+	return repaired && err == nil, err
 }

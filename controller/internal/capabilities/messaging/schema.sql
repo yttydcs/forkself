@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS aib_message_timers (
 );
 CREATE INDEX IF NOT EXISTS aib_message_timers_due ON aib_message_timers (next_fire_at,id) WHERE status='active';
 CREATE INDEX IF NOT EXISTS aib_message_timers_target ON aib_message_timers (project_id,owner_id,target_kind,target_id,created_at DESC);
+ALTER TABLE aib_message_timers
+ ADD COLUMN IF NOT EXISTS execution_mode TEXT NOT NULL DEFAULT 'wake' CHECK (execution_mode IN ('wake','isolated','child')),
+ ADD COLUMN IF NOT EXISTS handoff_context TEXT NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS last_session_id TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS aib_event_deliveries (
  id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES aib_events(id) ON DELETE CASCADE,
  subscription_id TEXT REFERENCES aib_event_subscriptions(id) ON DELETE CASCADE, source_id TEXT NOT NULL,

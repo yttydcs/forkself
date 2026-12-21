@@ -36,21 +36,22 @@ func rank(role Role) int {
 }
 
 type ProjectConfig struct {
-	Aliases             []string          `json:"aliases,omitempty"`
-	Name                string            `json:"name"`
-	Description         string            `json:"description,omitempty"`
-	DefaultMachineID    string            `json:"defaultMachineId,omitempty"`
-	DefaultHarnessID    string            `json:"defaultHarnessId,omitempty"`
-	DefaultModelID      string            `json:"defaultModelId,omitempty"`
-	DefaultAutoApprove  bool              `json:"defaultAutoApprove,omitempty"`
-	DefaultWorktree     bool              `json:"defaultWorktree,omitempty"`
-	GitPushPolicy       string            `json:"gitPushPolicy,omitempty"`
-	GitCredentialID     string            `json:"gitCredentialId,omitempty"`
-	GitCredentialIDs    map[string]string `json:"gitCredentialIds,omitempty"`
-	AccountPoolIDs      map[string]string `json:"accountPoolIds,omitempty"`
-	MemoryLibraryIDs    []string          `json:"memoryLibraryIds,omitempty"`
-	SuperAgentSessionID string            `json:"superAgentSessionId,omitempty"`
-	RepoManifest        *RepoManifest     `json:"repoManifest,omitempty"`
+	Aliases               []string          `json:"aliases,omitempty"`
+	Name                  string            `json:"name"`
+	Description           string            `json:"description,omitempty"`
+	DefaultMachineID      string            `json:"defaultMachineId,omitempty"`
+	DefaultHarnessID      string            `json:"defaultHarnessId,omitempty"`
+	DefaultModelID        string            `json:"defaultModelId,omitempty"`
+	DefaultAutoApprove    bool              `json:"defaultAutoApprove,omitempty"`
+	DefaultWorktree       bool              `json:"defaultWorktree,omitempty"`
+	GitPushPolicy         string            `json:"gitPushPolicy,omitempty"`
+	GitCredentialID       string            `json:"gitCredentialId,omitempty"`
+	GitCredentialIDs      map[string]string `json:"gitCredentialIds,omitempty"`
+	AccountPoolIDs        map[string]string `json:"accountPoolIds,omitempty"`
+	MemoryLibraryIDs      []string          `json:"memoryLibraryIds,omitempty"`
+	MemoryLibraryWriteIDs []string          `json:"memoryLibraryWriteIds,omitempty"`
+	SuperAgentSessionID   string            `json:"superAgentSessionId,omitempty"`
+	RepoManifest          *RepoManifest     `json:"repoManifest,omitempty"`
 }
 
 type RepoManifest struct {

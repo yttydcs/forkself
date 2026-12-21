@@ -114,7 +114,8 @@ func currentFailedAssignment(ctx context.Context, tx pgx.Tx, ref workInteraction
  AND s.status='idle' AND `+eligibleWorkSession+` AND s.last_result_seq=$6 AND s.last_seq>failed.sequence
  AND failed.event_json->>'type'='tool_result' AND failed.event_json#>>'{data,status}'='failed'
  AND NOT EXISTS(SELECT FROM aib_cp_session_events later WHERE later.session_id=s.id AND later.sequence>failed.sequence
-   AND (later.event_json->>'type',later.event_json#>>'{data,status}') IS DISTINCT FROM ('status','idle'))
+   AND ((later.event_json->>'type',later.event_json#>>'{data,status}') IS DISTINCT FROM ('status','idle')
+     OR later.event_json#>>'{data,turnOutcome}' IN ('canceled','interrupted')))
  AND cmd.kind='message' AND NOT cmd.retired AND cmd.result->>'ok'='true' AND cmd.record#>>'{command,payload,text}' IN ($8,$9)
  AND sent.event_json->>'text'=cmd.record#>>'{command,payload,text}' AND (
    (sent.event_json#>>'{data,source}'='work_case' AND sent.event_json#>>'{data,envelopeId}'=receipt.entity_id)

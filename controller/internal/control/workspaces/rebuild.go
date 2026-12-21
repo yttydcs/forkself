@@ -70,7 +70,7 @@ func rebuildPayload(ctx context.Context, tx pgx.Tx, w Record, req Request, paylo
 	payload["rebuild"] = true
 	var archiveID string
 	if err := tx.QueryRow(ctx, `SELECT coalesce((
-        SELECT s.id FROM aib_cp_sessions s JOIN aib_cp_session_archives a ON a.session_id=s.id
+        SELECT s.id FROM aib_cp_sessions s JOIN aib_cp_session_archives a ON a.session_id=s.id AND NOT a.native_only
         WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.machine_id=$3 AND s.meta#>>'{session,cwd}'=$4
           AND NOT coalesce((s.meta#>>'{session,worktree}')::boolean,false)
         ORDER BY s.archive_updated_at DESC NULLS LAST,s.id LIMIT 1

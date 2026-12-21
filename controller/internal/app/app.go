@@ -166,27 +166,14 @@ func (a *App) open(ctx context.Context, c Config) error {
 		if err := a.control.RecoverInstances(ctx, "", c.Now()); err != nil {
 			return err
 		}
-		return relayRepo.Prune(ctx, c.Now())
+		changes, err := a.control.Sessions.ExpireDeviceApprovals(ctx, c.Now())
+		a.control.Publish(changes)
+		return errors.Join(err, relayRepo.Prune(ctx, c.Now()))
 	})
 	a.start(workerCtx, time.Hour, func(ctx context.Context) error {
 		return a.control.PruneFileDeliveries(ctx, c.Now())
 	})
-	a.start(workerCtx, time.Second, func(ctx context.Context) error {
-		ids, err := a.control.Sessions.ReadyInboxSessions(ctx, 32)
-		if err != nil {
-			return err
-		}
-		var failures error
-		for _, id := range ids {
-			changes, err := a.deliverInbox(ctx, h, id, c.Now())
-			if err != nil {
-				failures = errors.Join(failures, err)
-				continue
-			}
-			a.control.Publish(changes)
-		}
-		return failures
-	})
+	a.workers.Go(func() { a.runInbox(workerCtx, h, c.Now) })
 	a.start(workerCtx, time.Second, func(ctx context.Context) error { return a.reconcileKubernetes(ctx, c, h) })
 	a.start(workerCtx, time.Second, func(ctx context.Context) error { return a.control.RestoreClusterWorkspaces(ctx, c.Now()) })
 	a.start(workerCtx, time.Second, func(ctx context.Context) error { return a.dispatchClusterSessions(ctx, c.Now()) })

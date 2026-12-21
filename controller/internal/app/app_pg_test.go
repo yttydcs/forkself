@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"net/http"
@@ -384,6 +385,16 @@ func TestAppPostgresUpgradeAndRestart(t *testing.T) {
 	_, err = pool.Exec(t.Context(), `UPDATE aib_cp_machines SET record=jsonb_set(record,'{tokenHash}',to_jsonb($1::text)) WHERE id='m'`, hash)
 	require(t, err)
 	a, who := serveApp(t, config)
+	var nativeOnly bool
+	require(t, pool.QueryRow(t.Context(), "SELECT native_only FROM aib_cp_session_archives WHERE session_id='s'").Scan(&nativeOnly))
+	if nativeOnly {
+		t.Fatal("legacy archive lost its workspace scope")
+	}
+	_, err = pool.Exec(t.Context(), "UPDATE aib_cp_session_archives SET ciphertext=$1 WHERE session_id='s'", make([]byte, 29))
+	var check *pgconn.PgError
+	if !errors.As(err, &check) || check.Code != "23514" || check.ConstraintName != "aib_cp_session_archives_ciphertext_check" {
+		t.Fatalf("expected migrated archive size check, got %v", err)
+	}
 	who.cookie = &http.Cookie{Name: "ai_builder_session", Value: "cookie-secret-for-old-data"}
 	_, p := who.request("GET", "/api/v1/projects/p", "", "", "", 200)
 	if p["project"].(map[string]any)["name"] != "Project" {

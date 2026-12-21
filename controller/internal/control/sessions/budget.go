@@ -93,6 +93,33 @@ func (r *Repository) Budget(ctx context.Context, owner, project string) (BudgetS
 	return out, rows.Err()
 }
 
+// Bulk reads must not recount every Case's slots for every queued envelope.
+// Keep the canonical reason for exceptional memberships and configured scope
+// limits. Admission always checks the full policy again under the scope locks.
+const batchInboxSchedule = `(
+ SELECT i.id,i.session_id,i.work_id,i.ord,i.priority,s.project_id,s.archived_at,s.status,
+        s.meta,s.machine_id,s.worker_machine_id,s.parent_session_id,s.work_case_id,
+        ub.scope IS NOT NULL OR pb.scope IS NOT NULL AS scope_limited,
+        CASE WHEN w.max_sessions>0 THEN w.max_sessions-coalesce(used.n,0)+(own.id IS NOT NULL)::int
+             ELSE 0 END AS case_free,
+        CASE
+          WHEN i.work_id<>'' AND (w.status IS NULL OR w.status NOT IN ('open','active')) THEN i.reason
+          WHEN w.max_sessions>0 AND used.n - (own.id IS NOT NULL)::int >= w.max_sessions THEN 'CASE_LIMIT'
+          WHEN ub.scope IS NOT NULL OR pb.scope IS NOT NULL THEN i.reason
+          ELSE ''
+        END AS reason
+ FROM aib_cp_inbox_schedule i
+ JOIN aib_cp_sessions s ON s.id=i.session_id
+ LEFT JOIN aib_cp_work_schedule w ON (w.case_id,w.session_id,w.project_id)=(i.work_id,i.session_id,s.project_id)
+ LEFT JOIN (SELECT work_case_id,count(*) AS n FROM aib_cp_session_slots
+            WHERE work_case_id<>'' GROUP BY work_case_id) used ON used.work_case_id=w.case_id
+ LEFT JOIN aib_cp_session_slots own ON own.id=s.id AND own.work_case_id=w.case_id AND own.work_case_id<>''
+ LEFT JOIN aib_cp_session_budgets ub ON ub.scope='user' AND ub.scope_id=s.owner_id
+   AND (ub.max_sessions>0 OR ub.max_per_account>0)
+ LEFT JOIN aib_cp_session_budgets pb ON pb.scope='project' AND pb.scope_id=s.project_id
+   AND (pb.max_sessions>0 OR pb.max_per_account>0)
+)`
+
 func (r *Repository) CaseStats(ctx context.Context, project string) (map[string]CaseUsage, error) {
 	return r.CaseStatsFor(ctx, project, "")
 }
@@ -103,9 +130,9 @@ func (r *Repository) CaseStatsFor(ctx context.Context, project, caseID string) (
  FROM (
  SELECT work_case_id AS work_id,id AS sid,true AS active,'' AS reason FROM aib_cp_session_slots WHERE project_id=$1 AND work_case_id<>'' AND ($2='' OR work_case_id=$2)
  UNION ALL
- SELECT i.work_id,i.session_id,false,CASE WHEN s.status='idle' OR s.status='opening' AND coalesce((s.meta->>'hibernated')::boolean,false) THEN i.reason ELSE 'SESSION_BUSY' END
- FROM aib_cp_inbox_schedule i JOIN aib_cp_sessions s ON s.id=i.session_id
- WHERE s.project_id=$1 AND s.archived_at IS NULL AND s.status IN ('idle','opening','running','waiting_permission') AND i.work_id<>'' AND ($2='' OR i.work_id=$2)
+ SELECT i.work_id,i.session_id,false,CASE WHEN i.status='idle' OR i.status='opening' AND coalesce((i.meta->>'hibernated')::boolean,false) THEN i.reason ELSE 'SESSION_BUSY' END
+ FROM `+batchInboxSchedule+` i
+ WHERE i.project_id=$1 AND i.archived_at IS NULL AND i.status IN ('idle','opening','running','waiting_permission') AND i.work_id<>'' AND ($2='' OR i.work_id=$2)
  ) pending GROUP BY work_id`, project, caseID)
 	if err != nil {
 		return nil, err
@@ -223,12 +250,16 @@ func (c Command) resumesCurrentTurn(status string) bool {
 // absent budgets serialize with concurrent configuration, without a global lock.
 func admitTurn(ctx context.Context, tx pgx.Tx, c Command) error {
 	var owner, project, work, status string
-	var background, automated bool
+	var background, automated, held bool
 	err := tx.QueryRow(ctx, `SELECT owner_id,project_id,work_case_id,status,background_turn,
+ coalesce(meta#>>'{session,accountFailureHold}','')='true',
  resident_id IS NOT NULL OR parent_session_id IS NOT NULL OR coalesce(meta#>>'{session,caseId}','')<>''
- FROM aib_cp_sessions WHERE id=$1`, c.SessionID).Scan(&owner, &project, &work, &status, &background, &automated)
+ FROM aib_cp_sessions WHERE id=$1`, c.SessionID).Scan(&owner, &project, &work, &status, &background, &held, &automated)
 	if err != nil {
 		return missingRow(err)
+	}
+	if held {
+		return conflict("SESSION_ACCOUNT_HOLD", "The session owner must send a new message after resolving the account failure.")
 	}
 	if err := pgutil.LockTransactionKey(ctx, tx, "session-budget-user", owner); err != nil {
 		return err

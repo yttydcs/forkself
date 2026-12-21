@@ -26,7 +26,7 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
-type memoryReference func(context.Context, string, string) (knowledge.MemoryItemSummary, string, error)
+type memoryReference func(context.Context, string, sessions.Session, string) (knowledge.MemoryItemSummary, string, error)
 type driveReference func(context.Context, string, string) (storage.StorageVolume, error)
 type driveRead func(context.Context, storage.StorageVolume, string, int) (map[string]any, error)
 type drivePrefetchKey struct{}
@@ -256,7 +256,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 		if a.memoryReference == nil {
 			return ref, nil, false, unavailable()
 		}
-		item, body, err := a.memoryReference(ctx, sender, ref.ID)
+		item, body, err := a.memoryReference(ctx, sender, v, ref.ID)
 		if err != nil {
 			return ref, nil, false, err
 		}
@@ -485,31 +485,30 @@ func (a *App) deliverInbox(ctx context.Context, h *controlhttp.Handler, id strin
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
-	type stage struct {
-		ctx context.Context
-		err error
+	if gatheringInbox(entries[0], now) {
+		return nil, nil
 	}
-	staged := make(map[string]stage, len(entries))
-	expected := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		expected = append(expected, entry.ID)
-		if len(entry.Message) > 0 {
-			prepared, err := h.PrefetchInboxMessage(ctx, entry.SenderUserID, id, entry.Message)
-			staged[entry.ID] = stage{prepared, err}
+	head := entries[0]
+	if len(head.Message) == 0 {
+		expected := make([]string, len(entries))
+		for i, entry := range entries {
+			expected[i] = entry.ID
 		}
+		return a.control.Sessions.DeliverInbox(ctx, id, expected, now, nil, currentWorkReminder)
 	}
+	// Only the next human instruction needs its attachments and skills now.
+	staged, stageErr := h.PrefetchInboxMessage(ctx, head.SenderUserID, id, head.Message)
 	defer h.MessageSkillsLock()()
-	return a.control.Sessions.DeliverInbox(ctx, id, expected, now,
+	return a.control.Sessions.DeliverInbox(ctx, id, []string{head.ID}, now,
 		func(ctx context.Context, s sessions.Session, entry sessions.InboxEntry, now time.Time) (sessions.PreparedMessage, error) {
-			p := staged[entry.ID]
-			if p.err != nil {
-				return sessions.PreparedMessage{}, p.err
+			if stageErr != nil {
+				return sessions.PreparedMessage{}, stageErr
 			}
 			for _, key := range []any{drivePrefetchKey{}, skillPreparationKey{}} {
-				if value := p.ctx.Value(key); value != nil {
+				if value := staged.Value(key); value != nil {
 					ctx = context.WithValue(ctx, key, value)
 				}
 			}
 			return h.PrepareInboxMessage(ctx, s, entry, now)
-		}, controlhttp.CombineInboxMessages, currentWorkReminder)
+		}, currentWorkReminder)
 }

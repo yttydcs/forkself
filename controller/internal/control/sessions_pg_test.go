@@ -402,7 +402,7 @@ func TestSessionsPGFailedInboxTurnIsConsumed(t *testing.T) {
 		entry, _, err = r.EnqueueInboxTx(ctx, tx, s.ID, "receipt", sessions.InboxEntry{Kind: "message", Text: "do work"}, now)
 		return err
 	}))
-	_, err := r.DeliverInbox(ctx, s.ID, []string{entry.ID}, now, nil, nil, nil)
+	_, err := r.DeliverInbox(ctx, s.ID, []string{entry.ID}, now, nil, nil)
 	must(t, err)
 	cmds, err := r.Pending(ctx, n, 10, now)
 	must(t, err)
@@ -416,7 +416,8 @@ func TestSessionsPGFailedInboxTurnIsConsumed(t *testing.T) {
 	must(t, err)
 	_, err = r.Acknowledge(ctx, n, sessions.ACK{CommandID: cmds[0].ID, CommandResult: sessions.CommandResult{Error: "turn failed"}}, noACK, now)
 	must(t, err)
-	ready, err := r.ReadyInboxSessions(ctx, 10)
+	from, through := fleet.OnlineWindow(now)
+	ready, err := r.ReadyInboxSessions(ctx, 10, from, through)
 	must(t, err)
 	var failure string
 	must(t, pool.QueryRow(ctx, "select result->>'error' from aib_cp_commands where id=$1", cmds[0].ID).Scan(&failure))
@@ -425,7 +426,7 @@ func TestSessionsPGFailedInboxTurnIsConsumed(t *testing.T) {
 	}
 }
 
-func TestSessionsPGSystemInboxSteer(t *testing.T) {
+func TestSessionsPGSystemInboxBuffersWhileRunning(t *testing.T) {
 	ctx := t.Context()
 	pool := fresh(t)
 	r := sessionsFor(t, pool)
@@ -457,12 +458,11 @@ func TestSessionsPGSystemInboxSteer(t *testing.T) {
 	in.Text = "changed"
 	_, err = enqueue("incoming", in)
 	status(t, err, "INBOX_CONFLICT")
-	if pgValue[int](t, pool, "SELECT count(*) FROM aib_cp_session_inbox WHERE session_id=$1", s.ID) != 0 {
-		t.Fatal("steered message left an inbox row")
+	if pgValue[int](t, pool, "SELECT count(*) FROM aib_cp_session_inbox WHERE session_id=$1", s.ID) != 1 {
+		t.Fatal("repeated notice must be buffered once")
 	}
-	if pgValue[int](t, pool, `SELECT count(*) FROM aib_cp_session_events WHERE session_id=$1
-		AND event_json @> '{"type":"user_message","text":"update","data":{"steered":true,"source":"messaging","senderName":"Alice"}}'`, s.ID) != 1 {
-		t.Fatal("expected one steered event with sender context")
+	if pgValue[int](t, pool, "SELECT count(*) FROM aib_cp_session_events WHERE session_id=$1 AND event_json->>'type'='user_message'", s.ID) != 0 {
+		t.Fatal("an undelivered notice appeared as a user message")
 	}
 
 	web, err := enqueue("manual", sessions.InboxEntry{Kind: "message", Source: "web", Text: "later"})
@@ -481,11 +481,11 @@ func TestSessionsPGSystemInboxSteer(t *testing.T) {
 	must(t, err)
 	items, err := r.Inbox(ctx, s.ID, 10)
 	must(t, err)
-	if len(items) != 4 || items[0].ID != web.ID || items[1].ID != structured.ID || items[2].ID != stale.ID || items[3].ID != fallback.ID {
+	if len(items) != 5 || items[0].ID != web.ID || items[1].ID != structured.ID || items[2].ID != first.ID || items[3].ID != stale.ID || items[4].ID != fallback.ID {
 		t.Fatal(items)
 	}
-	if !pgValue[bool](t, pool, `SELECT count(*)=1 AND bool_and(kind='steer' AND record#>>'{command,payload,text}'='update')
+	if !pgValue[bool](t, pool, `SELECT count(*)=0
 		FROM aib_cp_commands WHERE session_id=$1 AND kind IN ('steer','interrupt')`, s.ID) {
-		t.Fatal("expected only the original steer command and no interrupt")
+		t.Fatal("automated delivery must not steer or interrupt")
 	}
 }

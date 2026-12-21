@@ -49,6 +49,11 @@ func (r *Runtime) Publish(changes contract.CommittedChanges) {
 		case "session", "session_events":
 			r.signal(WakeKey{"session", string(v.ID)})
 		}
+		// Overview changes include new envelopes and the transition to idle.
+		// Streaming tokens alone must not restart the scheduler.
+		if v.Kind == "session" || v.Kind == "machine" {
+			r.signal(WakeKey{Kind: "inbox"})
+		}
 		if v.MachineID != "" && (v.Kind == "command" || v.Kind == "machine") {
 			r.signal(WakeKey{"machine", string(v.MachineID)})
 		}

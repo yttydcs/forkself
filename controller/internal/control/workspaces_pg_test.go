@@ -91,7 +91,11 @@ func TestControlWorkspacePGCommandCASAndIsolation(t *testing.T) {
 
 	exec(t, pool, `INSERT INTO aib_cp_sessions(id,workspace_id,project_id,machine_id,status,meta) VALUES
         ('archive','first','project-a','cluster','closed','{"session":{"cwd":"/work/a","archiveUpdatedAt":"2026-01-02T00:00:00Z"}}')`)
-	exec(t, pool, `INSERT INTO aib_cp_session_archives VALUES('archive',decode(repeat('00',30),'hex'))`)
+	exec(t, pool, `INSERT INTO aib_cp_session_archives(session_id,ciphertext) VALUES('archive',decode(repeat('00',30),'hex'))`)
+	// A newer conversation-only snapshot must never be used for a rebuild.
+	exec(t, pool, `INSERT INTO aib_cp_sessions(id,workspace_id,project_id,machine_id,status,archive_updated_at,meta) VALUES
+        ('native','first','project-a','cluster','closed',now(),'{"session":{"cwd":"/work/a"}}')`)
+	exec(t, pool, `INSERT INTO aib_cp_session_archives(session_id,ciphertext,native_only) VALUES('native',decode(repeat('00',30),'hex'),true)`)
 	replacement := workspaces.Node{MachineID: "node", InstanceID: "instance-2"}
 	rebuild, err := r.Queue(ctx, workspaces.Request{WorkspaceID: a.ID, Target: replacement, Kind: workspaces.Prepare, Version: a.Version}, allowWorkspace, now)
 	must(t, err)

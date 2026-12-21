@@ -33,7 +33,7 @@ const coordinatorSessionSQL = `coalesce((
  SELECT CASE WHEN (a.record->>'enabled')::boolean THEN
    CASE WHEN a.id='agt_case_default_'||p.id THEN coalesce(nullif(p.record->>'superAgentSessionId',''),a.active_session_id)
    ELSE a.active_session_id END ELSE '' END
- FROM aib_cp_resident_agents a WHERE a.project_id=p.id AND a.record->>'scope'='project'
+ FROM aib_cp_resident_agents a WHERE a.project_id=p.id AND a.record->>'scope'='project' AND a.record->>'roleKind'='router'
  AND coalesce(a.record->>'parentAgentId','')=''
  ORDER BY coalesce((a.record->>'sortOrder')::integer,0),a.id LIMIT 1
  ),p.record->>'superAgentSessionId','')`
@@ -211,7 +211,10 @@ func (m *messagePorts) deliverWorkInteraction(ctx context.Context, in messaging.
 // Budget waits can outlive both the request and its route. Revalidate at the
 // point the existing inbox dispatcher is about to start a turn.
 func currentWorkReminder(ctx context.Context, tx pgx.Tx, session sessions.Session, entry sessions.InboxEntry, now time.Time) (bool, error) {
-	if (entry.Source != "work_case" && entry.Source != "messaging") || len(entry.Attributes) == 0 {
+	if entry.Source == "runtime" && entry.Kind == "project_request" {
+		return currentProjectRequest(ctx, tx, session, entry)
+	}
+	if (entry.Source != "work_case" && entry.Source != "messaging" && entry.Source != "timer") || len(entry.Attributes) == 0 {
 		return true, nil
 	}
 	var ref struct {
@@ -224,13 +227,19 @@ func currentWorkReminder(ctx context.Context, tx pgx.Tx, session sessions.Sessio
 	if err := json.Unmarshal(entry.Attributes, &ref); err != nil {
 		return false, err
 	}
-	if entry.Source == "messaging" && ref.SubjectKind == "timer" && ref.SourceID == "evsrc_"+ref.SubjectID {
-		scope := timerScope(session)
-		message, err := messaging.CurrentTimerMessageTx(ctx, tx, scope, ref.SubjectID, ref.EventID)
-		if err != nil || message == "" || message != entry.Text {
+	if (entry.Source == "messaging" || entry.Source == "timer") && ref.SubjectKind == "timer" && ref.SourceID == "evsrc_"+ref.SubjectID {
+		t, err := messaging.CurrentTimerTx(ctx, tx, session.OwnerID, session.ProjectID, ref.SubjectID, ref.EventID)
+		if err != nil || t.ID == "" || t.Prompt() != entry.Text {
 			return false, err
 		}
-		return timerRecipient(ctx, tx, scope, session.ID)
+		target := session.ID
+		if t.StartsSession() {
+			if session.ID != t.LastSessionID || session.ParentSessionID == "" {
+				return false, nil
+			}
+			target = session.ParentSessionID
+		}
+		return timerRecipient(ctx, tx, t.TimerScope, target)
 	}
 	if entry.Source == "work_case" && ref.Failure != nil {
 		return currentFailedAssignment(ctx, tx, ref.workInteractionRef, session.ID)

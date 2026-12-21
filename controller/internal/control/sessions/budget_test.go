@@ -18,8 +18,8 @@ func budgetFixture(t *testing.T) *Repository {
 	_, err := pool.Exec(t.Context(), `
  INSERT INTO aib_cp_projects(id,owner_id,created_at,record) VALUES('p','u',now(),'{}');
  INSERT INTO aib_cp_project_members VALUES ('p','u','owner',now()),('p','v','editor',now());
- INSERT INTO aib_cp_machines(id,instance_id,token_hash,record)
- SELECT m,'i',m,'{"machine":{"capacity":10}}' FROM unnest(ARRAY['m','n']) m;
+ INSERT INTO aib_cp_machines(id,instance_id,token_hash,record,last_seen)
+ SELECT m,'i',m,'{"machine":{"capacity":10}}',now() FROM unnest(ARRAY['m','n']) m;
  INSERT INTO aib_cp_sessions(id,owner_id,project_id,machine_id,instance_id,harness_id,status,meta)
  VALUES('a','u','p','m','i','codex','idle','{}'),('b','u','p','n','i','codex','idle','{}'),
  ('c','v','p','m','i','codex','idle','{}'),('d','u','','n','i','codex','idle','{}');
@@ -156,13 +156,14 @@ func TestInboxBudgetPG(t *testing.T) {
 	}
 	deliver := func(id, envelope string) {
 		t.Helper()
-		if _, err := r.DeliverInbox(ctx, id, []string{envelope}, time.Now(), nil, nil, nil); err != nil {
+		if _, err := r.DeliverInbox(ctx, id, []string{envelope}, time.Now(), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ready := func(want ...string) {
 		t.Helper()
-		ids, err := r.ReadyInboxSessions(ctx, 10)
+		now := time.Now()
+		ids, err := r.ReadyInboxSessions(ctx, 10, now.Add(-time.Minute), now.Add(time.Minute))
 		if err != nil || !slices.Equal(ids, want) {
 			t.Fatalf("ready %v, want %v: %v", ids, want, err)
 		}
@@ -249,7 +250,7 @@ func TestWorkInboxAttributionPG(t *testing.T) {
 	}
 	deliver := func(session, id string) {
 		t.Helper()
-		if _, err := r.DeliverInbox(ctx, session, []string{id}, time.Now(), nil, nil, nil); err != nil {
+		if _, err := r.DeliverInbox(ctx, session, []string{id}, time.Now(), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -342,7 +343,8 @@ func TestDelegatedAdmissionPG(t *testing.T) {
 			if _, err := r.pool.Exec(ctx, "UPDATE aib_cp_sessions SET status='idle' WHERE id='b'"); err != nil {
 				t.Fatal(err)
 			}
-			ids, err := r.ReadyInboxSessions(ctx, 10)
+			now := time.Now()
+			ids, err := r.ReadyInboxSessions(ctx, 10, now.Add(-time.Minute), now.Add(time.Minute))
 			if err != nil || !slices.Equal(ids, []string{"child"}) {
 				t.Fatal(ids, err)
 			}

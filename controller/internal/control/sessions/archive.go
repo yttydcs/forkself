@@ -10,11 +10,30 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
-const MaxArchiveBytes = 32 << 20
+const (
+	MaxArchiveBytes          = 64 << 20
+	maxWorkspaceArchiveBytes = 32 << 20
+)
+
+// Only the mounted directory outlives the worker. When resuming, a missing
+// persistent directory must surface as an error, not a new empty workspace.
+func configureSessionArchive(payload map[string]any, mount string) {
+	delete(payload, "archiveMode")
+	cwd, _ := payload["cwd"].(string)
+	if mount == "" || !contract.MachinePathWithin(cwd, mount, false) {
+		return
+	}
+	payload["persistArchive"] = true
+	payload["archiveMode"] = "native_only"
+	delete(payload, "restoreNativeOnly")
+	if resume, _ := payload["resumeSessionId"].(string); resume != "" || payload["restoreArchive"] == true {
+		delete(payload, "createDirectory")
+	}
+}
 
 func (r *Repository) PutArchive(ctx context.Context, node Node, id string, body []byte, now time.Time) (contract.CommittedChanges, error) {
 	if len(body) > MaxArchiveBytes {
-		return nil, contract.NewProblem(413, "ARCHIVE_TOO_LARGE", "Session archives must be at most 32 MiB.")
+		return nil, contract.NewProblem(413, "ARCHIVE_TOO_LARGE", "Session archives must be at most 64 MiB.")
 	}
 	if len(body) < 2 || body[0] != 0x1f || body[1] != 0x8b {
 		return nil, invalid("Expected a gzip session archive.")
@@ -34,10 +53,20 @@ func (r *Repository) PutArchive(ctx context.Context, node Node, id string, body 
 		if err := checkExecution(s, node.Instance); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO aib_cp_session_archives(session_id,ciphertext) VALUES($1,$2)
-            ON CONFLICT(session_id) DO UPDATE SET ciphertext=excluded.ciphertext`, id, sealed)
+		// Record the policy actually dispatched for this execution alongside its
+		// ciphertext. The next open may use a different worker or storage mode.
+		tag, err := tx.Exec(ctx, `INSERT INTO aib_cp_session_archives(session_id,ciphertext,native_only)
+            SELECT $1,$2,native_only FROM (SELECT EXISTS (SELECT 1 FROM aib_cp_commands
+                WHERE session_id=$1 AND session_epoch=$3 AND kind='open' AND machine_id=$4 AND instance_id=$5
+                  AND record#>>'{command,payload,archiveMode}'='native_only') AS native_only) policy
+            WHERE native_only OR $6::boolean
+            ON CONFLICT(session_id) DO UPDATE SET ciphertext=excluded.ciphertext,native_only=excluded.native_only`,
+			id, sealed, s.ExecutionEpoch, node.MachineID, node.InstanceID, len(body) <= maxWorkspaceArchiveBytes)
 		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return contract.NewProblem(413, "ARCHIVE_TOO_LARGE", "Archives including a workspace must be at most 32 MiB.")
 		}
 		s.ArchiveUpdatedAt, s.PlatformArchived = &now, true
 		value = s
@@ -95,7 +124,7 @@ func (r *Repository) WorkspaceArchive(ctx context.Context, node Node, commandID 
             JOIN aib_cp_workspaces w ON w.id=c.workspace_id AND w.pending_command_id=c.id
             JOIN aib_cp_sessions s ON s.id=c.record#>>'{command,payload,workspaceArchiveSessionId}'
                 AND s.workspace_id=w.id AND s.machine_id=w.machine_id AND s.project_id=w.project_id
-            JOIN aib_cp_session_archives a ON a.session_id=s.id
+            JOIN aib_cp_session_archives a ON a.session_id=s.id AND NOT a.native_only
             WHERE c.id=$1 AND c.machine_id=$2 AND c.instance_id=$3 AND c.kind IN ('workspace_prepare','workspace_derive')
                 AND c.result IS NULL AND NOT c.retired AND w.needs_rebuild AND NOT w.deleted`,
 			commandID, node.MachineID, node.InstanceID).Scan(&id, &sealed))

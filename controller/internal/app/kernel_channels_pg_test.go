@@ -145,4 +145,7 @@ func TestAppPostgresResidentGrantsAndLabels(t *testing.T) {
 	c.request("PATCH", "/api/v1/resident-agents/"+agent, `{"automationScopes":[]}`, "", "543ba8d2-97ab-4bc7-8c00-012345678922", 200)
 	n.request("GET", "/api/v1/runtime/my/projects", "", token, "", 403)
 	n.request("GET", "/api/v1/runtime/automation/discover?kind=protocols", "", token, "", 403)
+	c.request("PATCH", "/api/v1/resident-agents/"+agent, `{"automationScopes":["project_delegate"]}`, "", "543ba8d2-97ab-4bc7-8c00-012345678923", 200)
+	n.request("GET", "/api/v1/runtime/my/projects", "", token, "", 200)
+	n.request("GET", "/api/v1/runtime/automation/discover?kind=protocols", "", token, "", 403)
 }

@@ -233,6 +233,9 @@ func (h *Handler) prefetchMessage(ctx context.Context, owner, id string, in mess
 
 func (h *Handler) submitMessage(r *http.Request, user string, session sessions.Session, share string, raw []byte, in messageInput) (int, any, error) {
 	ctx, id := r.Context(), session.ID
+	if session.AccountFailureHold && (user != session.OwnerID || share != "") {
+		return 0, nil, problem(403, "SESSION_OWNER_REQUIRED", "Only the session owner can resume after an account failure.")
+	}
 	tx := pgutil.CurrentTransaction(ctx, h.mutation.Pool)
 	var senderName string
 	if user != session.OwnerID {
@@ -263,13 +266,20 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 	if waking && (session.CaseExecution != nil || !session.Capabilities.Resume || session.NativeSessionID == "") {
 		return 0, nil, problem(409, "SESSION_NOT_RESUMABLE", "The hibernated session cannot resume its native history.")
 	}
-	steer := in.Steer && session.Status == "running" && !session.Hibernated
+	steer := !session.AccountFailureHold && in.Steer && session.Status == "running" && !session.Hibernated
 	if steer && !m.Online {
 		return 0, nil, problem(409, "MACHINE_OFFLINE", "The selected Node is offline.")
 	}
-	if steer || reopening || waking || waitingWorker || in.QueueIfBusy && session.Status != "idle" {
+	queue := in.QueueIfBusy && session.Status != "idle"
+	if !in.Steer && !waking && !reopening && session.Status == "idle" {
+		queue, err = h.Control.Sessions.HasQueuedInstructionTx(ctx, tx, id)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	if session.AccountFailureHold || steer || reopening || waking || waitingWorker || queue {
 		receipt := digest([]byte(user + "\n" + r.Header.Get("Idempotency-Key")))
-		inbox := sessions.InboxEntry{Kind: "message", Text: in.Text, SenderUserID: user, SenderShareID: share, SenderName: senderName, Source: "web", Message: raw}
+		inbox := sessions.InboxEntry{Kind: "message", Text: in.Text, SenderUserID: user, SenderShareID: share, SenderName: senderName, Source: "web", Message: raw, ResumeAfterAccountFailure: session.AccountFailureHold}
 		if steer {
 			cmd, envelope, changes, err := h.Control.Sessions.SteerMessageTx(ctx, tx, session, receipt, inbox, message, h.now())
 			if err != nil {
@@ -298,123 +308,4 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 		h.changes(r, changes)
 	}
 	return 202, map[string]any{"commandId": cmd.ID}, err
-}
-
-// CombineInboxMessages preserves the enqueue order, resolves each human
-// sender independently and stages each distinct attachment or Skill once.
-func CombineInboxMessages(entries []sessions.InboxEntry, messages []sessions.PreparedMessage) (sessions.PreparedMessage, error) {
-	if len(entries) == 1 {
-		return messages[0], nil
-	}
-	payload := map[string]any{}
-	event := map[string]any{}
-	var prompt, raw strings.Builder
-	var inboxEvents []map[string]any
-	var attachments []sessions.Attachment
-	var cloudSkills []resources.CloudSkillCommandItem
-	var refs []Reference
-	var files, devices []string
-	var attachmentBytes int64
-	seenAssets, seenSkills := map[string]bool{}, map[string]string{}
-	seenRefs := map[Reference]bool{}
-	prompt.WriteString("<inbox_events>\n")
-	for i, message := range messages {
-		e := entries[i]
-		display := map[string]any{"id": e.ID, "kind": e.Kind, "source": e.Source, "senderUserId": e.SenderUserID, "senderName": e.SenderName, "text": e.Text}
-		inboxEvents = append(inboxEvents, display)
-		if text, ok := message.Payload["text"].(string); ok {
-			display = map[string]any{"id": e.ID, "kind": e.Kind, "source": e.Source, "senderName": e.SenderName, "text": text}
-			for _, key := range []string{"modelId", "configOptions", "skillIds", "autoApprove"} {
-				if value, present := message.Payload[key]; present {
-					payload[key] = value
-				}
-			}
-			if message.Payload["controllerMessage"] == true {
-				payload["controllerMessage"] = true
-			}
-		}
-		line, err := json.Marshal(display)
-		if err != nil {
-			return sessions.PreparedMessage{}, err
-		}
-		prompt.Write(line)
-		prompt.WriteByte('\n')
-		if i > 0 {
-			raw.WriteString("\n\n")
-		}
-		raw.WriteString(e.Text)
-		in, _ := message.Payload["attachments"].([]sessions.Attachment)
-		for _, a := range in {
-			if !seenAssets[a.AssetID] {
-				seenAssets[a.AssetID] = true
-				attachments = append(attachments, a)
-				attachmentBytes += a.Size
-			}
-		}
-		skills, _ := message.Payload["cloudSkills"].([]resources.CloudSkillCommandItem)
-		for _, skill := range skills {
-			hash, seen := seenSkills[skill.ID]
-			if seen && hash != skill.ArchiveHash {
-				return sessions.PreparedMessage{}, problem(409, "CLOUD_SKILL_CHANGED", "A Cloud Skill changed while assembling the inbox batch.")
-			}
-			if !seen {
-				seenSkills[skill.ID] = skill.ArchiveHash
-				cloudSkills = append(cloudSkills, skill)
-			}
-		}
-		inRefs, _ := message.EventData["references"].([]Reference)
-		for _, r := range inRefs {
-			key := Reference{Kind: r.Kind, ID: r.ID}
-			if !seenRefs[key] {
-				seenRefs[key] = true
-				refs = append(refs, r)
-			}
-		}
-		if paths, ok := message.Payload["fileReferences"].([]string); ok {
-			for _, p := range paths {
-				if !slices.Contains(files, p) {
-					files = append(files, p)
-				}
-			}
-		}
-		devices = append(devices, message.Devices...)
-	}
-	prompt.WriteString("</inbox_events>\nHandle these events together.")
-	payload["text"] = prompt.String()
-	event["inboxEvents"] = inboxEvents
-	if len(cloudSkills) > resources.MaxSkillsPerPrompt {
-		return sessions.PreparedMessage{}, problem(422, "CLOUD_SKILL_LIMIT", "At most 16 distinct cloud skills can be dispatched together.")
-	}
-	if len(cloudSkills) > 0 {
-		payload["cloudSkills"], event["cloudSkills"] = cloudSkills, cloudSkills
-	}
-	if len(attachments) > 16 || attachmentBytes > 64<<20 {
-		return sessions.PreparedMessage{}, problem(413, "ATTACHMENTS_TOO_LARGE", "The queued messages exceed the Node attachment budget.")
-	}
-	if len(attachments) > 0 {
-		payload["attachments"], event["attachments"] = attachments, attachments
-	}
-	if len(refs) > 0 {
-		event["references"] = refs
-	}
-	if len(files) > 0 {
-		payload["fileReferences"] = files
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return sessions.PreparedMessage{}, err
-	}
-	if len(encoded) > (1<<20)-1024 {
-		return sessions.PreparedMessage{}, problem(413, "INBOX_FULL", "The queued messages exceed the Node command budget.")
-	}
-	text := raw.String()
-	var chars int
-	for i := range text {
-		if chars == 100000 {
-			text = text[:i]
-			break
-		}
-		chars++
-	}
-	return sessions.PreparedMessage{Payload: payload, Text: text, EventData: event, Devices: devices}, nil
 }

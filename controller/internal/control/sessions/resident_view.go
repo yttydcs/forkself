@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,8 +13,9 @@ import (
 
 func (r *Repository) ListResidents(ctx context.Context, viewer Viewer, project string) ([]Resident, error) {
 	rows, err := pgutil.Executor(ctx, r.pool).Query(ctx, `SELECT `+residentColumns+` FROM aib_cp_resident_agents a WHERE
- ($2='' OR project_id=$2) AND (owner_id=$1 OR record->>'scope'='system' AND $3 OR EXISTS(
- SELECT 1 FROM aib_cp_project_members p WHERE p.project_id=a.project_id AND p.user_id=$1)) ORDER BY id`, viewer.UserID, project, viewer.SiteAdmin)
+ ($2='' OR project_id=$2) AND (owner_id=$1 OR record->>'scope'='system' AND $3 OR
+ (NOT (record ? 'boundSession') AND EXISTS(
+ SELECT 1 FROM aib_cp_project_members p WHERE p.project_id=a.project_id AND p.user_id=$1))) ORDER BY id`, viewer.UserID, project, viewer.SiteAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -24,6 +26,11 @@ type residentRecord struct {
 	ResidentDetails
 	Scope              string `json:"scope"`
 	RuntimeWorkspaceID string `json:"runtimeWorkspaceId,omitempty"`
+	BoundSession       bool   `json:"boundSession,omitempty"`
+}
+
+func (a Resident) record() residentRecord {
+	return residentRecord{a.Details, a.Scope, a.RuntimeWorkspaceID, a.boundSession}
 }
 
 func scanResident(row pgx.Row) (Resident, error) {
@@ -37,11 +44,13 @@ func scanResident(row pgx.Row) (Resident, error) {
 		return a, err
 	}
 	a.Scope, a.Details, a.RuntimeWorkspaceID = body.Scope, body.ResidentDetails, body.RuntimeWorkspaceID
+	a.boundSession = body.BoundSession
 	return a, nil
 }
 
 func (r *Repository) ChangeResident(ctx context.Context, owner, id string, details *ResidentDetails, now time.Time) (Resident, contract.CommittedChanges, error) {
 	var a Resident
+	var changes contract.CommittedChanges
 	err := pgutil.Transact(ctx, r.pool, func(tx pgx.Tx) error {
 		var err error
 		a, err = readResident(ctx, tx, id, true)
@@ -51,12 +60,46 @@ func (r *Repository) ChangeResident(ctx context.Context, owner, id string, detai
 		if a.OwnerID != owner {
 			return missing()
 		}
+		if (details == nil || !details.Enabled) && a.Scope == "project" && r.TransferResidentWork != nil {
+			if _, err := r.TransferResidentWork(ctx, tx, a.ProjectID, a.OwnerID, a.ID, a.ActiveSessionID, ""); err != nil {
+				return err
+			}
+		}
 		if details != nil {
 			if len(details.Name) == 0 || len(details.Name) > 128 {
 				return invalid("Invalid Resident name.")
 			}
+			if a.RuntimeWorkspaceID != "" && (details.AutomationScopes == nil || len(*details.AutomationScopes) != 0) {
+				return invalid("Delegated specialists cannot acquire new runtime permissions.")
+			}
+			personal := a.Scope == "personal" && a.RuntimeWorkspaceID == ""
+			if a.ActiveSessionID != "" && (personal || !details.Enabled) {
+				active, err := readSession(ctx, tx, a.ActiveSessionID, true)
+				if err != nil {
+					return err
+				}
+				if active.ResidentID != a.ID || active.ResidentEpoch != a.Epoch || active.OwnerID != a.OwnerID || active.ProjectID != a.ProjectID {
+					return conflict("RESIDENT_SESSION_CHANGED", "Refresh the role and check its current conversation.")
+				}
+				if personal {
+					changes, err = syncPersonalGrants(ctx, tx, active, details.AutomationScopes, now)
+					if err != nil {
+						return err
+					}
+				}
+				if !details.Enabled {
+					// Serialize with dispatch without canceling user messages or issued commands.
+					removed, err := discardResidentIntro(ctx, tx, active.ID)
+					if err != nil {
+						return err
+					}
+					if removed && len(changes) == 0 {
+						changes = sessionChanges(active)
+					}
+				}
+			}
 			a.Details = *details
-			_, err = tx.Exec(ctx, `UPDATE aib_cp_resident_agents SET record=$2,updated_at=$3 WHERE id=$1`, id, residentRecord{a.Details, a.Scope, a.RuntimeWorkspaceID}, now)
+			_, err = tx.Exec(ctx, `UPDATE aib_cp_resident_agents SET record=$2,updated_at=$3 WHERE id=$1`, id, a.record(), now)
 			return err
 		}
 		if a.ActiveSessionID != "" {
@@ -77,5 +120,27 @@ func (r *Repository) ChangeResident(ctx context.Context, owner, id string, detai
 	if err != nil {
 		return Resident{}, nil, err
 	}
-	return a, residentChanges(a), nil
+	return a, append(residentChanges(a), changes...), nil
+}
+
+// A permission edit must take effect on the existing credential. A missing
+// scope list is distinct from an explicit empty list, which grants nothing.
+func syncPersonalGrants(ctx context.Context, tx pgx.Tx, s Session, grants *[]string, now time.Time) (contract.CommittedChanges, error) {
+	if s.ProjectID != "" || s.ResidentScope != "personal" ||
+		s.CaseExecution != nil || s.CaseID != "" || s.AutomationTargetScope != "" {
+		return nil, conflict("RESIDENT_SESSION_CHANGED", "Check the role's current conversation before updating permissions.")
+	}
+	if terminal(s.Status) || s.ArchivedAt != nil || s.AutomationScopes == nil && grants == nil ||
+		s.AutomationScopes != nil && grants != nil && slices.Equal(*s.AutomationScopes, *grants) {
+		return nil, nil
+	}
+	meta := map[string]any{}
+	if grants != nil {
+		meta["automationScopes"] = *grants
+	}
+	if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET meta=(meta-'automationScopes')||$2::jsonb,
+		version=version+1,updated_at=$3 WHERE id=$1`, s.ID, meta, now); err != nil {
+		return nil, err
+	}
+	return sessionChanges(s), nil
 }

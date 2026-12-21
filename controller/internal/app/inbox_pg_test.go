@@ -151,15 +151,59 @@ func TestAppPostgresInboxManagement(t *testing.T) {
 	a.workers.Wait()
 	ack(main["commandId"], `{"ok":true}`)
 	events(`{"eventId":"idle","type":"status","data":{"status":"idle"}}`)
+	// The UI can already show idle while older instructions await dispatch.
+	fourth := enqueue("four")
+	list(urgent, third, second, late.ID, fourth)
 	out = owner.account(inbox+"/"+second+"/steer", "{}", 200)
 	cmd = waitNodeCommand(t, node, base, token, "message")
 	if out["mode"] != "deliver" || out["commandId"] != nil || cmd["payload"].(map[string]any)["text"] != "two" {
 		t.Fatal(out, cmd)
 	}
-	list(urgent, third, late.ID)
+	list(urgent, third, late.ID, fourth)
 	owner.account(inbox+"/"+second+"/steer", "{}", 404)
 	_, err := a.state.Exec(ctx, `UPDATE aib_cp_machines SET last_seen=now()-interval '1 hour' WHERE id=$1`, machine)
 	require(t, err)
 	owner.account(inbox+"/"+third+"/steer", "{}", 409)
-	list(urgent, third, late.ID)
+	list(urgent, third, late.ID, fourth)
+}
+
+func TestInboxBatchIngestPG(t *testing.T) {
+	a, owner := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	owner.signIn("bootstrap", "ingest@example.test", "")
+	node, machine, token := extensionNode(t, owner)
+	base := "/api/v1/machines/" + machine
+	id := owner.account("/api/v1/sessions", fmt.Sprintf(`{"machineId":%q,"harnessId":"codex","cwd":"/workspace","title":"Ingest"}`, machine), 201)["id"].(string)
+	open := waitNodeCommand(t, node, base, token, "open")["id"].(string)
+	node.request("POST", base+"/commands/"+open+"/result", `{"ok":true}`, token, "", 200)
+	a.cancel()
+	a.workers.Wait()
+
+	ctx := t.Context()
+	send := func(text, expiry string, status int) map[string]any {
+		t.Helper()
+		return owner.account("/api/v1/sessions/"+id+"/events/ingest", fmt.Sprintf(`{"kind":"connector","source":"build","senderName":"automation","summary":%q,"dedupKey":%q,"expiresAt":%q}`, text, text, expiry), status)
+	}
+	now := time.Now().UTC()
+	future := now.Add(time.Hour).Format(time.RFC3339)
+	send("invalid", "tomorrow", 400)
+	send("stale", now.Add(-time.Minute).Format(time.RFC3339), 202)
+	first := send("started", future, 202)
+	retry := send("started", future, 200)
+	if first["envelopeId"] != retry["envelopeId"] || retry["deduplicated"] != true {
+		t.Fatal("receipt did not deduplicate a replay", first, retry)
+	}
+	send("finished", future, 202)
+	_, items := owner.request("GET", "/api/v1/sessions/"+id+"/inbox", "", "", "", 200)
+	if rows := items["items"].([]any); len(rows) != 3 || rows[1].(map[string]any)["scheduledOnly"] != true {
+		t.Fatal("expiring notification offered for manual delivery", items)
+	}
+	owner.account("/api/v1/sessions/"+id+"/inbox/"+first["envelopeId"].(string)+"/steer", "{}", 409)
+	_, err := a.deliverInbox(ctx, nil, id, now.Add(time.Minute))
+	require(t, err)
+	cmd := waitNodeCommand(t, node, base, token, "message")
+	payload := cmd["payload"].(map[string]any)
+	body := payload["text"].(string)
+	if payload["controllerMessage"] != true || strings.Contains(body, "stale") || strings.Count(body, "started") != 1 || strings.Count(body, "finished") != 1 || !strings.Contains(body, "automation") {
+		t.Fatal("notification attribution, deduplication or expiration", cmd)
+	}
 }

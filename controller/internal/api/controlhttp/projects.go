@@ -1,18 +1,50 @@
 package controlhttp
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/yttydcs/forkself/controller/internal/api"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control/identity"
 	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
+
+func (h *Handler) validateProjectMemoryLibraries(ctx context.Context, owner string, ids, previous []string) error {
+	var db pgutil.DB
+	if !h.knowledgeDisabled {
+		db = pgutil.Executor(ctx, h.mutation.Pool)
+	}
+	return knowledge.ValidateProjectBindings(ctx, db, owner, ids, previous)
+}
+
+func (h *Handler) validateMemoryConfiguration(ctx context.Context, owner string, next, previous identity.ProjectConfig) error {
+	if len(next.MemoryLibraryIDs) > knowledge.MaxBoundLibraries {
+		return invalid("Bind at most 32 memory libraries.")
+	}
+	if len(next.MemoryLibraryWriteIDs) > len(next.MemoryLibraryIDs) {
+		return invalid("Only bound libraries can be made writable.")
+	}
+	// A read-only binding becoming writable needs the library owner's consent.
+	retained := slices.Clone(previous.MemoryLibraryIDs)
+	for i, id := range next.MemoryLibraryWriteIDs {
+		if !slices.Contains(next.MemoryLibraryIDs, id) || slices.Contains(next.MemoryLibraryWriteIDs[:i], id) {
+			return invalid("Writable libraries must be distinct and bound to this project.")
+		}
+		if !slices.Contains(previous.MemoryLibraryWriteIDs, id) {
+			retained = slices.DeleteFunc(retained, func(bound string) bool { return bound == id })
+		}
+	}
+	return h.validateProjectMemoryLibraries(ctx, owner, next.MemoryLibraryIDs, retained)
+}
 
 func newID(prefix string) string {
 	var value [16]byte
@@ -51,6 +83,9 @@ func (h *Handler) registerProjects(r api.Registrar) {
 				return 0, nil, err
 			}
 		}
+		if err := h.validateMemoryConfiguration(req.Context(), a.Principal.UserID, in.ProjectConfig, identity.ProjectConfig{}); err != nil {
+			return 0, nil, err
+		}
 		project, err := ids.CreateProject(req.Context(), a.Principal, in.ProjectConfig, h.now())
 		if err != nil {
 			return 0, nil, err
@@ -80,7 +115,17 @@ func (h *Handler) registerProjects(r api.Registrar) {
 		if err != nil {
 			return 0, nil, err
 		}
+		previous := identity.ProjectConfig{MemoryLibraryIDs: slices.Clone(project.MemoryLibraryIDs), MemoryLibraryWriteIDs: slices.Clone(project.MemoryLibraryWriteIDs)}
 		if err = decode(raw, &project.ProjectConfig); err != nil {
+			return 0, nil, err
+		}
+		// A caller replacing only memoryLibraryIds also revokes any dropped grants.
+		if slices.Equal(project.MemoryLibraryWriteIDs, previous.MemoryLibraryWriteIDs) {
+			project.MemoryLibraryWriteIDs = slices.DeleteFunc(project.MemoryLibraryWriteIDs, func(id string) bool {
+				return !slices.Contains(project.MemoryLibraryIDs, id)
+			})
+		}
+		if err = h.validateMemoryConfiguration(ctx, a.Principal.UserID, project.ProjectConfig, previous); err != nil {
 			return 0, nil, err
 		}
 		if err = ids.UpdateProject(ctx, a.Principal, id, project.ProjectConfig, h.now()); err != nil {

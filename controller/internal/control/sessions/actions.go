@@ -11,7 +11,13 @@ import (
 )
 
 func (r *Repository) RequestCommand(ctx context.Context, owner, id, kind string, payload map[string]any, now time.Time) (Session, Command, contract.CommittedChanges, error) {
-	return r.requestCommand(ctx, owner, id, kind, payload, nil, now)
+	return r.requestCommand(ctx, owner, id, kind, payload, nil, "", now)
+}
+
+// sourceSessionID is the authenticated runtime session, or empty for a user.
+func (r *Repository) RequestInterrupt(ctx context.Context, owner, id, sourceSessionID string, now time.Time) (Command, contract.CommittedChanges, error) {
+	_, cmd, changes, err := r.requestCommand(ctx, owner, id, "interrupt", nil, nil, sourceSessionID, now)
+	return cmd, changes, err
 }
 
 type PreparedMessage struct {
@@ -22,11 +28,11 @@ type PreparedMessage struct {
 }
 
 func (r *Repository) RequestMessage(ctx context.Context, owner, id string, in PreparedMessage, now time.Time) (Command, contract.CommittedChanges, error) {
-	_, cmd, changes, err := r.requestCommand(ctx, owner, id, "message", in.Payload, &in, now)
+	_, cmd, changes, err := r.requestCommand(ctx, owner, id, "message", in.Payload, &in, "", now)
 	return cmd, changes, err
 }
 
-func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string, payload map[string]any, message *PreparedMessage, now time.Time) (Session, Command, contract.CommittedChanges, error) {
+func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string, payload map[string]any, message *PreparedMessage, sourceSessionID string, now time.Time) (Session, Command, contract.CommittedChanges, error) {
 	var s Session
 	var c Command
 	var changes contract.CommittedChanges
@@ -91,6 +97,12 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 			return err
 		}
 		switch kind {
+		case "interrupt":
+			// Keep authenticated identity off the Node wire. An internal interrupt
+			// such as a steer fallback has no interruptPrincipal in its record.
+			if _, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET record=record||jsonb_build_object('interruptPrincipal',$2::text) WHERE id=$1`, c.ID, sourceSessionID); err != nil {
+				return err
+			}
 		case "set_auto_approve":
 			s.AutoApprove = payload["autoApprove"].(bool)
 		case "close":

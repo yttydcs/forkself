@@ -8,13 +8,62 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
 	"github.com/yttydcs/forkself/controller/internal/api/knowledgehttp"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
 	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 	"github.com/yttydcs/forkself/controller/internal/crypto"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
+
+func sessionMemoryToken(source sessions.Session, user string) *knowledge.TokenRecord {
+	token := knowledge.MemoryToken{Mode: "write", Scopes: []string{"memory"},
+		IncludeGlobal: source.ProjectID == "" && source.OwnerID == user && source.CaseExecution == nil && source.ResidentScope != "system"}
+	if source.ProjectID != "" {
+		token.ProjectIDs = []string{source.ProjectID}
+	}
+	return &knowledge.TokenRecord{OwnerID: user, Token: token}
+}
+
+func bindMemorySession(access *knowledge.Access, source sessions.Session) {
+	access.RuntimeSessionID = source.ID
+	if source.OwnerID == access.UserID && source.CaseExecution == nil {
+		access.RuntimeResidentID, access.RuntimeResidentEpoch = source.ResidentID, source.ResidentEpoch
+	}
+}
+
+// Recheck the current assignment for every guarded operation. Role changes
+// and handoffs must apply without issuing a fresh session credential.
+func (a *App) residentMemoryAccess(ctx context.Context, access *knowledge.Access) error {
+	if access.RuntimeResidentID == "" {
+		return nil
+	}
+	role, err := a.control.Sessions.Resident(ctx, access.RuntimeResidentID)
+	if err != nil {
+		return err
+	}
+	if !role.Details.Enabled || role.ActiveSessionID != access.RuntimeSessionID || role.OwnerID != access.UserID || role.Epoch != access.RuntimeResidentEpoch {
+		return nil
+	}
+	personal := role.Scope == "personal" && role.ProjectID == "" && access.Token.Token.IncludeGlobal
+	project := role.Scope == "project" && len(access.Token.Token.ProjectIDs) == 1 && role.ProjectID == access.Token.Token.ProjectIDs[0] && access.Roles[role.ProjectID] != ""
+	if !personal && !project {
+		return nil
+	}
+	access.PersonalMemoryWrite = personal && role.Details.RoleKind == "router" && role.Details.ParentAgentID == "" && role.Details.PersonalMemoryWrite
+	access.ResidentLibraries = make(map[string]string, len(role.Details.MemoryLibraryBindings))
+	for _, binding := range role.Details.MemoryLibraryBindings {
+		mode := binding.Mode
+		if project && access.Roles[role.ProjectID] == "viewer" {
+			mode = "read"
+		}
+		access.ResidentLibraries[binding.LibraryID] = mode
+	}
+	return nil
+}
 
 func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Handler, r api.Registrar) error {
 	if c.DisableKnowledge {
@@ -33,9 +82,11 @@ func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.
 		if err != nil {
 			return nil, err
 		}
-		out := &knowledge.Access{UserID: user, Cookie: token == nil, Token: token, Roles: map[string]string{}, Names: map[string]string{}, ProjectLibraries: map[string][]string{}}
+		out := &knowledge.Access{UserID: user, Cookie: token == nil, Token: token, Roles: map[string]string{}, Names: map[string]string{},
+			ProjectLibraries: map[string][]string{}, ProjectLibraryWrites: map[string][]string{}}
 		for _, p := range projects {
 			out.Roles[p.ID], out.Names[p.ID], out.ProjectLibraries[p.ID] = string(p.MyRole), p.Name, p.MemoryLibraryIDs
+			out.ProjectLibraryWrites[p.ID] = p.MemoryLibraryWriteIDs
 		}
 		svc.RefreshRoles(out)
 		return out, nil
@@ -48,23 +99,39 @@ func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.
 				return nil, err
 			}
 			next.Verify, next.RuntimeSessionID = v.Verify, v.RuntimeSessionID
-			return next, nil
+			next.RuntimeResidentID, next.RuntimeResidentEpoch = v.RuntimeResidentID, v.RuntimeResidentEpoch
+			return next, a.residentMemoryAccess(context.Background(), next)
 		},
 		ReadableSession: func(user, id string) (string, string, bool) {
 			v, err := a.canReadSession(context.Background(), user, id, c.Now())
 			return v.OwnerID, v.ProjectID, err == nil
 		},
 		UnbindLibrary: func(id string) error {
-			_, err := a.state.Exec(context.Background(), `UPDATE aib_cp_projects SET record=jsonb_set(record,'{memoryLibraryIds}',(record->'memoryLibraryIds')-$1),updated_at=now() WHERE record->'memoryLibraryIds' ? $1`, id)
-			return err
+			ctx := context.Background()
+			return pgutil.Transact(ctx, a.state, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `UPDATE aib_cp_projects SET record=jsonb_set(jsonb_set(record,'{memoryLibraryIds}',(record->'memoryLibraryIds')-$1),
+					'{memoryLibraryWriteIds}',coalesce(record->'memoryLibraryWriteIds','[]'::jsonb)-$1),updated_at=now()
+					WHERE record->'memoryLibraryIds' ? $1`, id); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx, `UPDATE aib_cp_resident_agents SET record=jsonb_set(record,'{memoryLibraryBindings}',
+					jsonb_path_query_array(record->'memoryLibraryBindings', '$[*] ? (@.libraryId != $id)', jsonb_build_object('id',$1::text))),updated_at=now()
+					WHERE record->'memoryLibraryBindings' @> jsonb_build_array(jsonb_build_object('libraryId',$1::text))`, id)
+				return err
+			})
 		},
 		PublishActivity: func(session string, event contract.ResourceActivity) {},
 	}, knowledgehttp.Ledger{Pool: a.state})
 	if err != nil {
 		return err
 	}
-	a.memoryReference = func(ctx context.Context, user, id string) (knowledge.MemoryItemSummary, string, error) {
-		access, err := snapshot(ctx, user, nil)
+	a.memoryReference = func(ctx context.Context, user string, source sessions.Session, id string) (knowledge.MemoryItemSummary, string, error) {
+		access, err := snapshot(ctx, user, sessionMemoryToken(source, user))
+		if err != nil {
+			return knowledge.MemoryItemSummary{}, "", err
+		}
+		bindMemorySession(access, source)
+		err = a.residentMemoryAccess(ctx, access)
 		if err != nil {
 			return knowledge.MemoryItemSummary{}, "", err
 		}
@@ -81,28 +148,22 @@ func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.
 			if err != nil {
 				return nil, err
 			}
-			write := r.Method != http.MethodGet && r.Method != http.MethodHead
+			write := knowledgehttp.Mutates(r.Pattern)
 			if err = a.caseModule(r.Context(), source, "memory", write); err != nil {
 				return nil, err
 			}
 			sum := sha256.Sum256([]byte(secret))
 			hash := hex.EncodeToString(sum[:])
-			allowed := []string{}
-			if source.ProjectID != "" {
-				allowed = append(allowed, source.ProjectID)
-			}
-			record := &knowledge.TokenRecord{OwnerID: source.OwnerID, Hash: hash, Token: knowledge.MemoryToken{ID: source.ID + "_" + hash, Mode: "write", Scopes: []string{"memory"}, ProjectIDs: allowed, IncludeGlobal: true}}
-			if source.CaseExecution != nil {
-				record.Token.IncludeGlobal = source.ProjectID == ""
-				if !write {
-					record.Token.Mode = "read"
-				}
+			record := sessionMemoryToken(source, source.OwnerID)
+			record.Hash, record.Token.ID = hash, source.ID+"_"+hash
+			if source.CaseExecution != nil && !write {
+				record.Token.Mode = "read"
 			}
 			acc, err := snapshot(r.Context(), source.OwnerID, record)
 			if err != nil {
 				return nil, err
 			}
-			acc.RuntimeSessionID = source.ID
+			bindMemorySession(acc, source)
 			acc.Verify = func() error { _, err := a.control.Sessions.Runtime(r.Context(), secret); return err }
 			return acc, nil
 		}

@@ -24,6 +24,7 @@ func RegisterTimers(r api.Registrar, h TimerHandler) {
 	for _, pattern := range []string{
 		"GET /api/v1/runtime/timers", "POST /api/v1/runtime/timers",
 		"POST /api/v1/runtime/timers/{timerId}/{action}",
+		"GET /api/v1/my/timers", "POST /api/v1/my/timers/{timerId}/{action}",
 		"GET /api/v1/projects/{projectId}/timers", "POST /api/v1/projects/{projectId}/timers/{timerId}/{action}",
 	} {
 		policy := api.BodyPolicy{}

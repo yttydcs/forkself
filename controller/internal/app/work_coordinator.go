@@ -22,7 +22,8 @@ func (m *messagePorts) openDefaultCoordinator(ctx context.Context, tx pgx.Tx, in
 	id := defaultCoordinatorID(item.ProjectID)
 	var configured bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_resident_agents
- WHERE project_id=$1 AND record->>'scope'='project')
+ WHERE project_id=$1 AND record->>'scope'='project' AND record->>'roleKind'='router'
+ AND coalesce(record->>'parentAgentId','')='')
  OR EXISTS(SELECT FROM aib_cp_resident_message_changes WHERE change_id=$2)`,
 		item.ProjectID, "resident_deleted_"+id).Scan(&configured)
 	if err != nil {

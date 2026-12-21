@@ -11,6 +11,28 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
+// A Harness can end a turn without resolving its outstanding requests.
+// Device approvals belong to independent Controller operations.
+func cancelHarnessPermissions(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error {
+	rows, err := tx.Query(ctx, `DELETE FROM aib_cp_session_permissions
+        WHERE session_id=$1 AND NOT starts_with(request_id,'devperm_') RETURNING request_id`, s.ID)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := queueMessageChange(ctx, tx, s, newID("evt_"), "permission_canceled", map[string]any{
+			"requestId": id, "via": "system",
+		}, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *Repository) Permission(ctx context.Context, owner, id, request, option string, external bool, now time.Time) (Command, contract.CommittedChanges, error) {
 	return r.PermissionFor(ctx, owner, owner, id, request, option, "controller", external, now)
 }

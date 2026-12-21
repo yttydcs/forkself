@@ -68,6 +68,8 @@ func TestRuntimeResident(t *testing.T) {
 		t.Fatalf("ensure duplicated the open: %#v %#v", result, again)
 	}
 	childToken := nextOpen()
+	owner.request("PATCH", "/api/v1/resident-agents/"+id, `{"automationScopes":["automation_config"]}`, "", "6d0aa531-1307-4ef5-ad85-554e0d5fe6db", 400)
+	owner.request("PATCH", "/api/v1/resident-agents/"+id, `{"automationScopes":null}`, "", "ccde5d9f-547d-4f0a-bdc6-f95501c07df2", 400)
 	s, err := app.control.Sessions.Runtime(t.Context(), childToken)
 	require(t, err)
 	if s.ID != child || s.DelegationDepth != 1 || s.ResidentID != id || s.ProjectID != project || s.WorkspaceID != workspace ||

@@ -357,10 +357,19 @@ func (h *Handler) sessionArchive(w http.ResponseWriter, r *http.Request) {
 	node := sessions.Node{Instance: sessions.Instance{MachineID: n.MachineID, InstanceID: n.InstanceID}, Token: n.Token}
 	repo := h.Control.Sessions
 	ctx, id := r.Context(), r.PathValue("sessionId")
+	if id != "" {
+		// A large native transcript may take longer than the ordinary JSON deadline.
+		rc := http.NewResponseController(w)
+		deadline := time.Now().Add(90 * time.Second)
+		if r.Method == http.MethodPut {
+			_ = rc.SetReadDeadline(deadline)
+		}
+		_ = rc.SetWriteDeadline(deadline.Add(5 * time.Second))
+	}
 	if r.Method == http.MethodPut {
 		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, sessions.MaxArchiveBytes))
 		if err != nil {
-			api.WriteError(w, problem(413, "ARCHIVE_TOO_LARGE", "Session archives must be at most 32 MiB."))
+			api.WriteError(w, problem(413, "ARCHIVE_TOO_LARGE", "Session archives must be at most 64 MiB."))
 			return
 		}
 		changes, err := repo.PutArchive(ctx, node, id, b, h.now())

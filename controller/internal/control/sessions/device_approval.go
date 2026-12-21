@@ -25,8 +25,22 @@ func (r *Repository) RequestDeviceApproval(ctx context.Context, secret, title st
 		if s.ExecutionEpoch != source.ExecutionEpoch {
 			return staleACK()
 		}
+		// Overlapping approvals from an idle session must return to idle
+		// whichever request is answered last.
+		previous := s.Status
+		if previous == "waiting_permission" && !s.turnStarted {
+			var wasIdle bool
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_device_approvals
+				WHERE session_id=$1 AND epoch=$2 AND status='pending' AND previous_status='idle')`, s.ID, s.ExecutionEpoch).Scan(&wasIdle)
+			if err != nil {
+				return err
+			}
+			if wasIdle {
+				previous = "idle"
+			}
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO aib_cp_device_approvals(id,session_id,epoch,previous_status,status,expires_at)
-			VALUES($1,$2,$3,$4,'pending',$5)`, id, s.ID, s.ExecutionEpoch, s.Status, expires)
+			VALUES($1,$2,$3,$4,'pending',$5)`, id, s.ID, s.ExecutionEpoch, previous, expires)
 		if err != nil {
 			return err
 		}
@@ -58,6 +72,38 @@ func (r *Repository) DeviceApproval(ctx context.Context, session, id string, now
 	return status, err
 }
 
+// Recover requests left behind when the Controller exited before the HTTP
+// handler could run its deferred denial. A late human response or another
+// cleanup is serialized by ResolveDeviceApproval on the current session.
+func (r *Repository) ExpireDeviceApprovals(ctx context.Context, now time.Time) (contract.CommittedChanges, error) {
+	type expiredApproval struct{ Owner, Session, ID string }
+	rows, err := r.pool.Query(ctx, `SELECT s.owner_id,d.session_id,d.id
+		FROM aib_cp_session_permissions p
+		JOIN aib_cp_device_approvals d ON d.id=p.request_id AND d.session_id=p.session_id
+		JOIN aib_cp_sessions s ON s.id=d.session_id AND s.execution_epoch=d.epoch
+		WHERE d.status='pending' AND d.expires_at<=$1 AND s.archived_at IS NULL
+			AND s.status IN ('opening','idle','running','waiting_permission')
+		ORDER BY d.expires_at,d.id LIMIT 64`, now)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := pgx.CollectRows(rows, pgx.RowToStructByPos[expiredApproval])
+	if err != nil {
+		return nil, err
+	}
+	var changes contract.CommittedChanges
+	var failures error
+	for _, a := range pending {
+		committed, err := r.ResolveDeviceApproval(ctx, a.Owner, a.Session, a.ID, "deny", true, now)
+		if err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		changes = append(changes, committed...)
+	}
+	return changes, failures
+}
+
 func (r *Repository) ResolveDeviceApproval(ctx context.Context, owner, session, id, option string, expired bool, now time.Time) (contract.CommittedChanges, error) {
 	if option != "allow" && option != "deny" {
 		return nil, invalid("Choose allow or deny.")
@@ -84,7 +130,8 @@ func (r *Repository) ResolveDeviceApproval(ctx context.Context, owner, session, 
 		if err != nil {
 			return err
 		}
-		if option == "allow" && previous != "idle" {
+		restoreIdle := previous == "idle" && !s.turnStarted
+		if option == "allow" && !restoreIdle {
 			if err := admitTurn(ctx, tx, Command{SessionID: s.ID, continuation: true}); err != nil {
 				return err
 			}
@@ -97,7 +144,7 @@ func (r *Repository) ResolveDeviceApproval(ctx context.Context, owner, session, 
 		if err != nil {
 			return err
 		}
-		if previous == "idle" && s.Status == "running" {
+		if restoreIdle && s.Status == "running" {
 			s.Status = "idle"
 			if err := saveSession(ctx, tx, s, now); err != nil {
 				return err

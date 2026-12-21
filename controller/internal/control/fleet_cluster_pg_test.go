@@ -1,23 +1,32 @@
 package control_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control/fleet"
 	"github.com/yttydcs/forkself/controller/internal/control/remote"
 	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 func TestControlPGDeferredClusterDispatch(t *testing.T) {
+	for _, storage := range []string{"emptyDir", "platform", "pvc"} {
+		t.Run(storage, func(t *testing.T) { testDeferredClusterDispatch(t, storage) })
+	}
+}
+
+func testDeferredClusterDispatch(t *testing.T, storage string) {
 	pool := fresh(t)
 	ctx := t.Context()
 	svc := controlFor(t, pool, remote.New(pool))
 	config := fleet.ClusterConfig{DeviceResourceID: "device", Namespace: "agents", Image: "node:test", ImagePullPolicy: "IfNotPresent",
-		ControllerURL: "https://controller.example.test", MinReplicas: 1, MaxReplicas: 2, IdleTTLSeconds: 60, WorkspaceStorage: "emptyDir"}
+		ControllerURL: "https://controller.example.test", MinReplicas: 1, MaxReplicas: 2, IdleTTLSeconds: 60, WorkspaceStorage: storage, StorageSizeGiB: 20}
 	cluster, _, err := svc.Fleet.PutManagedMachine(ctx, "owner", fleet.ManagedMachine{Name: "cluster", Cluster: &config},
 		func(context.Context, pgx.Tx, string, string) error { return nil }, now)
 	must(t, err)
@@ -73,6 +82,63 @@ func TestControlPGDeferredClusterDispatch(t *testing.T) {
 	must(t, err)
 	if len(pending) != 1 || pending[0].Type != "open" || pending[0].SessionID != s.ID || pending[0].Payload["harnessId"] != "pi" {
 		t.Fatal("expected exactly one Pi open on the registered worker")
+	}
+	payload := pending[0].Payload
+	if payload["persistArchive"] != true || (payload["archiveMode"] == "native_only") != (storage == "pvc") {
+		t.Fatal("personal session did not follow the bound worker's storage policy")
+	}
+	_, err = svc.Sessions.PutArchive(ctx, node, s.ID, []byte{0x1f, 0x8b, 0x08}, now)
+	must(t, err)
+	if pgValue[bool](t, pool, "SELECT native_only FROM aib_cp_session_archives WHERE session_id=$1", s.ID) != (storage == "pvc") {
+		t.Fatal("archive was recorded with a different scope from its open")
+	}
+	large := make([]byte, (32<<20)+1)
+	copy(large, []byte{0x1f, 0x8b, 0x08})
+	_, err = svc.Sessions.PutArchive(ctx, node, s.ID, large, now)
+	if storage != "pvc" {
+		var problem *contract.Problem
+		if !errors.As(err, &problem) || problem.Status != 413 {
+			t.Fatalf("expected oversized combined archive to be rejected, got %v", err)
+		}
+		raw, err := svc.Sessions.Archive(ctx, node, s.ID)
+		must(t, err)
+		if !bytes.Equal(raw, large[:3]) {
+			t.Fatal("oversized write replaced the last usable archive")
+		}
+		return
+	}
+	must(t, err)
+	raw, err := svc.Sessions.Archive(ctx, node, s.ID)
+	must(t, err)
+	if !bytes.Equal(raw, large) {
+		t.Fatal("large native history lost in transit")
+	}
+	// An account switch resumes on the same worker. Replay an open from an
+	// earlier restoration and ensure it cannot overwrite more recent history.
+	_, err = svc.Sessions.Acknowledge(ctx, node, sessions.ACK{CommandID: pending[0].ID, CommandResult: sessions.CommandResult{OK: true}}, noACK, now)
+	must(t, err)
+	_, err = svc.Sessions.Append(ctx, node, s.ID, sessions.Ingest{Events: []contract.IncomingEvent{
+		{EventID: "native_pi", Type: "native_session", Data: map[string]any{"nativeSessionId": "thread_live"}},
+	}}, now)
+	must(t, err)
+	must(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		sw := sessions.AccountSwitch{OperationID: "switch_test", SessionID: s.ID, ExpectedEpoch: s.ExecutionEpoch, Target: node.Instance,
+			ResumePayload: map[string]any{"harnessId": "pi", "cwd": "/workspace", "resumeSessionId": "thread_live", "restoreArchive": true, "createDirectory": true},
+			Continuation:  map[string]any{"text": "continue"}}
+		if err := svc.Sessions.ReserveAccountSwitchTx(ctx, tx, sw, now); err != nil {
+			return err
+		}
+		_, err := svc.Sessions.FinishAccountSwitchTx(ctx, tx, sw.OperationID, node.Instance, true, now)
+		return err
+	}))
+	resumed, err := svc.Sessions.Pending(ctx, node, 10, now)
+	must(t, err)
+	if len(resumed) != 1 || resumed[0].Type != "open" {
+		t.Fatal("missing account switch open")
+	}
+	fresh := resumed[0].Payload
+	if fresh["archiveMode"] != "native_only" || fresh["persistArchive"] != true || fresh["resumeSessionId"] != "thread_live" || fresh["restoreArchive"] != nil || fresh["createDirectory"] != nil {
+		t.Fatal("account switch replayed a stale archive or lost the PVC policy")
 	}
 }
 

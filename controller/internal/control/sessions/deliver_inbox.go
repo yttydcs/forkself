@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,27 +12,73 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
-func (r *Repository) ReadyInboxSessions(ctx context.Context, limit int) ([]string, error) {
-	rows, err := r.pool.Query(ctx, `SELECT session_id FROM (
- SELECT DISTINCT ON (i.session_id) i.session_id,i.priority,i.ord FROM aib_cp_inbox_schedule i
- JOIN aib_cp_sessions s ON s.id=i.session_id WHERE s.archived_at IS NULL AND i.reason=''
- AND (s.status='idle' OR s.status='opening' AND (s.meta->>'hibernated')::boolean AND s.parent_session_id IS NOT NULL AND i.work_id=s.work_case_id)
- ORDER BY i.session_id,i.priority,i.ord
- ) ready ORDER BY priority,ord,session_id LIMIT $1`, limit)
+type InboxCandidate struct {
+	ID       string
+	Ordered  bool
+	CaseID   string
+	CaseFree int
+}
+
+func (r *Repository) ReadyInboxSessions(ctx context.Context, limit int, heartbeatFrom, heartbeatThrough time.Time) ([]string, error) {
+	batch, err := r.ReadyInboxBatch(ctx, limit, heartbeatFrom, heartbeatThrough)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	ids := make([]string, len(batch))
+	for i := range batch {
+		ids[i] = batch[i].ID
+	}
+	return ids, nil
+}
+
+// Filter wakes before LIMIT so a disconnected or full Node cannot own the
+// entire poll. Count occupancy once per target. At capacity, a session that
+// is itself counted may reuse its slot, just as in admitOpen. Cluster wakes
+// resolve their physical worker later and need no virtual heartbeat.
+func (r *Repository) ReadyInboxBatch(ctx context.Context, limit int, heartbeatFrom, heartbeatThrough time.Time) ([]InboxCandidate, error) {
+	rows, err := r.pool.Query(ctx, `WITH ready AS (
+ SELECT DISTINCT ON (i.session_id) i.session_id,i.priority,i.ord,
+    i.scope_limited,i.work_id,i.case_free,
+    CASE WHEN (i.meta->>'hibernated')::boolean THEN i.machine_id END AS wake_id,
+    i.worker_machine_id
+ FROM `+batchInboxSchedule+` i
+ WHERE i.archived_at IS NULL AND i.reason=''
+ AND i.meta#>>'{session,accountFailureHold}' IS DISTINCT FROM 'true'
+ AND (i.status='idle' OR i.status='opening' AND (i.meta->>'hibernated')::boolean AND i.parent_session_id IS NOT NULL AND i.work_id=i.work_case_id)
+ ORDER BY i.session_id,i.priority,i.ord
+ ), targets AS MATERIALIZED (
+ SELECT m.id,m.kind,m.active_sessions,
+   CASE WHEN m.kind<>'kubernetes_cluster' AND m.instance_id<>'' AND m.last_seen BETWEEN $2 AND $3
+     THEN (m.record#>>'{machine,capacity}')::int-aib_cp_occupied(m.id) END AS free
+ FROM aib_cp_machines m JOIN (SELECT DISTINCT wake_id FROM ready WHERE wake_id IS NOT NULL) d ON d.wake_id=m.id
+ WHERE NOT m.revoked
+ )
+ SELECT r.session_id, r.scope_limited OR r.case_free>0 OR r.wake_id IS NOT NULL, r.work_id, r.case_free
+ FROM ready r LEFT JOIN targets m ON m.id=r.wake_id
+ WHERE r.wake_id IS NULL OR m.kind='kubernetes_cluster' OR (m.id IS NOT NULL AND r.worker_machine_id IS NOT NULL)
+ OR m.free>0 OR (m.free=0 AND (
+    r.session_id=ANY(m.active_sessions)
+    OR EXISTS(SELECT FROM aib_cp_commands c WHERE c.machine_id=m.id AND c.session_id=r.session_id
+        AND c.kind='open' AND c.result IS NULL AND NOT c.retired)
+    OR EXISTS(SELECT FROM aib_cp_case_placement p WHERE p.machine_id=m.id AND coalesce(p.external_id,p.reservation_id)=r.session_id)))
+ ORDER BY r.priority,r.ord,r.session_id LIMIT $1`, limit, heartbeatFrom, heartbeatThrough)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[InboxCandidate])
 }
 
 const InboxBatchLimit = 16
 
+// External schedules and connectors can also name their source "resident".
+const residentIntroSQL = `i.record @> '{"kind":"message","source":"resident"}'`
+
 const inboxOrder = `SELECT i.record FROM aib_cp_session_inbox i JOIN aib_cp_inbox_schedule q USING(session_id,id)
- WHERE i.session_id=$1 AND i.command_id IS NULL ORDER BY (q.reason<>''),q.priority,q.ord LIMIT $2`
+ WHERE i.session_id=$1 AND i.command_id IS NULL ORDER BY (i.record->>'resumeAfterAccountFailure' IS DISTINCT FROM 'true'),
+ (q.reason<>''),(` + residentIntroSQL + `) DESC,q.priority,q.ord LIMIT $2`
 
 type ValidateInboxEntry func(context.Context, pgx.Tx, Session, InboxEntry, time.Time) (bool, error)
 type PrepareInboxMessage func(context.Context, Session, InboxEntry, time.Time) (PreparedMessage, error)
-type CombineInboxMessages func([]InboxEntry, []PreparedMessage) (PreparedMessage, error)
 type ResolveInboxWake func(context.Context, Session) (target Instance, endpoint string, cluster bool, ready bool, err error)
 
 // WakeHibernatedInbox resumes a hibernated idle session that has undelivered
@@ -49,22 +94,33 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 		return false, nil, err
 	}
 	delegated := initial.Status == "opening" && initial.ParentSessionID != ""
-	if (!delegated && initial.Status != "idle") || !initial.Hibernated || initial.ArchivedAt != nil || initial.CaseExecution != nil {
+	if initial.AccountFailureHold || (!delegated && initial.Status != "idle") || !initial.Hibernated || initial.ArchivedAt != nil || initial.CaseExecution != nil {
 		return false, nil, nil
+	}
+	// Expired events must not start a sleeping machine. Retain the receipt
+	// so a retry of the same event cannot resurrect the wake.
+	pruned, err := r.pool.Exec(ctx, `DELETE FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL
+        AND (record->>'expiresAt')::timestamptz <= $2`, id, now)
+	if err != nil {
+		return true, nil, err
+	}
+	var refreshed contract.CommittedChanges
+	if pruned.RowsAffected() > 0 {
+		refreshed = sessionChanges(initial)
 	}
 	var hasPending bool
 	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL)`, id).Scan(&hasPending); err != nil {
 		return true, nil, err
 	}
 	if !hasPending {
-		return true, nil, nil
+		return true, refreshed, nil
 	}
 	target, endpoint, cluster, ready, err := resolve(ctx, initial)
 	if err != nil || !ready {
-		return true, nil, err
+		return true, refreshed, err
 	}
 	if !delegated && !cluster && (initial.NativeSessionID == "" || !initial.Capabilities.Resume) {
-		return true, nil, nil
+		return true, refreshed, nil
 	}
 	var changes contract.CommittedChanges
 	err = pgutil.WithTransaction(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -110,7 +166,10 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 		return err
 	})
 	if deferOpen(err) {
-		return true, nil, nil
+		return true, refreshed, nil
+	}
+	if len(changes) == 0 {
+		changes = refreshed
 	}
 	return true, changes, err
 }
@@ -147,14 +206,18 @@ func resumeOpenPayloadTx(ctx context.Context, tx pgx.Tx, s Session) (map[string]
 	return payload, nil
 }
 
-func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []string, now time.Time, prepare PrepareInboxMessage, combine CombineInboxMessages, validate ValidateInboxEntry) (contract.CommittedChanges, error) {
+func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []string, now time.Time, prepare PrepareInboxMessage, validate ValidateInboxEntry) (contract.CommittedChanges, error) {
+	if len(expected) == 0 {
+		return nil, nil
+	}
+	expected = expected[:min(len(expected), InboxBatchLimit)]
 	var changes contract.CommittedChanges
 	err := pgutil.WithTransaction(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		initial, err := readSession(ctx, tx, id, false)
 		if err != nil {
 			return err
 		}
-		if initial.Status != "idle" || initial.Hibernated {
+		if initial.AccountFailureHold || initial.Status != "idle" || initial.Hibernated {
 			return nil
 		}
 		var role string
@@ -180,7 +243,7 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		if err != nil {
 			return err
 		}
-		if s.Status != "idle" || s.Hibernated || s.ArchivedAt != nil {
+		if s.AccountFailureHold || s.Status != "idle" || s.Hibernated || s.ArchivedAt != nil {
 			return nil
 		}
 		if err := checkExecution(s, target); err != nil {
@@ -203,17 +266,16 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		if entries[0].ID != expected[0] {
 			return nil
 		}
-		var text strings.Builder
-		ids := make([]string, 0, len(entries))
+		var prepared PreparedMessage
 		posts := make([]InboxEntry, 0, len(entries))
-		messages := make([]PreparedMessage, 0, len(entries))
-		hasUserMessage := false
 		for i, e := range entries {
-			// Case turns have independent budgets. A session sender may author only its own envelope.
-			if e.ID != expected[i] || i > 0 && (e.separateTurn() || entries[0].separateTurn()) {
+			if e.ID != expected[i] || i > 0 && !entries[0].canBatchWith(e) {
 				break
 			}
 			allowed, err := inboxSenderAllowed(ctx, tx, s, e, shared)
+			if e.ExpiresAt != nil && !e.ExpiresAt.After(now) {
+				allowed = false
+			}
 			if err == nil && allowed && validate != nil {
 				allowed, err = validate(ctx, tx, s, e, now)
 			}
@@ -226,10 +288,11 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 				}
 				continue
 			}
-			message := PreparedMessage{Text: e.Text}
 			if len(e.Message) > 0 {
-				var err error
-				message, err = prepare(ctx, s, e, now)
+				if prepare == nil {
+					return invalid("Queued user messages require preparation.")
+				}
+				prepared, err = prepare(ctx, s, e, now)
 				if err != nil {
 					var denied *contract.Problem
 					if !errors.As(err, &denied) || denied.Status >= 500 {
@@ -250,61 +313,32 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 					changes = append(changes, result.Changes...)
 					continue
 				}
-				hasUserMessage = true
-			} else {
-				if text.Len() > 0 {
-					text.WriteString("\n\n")
-				}
-				text.WriteString(e.Text)
 			}
 			posts = append(posts, e)
-			messages = append(messages, message)
-			ids = append(ids, e.ID)
 		}
-		if len(ids) == 0 {
+		if len(posts) == 0 {
+			// The entire confirmed prefix was dropped. No command will emit
+			// the session update needed to refresh the remaining queue.
+			if len(changes) == 0 {
+				changes = sessionChanges(s)
+			}
 			return nil
 		}
-		prepared := PreparedMessage{Payload: map[string]any{"text": text.String()}}
-		if hasUserMessage {
-			for {
-				prepared, err = combine(posts, messages)
-				if err == nil {
-					break
-				}
-				var limit *contract.Problem
-				if len(posts) == 1 || !errors.As(err, &limit) || (limit.Status != 413 && limit.Code != "CLOUD_SKILL_LIMIT") {
+		if len(posts[0].Message) == 0 {
+			prepared, err = posts[0].notification(s)
+			if err != nil {
+				return err
+			}
+			if len(posts) > 1 {
+				text, n, err := bufferedPrompt(posts)
+				if err != nil {
 					return err
 				}
-				// Keep the suffix pending when the bounded Node payload is full.
-				n := len(posts) - 1
-				posts, messages, ids = posts[:n], messages[:n], ids[:n]
-				if len(posts[0].Message) == 0 && len(posts) == 1 {
-					prepared = PreparedMessage{Payload: map[string]any{"text": posts[0].Text}, Text: posts[0].Text}
-					hasUserMessage = false
-					break
-				}
+				prepared.Payload["text"] = text
+				posts = posts[:n]
 			}
 		}
-		if posts[0].fromRuntimeSession() {
-			prepared = posts[0].plainMessage()
-		} else if posts[0].Source == "work_case" {
-			entry := posts[0]
-			var ref struct {
-				WorkCaseID string `json:"workCaseId"`
-				NoticeKind string `json:"noticeKind"`
-			}
-			if err := json.Unmarshal(entry.Attributes, &ref); err != nil || !contract.EntityID(ref.WorkCaseID).Valid() {
-				return invalid("A Case notification requires a valid workCaseId.")
-			}
-			// Only the bound envelope identifies the Case. The Node still receives the original prompt.
-			prepared.Payload["controllerMessage"] = true
-			prepared.Text = entry.Text
-			prepared.EventData = map[string]any{"source": entry.Source, "workCaseId": ref.WorkCaseID, "envelopeId": entry.ID}
-			if ref.NoticeKind != "" {
-				prepared.EventData["noticeKind"] = ref.NoticeKind
-			}
-		}
-		committed, err := r.dispatchInboxTx(ctx, tx, s, ids, prepared, hasUserMessage || posts[0].separateTurn(), now)
+		committed, err := r.dispatchInboxTx(ctx, tx, s, posts, prepared, now)
 		changes = append(changes, committed...)
 		return err
 	})
@@ -370,7 +404,11 @@ func inboxSenderAllowed(ctx context.Context, tx pgx.Tx, s Session, e InboxEntry,
 	return editable, err
 }
 
-func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, ids []string, prepared PreparedMessage, recordMessage bool, now time.Time) (contract.CommittedChanges, error) {
+func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, posts []InboxEntry, prepared PreparedMessage, now time.Time) (contract.CommittedChanges, error) {
+	ids := make([]string, len(posts))
+	for i, p := range posts {
+		ids[i] = p.ID
+	}
 	payload := prepared.Payload
 	if s.PortableThrough > 0 {
 		if err := attachPortableHistory(ctx, tx, s, payload); err != nil {
@@ -387,8 +425,17 @@ func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, 
 	}
 	s.Status = "running"
 	s.turnStarted = false
-	if recordMessage {
-		result, err := recordPreparedMessage(ctx, tx, &s, prepared, now)
+	if len(posts[0].Message) > 0 || prepared.EventData != nil {
+		var result AppendResult
+		if len(posts) == 1 {
+			result, err = recordPreparedMessage(ctx, tx, &s, prepared, now)
+		} else {
+			batch, errBatch := inboxEvents(s, posts)
+			if errBatch != nil {
+				return nil, errBatch
+			}
+			result, err = appendTx(ctx, tx, &s, batch, nil, now)
+		}
 		committed = append(committed, sessionChanges(s)...)
 		return append(committed, result.Changes...), err
 	}

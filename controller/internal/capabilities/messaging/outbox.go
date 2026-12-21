@@ -123,7 +123,7 @@ func (s *Store) ProjectOutboxItem(ctx context.Context, db pgx.Tx, snap OutboxSna
 		}
 		return nil
 
-	case "session.turn.completed", "session.failed":
+	case "session.turn.completed", "session.turn.canceled", "session.turn.interrupted", "session.failed":
 		observed := s.HasScopedConsumer(scope, "session", snap.SessionID, snap.ProjectID, snap.OwnerID, item.Kind) ||
 			snap.ResidentID != "" && s.HasScopedConsumer(scope, "resident_agent", snap.ResidentID, snap.ProjectID, snap.OwnerID, item.Kind)
 		if observed {

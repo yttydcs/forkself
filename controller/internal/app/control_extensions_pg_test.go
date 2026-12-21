@@ -590,6 +590,42 @@ func TestAppPostgresRuntimeWorkspaceAndCatalog(t *testing.T) {
 	}
 }
 
+func TestAppPostgresDeviceApprovalRestart(t *testing.T) {
+	ctx := t.Context()
+	cfg := appTestConfig(t, testkit.Postgres(t))
+	a, owner, _, _, _, _, open := setupWorkProjectWithConfig(t, cfg)
+	id, secret := open("orphaned approval")
+	now := time.Now().UTC()
+	request, _, err := a.control.Sessions.RequestDeviceApproval(ctx, secret, "operation", nil, now.Add(90*time.Second), now)
+	require(t, err)
+	// Stop after the durable request but before the HTTP handler's deferred cleanup.
+	a.Close()
+	cfg.Now = func() time.Time { return now.Add(91 * time.Second) }
+	restarted, client := serveApp(t, cfg)
+	client.cookie, client.csrf, client.key = owner.cookie, owner.csrf, owner.key
+	for _, choice := range []string{"allow", "deny"} {
+		response := client.account("/api/v1/sessions/"+id+"/permissions", fmt.Sprintf(`{"requestId":%q,"optionId":%q}`, request, choice), 409)
+		if response["error"].(map[string]any)["code"] != "PERMISSION_NOT_PENDING" {
+			t.Fatal(response)
+		}
+	}
+	deadline := time.Now().Add(9 * time.Second)
+	for {
+		var state, answer string
+		var pending int
+		require(t, restarted.state.QueryRow(ctx, `SELECT s.status,d.status,
+			(SELECT count(*) FROM aib_cp_session_permissions WHERE session_id=s.id)
+			FROM aib_cp_device_approvals d JOIN aib_cp_sessions s ON s.id=d.session_id WHERE d.id=$1`, request).Scan(&state, &answer, &pending))
+		if state == "idle" && answer == "deny" && pending == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("orphaned approval remained after restart: status=%s answer=%s pending=%d", state, answer, pending)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func TestAppPostgresRuntimeDeviceApproval(t *testing.T) {
 	a, owner := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	owner.signIn("bootstrap", "device-approval@example.test", "")

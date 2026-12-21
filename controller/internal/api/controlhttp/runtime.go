@@ -235,7 +235,7 @@ func (h *Handler) runtimeAction(action string) func(http.ResponseWriter, *http.R
 				}
 				return 202, map[string]any{"commandId": cmd.ID}, err
 			default:
-				_, cmd, changes, err := repo.RequestCommand(ctx, user, id, "interrupt", nil, h.now())
+				cmd, changes, err := repo.RequestInterrupt(ctx, user, id, a.source.ID, h.now())
 				if err == nil {
 					h.changes(req, changes)
 				}

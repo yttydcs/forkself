@@ -47,7 +47,10 @@ func (r *Repository) reopenClusterSessionTx(ctx context.Context, tx pgx.Tx, prev
 	if s.Version != previous.Version || s.ArchivedAt != nil || !s.Hibernated && !terminal(s.Status) {
 		return Session{}, nil, conflict("SESSION_CHANGED", "The session changed while scheduling its next execution.")
 	}
-	payload := map[string]any{"harnessId": s.HarnessID, "cwd": s.Cwd, "title": s.Title, "projectId": s.ProjectID, "autoApprove": s.AutoApprove}
+	payload := map[string]any{"harnessId": s.HarnessID, "cwd": s.Cwd, "title": s.Title, "autoApprove": s.AutoApprove}
+	if s.ProjectID != "" {
+		payload["projectId"] = s.ProjectID
+	}
 	if s.ModelID != "" {
 		payload["modelId"] = s.ModelID
 	}

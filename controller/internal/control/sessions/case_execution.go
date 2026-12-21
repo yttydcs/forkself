@@ -34,10 +34,14 @@ type ExecutionBinding struct {
 
 func staleCase() error { return conflict("CASE_LEASE_STALE", "Case execution is no longer current.") }
 
-func admitOpen(ctx context.Context, tx pgx.Tx, target Instance, id string) error {
-	var harness string
-	if err := tx.QueryRow(ctx, `SELECT s.harness_id FROM aib_cp_machines m JOIN aib_cp_sessions s ON coalesce(s.worker_machine_id,s.machine_id)=m.id
- WHERE m.id=$1 AND m.instance_id=$2 AND s.id=$3 AND NOT m.revoked FOR UPDATE OF m`, target.MachineID, target.InstanceID, id).Scan(&harness); err != nil {
+func admitOpen(ctx context.Context, tx pgx.Tx, target Instance, c *Command) error {
+	id := c.SessionID
+	var harness, mount string
+	if err := tx.QueryRow(ctx, `SELECT s.harness_id,coalesce(cluster.record#>>'{machine,roots,0}','')
+ FROM aib_cp_machines m JOIN aib_cp_sessions s ON coalesce(s.worker_machine_id,s.machine_id)=m.id
+ LEFT JOIN aib_cp_machines cluster ON cluster.id=m.cluster_id AND cluster.kind='kubernetes_cluster'
+    AND cluster.record#>>'{machine,clusterConfig,workspaceStorage}'='pvc'
+ WHERE m.id=$1 AND m.instance_id=$2 AND s.id=$3 AND NOT m.revoked FOR UPDATE OF m`, target.MachineID, target.InstanceID, id).Scan(&harness, &mount); err != nil {
 		return missingRow(err)
 	}
 
@@ -54,6 +58,9 @@ func admitOpen(ctx context.Context, tx pgx.Tx, target Instance, id string) error
 	if !free {
 		return conflict("NO_CAPACITY", "No free Node execution slot.")
 	}
+	// Every open, including account failover, must use the current worker's
+	// backing store. An old open payload may carry a previous archive policy.
+	configureSessionArchive(c.Payload, mount)
 	return nil
 }
 
@@ -164,13 +171,12 @@ func (r *Repository) RetireTx(ctx context.Context, tx pgx.Tx, b ExecutionBinding
 		return nil, false, err
 	}
 	prior := s
-	s.Status = "interrupted"
-	s.ExecutionEpoch++
-	if err = saveSession(ctx, tx, s, now); err != nil {
+	changes, err := interrupt(ctx, tx, &s, "case_retired", "The Case execution was retired.", now)
+	if err != nil {
 		return nil, false, err
 	}
 	added, queued, err := queueCloseIfCurrent(ctx, tx, prior, s.ExecutionEpoch, now)
-	return append(sessionChanges(s), added...), queued, err
+	return append(changes, added...), queued, err
 }
 
 func (r *Repository) RuntimeScopeTx(ctx context.Context, tx pgx.Tx, secret, scope string, write bool) (Session, error) {

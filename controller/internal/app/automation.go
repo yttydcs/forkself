@@ -44,9 +44,11 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 	p.store = k
 	a.caseStore = k
 	h.ProjectTemplates = &projectTemplateService{app: a, cfg: c}
+	a.registerProjectRequests(r, api.Mutation{Pool: a.state, Cipher: cipher}, c)
 	kernelhttp.Register(r, kernelhttp.Handler{Store: k, Mutation: api.Mutation{Pool: a.state, Cipher: cipher}, Authorize: func(req *http.Request) (kernel.Actor, error) { return p.actor(req, h) }})
 	work := &kernel.Collaboration{Access: p, Publish: p.publishWorkEvent}
 	h.JoinWorkDelegate = work.JoinDelegateTx
+	a.control.Sessions.TransferResidentWork = work.TransferResidentWorkTx
 	kernelhttp.RegisterWork(r, kernelhttp.WorkHandler{
 		Collaboration: work, Sessions: a.control.Sessions,
 		Mutation: api.Mutation{Pool: a.state, Cipher: cipher}, Now: c.Now, Publish: a.control.Publish,

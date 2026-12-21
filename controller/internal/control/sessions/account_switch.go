@@ -105,6 +105,22 @@ func (r *Repository) FinishAccountSwitchTx(ctx context.Context, tx pgx.Tx, opera
 	if err := saveSession(ctx, tx, s, now); err != nil {
 		return nil, err
 	}
+	// A continuation switches accounts on the same execution target. Replaying
+	// an earlier restore here would roll the live native history back.
+	if resumeState.Continuation != nil && s.NativeSessionID != "" && s.WorkerMachineID != "" {
+		delete(resumeState.Payload, "restoreArchive")
+		delete(resumeState.Payload, "restoreNativeOnly")
+		delete(resumeState.Payload, "archiveWorktreeSource")
+		if s.Worktree && s.Cwd == s.ExpectedWorktreePath && s.WorktreeSourceCwd != "" {
+			resumeState.Payload["cwd"] = s.Cwd
+			if s.ProjectID != "" {
+				resumeState.Payload["scopeCwd"] = s.Cwd
+			}
+			if w, ok := resumeState.Payload["workspace"].(map[string]any); ok {
+				w["path"] = s.Cwd
+			}
+		}
+	}
 	resume := Command{ID: newID("command_"), MachineID: target.MachineID, SessionID: s.ID, Type: "open", continuation: true, Payload: resumeState.Payload, CreatedAt: now}
 	if err := insertCommand(ctx, tx, target, resume, s.ExecutionEpoch, now); err != nil {
 		return nil, err
@@ -170,6 +186,14 @@ func (r *Repository) PrepareAccountSwitchTx(ctx context.Context, tx pgx.Tx, in A
 		return in, nil, err
 	}
 	if checkExecution(s, in.Target) != nil || s.ExecutionEpoch != in.ExpectedEpoch || s.ArchivedAt != nil || s.Status == "closed" || s.Status == "closing" || s.Status == "interrupted" {
+		return in, nil, staleACK()
+	}
+	// A new turn can start while the scheduler is choosing another account.
+	current, err := currentRejectedTurn(ctx, tx, s, in.FailedCommandID)
+	if err != nil {
+		return in, nil, err
+	}
+	if !current {
 		return in, nil, staleACK()
 	}
 	closeCmd := Command{ID: newID("command_"), MachineID: in.Target.MachineID, SessionID: s.ID, Type: "close", Payload: map[string]any{}, CreatedAt: now}

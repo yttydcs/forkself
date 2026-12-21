@@ -14,12 +14,22 @@ import (
 
 func (h *Handler) registerRuntimeResidents(r api.Registrar) {
 	r.HandleHTTP("GET /api/v1/runtime/resident-agents", h.listRuntimeResidents)
+	r.Handle("POST /api/v1/runtime/resident-agents/promote", controlJSON, h.promoteRuntimeSession)
 	r.Handle("POST /api/v1/runtime/resident-agents", controlJSON, h.mutateRuntimeResident)
 	r.Handle("POST /api/v1/runtime/resident-agents/{id}/ensure-session", controlJSON, h.mutateRuntimeResident)
 }
 
 func (h *Handler) runtimeResidentSource(ctx context.Context, tx pgx.Tx, secret string) (sessions.Session, error) {
-	s, err := h.Control.Sessions.RuntimeScopeTx(ctx, tx, secret, "automation_config", true)
+	repo := h.Control.Sessions
+	s, err := repo.RuntimeTx(ctx, tx, secret, true)
+	if err != nil {
+		return sessions.Session{}, err
+	}
+	if s.ResidentManagement {
+		return h.authorizedResidentManager(ctx, tx, s, false)
+	}
+	// A project configuration session can only manage its own restricted specialists.
+	s, err = repo.RuntimeScopeTx(ctx, tx, secret, "automation_config", true)
 	if err != nil {
 		return sessions.Session{}, err
 	}
@@ -49,18 +59,24 @@ func (h *Handler) runtimeResidentSource(ctx context.Context, tx pgx.Tx, secret s
 	return s, nil
 }
 
+func canProvisionSpecialist(s sessions.Session) bool {
+	return s.ProjectID != "" && s.WorkspaceID != "" && !s.Worktree && s.ActiveWorkCaseID == "" &&
+		s.ParentSessionID == "" && s.DelegationDepth == 0 && s.WorkerMachineID == ""
+}
+
 func managesRuntimeResident(s sessions.Session, a sessions.Resident) bool {
 	d := a.Details
-	return a.RuntimeWorkspaceID == s.WorkspaceID && a.RuntimeWorkspaceID != "" &&
+	return canProvisionSpecialist(s) && a.RuntimeWorkspaceID == s.WorkspaceID && a.RuntimeWorkspaceID != "" &&
 		a.Scope == "project" && a.ProjectID == s.ProjectID && a.OwnerID == s.OwnerID && a.MachineID == s.MachineID &&
 		d.RoleKind == "specialist" && d.ParentAgentID == "" && d.Cwd == s.Cwd && d.HarnessID == s.HarnessID &&
 		d.ModelID == s.ModelID && !d.DefaultWorktree && len(d.ConfigOptions) == 0 && len(d.BoundDevices) == 0 &&
+		len(d.MemoryLibraryBindings) == 0 && !d.PersonalMemoryWrite &&
 		d.AutomationScopes != nil && len(*d.AutomationScopes) == 0
 }
 
-func runtimeResidentView(a sessions.Resident) any {
+func runtimeResidentView(a sessions.Resident, canEnsure bool) any {
 	return map[string]any{"id": a.ID, "name": a.Details.Name, "enabled": a.Details.Enabled,
-		"activeSessionId": a.ActiveSessionID, "roleKind": a.Details.RoleKind, "projectId": a.ProjectID}
+		"activeSessionId": a.ActiveSessionID, "roleKind": a.Details.RoleKind, "projectId": a.ProjectID, "canEnsure": canEnsure && a.Details.Enabled}
 }
 
 func (h *Handler) listRuntimeResidents(w http.ResponseWriter, req *http.Request) {
@@ -75,8 +91,9 @@ func (h *Handler) listRuntimeResidents(w http.ResponseWriter, req *http.Request)
 			return err
 		}
 		for _, a := range list {
-			if managesRuntimeResident(s, a) {
-				agents = append(agents, runtimeResidentView(a))
+			managed := managesRuntimeResident(s, a)
+			if managed || (s.ResidentManagement && a.OwnerID == s.OwnerID && a.ProjectID == s.ProjectID && a.Scope != "system") {
+				agents = append(agents, runtimeResidentView(a, managed))
 			}
 		}
 		return nil
@@ -116,6 +133,9 @@ func (h *Handler) mutateRuntimeResident(w http.ResponseWriter, req *http.Request
 		}
 		var err error
 		source, err = h.runtimeResidentSource(ctx, tx, secret)
+		if err == nil && !canProvisionSpecialist(source) {
+			return problem(403, "RUNTIME_SCOPE_DENIED", "Create or open a specialist from an authorized top-level project conversation in a ready workspace outside an active Case turn.")
+		}
 		return err
 	}, func(ctx context.Context) (int, any, error) {
 		machine, err := h.residentMachine(ctx, source.OwnerID, source.MachineID, source.Cwd, now)
@@ -137,7 +157,7 @@ func (h *Handler) mutateRuntimeResident(w http.ResponseWriter, req *http.Request
 				return 0, nil, err
 			}
 			h.changes(req.WithContext(ctx), changes)
-			return 201, map[string]any{"agent": runtimeResidentView(agent)}, nil
+			return 201, map[string]any{"agent": runtimeResidentView(agent, true)}, nil
 		}
 		if !strings.HasPrefix(id, "agt_") || !contract.EntityID(id).Valid() {
 			return 0, nil, invalid("Provide a resident ID.")
@@ -164,7 +184,7 @@ func (h *Handler) mutateRuntimeResident(w http.ResponseWriter, req *http.Request
 					current.AutomationScopes == nil || len(*current.AutomationScopes) != 0 {
 					return 0, nil, missing()
 				}
-				return 200, map[string]any{"agent": runtimeResidentView(agent), "sessionId": current.ID, "created": false}, nil
+				return 200, map[string]any{"agent": runtimeResidentView(agent, true), "sessionId": current.ID, "created": false}, nil
 			}
 		}
 		opened, err := h.openResident(ctx, agent, machine, agent.Epoch, "")
@@ -172,7 +192,7 @@ func (h *Handler) mutateRuntimeResident(w http.ResponseWriter, req *http.Request
 			return 0, nil, err
 		}
 		h.changes(req.WithContext(ctx), opened.Changes)
-		return 200, map[string]any{"agent": runtimeResidentView(opened.Resident), "sessionId": opened.Session.ID, "created": true}, nil
+		return 200, map[string]any{"agent": runtimeResidentView(opened.Resident, true), "sessionId": opened.Session.ID, "created": true}, nil
 	})
 	respond(w, result.Status, result.Body, err)
 }

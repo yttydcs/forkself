@@ -86,7 +86,7 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 				// A newer turn during a budget wait makes the already queued hint obsolete.
 				events(`{"eventId":"next","type":"user_message","text":"Continued"}`)
 			}
-			_, err := a.control.Sessions.DeliverInbox(ctx, lead, []string{entry.ID}, time.Now(), nil, nil, currentWorkReminder)
+			_, err := a.control.Sessions.DeliverInbox(ctx, lead, []string{entry.ID}, time.Now(), nil, currentWorkReminder)
 			require(t, err)
 			check(1)
 			var notices, messages, interactions int
@@ -122,6 +122,8 @@ func testWorkFailureGuards(t *testing.T, a *App, lead string, entry sessions.Inb
 	t.Helper()
 	for _, test := range []struct{ name, query string }{
 		{"normal result", `UPDATE aib_cp_session_events SET event_json=jsonb_set(event_json,'{data,status}','"completed"') WHERE session_id=$1 AND event_id='fail'`},
+		{"user canceled", `UPDATE aib_cp_session_events SET event_json=jsonb_set(event_json,'{data,turnOutcome}','"canceled"') WHERE session_id=$1 AND event_id='end'`},
+		{"machine interrupted", `UPDATE aib_cp_session_events SET event_json=jsonb_set(event_json,'{data,turnOutcome}','"interrupted"') WHERE session_id=$1 AND event_id='end'`},
 		{"pending permission", `INSERT INTO aib_cp_session_permissions(session_id,request_id,record) VALUES($1,'pending','{}')`},
 		{"waiting for a decision", `INSERT INTO aib_interactions(id,scope,owner_id,subject_kind,subject_id,request_ref,title,created_at,updated_at,interaction_kind)
  VALUES('ask','project','sender','session',$1,'pending','Decision',now(),now(),'agent')`},

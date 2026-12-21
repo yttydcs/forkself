@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"time"
 	"unicode"
@@ -68,6 +69,29 @@ func prepareEvents(in Ingest) ([]proposedEvent, error) {
 
 func (r *Repository) Append(ctx context.Context, node Node, id string, in Ingest, now time.Time) (AppendResult, error) {
 	for _, e := range in.Events {
+		if e.Type == "status" {
+			for _, field := range []string{"actor", "actorSessionId", "turnOutcome"} {
+				if _, claimed := e.Data[field]; claimed {
+					return AppendResult{}, invalid("The Controller assigns turn outcome and actor.")
+				}
+			}
+			if v, ok := e.Data["turnInterrupted"]; ok {
+				command, _ := e.Data["turnCommandId"].(string)
+				if _, valid := v.(bool); !valid || v == true && (e.Data["status"] != "idle" || e.Data["turnFailed"] == true || !contract.EntityID(command).Valid()) {
+					return AppendResult{}, invalid("An interrupted turn requires idle, turnCommandId and no failure.")
+				}
+			}
+			if v, ok := e.Data["interruptCommandId"]; ok {
+				if id, valid := v.(string); !valid || id != "" && !contract.EntityID(id).Valid() || e.Data["turnInterrupted"] != true {
+					return AppendResult{}, invalid("An interruptCommandId must identify an interrupt for a stopped turn.")
+				}
+			}
+			if v, ok := e.Data["turnFailed"]; ok {
+				if _, valid := v.(bool); !valid || v == true && e.Data["status"] != "idle" {
+					return AppendResult{}, invalid("A failed turn must return to idle.")
+				}
+			}
+		}
 		if _, claimed := e.Data["senderSessionId"]; claimed && e.Type == "user_message" {
 			return AppendResult{}, invalid("Session sender identity is assigned by the Controller.")
 		}
@@ -137,6 +161,16 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 			e.CreatedAt = now.UTC().Format(time.RFC3339Nano)
 		}
 		priorStatus, priorTurnStarted := s.Status, s.turnStarted
+		if e.Type == "status" && (e.Data["turnInterrupted"] == true || e.Data["status"] == "interrupted") {
+			e.Data = maps.Clone(e.Data)
+			current, err := identifyInterruption(ctx, tx, *s, e.Data)
+			if err != nil {
+				return AppendResult{}, err
+			}
+			if !current {
+				continue
+			}
+		}
 		changed, err := applyEvent(ctx, tx, s, e, now)
 		if err != nil {
 			return AppendResult{}, err
@@ -168,7 +202,7 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
             VALUES($1,$2,$3,$4,$5)`, s.ID, s.LastSeq, e.EventID, candidate.hash, pgutil.SanitizeJSONB(raw)); err != nil {
 			return AppendResult{}, err
 		}
-		if err := projectMessageEvent(ctx, tx, *s, e, priorStatus, now); err != nil {
+		if err := projectMessageEvent(ctx, tx, *s, e, priorStatus, priorTurnStarted, now); err != nil {
 			return AppendResult{}, err
 		}
 	}
@@ -228,12 +262,18 @@ func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingE
 		// Delayed idle from opening must not end a prompt that the Node has not started.
 		if status == "idle" && s.Status == "running" && !s.turnStarted {
 			var pending bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_commands WHERE session_id=$1 AND kind='message'
-                AND result IS NULL AND NOT retired)`, s.ID).Scan(&pending); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT result IS NULL FROM aib_cp_commands
+                WHERE session_id=$1 AND session_epoch=$2 AND kind='message' AND NOT retired
+                ORDER BY ord DESC LIMIT 1),false)`, s.ID, s.ExecutionEpoch).Scan(&pending); err != nil {
 				return false, err
 			}
 			if pending {
 				return false, nil
+			}
+		}
+		if status == "idle" && s.Status == "waiting_permission" {
+			if err := cancelHarnessPermissions(ctx, tx, *s, now); err != nil {
+				return false, err
 			}
 		}
 		if status == "idle" || terminal(status) {

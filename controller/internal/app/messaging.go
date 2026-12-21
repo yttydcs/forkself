@@ -529,6 +529,9 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 	if in.Delivery.TargetKind == "work_notice" {
 		return m.deliverWorkNotice(ctx, in)
 	}
+	if in.Source.OriginKind == "timer" {
+		return m.deliverTimer(ctx, in)
+	}
 	a := m.app
 	target := in.Delivery.TargetID
 	user := in.Subscription.AuthorizedBy
@@ -563,7 +566,6 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 		return m.deliverWorkInteraction(ctx, in, target)
 	}
 	var entry sessions.InboxEntry
-	var skipTimer bool
 	err := pgutil.WithTransaction(ctx, a.state, func(ctx context.Context, tx pgx.Tx) error {
 		var scope, project, owner string
 		if err := tx.QueryRow(ctx, `SELECT coalesce(nullif(meta#>>'{session,residentScope}',''),
@@ -583,21 +585,7 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 		if user == "" || scope == "personal" && user != owner {
 			return messagingDenied()
 		}
-		if in.Source.OriginKind == "timer" {
-			message, err := messaging.TimerMessageTx(ctx, tx, in)
-			if err != nil {
-				return err
-			}
-			ok, err := timerRecipient(ctx, tx, messaging.TimerScope{OwnerID: user, ProjectID: project, TargetKind: in.Subscription.TargetKind, TargetID: in.Subscription.TargetID}, target)
-			if err != nil {
-				return err
-			}
-			if message == "" || !ok || owner != user {
-				skipTimer = true
-				return nil
-			}
-			in.Event.Summary = message
-		} else if err := lockMessagingScope(ctx, tx, user, scope, project); err != nil {
+		if err := lockMessagingScope(ctx, tx, user, scope, project); err != nil {
 			return err
 		}
 		data, err := json.Marshal(in.Event)
@@ -606,15 +594,13 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 		}
 		var changes contract.CommittedChanges
 		entry, changes, err = a.control.Sessions.EnqueueInboxTx(ctx, tx, target, in.Delivery.ID, sessions.InboxEntry{Kind: "message", Text: in.Event.Summary, Source: "messaging",
+			Conversation: in.ThreadReply || in.Route.DeliveryClass == "conversation",
 			SenderUserID: user, Attributes: data, RootEventID: in.Event.RootEventID, AutoHop: in.Event.HopCount}, m.config.Now())
 		if err == nil {
 			pgutil.AfterCommit(ctx, func() { a.control.Publish(changes) })
 		}
 		return err
 	})
-	if err == nil && skipTimer {
-		return "", true, m.store.SkipEventDelivery(ctx, in.Delivery, "The timer or recipient is no longer active.")
-	}
 	if err == nil && in.Route.DeliveryClass == "conversation" && in.Source.ChannelID != "" && in.Delivery.IngressWSVerified {
 		err = m.store.LinkResidentConversation(ctx, in.Source.ChannelID, in.Delivery.IngressAppID, target, in.Delivery.RouteTargetID, in.Event)
 	}
@@ -646,10 +632,11 @@ func decodeSessionOutboxItem(payload json.RawMessage) (messaging.OutboxItem, err
 }
 
 func (m *messagePorts) flushSessionOutbox(ctx context.Context) error {
+	const batch = 128
 	var count int
 	err := pgx.BeginFunc(ctx, m.app.data, func(tx pgx.Tx) error {
 		var err error
-		count, err = m.app.control.Sessions.ProjectMessageOutbox(ctx, tx, 128, func(row sessions.MessageOutboxRow) error {
+		count, err = m.app.control.Sessions.ProjectMessageOutbox(ctx, tx, batch, func(row sessions.MessageOutboxRow) error {
 			item, err := decodeSessionOutboxItem(row.Payload)
 			if err != nil {
 				return err
@@ -661,6 +648,12 @@ func (m *messagePorts) flushSessionOutbox(ctx context.Context) error {
 	})
 	if err == nil && count > 0 {
 		m.store.Signal()
+		// A committed full batch may have more behind it. Use the existing
+		// worker for the next transaction, leaving retries to the timer.
+		if count == batch {
+			m.store.OutboxDirty.Store(true)
+			m.store.SignalOutbox()
+		}
 	}
 	return err
 }

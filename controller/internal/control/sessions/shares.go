@@ -283,7 +283,7 @@ func authorizeHistory(ctx context.Context, tx pgx.Tx, s Session, viewer Viewer, 
 	if viewer.UserID != "" && s.ProjectID != "" && s.ResidentScope == "project" {
 		var active bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_resident_agents a JOIN aib_cp_project_members p ON p.project_id=a.project_id
-            WHERE a.id=$1 AND a.active_session_id=$2 AND p.user_id=$3)`, s.ResidentID, s.ID, viewer.UserID).Scan(&active)
+            WHERE a.id=$1 AND a.active_session_id=$2 AND p.user_id=$3 AND NOT (a.record ? 'boundSession'))`, s.ResidentID, s.ID, viewer.UserID).Scan(&active)
 		if err != nil {
 			return historyAccess{}, err
 		}

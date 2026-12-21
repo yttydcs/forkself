@@ -12,6 +12,10 @@ import (
 )
 
 type InboxEntry struct {
+	ResumeAfterAccountFailure bool `json:"resumeAfterAccountFailure,omitempty"`
+
+	Conversation    bool            `json:"conversation,omitempty"`
+	ExpiresAt       *time.Time      `json:"expiresAt,omitempty"`
 	Message         json.RawMessage `json:"message,omitempty"`
 	ID              string          `json:"id"`
 	Kind            string          `json:"kind"`
@@ -27,16 +31,15 @@ type InboxEntry struct {
 	Attributes      json.RawMessage `json:"attributes,omitempty"`
 }
 
-func canSteerInbox(s Session) bool {
-	return s.Status == "running" && !s.Hibernated && s.ArchivedAt == nil && s.Capabilities.Steer
-}
-
 func (e InboxEntry) fromRuntimeSession() bool {
 	return e.Source == "runtime" && e.SenderSessionID != ""
 }
 
-func (e InboxEntry) separateTurn() bool {
-	return e.Source == "work_case" || e.fromRuntimeSession()
+// Scheduled messages require dispatch-time checks or platform attribution.
+// Neither automatic nor manual steering may short-circuit that path.
+func scheduledOnly(source, kind string, hasAttrs, expires bool) bool {
+	return expires || source == "work_case" || kind == "project_request" ||
+		kind == "message" && (source == "resident" || source == "timer") || source == "messaging" && hasAttrs
 }
 
 func (e InboxEntry) plainMessage() PreparedMessage {
@@ -69,6 +72,13 @@ func (e InboxEntry) checkReceiptHash(current, stored string) error {
 }
 
 func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt string, in InboxEntry, now time.Time) (InboxEntry, contract.CommittedChanges, error) {
+	if in.ExpiresAt != nil {
+		expires := in.ExpiresAt.UTC()
+		if expires.Year() < 1 || expires.Year() > 9999 {
+			return InboxEntry{}, nil, invalid("Invalid inbox expiration date.")
+		}
+		in.ExpiresAt = &expires
+	}
 	if !contract.EntityID(receipt).Valid() || len(in.Text) > 448<<10 || in.AutoHop < 0 || in.AutoHop > 15 ||
 		len(in.Message) > 448<<10 || len(in.Attributes) > 448<<10 || len(in.Attributes) > 0 && !json.Valid(in.Attributes) {
 		return InboxEntry{}, nil, invalid("Invalid inbox envelope.")
@@ -76,8 +86,6 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 	if in.SenderSessionID != "" && (!in.fromRuntimeSession() || !contract.EntityID(in.SenderSessionID).Valid() || len(in.Message) != 0) {
 		return InboxEntry{}, nil, invalid("A session sender requires a valid runtime session ID and plain text.")
 	}
-	// Match QueueTx's lock order: lock the instance before the session.
-	var locked Instance
 	if in.Source == "work_case" {
 		var attr struct {
 			WorkCaseID string `json:"workCaseId"`
@@ -86,21 +94,9 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 		if json.Unmarshal(in.Attributes, &attr) != nil || !contract.EntityID(attr.WorkCaseID).Valid() || len(in.Message) > 0 || attr.WorkSeq != nil && *attr.WorkSeq < 1 {
 			return InboxEntry{}, nil, invalid("A Case notification requires a workCaseId and plain text.")
 		}
-	} else if in.Source != "web" && len(in.Message) == 0 {
-		initial, err := readSession(ctx, tx, id, false)
-		if err != nil {
-			return InboxEntry{}, nil, err
-		}
-		target := initial.Target()
-		if canSteerInbox(initial) && target.InstanceID != "" {
-			var problem *contract.Problem
-			if err := lockInstance(ctx, tx, target); err == nil {
-				locked = target
-			} else if !errors.As(err, &problem) || problem.Code != "INSTANCE_CHANGED" {
-				return InboxEntry{}, nil, err
-			}
-		}
 	}
+	// Receiving a notification never steers or interrupts a running turn.
+	// Explicit user steering goes through SteerMessageTx or SteerInboxTx.
 	s, err := readSession(ctx, tx, id, true)
 	if err != nil {
 		return InboxEntry{}, nil, err
@@ -132,17 +128,23 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 			return InboxEntry{}, nil, err
 		}
 	}
+	// Only a newly accepted owner message may release the hold. A receipt
+	// replay, queued runtime notice or automatic wake must not spend quota.
+	if in.ResumeAfterAccountFailure {
+		if in.Source != "web" || in.SenderUserID != s.OwnerID || in.SenderShareID != "" || len(in.Message) == 0 {
+			return InboxEntry{}, nil, conflict("SESSION_OWNER_REQUIRED", "An owner message is required to resume this conversation.")
+		}
+		if !s.AccountFailureHold {
+			return InboxEntry{}, nil, conflict("SESSION_CHANGED", "The account failure has already been resolved.")
+		}
+		s.AccountFailureHold, s.Error = false, ""
+		if err := saveSession(ctx, tx, s, now); err != nil {
+			return InboxEntry{}, nil, err
+		}
+	}
 	in.ID, in.CreatedAt = newID("inbox_"), now
 	changes := sessionChanges(s)
-	if locked.InstanceID != "" && canSteerInbox(s) && checkExecution(s, locked) == nil {
-		message := in.plainMessage()
-		if message.EventData == nil {
-			message.EventData = map[string]any{"source": in.Source, "senderName": in.SenderName, "envelopeId": in.ID}
-		}
-		_, changes, err = r.steerTx(ctx, tx, s, message, now)
-	} else {
-		_, err = tx.Exec(ctx, `INSERT INTO aib_cp_session_inbox(session_id,id,record) VALUES($1,$2,$3)`, id, in.ID, in)
-	}
+	_, err = tx.Exec(ctx, `INSERT INTO aib_cp_session_inbox(session_id,id,record) VALUES($1,$2,$3)`, id, in.ID, in)
 	if err != nil {
 		return InboxEntry{}, nil, err
 	}
@@ -235,6 +237,15 @@ func (r *Repository) HasInbox(ctx context.Context, id string) (bool, error) {
 	return pending, err
 }
 
+// A turn can finish before the dispatcher picks up the next queued
+// instruction. A new submission should not jump ahead in that interval.
+func (r *Repository) HasQueuedInstructionTx(ctx context.Context, tx pgx.Tx, id string) (bool, error) {
+	var pending bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_session_inbox
+        WHERE session_id=$1 AND command_id IS NULL AND record?'message')`, id).Scan(&pending)
+	return pending, err
+}
+
 // EnqueueMessageTx accepts a user message and grants its device references to
 // the current execution in the same transaction.
 func (r *Repository) EnqueueMessageTx(ctx context.Context, tx pgx.Tx, previous Session, receipt string, in InboxEntry, devices []string, now time.Time) (InboxEntry, contract.CommittedChanges, error) {
@@ -256,6 +267,7 @@ func (r *Repository) EnqueueMessageTx(ctx context.Context, tx pgx.Tx, previous S
 }
 
 type InboxItem struct {
+	ScheduledOnly   bool      `json:"scheduledOnly,omitempty"`
 	ID              string    `json:"id"`
 	Kind            string    `json:"kind"`
 	Text            string    `json:"text"`
@@ -267,12 +279,20 @@ type InboxItem struct {
 
 func (r *Repository) InboxItemsTx(ctx context.Context, tx pgx.Tx, id string) ([]InboxItem, error) {
 	rows, err := tx.Query(ctx, `SELECT id,record->>'kind',record->>'text',coalesce(record->>'source',''),
-		coalesce(record->>'senderName',''),coalesce(record->>'senderSessionId',''),(record->>'createdAt')::timestamptz
-		FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL ORDER BY ord`, id)
+		coalesce(record->>'senderName',''),coalesce(record->>'senderSessionId',''),(record->>'createdAt')::timestamptz,
+        record?'attributes',record?'expiresAt'
+		FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL
+		ORDER BY (record->>'resumeAfterAccountFailure' IS DISTINCT FROM 'true'),ord`, id)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[InboxItem])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (InboxItem, error) {
+		var item InboxItem
+		var attrs, expires bool
+		err := row.Scan(&item.ID, &item.Kind, &item.Text, &item.Source, &item.SenderName, &item.SenderSessionID, &item.CreatedAt, &attrs, &expires)
+		item.ScheduledOnly = scheduledOnly(item.Source, item.Kind, attrs, expires)
+		return item, err
+	})
 }
 
 func (r *Repository) OrderInboxTx(ctx context.Context, tx pgx.Tx, id string, ids []string) error {

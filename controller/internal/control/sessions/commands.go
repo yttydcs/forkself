@@ -105,7 +105,7 @@ func (r *Repository) QueueTx(ctx context.Context, tx pgx.Tx, target Instance, c 
 
 func insertCommand(ctx context.Context, tx pgx.Tx, target Instance, c Command, epoch int64, now time.Time) error {
 	if c.Type == "open" {
-		if err := admitOpen(ctx, tx, target, c.SessionID); err != nil {
+		if err := admitOpen(ctx, tx, target, &c); err != nil {
 			return err
 		}
 	}
@@ -243,15 +243,15 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 		if err != nil {
 			return err
 		}
-		if s != nil {
-			if err := applyCommandOutcome(ctx, tx, s, value.Command, ack, now); err != nil {
-				return err
-			}
-			value.Changes = append(value.Changes, sessionChanges(*s)...)
-		}
 		if _, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET result=$2,updated_at=$3,record=record-ARRAY['runtimeCipher','runtimeEndpoint'] WHERE id=$1`,
 			value.Command.ID, ack.CommandResult, now); err != nil {
 			return err
+		}
+		if s != nil {
+			value.Changes, err = applyCommandOutcome(ctx, tx, s, value.Command, ack, now)
+			if err != nil {
+				return err
+			}
 		}
 		operations, err := finishOperation(ctx, tx, value.Command.ID, node.Instance, ack, now)
 		if err != nil {
@@ -267,10 +267,16 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 	return value, nil
 }
 
-func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, ack ACK, now time.Time) error {
+func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, ack ACK, now time.Time) (contract.CommittedChanges, error) {
+	if !ack.OK && (c.Type == "interrupt" || c.Type == "steer") && s.Status == "running" {
+		changes, err := settleAfterRejectedControl(ctx, tx, s, c.ID, now)
+		if err != nil || len(changes) != 0 {
+			return changes, err
+		}
+	}
 	if c.Type == "close" {
 		if err := closeAccountSwitch(ctx, tx, c.ID, ack.OK, now); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if s.ArchivedAt == nil && !terminal(s.Status) {
@@ -299,15 +305,24 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 	// failure, so consume the bound envelopes on either outcome.
 	if c.Type == "message" {
 		if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id=$2`, s.ID, c.ID); err != nil {
-			return err
+			return nil, err
+		}
+		// A Node can reject input before emitting running. Its only idle may
+		// have been ignored while the command was pending. Account failures
+		// must wait for the failover decision instead.
+		if !ack.OK && ack.AccountFailure == nil && s.Status == "running" && !s.turnStarted {
+			changes, err := settleRejectedMessage(ctx, tx, s, c.ID, "", ack.Error, now)
+			if err != nil || len(changes) != 0 {
+				return changes, err
+			}
 		}
 	}
 	if terminal(s.Status) {
 		if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_session_permissions WHERE session_id=$1`, s.ID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return saveSession(ctx, tx, *s, now)
+	return sessionChanges(*s), saveSession(ctx, tx, *s, now)
 }
 
 type Operation struct {

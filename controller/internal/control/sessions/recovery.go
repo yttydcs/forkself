@@ -49,7 +49,7 @@ func (r *Repository) RetireInstance(ctx context.Context, old Instance, now time.
 				}
 				out = append(out, sessionChanges(s)...)
 			} else {
-				changes, err := interrupt(ctx, tx, &s, "The Node restarted; the previous execution was interrupted.", now)
+				changes, err := interrupt(ctx, tx, &s, "node_restarted", "The Node restarted; the previous execution was interrupted.", now)
 				if err != nil {
 					return err
 				}
@@ -90,7 +90,7 @@ func (r *Repository) RetireInstance(ctx context.Context, old Instance, now time.
 	return out, nil
 }
 
-func interrupt(ctx context.Context, tx pgx.Tx, s *Session, message string, now time.Time) (contract.CommittedChanges, error) {
+func interrupt(ctx context.Context, tx pgx.Tx, s *Session, reason, message string, now time.Time) (contract.CommittedChanges, error) {
 	if s.Hibernated {
 		s.Hibernated = false
 	}
@@ -99,7 +99,7 @@ func interrupt(ctx context.Context, tx pgx.Tx, s *Session, message string, now t
 		return nil, err
 	}
 	s.ExecutionEpoch++
-	e := contract.IncomingEvent{EventID: newID("evt_"), Type: "status", Text: message, Data: map[string]any{"status": "interrupted"}}
+	e := contract.IncomingEvent{EventID: newID("evt_"), Type: "status", Text: message, Data: map[string]any{"status": "interrupted", "reason": reason}}
 	// Move away from closing only for this authoritative control-plane event.
 	out, err := appendTx(ctx, tx, s, []proposedEvent{{e, digest([]byte(e.EventID))}}, nil, now)
 	return out.Changes, err
@@ -138,7 +138,7 @@ func (r *Repository) StopRevokedMemberTx(ctx context.Context, tx pgx.Tx, project
 			return nil, err
 		}
 		prior := s
-		changes, err := interrupt(ctx, tx, &s, "The project authorization for this execution was revoked.", now)
+		changes, err := interrupt(ctx, tx, &s, "authorization_revoked", "The project authorization for this execution was revoked.", now)
 		if err != nil {
 			return nil, err
 		}

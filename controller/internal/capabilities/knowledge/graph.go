@@ -197,18 +197,19 @@ func (g *memoryGraphIndex) descendants(root string) map[string]bool {
 
 // Every graph projection checks the current request's access.
 type memoryGraphView struct {
-	graph  *memoryGraphIndex
-	items  map[string]ItemRecord
-	access *Access
+	graph   *memoryGraphIndex
+	items   map[string]ItemRecord
+	access  *Access
+	inScope func(ItemRecord) bool
 }
 
 func (s *memoryStore) graphView(access *Access) memoryGraphView {
-	return memoryGraphView{s.graph, s.state.Items, access}
+	return memoryGraphView{graph: s.graph, items: s.state.Items, access: access}
 }
 
 func (v memoryGraphView) readable(id string) (ItemRecord, bool) {
 	item, ok := v.items[id]
-	return item, ok && v.access.canRead(item)
+	return item, ok && v.access.canRead(item) && (v.inScope == nil || v.inScope(item))
 }
 
 func (v memoryGraphView) subtree(root string) (map[string]bool, error) {

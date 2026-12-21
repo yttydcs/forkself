@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func memoryLibraryText(value string, min, max int) (string, error) {
@@ -51,17 +53,14 @@ func (a *Access) scopeRole(scope, projectID, libraryID string) string {
 func (a *Access) refreshLibraryRoles(libraries map[string]MemoryLibrary) {
 	a.LibraryRoles = map[string]string{}
 	for id, library := range libraries {
-		if library.OwnerID == a.UserID {
+		if library.OwnerID == a.UserID && a.RuntimeSessionID == "" {
 			a.LibraryRoles[id] = "owner"
 		}
 	}
 	for projectID, ids := range a.ProjectLibraries {
 		role := a.Roles[projectID]
-		if role == "" {
+		if role == "" || !a.tokenAllowsScope("project", projectID) {
 			continue
-		}
-		if editable(role) {
-			role = "editor"
 		}
 		for _, id := range ids {
 			if _, exists := libraries[id]; !exists {
@@ -70,7 +69,24 @@ func (a *Access) refreshLibraryRoles(libraries map[string]MemoryLibrary) {
 			if a.LibraryRoles[id] == "owner" || a.LibraryRoles[id] == "editor" {
 				continue
 			}
-			a.LibraryRoles[id] = role
+			a.LibraryRoles[id] = "viewer"
+			if editable(role) && ContainsLibrary(a.ProjectLibraryWrites[projectID], id) {
+				a.LibraryRoles[id] = "editor"
+			}
+		}
+	}
+	// The resident can use only its owner's explicitly assigned library. A
+	// read-only assignment also caps writes through an overlapping project bind.
+	if a.RuntimeSessionID != "" {
+		for id, mode := range a.ResidentLibraries {
+			if library, exists := libraries[id]; exists && library.OwnerID == a.UserID {
+				switch mode {
+				case "read":
+					a.LibraryRoles[id] = "viewer"
+				case "write":
+					a.LibraryRoles[id] = "editor"
+				}
+			}
 		}
 	}
 }
@@ -89,7 +105,7 @@ func (s *Service) memoryLibraryScope(a *Access, library MemoryLibrary) MemorySco
 func (s *Service) Libraries(a *Access) any {
 	libraries := []MemoryLibrary{}
 	for id, library := range s.memories.state.Libraries {
-		if a.LibraryRoles[id] != "" {
+		if a.LibraryRoles[id] != "" && a.tokenAllowsScope("library", "", id) {
 			libraries = append(libraries, library)
 		}
 	}
@@ -161,31 +177,42 @@ func (s *Service) SaveLibrary(m *Mutation, a *Access, id string, input LibraryIn
 	return 200, map[string]any{"library": library}, nil
 }
 
-// Project endpoints already hold store.mu (and authFence for mutations).
-// This direction is safe; memory operations never acquire store.mu.
-func (s *Service) ValidateProjectBindings(userID string, ids, previous []string) ([]string, error) {
-	s.memories.mu.Lock()
-	defer s.memories.mu.Unlock()
-	result := []string{}
-	seen := map[string]bool{}
+const MaxBoundLibraries = 32
+
+// Other project admins may retain an existing binding. New grants always
+// require ownership, checked inside the project or resident's transaction.
+func ValidateProjectBindings(ctx context.Context, db pgutil.DB, owner string, ids, previous []string) error {
+	if len(ids) > MaxBoundLibraries {
+		return invalid("Bind at most 32 memory libraries.")
+	}
+	seen := make(map[string]bool, len(ids))
+	var added []string
 	for _, id := range ids {
-		if seen[id] {
-			continue
-		}
-		if !ValidLibraryID(id) {
-			return nil, invalid("memoryLibraryIds must contain memlib_ identifiers.")
-		}
-		library, ok := s.memories.state.Libraries[id]
-		if !ok || library.OwnerID != userID && !ContainsLibrary(previous, id) {
-			return nil, problem(403, "MEMORY_SCOPE_DENIED", "New project bindings must refer to memory libraries owned by you.")
+		if !ValidLibraryID(id) || seen[id] {
+			return invalid("Supply distinct memlib_ library IDs.")
 		}
 		seen[id] = true
-		result = append(result, id)
+		if !ContainsLibrary(previous, id) {
+			added = append(added, id)
+		}
 	}
-	if len(result) > 32 {
-		return nil, invalid("A project can bind at most 32 additional memory libraries.")
+	if len(added) == 0 {
+		return nil
 	}
-	return result, nil
+	if db == nil {
+		return problem(503, "KERNEL_STORE_UNAVAILABLE", "Memory libraries are unavailable.")
+	}
+	var count int
+	err := db.QueryRow(ctx, `SELECT count(*) FROM (
+		SELECT id FROM aib_mem_libraries WHERE id=ANY($1) AND record->>'ownerId'=$2 FOR SHARE
+	) owned`, added, owner).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count != len(added) {
+		return problem(403, "MEMORY_SCOPE_DENIED", "New bindings require memory libraries you own.")
+	}
+	return nil
 }
 
 // Keep authFence across both durable commits: binding changes cannot interleave

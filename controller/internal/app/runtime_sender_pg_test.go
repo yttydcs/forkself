@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -39,7 +40,7 @@ func TestRuntimeSessionSenderPG(t *testing.T) {
 	}
 	deliver := func(ids ...string) {
 		t.Helper()
-		_, err := app.control.Sessions.DeliverInbox(ctx, target, ids, time.Now(), nil, nil, nil)
+		_, err := app.control.Sessions.DeliverInbox(ctx, target, ids, time.Now(), nil, nil)
 		require(t, err)
 	}
 	check := func(kind, text, sender, envelope string) {
@@ -64,8 +65,11 @@ func TestRuntimeSessionSenderPG(t *testing.T) {
  {"eventId":"caps","type":"capabilities","data":{"steer":true}}]}`, token, "", 200)
 	owner.account(inbox+"/"+second+"/steer", "{}", 200)
 	check("steer", "Check the assets", reviewer, second)
-	immediate := send(leadToken, "One more detail", 3)
-	check("steer", "One more detail", lead, immediate)
+	extra := send(leadToken, "One more detail", 3)
+	_, stillQueued := owner.request("GET", inbox, "", "", "", 200)
+	if len(stillQueued["items"].([]any)) != 3 {
+		t.Fatal("an incoming message bypassed the queue")
+	}
 	node.request("POST", events, `{"events":[{"eventId":"end","type":"status","data":{"status":"idle"}}]}`, token, "", 200)
 	deliver(human, last)
 	manual := waitNodeCommand(t, node, base, token, "message")
@@ -75,6 +79,25 @@ func TestRuntimeSessionSenderPG(t *testing.T) {
 	}
 	node.request("POST", base+"/commands/"+manual["id"].(string)+"/result", `{"ok":true}`, token, "", 200)
 	node.request("POST", events, `{"events":[{"eventId":"done","type":"status","data":{"status":"idle"}}]}`, token, "", 200)
-	owner.account(inbox+"/"+last+"/steer", "{}", 200)
-	check("message", "Follow up", lead, last)
+	deliver(last, extra)
+	combined := waitNodeCommand(t, node, base, token, "message")
+	payload = combined["payload"].(map[string]any)
+	prompt := payload["text"].(string)
+	if !strings.Contains(prompt, "Follow up") || !strings.Contains(prompt, "One more detail") || strings.Contains(prompt, lead) || strings.Contains(prompt, extra) || payload["controllerMessage"] != true {
+		t.Fatal("merged messages lost text or leaked private identities")
+	}
+	var count int
+	require(t, app.state.QueryRow(ctx, `SELECT count(*) FROM aib_cp_session_events WHERE session_id=$1 AND event_json#>>'{data,senderSessionId}'=$2 AND event_json#>>'{data,envelopeId}' IN ($3,$4)`, target, lead, last, extra).Scan(&count))
+	if count != 2 {
+		t.Fatal("missing original sender events", count)
+	}
+	require(t, app.state.QueryRow(ctx, `SELECT count(*) FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id=$2`, target, combined["id"]).Scan(&count))
+	if count != 2 {
+		t.Fatal("expected one command bound to both envelopes", count)
+	}
+	node.request("POST", base+"/commands/"+combined["id"].(string)+"/result", `{"ok":true}`, token, "", 200)
+	require(t, app.state.QueryRow(ctx, `SELECT count(*) FROM aib_cp_session_inbox WHERE session_id=$1`, target).Scan(&count))
+	if count != 0 {
+		t.Fatal("remaining envelopes after ACK", count)
+	}
 }
