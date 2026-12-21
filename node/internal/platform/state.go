@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 type Outgoing struct {
@@ -23,10 +26,11 @@ type Outgoing struct {
 	Body json.RawMessage `json:"body"`
 }
 type CommandRecord struct {
-	Fingerprint  string         `json:"fingerprint"`
-	Complete     bool           `json:"complete"`
-	Result       map[string]any `json:"result,omitempty"`
-	InspectionAt int64          `json:"inspectionAt,omitempty"`
+	Fingerprint     string         `json:"fingerprint"`
+	Complete        bool           `json:"complete"`
+	Result          map[string]any `json:"result,omitempty"`
+	InspectionAt    int64          `json:"inspectionAt,omitempty"`
+	inspectionBytes int
 }
 type SavedCapabilities struct {
 	Fingerprint  string       `json:"fingerprint"`
@@ -53,10 +57,12 @@ type diskState struct {
 	NativeBindings     map[string]NativeBinding     `json:"nativeBindings"`
 }
 type Store struct {
-	mu    sync.Mutex
-	path  string
-	data  diskState
-	lease io.Closer
+	mu            sync.Mutex
+	path          string
+	data          diskState
+	lease         io.Closer
+	db            *bolt.DB
+	writeSnapshot func(string, diskState) error
 }
 
 func randomID() string {
@@ -65,6 +71,17 @@ func randomID() string {
 		panic("system random source unavailable")
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// Legacy JSON omitted the command type and marked script runs as evictable
+// inspections. Recover their identity from the Controller's command ID.
+func legacyScriptCommand(id string) bool {
+	for _, suffix := range []string{"_start", "_cancel"} {
+		if run, ok := strings.CutSuffix(id, suffix); ok && aibScriptID(run, "srun_") {
+			return true
+		}
+	}
+	return false
 }
 
 func OpenStore(path, controller string) (*Store, error) {
@@ -83,7 +100,7 @@ func OpenStore(path, controller string) (*Store, error) {
 	success := false
 	defer func() {
 		if !success {
-			_ = lease.Close()
+			_ = s.Close()
 		}
 	}()
 	info, err := os.Lstat(path)
@@ -94,15 +111,9 @@ func OpenStore(path, controller string) (*Store, error) {
 		if err := checkPrivateFile(path, info); err != nil {
 			return nil, err
 		}
-		if info.Size() > 128<<20 {
-			return nil, errors.New("node state exceeds 128 MiB")
-		}
-		raw, err := os.ReadFile(path)
+		raw, err := s.openStateFile(info)
 		if err != nil {
 			return nil, err
-		}
-		if len(raw) > 128<<20 {
-			return nil, errors.New("node state exceeds 128 MiB")
 		}
 		var loaded diskState
 		var required map[string]json.RawMessage
@@ -139,6 +150,14 @@ func OpenStore(path, controller string) (*Store, error) {
 				return nil, errors.New("v1 node state contains v2 native ownership fields")
 			}
 		}
+		if s.db != nil {
+			if loaded.Version != 2 || len(loaded.Commands) != 0 || len(loaded.Outbox) != 0 || len(loaded.NativeBindings) != 0 {
+				return nil, errors.New("invalid embedded node state metadata")
+			}
+			if err := s.loadPending(&loaded); err != nil {
+				return nil, err
+			}
+		}
 		if len(loaded.NativeBindings) > 20000 {
 			return nil, errors.New("node native binding capacity exceeded")
 		}
@@ -160,17 +179,19 @@ func OpenStore(path, controller string) (*Store, error) {
 			return nil, errors.New("node state outbox exceeds supported capacity")
 		}
 		for id, record := range loaded.Commands {
-			if !safeID.MatchString(id) || !validFingerprint(record.Fingerprint) {
-				return nil, errors.New("node state has invalid command metadata")
+			if err := validateNodeCommand(id, record, loaded.Version); err != nil {
+				return nil, err
 			}
-			if record.InspectionAt < 0 || loaded.Version == 1 && record.InspectionAt != 0 {
-				return nil, errors.New("node state has invalid versioned inspection metadata")
-			}
-			if record.Complete {
-				ok, isBool := record.Result["ok"].(bool)
-				if !isBool || (!ok && stringValue(record.Result, "error") == "") {
-					return nil, errors.New("node state has invalid completed command outcome")
+			if s.db == nil && record.InspectionAt > 0 && legacyScriptCommand(id) {
+				record.InspectionAt = 0
+				loaded.Commands[id] = record
+			} else if record.InspectionAt > 0 && record.Complete {
+				raw, err := json.Marshal(record.Result)
+				if err != nil {
+					return nil, fmt.Errorf("measure cached inspection: %w", err)
 				}
+				record.inspectionBytes = len(raw)
+				loaded.Commands[id] = record
 			}
 		}
 		for id, active := range loaded.ActiveSessions {
@@ -188,10 +209,12 @@ func OpenStore(path, controller string) (*Store, error) {
 				return nil, errors.New("node state contains invalid or foreign outbox data")
 			}
 		}
-		if loaded.Version == 1 {
-			if err := backupNodeV1(path, raw); err != nil {
-				return nil, fmt.Errorf("preserve node v1 before migration: %w", err)
+		if s.db == nil {
+			if err := backupNodeJSON(path, raw, loaded.Version); err != nil {
+				return nil, fmt.Errorf("preserve node v%d before migration: %w", loaded.Version, err)
 			}
+		}
+		if loaded.Version == 1 {
 			loaded.Version = 2
 			loaded.NativeBindings = map[string]NativeBinding{}
 		}
@@ -199,27 +222,51 @@ func OpenStore(path, controller string) (*Store, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	for id, record := range s.data.Commands {
-		if !record.Complete {
-			record.Complete = true
-			record.Result = map[string]any{"ok": false, "error": "Node restarted during command; outcome is unknown. Native history may be resumed in a new session when supported."}
-			s.data.Commands[id] = record
-			if err := s.appendWithLimitLocked(recoveryOutboxLimit, "/machines/"+s.data.MachineID+"/commands/"+id+"/result", record.Result); err != nil {
-				return nil, err
-			}
-		}
-	}
+	recovery := stateChange{metadata: true}
+	before := len(s.data.Outbox)
+	// Preserve the existing FIFO, then report interrupted sessions before
+	// unknown command outcomes so recovery cannot look like a normal failure.
 	for id := range s.data.ActiveSessions {
 		if !safeID.MatchString(id) {
 			return nil, errors.New("node state has an invalid owned session identity")
 		}
-		event := Event{EventID: randomID(), Type: "status", Data: map[string]any{"status": "interrupted"}}
+		event := Event{EventID: randomID(), Type: "status", Data: map[string]any{"status": "interrupted", "reason": "node_restarted"}}
 		if err := s.appendWithLimitLocked(recoveryOutboxLimit, "/machines/"+s.data.MachineID+"/sessions/"+id+"/events", map[string]any{"events": []Event{event}}); err != nil {
 			return nil, err
 		}
 	}
+	for id, record := range s.data.Commands {
+		if !record.Complete {
+			recovery.commands = append(recovery.commands, id)
+			record.Complete = true
+			record.Result = map[string]any{"ok": false, "error": "Node restarted during command; outcome is unknown. Native history may be resumed in a new session when supported."}
+			if err := s.appendWithLimitLocked(recoveryOutboxLimit, "/machines/"+s.data.MachineID+"/commands/"+id+"/result", record.Result); err != nil {
+				return nil, err
+			}
+			if record.InspectionAt > 0 {
+				record.inspectionBytes = len(s.data.Outbox[len(s.data.Outbox)-1].Body)
+			}
+			s.data.Commands[id] = record
+		}
+	}
+	recovery.appends = len(s.data.Outbox) - before
 	s.data.ActiveSessions = map[string]bool{}
-	if err := s.saveLocked(); err != nil {
+	recovery.forget = s.expiredInspectionsLocked(s.data.Outbox)
+	for _, id := range recovery.forget {
+		delete(s.data.Commands, id)
+	}
+	if s.db == nil {
+		err = s.createStateFile()
+	} else {
+		if err := s.db.Close(); err != nil {
+			return nil, err
+		}
+		s.db, err = openNodeDB(s.path, false)
+		if err == nil && (recovery.appends > 0 || len(recovery.forget) > 0) {
+			err = s.commitLocked(recovery)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	success = true
@@ -259,29 +306,32 @@ func (s *Store) SaveNativeBinding(fingerprint, nativeID, cwd, projectID string) 
 	if _, exists := s.data.NativeBindings[key]; !exists && len(s.data.NativeBindings) >= 20000 {
 		return errors.New("native session ownership capacity exceeded")
 	}
+	if err := s.commitLocked(stateChange{binding: &binding}); err != nil {
+		return err
+	}
 	s.data.NativeBindings[key] = binding
-	return s.saveLocked()
+	return nil
 }
 
 func validNativeBinding(binding NativeBinding) bool {
 	return validFingerprint(binding.ProfileFingerprint) && binding.NativeID != "" && len(binding.NativeID) <= 4096 && utf8.ValidString(binding.NativeID) && !strings.ContainsRune(binding.NativeID, 0) && filepath.IsAbs(binding.Cwd) && len(binding.Cwd) <= 32768 && utf8.ValidString(binding.Cwd) && !strings.ContainsRune(binding.Cwd, 0) && (binding.ProjectID == "" || safeID.MatchString(binding.ProjectID))
 }
 
-func backupNodeV1(path string, raw []byte) error {
+func backupNodeJSON(path string, raw []byte, version int) error {
 	digest := sha256.Sum256(raw)
-	backup := path + ".v1." + hex.EncodeToString(digest[:]) + ".bak"
+	backup := fmt.Sprintf("%s.v%d.%x.bak", path, version, digest)
 	file, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
 		info, err := os.Lstat(backup)
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("v1 backup path is not a private regular file")
+			return errors.New("state backup path is not a private regular file")
 		}
 		if err := checkPrivateFile(backup, info); err != nil {
 			return err
 		}
 		previous, err := os.ReadFile(backup)
 		if err != nil || !bytes.Equal(previous, raw) {
-			return errors.New("existing v1 backup does not match the source state")
+			return errors.New("existing state backup does not match the source state; verify the original and move the incomplete backup aside before retrying")
 		}
 		return nil
 	}
@@ -296,21 +346,36 @@ func backupNodeV1(path string, raw []byte) error {
 	}
 	return errors.Join(err, file.Close())
 }
+
+// Roll back only the affected entry. Copying the entire command ledger
+// under the store lock on each write would penalize every session.
+func storeEntryLocked[T any](s *Store, entries map[string]T, id string, value T, keep bool) error {
+	before, existed := entries[id]
+	if keep {
+		entries[id] = value
+	} else {
+		delete(entries, id)
+	}
+	if err := s.saveLocked(); err != nil {
+		if existed {
+			entries[id] = before
+		} else {
+			delete(entries, id)
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *Store) SetActive(id string, active bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if active {
-		s.data.ActiveSessions[id] = true
-	} else {
-		delete(s.data.ActiveSessions, id)
-	}
-	return s.saveLocked()
+	return storeEntryLocked(s, s.data.ActiveSessions, id, true, active)
 }
 func (s *Store) SaveCapabilities(id, hash string, caps Capabilities) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data.Profiles[id] = SavedCapabilities{hash, caps}
-	return s.saveLocked()
+	return storeEntryLocked(s, s.data.Profiles, id, SavedCapabilities{hash, caps}, true)
 }
 func (s *Store) KnownCapabilities(id, hash string) (Capabilities, bool) {
 	s.mu.Lock()
@@ -321,52 +386,22 @@ func (s *Store) KnownCapabilities(id, hash string) (Capabilities, bool) {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var err error
+	if s.db != nil {
+		err = s.db.Close()
+		s.db = nil
+	}
 	if s.lease != nil {
-		err := s.lease.Close()
+		err = errors.Join(err, s.lease.Close())
 		s.lease = nil
-		return err
 	}
-	return nil
+	return err
 }
+
 func (s *Store) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(s.data)
-	if err != nil {
-		return err
-	}
-	if len(raw) > 128<<20 {
-		return errors.New("durable state exceeds 128 MiB; free controller connectivity before accepting more events")
-	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".node-state-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	err = f.Chmod(0600)
-	if err == nil {
-		err = protectPrivateFile(name)
-	}
-	if err == nil {
-		_, err = f.Write(raw)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = replaceNodeState(name, s.path); err != nil {
-		return fmt.Errorf("atomic node state replacement: %w", err)
-	}
-	return nil
+	return s.commitLocked(stateChange{metadata: true})
 }
+
 func (s *Store) Credentials() (string, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -375,9 +410,14 @@ func (s *Store) Credentials() (string, string) {
 func (s *Store) Enroll(id, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	oldID, oldToken := s.data.MachineID, s.data.NodeToken
 	s.data.MachineID = id
 	s.data.NodeToken = token
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.data.MachineID, s.data.NodeToken = oldID, oldToken
+		return err
+	}
+	return nil
 }
 
 const (
@@ -413,10 +453,20 @@ func (s *Store) appendWithLimitLocked(limit int, path string, body any) error {
 func (s *Store) Queue(path string, body any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.queueLocked(path, body)
+}
+
+func (s *Store) queueLocked(path string, body any) error {
+	previous := s.data.Outbox
 	if err := s.appendLocked(path, body); err != nil {
 		return err
 	}
-	return s.saveLocked()
+	if err := s.commitLocked(stateChange{appends: 1}); err != nil {
+		s.data.Outbox[len(previous)] = Outgoing{}
+		s.data.Outbox = previous
+		return err
+	}
+	return nil
 }
 func (s *Store) First() (Outgoing, bool) {
 	s.mu.Lock()
@@ -522,7 +572,12 @@ func deliveryEvents(item Outgoing, machineID string) ([]json.RawMessage, bool) {
 func (s *Store) commandResultDelivered(command Command) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.data.Commands[command.ID].Complete {
+	record, _, err := s.commandLocked(command.ID)
+	if err != nil {
+		slog.Error("could not check delivered command result", "err", err)
+		return false
+	}
+	if !record.Complete {
 		return false
 	}
 	path := "/machines/" + command.MachineID + "/commands/" + command.ID + "/result"
@@ -548,6 +603,10 @@ func (s *Store) hasPendingDelivery(path string) bool {
 func (s *Store) acknowledgeDelivery(delivery outboxDelivery) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.acknowledgeLocked(delivery)
+}
+
+func (s *Store) acknowledgeLocked(delivery outboxDelivery) error {
 	if len(delivery.prefix) == 0 || len(s.data.Outbox) < len(delivery.prefix) {
 		return errors.New("durable outbox prefix changed before acknowledgement; entries retained")
 	}
@@ -557,21 +616,29 @@ func (s *Store) acknowledgeDelivery(delivery outboxDelivery) error {
 			return errors.New("durable outbox prefix changed before acknowledgement; entries retained")
 		}
 	}
-	previous := s.data.Outbox
-	previousCommands := s.data.Commands
-	s.data.Outbox = append([]Outgoing{}, previous[len(delivery.prefix):]...)
+	change := stateChange{remove: len(delivery.prefix)}
+	next := s.data.Outbox[change.remove:]
 	parts := strings.Split(delivery.path, "/")
-	if len(delivery.prefix) == 1 && len(parts) == 6 && parts[3] == "commands" && parts[5] == "result" && s.data.Commands[parts[4]].InspectionAt > 0 {
-		s.data.Commands = make(map[string]CommandRecord, len(previousCommands))
-		for id, record := range previousCommands {
-			s.data.Commands[id] = record
+	if change.remove == 1 && len(parts) == 6 && parts[3] == "commands" && parts[5] == "result" {
+		id := parts[4]
+		if cmd, exists := s.data.Commands[id]; exists && cmd.Complete {
+			if cmd.InspectionAt > 0 {
+				change.forget = s.expiredInspectionsLocked(next)
+			} else {
+				change.archive = id
+			}
 		}
-		s.pruneInspectionsLocked()
 	}
-	if err := s.saveLocked(); err != nil {
-		s.data.Outbox = previous
-		s.data.Commands = previousCommands
+	if err := s.commitLocked(change); err != nil {
 		return err
+	}
+	clear(s.data.Outbox[:change.remove])
+	s.data.Outbox = next
+	for _, id := range change.forget {
+		delete(s.data.Commands, id)
+	}
+	if change.archive != "" && s.db != nil {
+		delete(s.data.Commands, change.archive)
 	}
 	return nil
 }
@@ -582,20 +649,16 @@ func (s *Store) Acknowledge() error {
 	if len(s.data.Outbox) == 0 {
 		return errors.New("outbox acknowledgement without pending item")
 	}
-	acknowledged := s.data.Outbox[0].Path
-	s.data.Outbox = s.data.Outbox[1:]
-	parts := strings.Split(acknowledged, "/")
-	if len(parts) == 6 && parts[3] == "commands" && parts[5] == "result" && s.data.Commands[parts[4]].InspectionAt > 0 {
-		s.pruneInspectionsLocked()
-	}
-	return s.saveLocked()
+	return s.acknowledgeLocked(outboxDelivery{path: s.data.Outbox[0].Path, prefix: s.data.Outbox[:1]})
 }
+
+const inspectionCacheBytes = 16 << 20
 
 // Read-only inspections may be repeated after cache expiry. Mutating command
 // deduplication and results still awaiting delivery must never be evicted.
-func (s *Store) pruneInspectionsLocked() {
-	pending := make(map[string]bool, len(s.data.Outbox))
-	for _, item := range s.data.Outbox {
+func (s *Store) expiredInspectionsLocked(outbox []Outgoing) []string {
+	pending := make(map[string]bool, len(outbox))
+	for _, item := range outbox {
 		pending[item.Path] = true
 	}
 	type candidate struct {
@@ -603,14 +666,15 @@ func (s *Store) pruneInspectionsLocked() {
 		at int64
 	}
 	completed := []candidate{}
+	cachedBytes := 0
 	for id, record := range s.data.Commands {
-		path := "/machines/" + s.data.MachineID + "/commands/" + id + "/result"
-		if record.InspectionAt > 0 && record.Complete && !pending[path] {
+		if record.InspectionAt > 0 && record.Complete && !pending["/machines/"+s.data.MachineID+"/commands/"+id+"/result"] {
 			completed = append(completed, candidate{id, record.InspectionAt})
+			cachedBytes += record.inspectionBytes
 		}
 	}
-	if len(completed) <= 256 {
-		return
+	if len(completed) <= 256 && cachedBytes <= inspectionCacheBytes {
+		return nil
 	}
 	sort.Slice(completed, func(i, j int) bool {
 		if completed[i].at == completed[j].at {
@@ -618,14 +682,24 @@ func (s *Store) pruneInspectionsLocked() {
 		}
 		return completed[i].at < completed[j].at
 	})
-	for _, value := range completed[:len(completed)-256] {
-		delete(s.data.Commands, value.id)
+	var expired []string
+	for _, value := range completed {
+		if len(completed)-len(expired) <= 256 && cachedBytes <= inspectionCacheBytes {
+			break
+		}
+		cachedBytes -= s.data.Commands[value.id].inspectionBytes
+		expired = append(expired, value.id)
 	}
+	return expired
 }
 func (s *Store) Begin(c Command, fingerprint string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.data.Commands[c.ID]; ok {
+	old, exists, err := s.commandLocked(c.ID)
+	if err != nil {
+		return false, err
+	}
+	if exists {
 		if old.Fingerprint != fingerprint {
 			return false, errors.New("redelivered command ID has a different body")
 		}
@@ -636,32 +710,47 @@ func (s *Store) Begin(c Command, fingerprint string) (bool, error) {
 					return false, nil
 				}
 			}
-			if err := s.appendLocked(path, old.Result); err != nil {
-				return false, err
-			}
-			return false, s.saveLocked()
+			return false, s.queueLocked(path, old.Result)
 		}
 		return false, nil
 	}
 	record := CommandRecord{Fingerprint: fingerprint}
-	if c.Type == "script_start" || c.Type == "script_cancel" || c.Type == "workspace_files" || c.Type == "workspace_diff" || c.Type == "workspace_probe" || c.Type == "git_diff" || c.Type == "inspect" || c.Type == "inspect_cancel" || c.Type == "harness_sync" && (stringValue(c.Payload, "action") == "targets" || stringValue(c.Payload, "action") == "preview") {
+	if c.Type == "workspace_files" || c.Type == "workspace_diff" || c.Type == "workspace_probe" || c.Type == "git_diff" || c.Type == "inspect" || c.Type == "inspect_cancel" || c.Type == "harness_sync" && (stringValue(c.Payload, "action") == "targets" || stringValue(c.Payload, "action") == "preview") {
 		record.InspectionAt = time.Now().UnixNano()
 	}
 	s.data.Commands[c.ID] = record
-	return true, s.saveLocked()
+	if err := s.commitLocked(stateChange{commands: []string{c.ID}}); err != nil {
+		delete(s.data.Commands, c.ID)
+		return false, err
+	}
+	return true, nil
 }
 func (s *Store) Complete(c Command, result map[string]any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.completeLocked(c, result, false)
+}
+
+func (s *Store) completeLocked(c Command, result map[string]any, settings bool) error {
 	record, ok := s.data.Commands[c.ID]
-	if !ok {
+	if !ok || record.Complete {
 		return errors.New("unregistered command completion")
 	}
-	record.Complete = true
-	record.Result = result
-	s.data.Commands[c.ID] = record
+	previous := record
+	outbox := s.data.Outbox
 	if err := s.appendLocked("/machines/"+c.MachineID+"/commands/"+c.ID+"/result", result); err != nil {
 		return err
 	}
-	return s.saveLocked()
+	record.Complete, record.Result = true, result
+	if record.InspectionAt > 0 {
+		record.inspectionBytes = len(s.data.Outbox[len(outbox)].Body)
+	}
+	s.data.Commands[c.ID] = record
+	if err := s.commitLocked(stateChange{commands: []string{c.ID}, appends: 1, metadata: settings}); err != nil {
+		s.data.Commands[c.ID] = previous
+		s.data.Outbox[len(outbox)] = Outgoing{}
+		s.data.Outbox = outbox
+		return err
+	}
+	return nil
 }

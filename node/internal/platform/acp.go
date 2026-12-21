@@ -94,8 +94,8 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 	ready := make(chan struct{})
 	w, err := StartWire(a.profile, a.cwd, func(m map[string]any) { <-ready; a.receive(m) }, func(err error) {
 		if !a.closing.Load() && classifyAccountFailure(err, "", false) == nil {
-			_ = a.emit("error", "Harness process exited; native conversation may be resumable.", nil)
-			_ = a.emit("status", "", map[string]any{"status": "interrupted"})
+			_ = a.emit("error", "Harness process exited; native conversation may be resumable.", map[string]any{"reason": "harness_exited"})
+			_ = a.emit("status", "", map[string]any{"status": "interrupted", "reason": "harness_exited"})
 		}
 	})
 	if err != nil {
@@ -205,6 +205,9 @@ func (a *ACP) startPromptInput(ctx context.Context, input PromptInput) (<-chan e
 		a.permissionEpoch++
 		clear(a.permissions)
 		a.mu.Unlock()
+		if result.err == nil && stringValue(result.result, "stopReason") == "cancelled" {
+			result.err = context.Canceled
+		}
 		done <- result.err
 	}()
 	return done, nil

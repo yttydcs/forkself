@@ -44,6 +44,12 @@ With the Controller running and the first owner account initialized, open **Devi
 
 For new installs, use `FORKSELF_*`. Existing `AI_BUILDER_*` values still work if the corresponding new variable is unset. Keep the **same config, private state paths and mounted volumes** when upgrading. An empty new key takes priority over the old one. The Worker reuses `~/.ai-builder/node-state.json` when present. If both state files exist, explicitly select one with `FORKSELF_NODE_STATE`.
 
+Node includes its own embedded storage. No separate database installation is required. On first launch with a legacy v1 or v2 JSON file, Node validates it, saves a private backup beside it and migrates it to a binary database at the same path. Keep the original filename even if it ends in `.json`. Protect both files as credentials.
+
+The cache of acknowledged, repeatable inspection results is limited to 256 entries and 16 MiB of encoded results. Pending deliveries and records that prevent repeated side effects are outside this cache. Monitor free disk space as command history grows.
+
+Stop Node before copying the state file and its companion directories for backup. Older binaries cannot read the new format. The migration backup predates any new work. Restoring it after commands have run can lose pending events and replay actions that already took effect.
+
 The CLI is now `forkself`. The `aib` command and `forkself-node aib` remain aliases. Use `$forkself` for the built-in platform skill. Unmodified, managed `ai-builder` skill folders containing only `SKILL.md` are retired on provisioning. Custom files are left alone. Existing CLI credentials stay at `~/.aib/credentials.json`, and new logins use `~/.forkself/credentials.json`. If both files exist, move the unused one aside before using the CLI.
 
 ### Docker

@@ -3,7 +3,6 @@ package platform
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +91,7 @@ func TestMachineSettingsInvalidPayloadAndAtomicFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	originalPath := r.store.path
-	r.store.path = t.TempDir() // Rename over a directory must fail before commit.
+	r.store.path = t.TempDir() // The active database must still own the configured path.
 	if err := r.machineSettings(command); err == nil {
 		t.Fatal("failed persistence reported success")
 	}
@@ -109,13 +108,14 @@ func TestMachineSettingsInvalidPayloadAndAtomicFailure(t *testing.T) {
 	if err := r.store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(originalPath)
+	reopened, err := OpenStore(originalPath, r.cfg.ControllerURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var disk map[string]any
-	if json.Unmarshal(raw, &disk) != nil || disk["machineSettings"] == nil {
-		t.Fatal("setting and receipt were not persisted")
+	defer reopened.Close()
+	if reopened.MachineSettings(2).Capacity != 1 || !reopened.data.Commands[command.ID].Complete ||
+		!reopened.hasPendingDelivery("/machines/"+command.MachineID+"/commands/"+command.ID+"/result") {
+		t.Fatal("setting and receipt were not persisted together")
 	}
 }
 

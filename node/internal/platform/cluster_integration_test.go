@@ -155,7 +155,7 @@ func clusterWorkerClient(t *testing.T, p *clusterPeer, enrollment, name string) 
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	client := NewClient(p.url, store)
-	report := map[string]any{"name": name, "os": "linux", "arch": "amd64", "version": "fixture", "instanceId": name + "-instance", "capacity": 1, "roots": []string{"/workspace"}, "controllerUrl": p.url, "aibRuntime": true, "accountSync": true, "sessionConfig": true, "workspaceProbe": true, "harnesses": []Harness{{ID: "codex", Name: "Codex", Protocol: "codex-app-server", Available: true, Capabilities: Capabilities{Prompt: true, Resume: true, Permissions: true, Inspect: true}}}}
+	report := map[string]any{"name": name, "os": "linux", "arch": "amd64", "version": "fixture", "instanceId": name + "-instance", "capacity": 1, "roots": []string{"/workspace"}, "controllerUrl": p.url, "aibRuntime": true, "accountSync": true, "sessionConfig": true, "workspaceProbe": true, "workspaceRuntime": true, "workspaceExchange": true, "harnesses": []Harness{{ID: "codex", Name: "Codex", Protocol: "codex-app-server", Available: true, Capabilities: Capabilities{Prompt: true, Resume: true, Permissions: true, Inspect: true}}}}
 	if err := client.Enroll(context.Background(), report, enrollment); err != nil {
 		t.Fatal(err)
 	}
@@ -238,6 +238,13 @@ func clusterPush(t *testing.T, c *Client) string {
 	return account
 }
 func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
+	for _, storage := range []string{"platform", "pvc"} {
+		t.Run(storage, func(t *testing.T) { testClusterArchiveRecovery(t, storage) })
+	}
+}
+
+func testClusterArchiveRecovery(t *testing.T, storage string) {
+	pvc := storage == "pvc"
 	p := startClusterPeer(t)
 	api := newClusterKubeAPI()
 	grant, _ := fakeKubeGrant(t, api.serve)
@@ -260,7 +267,7 @@ func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
 		accounts = append(accounts, p.profile("subscription-accounts", "account", map[string]any{"name": fmt.Sprintf("Account %d", i), "provider": "codex", "credentialInput": map[string]string{"apiKey": fmt.Sprintf("isolated-key-%d", i)}}))
 	}
 	pool := p.profile("account-pools", "accountPool", map[string]any{"name": "Elastic pool", "provider": "codex", "strategy": "priority", "accountIds": accounts})
-	cluster := p.profile("machines/clusters", "machine", map[string]any{"name": "Elastic logical machine", "clusterConfig": map[string]any{"deviceResourceId": device, "controllerUrl": p.url, "minReplicas": 0, "maxReplicas": 2, "idleTtlSeconds": 60, "accountPoolIds": map[string]string{"codex": pool}}})
+	cluster := p.profile("machines/clusters", "machine", map[string]any{"name": "Elastic logical machine", "clusterConfig": map[string]any{"deviceResourceId": device, "workspaceStorage": storage, "controllerUrl": p.url, "minReplicas": 0, "maxReplicas": 2, "idleTtlSeconds": 60, "accountPoolIds": map[string]string{"codex": pool}}})
 	clusterWait(t, "logical cluster online at zero Pods", func() bool {
 		for _, raw := range p.call("GET", "/api/v1/machines", nil)["machines"].([]any) {
 			m := raw.(map[string]any)
@@ -280,21 +287,45 @@ func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
 	if inspect["operation"] == nil {
 		t.Fatal("synthetic catalog missing")
 	}
-	sessions := make([]string, 2)
+	sessionCount := 2
+	var project, workspace string
+	workers := []*Client{}
+	if pvc {
+		// Only a workspace explicitly bound to the PVC may omit its files.
+		sessionCount = 1
+		project = p.call("POST", "/api/v1/projects", map[string]any{"name": "Shared files"})["id"].(string)
+		workspace = p.profile("workspaces", "workspace", map[string]any{
+			"name": "Shared volume", "kind": "main", "projectId": project, "machineId": cluster, "path": "/workspace",
+		})
+		p.call("POST", "/api/v1/machines/"+cluster+"/reconcile", map[string]any{})
+		clusterWait(t, "PVC workspace preparation Pod", func() bool { return len(api.workers()) == 1 })
+		secret := api.workers()[0]
+		worker := clusterWorkerClient(t, p, string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]), secret.Name)
+		workers = append(workers, worker)
+		prepare := waitClusterCommands(t, worker, "workspace_prepare")[0]
+		clusterAck(t, worker, prepare, map[string]any{"ok": true, "workspaceResult": map[string]any{
+			"id": workspace, "kind": "main", "path": "/workspace", "repos": []any{},
+		}})
+	}
+	sessions := make([]string, sessionCount)
 	var wg sync.WaitGroup
 	for i := range sessions {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			value := p.call("POST", "/api/v1/sessions", map[string]any{"machineId": cluster, "harnessId": "codex", "cwd": "/workspace", "title": fmt.Sprintf("Concurrent %d", i)})
+			input := map[string]any{"machineId": cluster, "harnessId": "codex", "cwd": "/workspace", "title": fmt.Sprintf("Concurrent %d", i)}
+			if pvc {
+				input["projectId"], input["workspaceId"] = project, workspace
+			}
+			value := p.call("POST", "/api/v1/sessions", input)
 			sessions[i] = value["id"].(string)
 			p.call("POST", "/api/v1/sessions/"+sessions[i]+"/messages", map[string]any{"text": fmt.Sprintf("work item %d", i), "references": []map[string]string{{"kind": "file", "id": "notes.txt"}}})
 		}(i)
 	}
 	wg.Wait()
 	p.call("POST", "/api/v1/machines/"+cluster+"/reconcile", map[string]any{})
-	clusterWait(t, "0 to 2 Pod/Secret creation through Node relay", func() bool {
-		if len(api.workers()) == 2 {
+	clusterWait(t, "Pod/Secret creation through Node relay", func() bool {
+		if len(api.workers()) == sessionCount {
 			return true
 		}
 		for _, raw := range p.call("GET", "/api/v1/machines", nil)["machines"].([]any) {
@@ -315,12 +346,14 @@ func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
 		}
 		return false
 	})
-	workers := []*Client{}
-	for _, secret := range api.workers() {
-		workers = append(workers, clusterWorkerClient(t, p, string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]), secret.Name))
+	if !pvc {
+		for _, secret := range api.workers() {
+			workers = append(workers, clusterWorkerClient(t, p, string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]), secret.Name))
+		}
 	}
 	leased := map[string]bool{}
 	sessionClients := map[string]*Client{}
+	archiveModes := map[string]string{}
 	for _, worker := range workers {
 		if len(clusterCommands(t, worker, "open")) != 0 {
 			t.Fatal("open raced account push")
@@ -335,9 +368,16 @@ func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
 			t.Fatal("cluster open/archive contract")
 		}
 		open := opens[0]
+		mode := stringValue(open.Payload, "archiveMode")
+		if (mode == "native_only") != pvc || boolValue(open.Payload, "restoreArchive") {
+			t.Fatalf("unexpected first open: storage=%s mode=%q restore=%t", storage, mode, boolValue(open.Payload, "restoreArchive"))
+		}
+		archiveModes[open.SessionID] = mode
 		sessionClients[open.SessionID] = worker
 		clusterAck(t, worker, open, map[string]any{"ok": true})
 		clusterEvent(t, worker, open.SessionID, "native_session", map[string]any{"nativeSessionId": "native-" + open.SessionID})
+		// Runtime reports effective session capabilities separately from the machine catalog.
+		clusterEvent(t, worker, open.SessionID, "capabilities", map[string]any{"prompt": true, "resume": true, "permissions": true})
 		messages := waitClusterCommands(t, worker, "message")
 		if len(messages) != 1 || messages[0].Payload["fileReferences"] == nil {
 			t.Fatal("queued first message/reference lost")
@@ -352,22 +392,42 @@ func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
 	}
 	for _, raw := range machines {
 		m := raw.(map[string]any)
-		if m["id"] == cluster && len(m["clusterStatus"].(map[string]any)["workers"].([]any)) != 2 {
+		if m["id"] == cluster && len(m["clusterStatus"].(map[string]any)["workers"].([]any)) != sessionCount {
 			t.Fatal("worker status absent")
 		}
 	}
 	id := sessions[0]
 	oldWorker := sessionClients[id]
 	source := t.TempDir()
-	_ = os.WriteFile(filepath.Join(source, "notes.txt"), []byte("uncommitted edit survives Pod replacement"), 0600)
-	native := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "rollout-native-"+id+".jsonl")
-	_ = os.MkdirAll(filepath.Dir(native), 0700)
-	_ = os.WriteFile(native, []byte("synthetic rollout"), 0600)
-	archive, err := packSessionArchive(ctx, source, "codex", "native-"+id)
-	if err != nil {
+	const firstEdit = "uncommitted edit survives Pod replacement"
+	if err := os.WriteFile(filepath.Join(source, "notes.txt"), []byte(firstEdit), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := oldWorker.sessionArchive(ctx, id, archive); err != nil {
+	if pvc {
+		// Larger than the workspace archive limit, without allocating a 75 MiB buffer.
+		file, err := os.Create(filepath.Join(source, "dataset.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = file.Truncate(75 << 20)
+		if closeErr := file.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	native := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "rollout-native-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(native), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(native, []byte("synthetic rollout"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workerRuntime := &Runtime{ctx: ctx, client: oldWorker}
+	if err := workerRuntime.persistSessionArchive(id, &ownedSession{
+		persistArchive: true, archiveMode: archiveModes[id], cwd: source, archiveVendor: "codex", nativeSessionID: "native-" + id,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	p.call("POST", "/test/clock", map[string]any{"seconds": 61})
@@ -381,12 +441,22 @@ func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
 		clusterAck(t, worker, commands[0], map[string]any{"ok": true})
 	}
 	p.call("POST", "/api/v1/machines/"+cluster+"/reconcile", map[string]any{})
-	clusterWait(t, "2 to 0 Pod/Secret deletion", func() bool { return len(api.workers()) == 0 })
+	clusterWait(t, "Pod/Secret deletion", func() bool { return len(api.workers()) == 0 })
 	api.mu.Lock()
-	if api.deleted["Pod"] != 2 || api.deleted["Secret"] != 2 {
+	if api.deleted["Pod"] != sessionCount || api.deleted["Secret"] != sessionCount {
 		t.Errorf("cleanup: %v", api.deleted)
 	}
+	if pvc && (api.created["PersistentVolumeClaim"] != 1 || api.deleted["PersistentVolumeClaim"] != 0) {
+		t.Errorf("PVC lifecycle: created=%d deleted=%d", api.created["PersistentVolumeClaim"], api.deleted["PersistentVolumeClaim"])
+	}
 	api.mu.Unlock()
+	wantEdit := firstEdit
+	if pvc {
+		wantEdit = "new shared edit made while the session was asleep"
+		if err := os.WriteFile(filepath.Join(source, "notes.txt"), []byte(wantEdit), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p.call("POST", "/api/v1/sessions/"+id+"/messages", map[string]any{"text": "continue the same task"})
 	clusterWait(t, "replacement Worker Pod", func() bool { return len(api.workers()) == 1 })
 	secret := api.workers()[0]
@@ -400,23 +470,66 @@ func TestLogicalClusterRealRelayAutoscaleArchiveRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mode := stringValue(opens[0].Payload, "archiveMode")
+	if mode != archiveModes[id] || opens[0].SessionID != id {
+		t.Fatalf("changed session or archive mode on replacement: mode=%q", mode)
+	}
 	dest := t.TempDir()
+	if pvc {
+		dest = source
+		files, _, err := decodeSessionArchive(fetched)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name := range files {
+			if name != "session/meta.json" && !strings.HasPrefix(name, "native/") {
+				t.Fatalf("shared workspace entry in native archive: %q", name)
+			}
+		}
+	}
 	t.Setenv("CODEX_HOME", t.TempDir())
-	if _, err := restoreSessionArchive(ctx, fetched, dest, "codex", "native-"+id); err != nil {
+	resume := stringValue(opens[0].Payload, "resumeSessionId")
+	if pvc && resume != "native-"+id {
+		t.Fatalf("replacement lost the original PVC session's native ID: %q", resume)
+	}
+	restored, err := restoreSessionArchiveMode(ctx, fetched, dest, "codex", resume, mode)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(filepath.Join(dest, "notes.txt"))
-	if string(got) != "uncommitted edit survives Pod replacement" {
-		t.Fatal("workspace edit lost")
+	got, err := os.ReadFile(filepath.Join(dest, "notes.txt"))
+	if err != nil || string(got) != wantEdit {
+		t.Fatalf("workspace edit lost: %v, got %q", err, got)
+	}
+	if pvc {
+		info, err := os.Stat(filepath.Join(dest, "dataset.bin"))
+		if err != nil || info.Size() != 75<<20 {
+			t.Fatalf("shared dataset changed during recovery: %v", err)
+		}
+	}
+	history, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "sessions", filepath.Base(native)))
+	if err != nil || string(history) != "synthetic rollout" {
+		t.Fatalf("native history not restored in replacement HOME: %v", err)
 	}
 	clusterAck(t, replacement, opens[0], map[string]any{"ok": true})
-	clusterEvent(t, replacement, id, "native_session", map[string]any{"nativeSessionId": "fresh-portable-fallback"})
+	// Exercise both paths: retain native identity on PVC, and simulate a new
+	// native thread needing a portable context handoff on ephemeral storage.
+	nativeID := "fresh-portable-fallback"
+	if pvc {
+		if restored != "native-"+id {
+			t.Fatal("replacement did not resume original native history")
+		}
+		nativeID = restored
+	}
+	clusterEvent(t, replacement, id, "native_session", map[string]any{"nativeSessionId": nativeID})
 	messages := waitClusterCommands(t, replacement, "message")
-	if len(messages) != 1 || !strings.Contains(stringValue(messages[0].Payload, "text"), "continue the same task") || stringValue(messages[0].Payload, "text") == "continue the same task" {
+	if len(messages) != 1 || !strings.Contains(stringValue(messages[0].Payload, "text"), "continue the same task") {
+		t.Fatal("replacement lost the queued continuation")
+	}
+	if !pvc && stringValue(messages[0].Payload, "text") == "continue the same task" {
 		t.Fatal("cross-Pod context handoff missing")
 	}
 	session := p.call("GET", "/api/v1/sessions/"+id, nil)
-	if session["machineId"] != cluster || session["platformArchived"] != true || session["nativeSessionId"] != "fresh-portable-fallback" {
+	if session["machineId"] != cluster || session["platformArchived"] != true || session["nativeSessionId"] != nativeID {
 		t.Fatal("public session identity/archive continuity")
 	}
 	cancel()

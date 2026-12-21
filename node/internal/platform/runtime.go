@@ -19,6 +19,13 @@ import (
 	"unicode/utf8"
 )
 
+// The native terminal frame can precede the interrupt RPC response. Attribute
+// it only once the adapter confirms that it accepted this specific request.
+type turnInterrupt struct {
+	done chan struct{}
+	id   string
+}
+
 type ownedSession struct {
 	caseID             string
 	execution          caseExecution
@@ -26,13 +33,18 @@ type ownedSession struct {
 	observationMu      sync.Mutex
 	observationHash    [32]byte
 	persistArchive     bool
+	archiveWarned      atomic.Bool
+	archiveNoticeMu    sync.Mutex
+	archiveFailure     string
 	archiveMode        string
 	workspaceGrounding string
 	archiveVendor      string
+	allowEmptyPi       bool
 	turnHadProgress    bool
 	turnCtx            context.Context
 	turnCancel         context.CancelFunc
 	turnFinished       chan struct{}
+	interrupt          *turnInterrupt
 	lastErrorEvent     string
 	processExited      bool
 	autoApprove        bool
@@ -339,17 +351,15 @@ func (r *Runtime) reclaimIdleSessions(now time.Time) error {
 // hibernate finishes cleanup after a session is removed under mu, with lifecycleMu held.
 func (r *Runtime) hibernate(id string, s *ownedSession, allowArchiveFailure bool) (closeErr, err error) {
 	if archiveErr := r.persistSessionArchive(id, s); archiveErr != nil {
-		message := "平台会话归档失败，保留当前 Worker 会话以便重试。"
 		if allowArchiveFailure {
-			message = "平台会话归档失败。Worker 将继续回收，恢复时可能只能使用之前的归档。"
-			slog.Warn("worker reclaim proceeding after session archive failed", "sessionId", id)
+			slog.Warn("worker reclaim proceeding after session archive failed", "sessionId", id, "error", archiveErr)
 		} else {
 			r.mu.Lock()
 			s.closed = false
 			r.sessions[id] = s
 			r.mu.Unlock()
 		}
-		noticeErr := r.emit(id, "notice", message, map[string]any{"kind": "platform_archive_failed", "reclaimContinuing": allowArchiveFailure})
+		noticeErr := r.notifyArchiveFailure(id, s, archiveErr, allowArchiveFailure)
 		if !allowArchiveFailure {
 			return nil, errors.Join(archiveErr, noticeErr)
 		}
@@ -654,7 +664,7 @@ func (r *Runtime) completeCommandWithConfig(c Command, err error, report bool, c
 		}
 		if failure != nil {
 			result["accountFailure"] = failure
-		} else if report {
+		} else if report && !errors.Is(err, context.Canceled) {
 			_ = r.emit(c.SessionID, "error", err.Error(), nil)
 		}
 		r.mu.Lock()
@@ -662,7 +672,7 @@ func (r *Runtime) completeCommandWithConfig(c Command, err error, report bool, c
 		exited := s != nil && s.processExited
 		r.mu.Unlock()
 		if exited && failure == nil {
-			_ = r.emit(c.SessionID, "status", "", map[string]any{"status": "interrupted"})
+			_ = r.emit(c.SessionID, "status", "", map[string]any{"status": "interrupted", "reason": "harness_exited"})
 		}
 	}
 	if err := r.store.Complete(c, result); err != nil {
@@ -751,13 +761,32 @@ func (r *Runtime) execute(c Command) error {
 		}
 		r.mu.Lock()
 		cancelTurn := s.turnCancel
+		if s.interrupt != nil {
+			r.mu.Unlock()
+			return nil
+		}
+		var attempt *turnInterrupt
 		if cancelTurn != nil {
+			attempt = &turnInterrupt{done: make(chan struct{})}
+			s.interrupt = attempt
 			cancelTurn()
 		}
 		r.mu.Unlock()
 		ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
 		defer cancel()
 		err = s.adapter.Interrupt(ctx)
+		if attempt != nil {
+			if err == nil {
+				attempt.id = c.ID
+			} else {
+				r.mu.Lock()
+				if s.interrupt == attempt {
+					s.interrupt = nil
+				}
+				r.mu.Unlock()
+			}
+			close(attempt.done)
+		}
 		if cancelTurn != nil && errors.Is(err, errNoActiveNativeTurn) {
 			return nil
 		}
@@ -899,7 +928,10 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			return errors.New("worktree must be a boolean")
 		}
 	}
-	if boolValue(c.Payload, "createDirectory") {
+	// A native-only restore relies on the existing volume. Never bootstrap a
+	// missing mount into an apparently valid, empty project.
+	restoringOnVolume := archiveMode == "native_only" && boolValue(c.Payload, "restoreArchive")
+	if !restoringOnVolume && boolValue(c.Payload, "createDirectory") {
 		if err := r.prepareEmptyReplica(c); err != nil {
 			return err
 		}
@@ -909,7 +941,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			return err
 		}
 	}
-	if (stringValue(c.Payload, "resumeSessionId") == "" || boolValue(c.Payload, "restoreArchive")) && stringValue(c.Payload, "locationMode") == "managed" {
+	if !restoringOnVolume && (stringValue(c.Payload, "resumeSessionId") == "" || boolValue(c.Payload, "restoreArchive")) && stringValue(c.Payload, "locationMode") == "managed" {
 		if boolValue(c.Payload, "worktree") {
 			if _, err := r.gitDirectory(stringValue(c.Payload, "cwd")); err != nil {
 				return err
@@ -996,8 +1028,9 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		return errors.New("native resume identity is invalid")
 	}
 	if boolValue(c.Payload, "restoreArchive") {
-		restoreCtx, restoreCancel := context.WithTimeout(r.ctx, 15*time.Second)
-		raw, restoreErr := r.client.sessionArchive(restoreCtx, c.SessionID, nil)
+		client := r.client.sessionArchiveClient(archiveMode)
+		restoreCtx, restoreCancel := context.WithTimeout(r.ctx, client.http.Timeout)
+		raw, restoreErr := client.sessionArchive(restoreCtx, c.SessionID, nil)
 		if restoreErr == nil {
 			resume, restoreErr = restoreSessionArchiveMode(restoreCtx, raw, cwd, accountVendor(profile), resume, restoreMode)
 		}
@@ -1131,6 +1164,19 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 				data = history
 			}
 		}
+		if (kind == "error" || kind == "status") && stringValue(data, "reason") == "harness_exited" {
+			// Defer terminal projection to the active command so that account
+			// diagnostics and the exit callback cannot settle it twice.
+			r.mu.Lock()
+			deferred := s.closed || s.processExited || s.busy || !s.ready || r.sessions[c.SessionID] != s
+			if deferred {
+				s.processExited = true
+			}
+			r.mu.Unlock()
+			if deferred {
+				return nil
+			}
+		}
 		return r.emit(c.SessionID, kind, text, data)
 	}
 	newAdapter := func() (Adapter, error) {
@@ -1231,6 +1277,8 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			if err == nil {
 				r.mu.Lock()
 				s.nativeSessionID = native
+				// Pi allocates a session path before the first turn writes history.
+				s.allowEmptyPi = s.archiveVendor == "pi" && resume == "" && !boolValue(c.Payload, "restoreArchive")
 				s.lastActive = time.Now()
 				s.ready = true
 				r.mu.Unlock()
@@ -1402,22 +1450,39 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	turnCtx, turnCancel := context.WithCancel(s.ctx)
 	s.turnCtx, s.turnCancel = turnCtx, turnCancel
 	s.busy = true
+	s.allowEmptyPi = false
 	finished := make(chan struct{})
 	s.turnFinished = finished
 	s.turnHadProgress, s.lastErrorEvent = false, ""
 	s.lastActive = time.Now()
 	r.mu.Unlock()
 	finish := func(err error) error {
+		r.mu.Lock()
+		attempt := s.interrupt
+		s.interrupt, s.turnCancel = nil, nil
+		r.mu.Unlock()
 		turnCancel()
+		interrupted := errors.Is(err, context.Canceled)
+		if interrupted && attempt != nil {
+			<-attempt.done
+		}
 		if archiveErr := r.persistSessionArchive(c.SessionID, s); archiveErr != nil {
-			_ = r.emit(c.SessionID, "notice", "平台会话归档暂未成功，当前 Worker 将保留原生数据并在休眠时重试。", map[string]any{"kind": "platform_archive_failed"})
+			noticeErr := r.notifyArchiveFailure(c.SessionID, s, archiveErr, false)
+			slog.Warn("session archive failed after turn", "sessionId", c.SessionID, "error", errors.Join(archiveErr, noticeErr))
 		}
 		r.mu.Lock()
-		err = accountError(err, s.lastErrorEvent, s.turnHadProgress)
+		if harnessExited(err) {
+			s.processExited = true
+		} else if err == nil && s.processExited {
+			err = &harnessExitError{errors.New("Harness exited before the turn settled")}
+		}
+		if !interrupted {
+			err = accountError(err, s.lastErrorEvent, s.turnHadProgress)
+		}
 		var classified *accountTurnError
 		if errors.As(err, &classified) {
 			s.lastErrorEvent = classified.info.Message
-		} else if err == nil {
+		} else if err == nil || interrupted {
 			s.lastErrorEvent = ""
 		}
 		s.busy = false
@@ -1427,8 +1492,16 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		closed := s.closed || s.processExited
 		r.mu.Unlock()
 		if !closed && classifyAccountFailure(err, "", false) == nil {
+			// The Controller projects the turn outcome from idle before the
+			// command receipt arrives. A failed turn must not signal completion.
 			status := map[string]any{"status": "idle"}
-			if err != nil && !errors.Is(err, context.Canceled) {
+			if interrupted {
+				status["turnInterrupted"] = true
+				status["turnCommandId"] = c.ID
+				if attempt != nil && attempt.id != "" {
+					status["interruptCommandId"] = attempt.id
+				}
+			} else if err != nil {
 				status["turnFailed"] = true
 			}
 			_ = r.emit(c.SessionID, "status", "", status)
@@ -1477,7 +1550,7 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	fallbackUsed := recordFallback()
 	retry := func(cause error) (<-chan error, error) {
 		adapter, ok := s.adapter.(defaultModelRetry)
-		if !ok || fallbackUsed || !modelUnavailable(cause) {
+		if !ok || fallbackUsed || harnessExited(cause) || !modelUnavailable(cause) {
 			return nil, cause
 		}
 		r.mu.Lock()
@@ -1498,7 +1571,7 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	}
 	if err != nil && !modelUnavailable(err) {
 		var configurationError *nativeConfigurationError
-		if errors.As(err, &configurationError) && configurationError.Result.State == "unknown" {
+		if errors.As(err, &configurationError) && configurationError.Result.State == "unknown" && !harnessExited(err) {
 			err = r.retireUnknownConfiguration(c.SessionID, s, err)
 		}
 		return nil, finish(err)
@@ -1516,7 +1589,7 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 			}
 		}
 		var configurationError *nativeConfigurationError
-		if errors.As(err, &configurationError) && configurationError.Result.State == "unknown" {
+		if errors.As(err, &configurationError) && configurationError.Result.State == "unknown" && !harnessExited(err) {
 			err = r.retireUnknownConfiguration(c.SessionID, s, err)
 		}
 		done <- finish(err)
@@ -1531,17 +1604,6 @@ func (r *Runtime) emit(sessionID, kind, text string, data map[string]any) error 
 	}
 	r.mu.Lock()
 	if s := r.sessions[sessionID]; s != nil {
-		// Exit diagnostics reach the command future after the wire drains stderr.
-		// Defer the generic terminal projection until those diagnostics are classified.
-		if kind == "error" && strings.Contains(strings.ToLower(text), "process exited") && (s.busy || !s.ready) {
-			s.processExited = true
-			r.mu.Unlock()
-			return nil
-		}
-		if kind == "status" && stringValue(data, "status") == "interrupted" && (s.busy || !s.ready) && s.processExited {
-			r.mu.Unlock()
-			return nil
-		}
 		if s.busy && (kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_call" || kind == "tool_result" || kind == "permission_request" || kind == "permission_resolved") {
 			s.turnHadProgress = true
 		}

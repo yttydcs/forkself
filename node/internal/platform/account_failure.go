@@ -18,6 +18,9 @@ type AccountFailureInfo struct {
 // deliberately never passed here.
 var accountRPCFailureCode = regexp.MustCompile(`\b(?:(?:code|status)["']?\s*:\s*["']?|rpc(?:\s+error)?\s+)(401|429)(?:["']?(?:$|[\s,}:;\]\)]))`)
 
+// Pi can report a bare status followed by a provider label, without an HTTP prefix.
+var accountCreditsExhausted = regexp.MustCompile(`\b429\s+(?:[\w .-]+:\s*)?credits exhausted\b`)
+
 func classifyAccountFailure(err error, lastErrorEvent string, turnHadProgress bool) *AccountFailureInfo {
 	if err == nil {
 		return nil
@@ -40,6 +43,9 @@ func classifyAccountFailure(err error, lastErrorEvent string, turnHadProgress bo
 				return &AccountFailureInfo{Kind: rule.kind, Code: phrase, Message: shortText(message, 2048), TurnHadProgress: turnHadProgress}
 			}
 		}
+	}
+	if accountCreditsExhausted.MatchString(text) {
+		return &AccountFailureInfo{Kind: "quota_exhausted", Code: "429", Message: shortText(message, 2048), TurnHadProgress: turnHadProgress}
 	}
 	if code := accountRPCFailureCode.FindStringSubmatch(text); code != nil {
 		kind := "quota_exhausted"

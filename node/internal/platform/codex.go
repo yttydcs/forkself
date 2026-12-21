@@ -476,7 +476,7 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 			select {
 			case result = <-done:
 			case <-w.Done():
-				result = w.diagnosticError(errors.New("Codex process disconnected before completing the turn"))
+				result = &harnessExitError{w.diagnosticError(errors.New("Codex process disconnected before completing the turn"))}
 			case <-ctx.Done():
 				interruptCtx, interruptCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				result = errors.Join(ctx.Err(), c.Interrupt(interruptCtx))
@@ -484,7 +484,7 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 			}
 		}
 		cleanup()
-		if result != nil && (modelID != "" || selected != nil) {
+		if result != nil && !errors.Is(result, context.Canceled) && (modelID != "" || selected != nil) {
 			result = configurationFailure(result, actual)
 		}
 		completion <- result
@@ -628,8 +628,8 @@ func (c *Codex) onExit(err error) {
 		}
 	}
 	if !closed && classifyAccountFailure(err, "", false) == nil {
-		_ = c.publish("error", "Codex process exited; reopen or resume its native thread.", nil)
-		_ = c.publish("status", "", map[string]any{"status": "interrupted"})
+		_ = c.publish("error", "Codex process exited; reopen or resume its native thread.", map[string]any{"reason": "harness_exited"})
+		_ = c.publish("status", "", map[string]any{"status": "interrupted", "reason": "harness_exited"})
 	}
 }
 
@@ -694,7 +694,9 @@ func (c *Codex) onMessage(message map[string]any) {
 		turnID := stringValue(turn, "id")
 		status := stringValue(turn, "status")
 		var err error
-		if status != "completed" && status != "interrupted" {
+		if status == "interrupted" {
+			err = context.Canceled
+		} else if status != "completed" {
 			detail := codexErrorText(objectValue(turn, "error"))
 			if detail == "" {
 				detail = "turn ended with status " + status

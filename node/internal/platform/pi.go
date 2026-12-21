@@ -34,6 +34,7 @@ type Pi struct {
 	next          uint64
 	pending       map[string]piPending
 	turnDone      chan error
+	legacyEnd     chan error
 	runErr        error
 	closed        bool
 	failure       error
@@ -182,7 +183,7 @@ func (p *Pi) call(ctx context.Context, command string, fields map[string]any) (m
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-w.Done():
-		return nil, errors.New("Pi process disconnected before its command response")
+		return nil, &harnessExitError{w.diagnosticError(errors.New("Pi process disconnected before its command response"))}
 	}
 }
 
@@ -222,7 +223,9 @@ func (p *Pi) startPromptInput(ctx context.Context, input PromptInput) (<-chan er
 		return nil, errors.New("Pi is already running a prompt")
 	}
 	done := make(chan error, 1)
+	legacyEnd := make(chan error, 1)
 	p.turnDone = done
+	p.legacyEnd = legacyEnd
 	p.runErr = nil
 	w := p.wire
 	p.mu.Unlock()
@@ -230,6 +233,7 @@ func (p *Pi) startPromptInput(ctx context.Context, input PromptInput) (<-chan er
 		p.mu.Lock()
 		if p.turnDone == done {
 			p.turnDone = nil
+			p.legacyEnd = nil
 		}
 		p.mu.Unlock()
 	}
@@ -241,17 +245,25 @@ func (p *Pi) startPromptInput(ctx context.Context, input PromptInput) (<-chan er
 		return nil, err
 	}
 	completion := make(chan error, 1)
-	if stringValue(result, "disposition") == "handled" {
+	disposition := stringValue(result, "disposition")
+	if disposition == "handled" {
 		cleanup()
 		completion <- nil
 		return completion, nil
+	}
+	// Pi added willRetry before agent_settled, and prompt dispositions
+	// later still. Buffer old-style ends separately until we have the prompt
+	// reply, since a fast run may end before the reply reaches this goroutine.
+	if disposition != "" {
+		legacyEnd = nil
 	}
 	go func() {
 		var result error
 		select {
 		case result = <-done:
+		case result = <-legacyEnd:
 		case <-w.Done():
-			result = w.diagnosticError(errors.New("Pi process disconnected before agent_settled"))
+			result = &harnessExitError{w.diagnosticError(errors.New("Pi process disconnected before agent_settled"))}
 		case <-ctx.Done():
 			interruptCtx, interruptCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			result = errors.Join(ctx.Err(), p.Interrupt(interruptCtx))
@@ -317,8 +329,8 @@ func (p *Pi) onExit(err error) {
 		}
 	}
 	if !closed && classifyAccountFailure(err, "", false) == nil {
-		_ = p.publish("error", "Pi process exited; reopen or resume its native session file.", nil)
-		_ = p.publish("status", "", map[string]any{"status": "interrupted"})
+		_ = p.publish("error", "Pi process exited; reopen or resume its native session file.", map[string]any{"reason": "harness_exited"})
+		_ = p.publish("status", "", map[string]any{"status": "interrupted", "reason": "harness_exited"})
 	}
 }
 
@@ -364,15 +376,22 @@ func (p *Pi) onMessage(message map[string]any) {
 			p.recordTurnError(final)
 		}
 		if messages, ok := message["messages"].([]any); ok {
-			for _, value := range messages {
-				if m, ok := value.(map[string]any); ok {
+			// A retry can include both the failed attempt and the recovered
+			// reply. Earlier attempts must not undo the final message_end.
+			for i := len(messages) - 1; i >= 0; i-- {
+				if m, ok := messages[i].(map[string]any); ok && (stringValue(m, "role") == "assistant" || stringValue(m, "role") == "") {
 					p.recordTurnError(m)
+					break
 				}
 			}
 		}
 		if stringValue(message, "type") == "agent_end" && !boolValue(message, "willRetry") {
 			p.mu.Lock()
 			done, err := p.turnDone, p.runErr
+			if _, flagged := message["willRetry"].(bool); flagged {
+				// Modern runs may still compact, continue or abort after agent_end.
+				done = p.legacyEnd
+			}
 			p.mu.Unlock()
 			if done != nil {
 				select {
@@ -396,7 +415,7 @@ func (p *Pi) onMessage(message map[string]any) {
 			if data := piTokenUsage(final); data != nil {
 				_ = p.publish("token_usage", "", data)
 			}
-			if stringValue(final, "stopReason") == "error" || stringValue(final, "errorMessage") != "" {
+			if stringValue(final, "stopReason") == "error" || stringValue(final, "stopReason") == "aborted" || stringValue(final, "errorMessage") != "" {
 				p.recordTurnError(final)
 			} else {
 				p.mu.Lock()
@@ -423,7 +442,7 @@ func (p *Pi) onMessage(message map[string]any) {
 		done, err := p.turnDone, p.runErr
 		p.mu.Unlock()
 		if boolValue(message, "aborted") {
-			err = nil
+			err = context.Canceled
 		}
 		if done != nil {
 			select {
@@ -468,6 +487,12 @@ func (p *Pi) recordTurnError(message map[string]any) {
 	if role := stringValue(message, "role"); role != "" && role != "assistant" {
 		return
 	}
+	if stringValue(message, "stopReason") == "aborted" || boolValue(message, "aborted") {
+		p.mu.Lock()
+		p.runErr = context.Canceled
+		p.mu.Unlock()
+		return
+	}
 	detail := stringValue(message, "errorMessage")
 	if detail == "" && stringValue(message, "stopReason") == "error" {
 		detail = "provider failed"
@@ -479,9 +504,11 @@ func (p *Pi) recordTurnError(message map[string]any) {
 			err = cause
 		}
 		p.mu.Lock()
+		// message_end, turn_end and agent_end can echo one failed message.
+		repeated := p.runErr != nil && p.runErr.Error() == err.Error() && !modelUnavailable(p.runErr)
 		p.runErr = err
 		p.mu.Unlock()
-		if !modelUnavailable(err) {
+		if !repeated && !modelUnavailable(err) {
 			_ = p.publish("error", detail, nil)
 		}
 	}

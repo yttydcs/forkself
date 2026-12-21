@@ -78,7 +78,7 @@ func configurationFuture(future <-chan error, result func() NativeConfigResult) 
 	done := make(chan error, 1)
 	go func() {
 		err := <-future
-		if err != nil {
+		if err != nil && !errors.Is(err, context.Canceled) {
 			err = configurationFailure(err, result())
 		}
 		done <- err

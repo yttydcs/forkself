@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -69,6 +70,10 @@ func checkWorkspaceFileState(path string, expected workspaceFileState) error {
 }
 
 func readWorkspaceFile(path string) ([]byte, os.FileMode, error) {
+	return readCheckedFile(path, "workspace", 32<<20)
+}
+
+func readCheckedFile(path, kind string, limit int64) ([]byte, os.FileMode, error) {
 	if err := syncCheckPath(path); err != nil {
 		return nil, 0, err
 	}
@@ -76,8 +81,8 @@ func readWorkspaceFile(path string) ([]byte, os.FileMode, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 32<<20 {
-		return nil, 0, fmt.Errorf("workspace file is linked, special or larger than 32 MiB: %s", filepath.Base(path))
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, 0, fmt.Errorf("%s file is linked, special or larger than %d MiB: %s", kind, limit>>20, filepath.Base(path))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -86,13 +91,17 @@ func readWorkspaceFile(path string) ([]byte, os.FileMode, error) {
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) {
-		return nil, 0, errors.New("workspace file changed during scan")
+		return nil, 0, fmt.Errorf("%s file changed during scan", kind)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, (32<<20)+1))
-	if len(data) > 32<<20 {
-		return nil, 0, errors.New("workspace file exceeds 32 MiB")
+	// Reserve space for the trailing EOF check without doubling large histories.
+	data := bytes.NewBuffer(make([]byte, 0, info.Size()+bytes.MinRead))
+	if _, err := data.ReadFrom(io.LimitReader(f, limit+1)); err != nil {
+		return nil, 0, err
 	}
-	return data, info.Mode().Perm(), err
+	if int64(data.Len()) > limit {
+		return nil, 0, fmt.Errorf("%s file exceeds %d MiB", kind, limit>>20)
+	}
+	return data.Bytes(), info.Mode().Perm(), nil
 }
 
 func workspaceFilesSnapshot(ctx context.Context, root string, repos []string, copyTo string) (map[string]workspaceFileState, error) {

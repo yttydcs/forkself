@@ -16,6 +16,10 @@ import (
 
 type archiveAdd func(string, []byte, os.FileMode) error
 
+const maxArchiveWorkspaceMiB = 16
+
+var errWorkspaceArchiveBudget = fmt.Errorf("workspace files exceed %d MiB archive budget", maxArchiveWorkspaceMiB)
+
 func packArchiveWorkspace(ctx context.Context, cwd string, add archiveAdd, roots ...string) error {
 	if err := syncCheckPath(cwd); err != nil {
 		return err
@@ -52,8 +56,8 @@ func packArchiveWorkspace(ctx context.Context, cwd string, add archiveAdd, roots
 			return err
 		}
 		fileBytes += int64(len(data))
-		if fileBytes > 16<<20 {
-			return errors.New("workspace files exceed 16 MiB archive budget")
+		if fileBytes > maxArchiveWorkspaceMiB<<20 {
+			return errWorkspaceArchiveBudget
 		}
 		return add(entry, data, mode)
 	}

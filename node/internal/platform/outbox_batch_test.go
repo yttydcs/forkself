@@ -197,6 +197,7 @@ func TestOutboxBatchAcknowledgementOwnsExactPrefix(t *testing.T) {
 		for i := 0; i < 257; i++ {
 			s.data.Commands[fmt.Sprintf("inspection-%03d", i)] = CommandRecord{Fingerprint: strings.Repeat("a", 64), Complete: true, Result: map[string]any{"ok": true}, InspectionAt: int64(i + 1)}
 		}
+		seedNodeCommands(t, s)
 		if err := s.Queue("/machines/machine-batch/commands/inspection-000/result", map[string]any{"ok": true}); err != nil {
 			t.Fatal(err)
 		}
@@ -406,6 +407,9 @@ func TestFullOutboxRestartSettlesOnce(t *testing.T) {
 	for range 10000 {
 		s.data.Outbox = append(s.data.Outbox, item)
 	}
+	if err := s.commitLocked(stateChange{appends: len(s.data.Outbox)}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Begin(Command{ID: "pending"}, strings.Repeat("a", 64)); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +425,7 @@ func TestFullOutboxRestartSettlesOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(s.data.Outbox) != 10002 || !bytes.Contains(s.data.Outbox[10000].Body, []byte("restarted")) || !bytes.Contains(s.data.Outbox[10001].Body, []byte("interrupted")) {
+		if len(s.data.Outbox) != 10002 || !bytes.Contains(s.data.Outbox[10000].Body, []byte("interrupted")) || !bytes.Contains(s.data.Outbox[10001].Body, []byte("Node restarted during command")) {
 			t.Fatal("incorrect recovery queue")
 		}
 	}
@@ -459,7 +463,7 @@ func TestWorkspaceInspectionHistory(t *testing.T) {
 		if err := s.Acknowledge(); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := s.data.Commands[kind]; ok != (kind == "workspace_delete") {
+		if c, exists, err := s.commandLocked(kind); err != nil || exists != (kind == "workspace_delete") || c.Complete != exists {
 			t.Fatal("unexpected retention", kind)
 		}
 	}

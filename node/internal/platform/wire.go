@@ -20,6 +20,17 @@ type wireResponse struct {
 	result map[string]any
 	err    error
 }
+
+// A prompt can observe a dead pipe before the asynchronous exit callback.
+type harnessExitError struct{ error }
+
+func (e *harnessExitError) Unwrap() error { return e.error }
+
+func harnessExited(err error) bool {
+	var exit *harnessExitError
+	return errors.As(err, &exit)
+}
+
 type Wire struct {
 	cmd          *exec.Cmd
 	in           io.WriteCloser
@@ -143,7 +154,7 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 		var readErr error
 		for scan.Scan() {
 			var m map[string]any
-			if err := json.Unmarshal(scan.Bytes(), &m); err != nil {
+			if err := json.Unmarshal(scan.Bytes(), &m); err != nil || m == nil {
 				readErr = errors.New("Harness wrote invalid JSON protocol output")
 				break
 			}
@@ -187,7 +198,7 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 		if err == nil {
 			err = io.EOF
 		}
-		err = w.diagnosticError(err)
+		err = &harnessExitError{w.diagnosticError(err)}
 		w.mu.Lock()
 		w.exitErr = err
 		w.mu.Unlock()
@@ -288,11 +299,14 @@ func (w *Wire) sendContext(ctx context.Context, m map[string]any) error {
 		}
 		select {
 		case <-w.done:
-			result <- errors.New("Harness is no longer running")
+			result <- &harnessExitError{errors.New("Harness is no longer running")}
 			return
 		default:
 		}
 		_, err := w.in.Write(append(b, '\n'))
+		if err != nil {
+			err = &harnessExitError{err}
+		}
 		result <- err
 	}()
 	select {
@@ -311,7 +325,7 @@ func (w *Wire) sendContext(ctx context.Context, m map[string]any) error {
 		}
 		return ctx.Err()
 	case <-w.done:
-		return errors.New("Harness process disconnected while sending")
+		return &harnessExitError{errors.New("Harness process disconnected while sending")}
 	}
 }
 func (w *Wire) Reply(id any, result any, rpcErr any) error {

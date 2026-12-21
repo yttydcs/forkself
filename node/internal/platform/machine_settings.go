@@ -72,13 +72,7 @@ func (s *Store) completeMachineSettings(c Command, capacity int, expected int64,
 	} else if capacity != current.Capacity && current.SettingsVersion == maximumSettingsVersion {
 		code = "SETTINGS_VERSION_EXHAUSTED"
 	}
-	previous := s.data
-	commands := make(map[string]CommandRecord, len(previous.Commands))
-	for id, saved := range previous.Commands {
-		commands[id] = saved
-	}
-	s.data.Commands = commands
-	s.data.Outbox = append([]Outgoing(nil), previous.Outbox...)
+	previous := s.data.MachineSettings
 	if code != "" {
 		result = map[string]any{"ok": false, "error": "The Node settings changed; reload the machine before retrying.", "settingsErrorCode": code}
 	} else {
@@ -89,14 +83,8 @@ func (s *Store) completeMachineSettings(c Command, capacity int, expected int64,
 		}
 		result["settingsResult"] = current
 	}
-	record.Complete, record.Result = true, result
-	s.data.Commands[c.ID] = record
-	if err := s.appendLocked("/machines/"+c.MachineID+"/commands/"+c.ID+"/result", result); err != nil {
-		s.data = previous
-		return err
-	}
-	if err := s.saveLocked(); err != nil {
-		s.data = previous
+	if err := s.completeLocked(c, result, true); err != nil {
+		s.data.MachineSettings = previous
 		return err
 	}
 	return nil

@@ -21,6 +21,10 @@ func TestClassifyAccountFailure(t *testing.T) {
 		{`{"code":"401","message":"upstream rejected"}`, "auth_required"},
 		{"code: 401", "auth_required"}, {"RPC error 401: upstream rejected", "auth_required"},
 		{"RPC error 429: upstream rejected", "quota_exhausted"},
+		{"Pi: 429 WorkBuddy AI: Credits exhausted. Please top up.", "quota_exhausted"},
+		{"429 Credits exhausted.", "quota_exhausted"},
+		{"Pi: 1429 WorkBuddy AI: Credits exhausted.", ""}, {"Pi: 429 bytes read", ""},
+		{"open credits exhausted.txt: file not found", ""}, {"Pi: Connection error.", ""},
 		{`{"code":4010}`, ""}, {"RPC error 401.go failed", ""}, {`{"code":401.5}`, ""}, {"rpc_error_401.go failed", ""}, {"RESOURCE_EXHAUSTED", "quota_exhausted"},
 		{`Harness RPC error: {"code":429,"message":"upstream rejected"}`, "quota_exhausted"},
 		{"UNAUTHENTICATED", "auth_required"}, {"insufficient_quota", "quota_exhausted"},
@@ -116,6 +120,11 @@ func TestAccountFailureProtocolPeer(t *testing.T) {
 				send(map[string]any{"type": "tool_execution_start", "toolName": "fake-work"})
 			}
 			exit()
+			if strings.HasSuffix(mode, "credits") {
+				send(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "error", "errorMessage": "429 WorkBuddy AI: Credits exhausted."}})
+				send(map[string]any{"type": "agent_end"})
+				continue
+			}
 			send(map[string]any{"type": "agent_end", "stopReason": "error", "errorMessage": "insufficient_quota"})
 		default:
 			if m["id"] != nil {
@@ -128,7 +137,11 @@ func TestAccountFailureProtocolPeer(t *testing.T) {
 
 func TestRuntimeAccountFailureReceipts(t *testing.T) {
 	for _, protocol := range []string{"acp", "codex-app-server", "pi-rpc"} {
-		for _, suffix := range []string{"early", "progress", "exit", "exit-progress", "open"} {
+		suffixes := []string{"early", "progress", "exit", "exit-progress", "open"}
+		if protocol == "pi-rpc" {
+			suffixes = append(suffixes, "credits")
+		}
+		for _, suffix := range suffixes {
 			progress := strings.Contains(suffix, "progress")
 			t.Run(protocol+"/"+suffix, func(t *testing.T) {
 				cwd := t.TempDir()
@@ -188,6 +201,12 @@ func TestRuntimeAccountFailureReceipts(t *testing.T) {
 				_ = json.Unmarshal(raw, &result)
 				if result.OK || result.Failure == nil || result.Failure.Kind != kind || result.Failure.TurnHadProgress != progress {
 					t.Fatalf("wrong receipt %s", raw)
+				}
+				if suffix == "credits" {
+					statuses := sessionStatusEvents(t, r, c.SessionID)
+					if len(statuses) == 0 || stringValue(statuses[len(statuses)-1].Data, "status") != "running" {
+						t.Fatalf("Pi settled a failed turn before account failover: %+v", statuses)
+					}
 				}
 				r.store.mu.Lock()
 				outbox := append([]Outgoing{}, r.store.data.Outbox...)

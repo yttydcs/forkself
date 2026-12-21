@@ -18,6 +18,41 @@ import (
 	"testing"
 )
 
+func TestArchiveCapacityWarning(t *testing.T) {
+	var s ownedSession
+	for _, check := range []struct {
+		percent int
+		warn    bool
+	}{{89, false}, {90, true}, {99, false}, {88, false}, {98, false}, {79, false}, {100, true}} {
+		if s.archiveWarningDue(archiveUsage{percent: check.percent}) != check.warn {
+			t.Fatalf("unexpected notification at %d%%", check.percent)
+		}
+	}
+	root := t.TempDir()
+	t.Setenv("CODEX_HOME", root)
+	sessions := filepath.Join(root, "sessions")
+	if err := os.Mkdir(sessions, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(sessions, "native-test.jsonl")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, maxArchiveNativeFile*91/100); err != nil {
+		t.Fatal(err)
+	}
+	var usage archiveUsage
+	if _, err := usage.pack(t.Context(), "", "codex", "native-test", "native_only"); err != nil || usage.percent != 91 {
+		t.Fatalf("expected extracted size to include native history and metadata: %d%% %v", usage.percent, err)
+	}
+	if err := os.Truncate(path, maxArchiveNativeFile+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := packSessionArchiveMode(t.Context(), "", "codex", "native-test", "native_only"); err == nil {
+		t.Fatal("oversize native file accepted")
+	}
+}
+
 func archiveFixture(t *testing.T, entries []tar.Header, bodies []string) []byte {
 	t.Helper()
 	var out bytes.Buffer
@@ -68,7 +103,23 @@ func TestSessionArchiveRejectsUnsafeEntries(t *testing.T) {
 	if _, _, err := decodeSessionArchive(b.Bytes()); err == nil {
 		t.Fatal("oversized extraction accepted")
 	}
+	b.Reset()
+	gz.Reset(&b)
+	tw = tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "native/transcript.jsonl", Size: maxArchiveNativeFile + 1})
+	_ = gz.Close()
+	if _, _, err := decodeSessionArchive(b.Bytes()); err == nil || !strings.Contains(err.Error(), "native session file exceeds") {
+		t.Fatal("native file size limit was not enforced before extraction", err)
+	}
 	raw = archiveFixture(t, []tar.Header{{Name: "workspace/files/file", Mode: 0600}}, []string{"ok"})
+	oversized := make([]byte, maxNativeOnlyArchive+1)
+	copy(oversized, raw)
+	if _, _, err := decodeSessionArchive(oversized[:maxSessionArchive+1]); err == nil || !strings.Contains(err.Error(), "workspace files exceeds 32 MiB") {
+		t.Fatal("accepted a large archive containing workspace files", err)
+	}
+	if _, _, err := decodeSessionArchive(oversized); err == nil || !strings.Contains(err.Error(), "archive exceeds 64 MiB") {
+		t.Fatal("archive size was not checked before decompression", err)
+	}
 	raw[len(raw)-8] ^= 1
 	if _, _, err := decodeSessionArchive(raw); err == nil {
 		t.Fatal("corrupt gzip checksum accepted")
@@ -311,4 +362,67 @@ func TestSessionArchiveRecreatesManagedWorktreeOnNewWorker(t *testing.T) {
 	if err != nil || string(got) != "original\n" {
 		t.Fatal("managed archived worktree not recreated", string(got), err)
 	}
+}
+
+func TestNativeOnlyVolumeWorktreeOpenAndRestore(t *testing.T) {
+	m3Home(t)
+	root, err := canonicalDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(root, "source")
+	m3Repo(t, source)
+	r := m3Runtime(t, root)
+	const id = "session_volume"
+	target := filepath.Join(root, ".aib-worktrees", "source-"+id)
+	open := Command{Type: "open", SessionID: id, Payload: map[string]any{
+		"harnessId": "peer", "projectId": "project-test", "cwd": source, "scopeCwd": source,
+		"worktree": true, "locationMode": "attached", "persistArchive": true, "archiveMode": "native_only",
+		"workspace": workspaceDisk{ID: wsFixtureParent, Kind: "main", Path: target},
+	}}
+	if err := r.execute(open); err != nil {
+		t.Fatal(err)
+	}
+	s := r.sessions[id]
+	if s.cwd != target || len(sessionEventsOfType(t, r, id, "worktree_ready")) != 1 {
+		t.Fatal("session did not bind the expected worktree", s.cwd)
+	}
+	var archive atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPut {
+			raw, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			archive.Store(raw)
+			return
+		}
+		_, _ = w.Write(archive.Load().([]byte))
+	}))
+	defer server.Close()
+	r.client = NewClient(server.URL, r.store)
+	if err := r.execute(Command{Type: "reclaim", SessionID: id}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := archive.Load().([]byte)
+	if files, _, err := decodeSessionArchive(raw); err != nil || len(files) != 1 {
+		t.Fatal("the persisted worktree should not be included in the archive", err)
+	}
+	m3Write(t, filepath.Join(target, "file.txt"), "newer edit\n")
+	open.Payload["cwd"], open.Payload["scopeCwd"] = target, target
+	open.Payload["restoreArchive"], open.Payload["resumeSessionId"] = true, s.nativeSessionID
+	open.Payload["restoreNativeOnly"] = true
+	if err := r.execute(open); err == nil || !strings.Contains(err.Error(), "restoreNativeOnly") {
+		t.Fatal("legacy shared-workspace restore must still reject a worktree", err)
+	}
+	delete(open.Payload, "restoreNativeOnly")
+	delete(open.Payload, "worktree")
+	if err := r.execute(open); err != nil {
+		t.Fatal(err)
+	}
+	if r.sessions[id].cwd != target || len(sessionEventsOfType(t, r, id, "worktree_ready")) != 1 {
+		t.Fatal("reopening should reuse the worktree without creating another")
+	}
+	requireWorkspaceFile(t, target, "file.txt", "newer edit\n")
+	requireWorkspaceFile(t, source, "file.txt", "original\n")
 }

@@ -58,7 +58,7 @@ func TestHarnessV2Peer(t *testing.T) {
 		}
 		id, method := request["id"], stringValue(request, "method")
 		params := objectValue(request, "params")
-		if mode == "v2-peer-pi" {
+		if mode == "v2-peer-pi" || mode == "v2-peer-fault-pi" {
 			command := stringValue(request, "type")
 			data := map[string]any{}
 			switch command {
@@ -72,7 +72,15 @@ func TestHarnessV2Peer(t *testing.T) {
 				data["messages"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "Prior user"}}}, map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Prior assistant"}}}}
 			case "set_model":
 				data = map[string]any{"provider": request["provider"], "id": request["modelId"]}
+			case "abort":
+				if mode == "v2-peer-fault-pi" {
+					send(map[string]any{"type": "agent_settled", "aborted": true})
+				}
 			case "prompt":
+				if mode == "v2-peer-fault-pi" {
+					v2PiFault(request, send)
+					continue
+				}
 				send(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{"disposition": "handled"}})
 				continue
 			}
@@ -81,7 +89,7 @@ func TestHarnessV2Peer(t *testing.T) {
 		}
 		switch method {
 		case "initialize":
-			if mode == "v2-peer-acp" {
+			if mode == "v2-peer-acp" || mode == "v2-peer-fault-acp" {
 				reply(id, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"list": map[string]any{}}}})
 			} else {
 				reply(id, map[string]any{"serverInfo": map[string]any{"version": "peer"}})
@@ -130,6 +138,10 @@ func TestHarnessV2Peer(t *testing.T) {
 			reply(id, map[string]any{"thread": value})
 		case "turn/start":
 			parts := arrayValue(params, "input")
+			if mode == "v2-peer-fault-codex" {
+				v2CodexFault(stringValue(parts[0].(map[string]any), "text"), id, reply, notify)
+				continue
+			}
 			selected := ""
 			for _, raw := range parts {
 				part, _ := raw.(map[string]any)
@@ -158,6 +170,13 @@ func TestHarnessV2Peer(t *testing.T) {
 			selectedACPModel = stringValue(params, "value")
 			reply(id, settings())
 		case "session/prompt":
+			if mode == "v2-peer-fault-acp" {
+				send(map[string]any{"id": "orphan", "method": "session/request_permission", "params": map[string]any{
+					"sessionId": "acp-native", "options": []any{map[string]any{"optionId": "deny", "kind": "reject_once", "name": "Deny"}},
+				}})
+				send(map[string]any{"id": id, "error": map[string]any{"code": -32000, "message": "fixture: prompt failed"}})
+				continue
+			}
 			reply(id, map[string]any{"stopReason": "end_turn"})
 		default:
 			send(map[string]any{"id": id, "error": map[string]any{"code": -32601, "message": "Method not found"}})
@@ -317,6 +336,7 @@ func TestV2InspectionCacheRetainsMutationsAndUndeliveredResults(t *testing.T) {
 	}
 	store.data.Commands["prompt"] = CommandRecord{Fingerprint: fingerprint, Complete: true, Result: map[string]any{"ok": true}}
 	store.data.Commands["pending"] = CommandRecord{Fingerprint: fingerprint, InspectionAt: 1}
+	seedNodeCommands(t, store)
 	if err = store.Queue("/machines/machine/commands/inspect-0/result", map[string]any{"ok": true}); err != nil {
 		t.Fatal(err)
 	}

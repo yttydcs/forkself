@@ -136,7 +136,7 @@ func TestReclaimAndReopenSameSession(t *testing.T) {
 	}
 	s.lastActive = time.Now().Add(-time.Hour)
 	started := time.Now()
-	future, err := r.beginPrompt(Command{SessionID: open.SessionID, Payload: map[string]any{"text": "wait"}})
+	future, err := r.beginPrompt(Command{ID: "reclaim-turn", Type: "message", SessionID: open.SessionID, Payload: map[string]any{"text": "wait"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,16 +149,22 @@ func TestReclaimAndReopenSameSession(t *testing.T) {
 	r.mu.Lock()
 	s.lastActive = time.Now().Add(-time.Hour)
 	r.mu.Unlock()
-	if err := r.execute(Command{SessionID: open.SessionID, Type: "interrupt"}); err != nil {
+	if err := r.execute(Command{ID: "reclaim-stop", SessionID: open.SessionID, Type: "interrupt"}); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case err := <-future:
-		if err != nil {
-			t.Fatal(err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("interrupted prompt returned %v, want cancellation", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("prompt did not finish")
+	}
+	events := sessionStatusEvents(t, r, open.SessionID)
+	last := events[len(events)-1].Data
+	if last["status"] != "idle" || last["turnInterrupted"] != true || last["turnFailed"] == true ||
+		last["turnCommandId"] != "reclaim-turn" || last["interruptCommandId"] != "reclaim-stop" {
+		t.Fatalf("reopened session lost its interruption outcome: %+v", last)
 	}
 	if s.busy || s.lastActive.Before(started) {
 		t.Fatal("prompt finish did not update activity")

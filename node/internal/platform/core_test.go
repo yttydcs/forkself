@@ -184,7 +184,7 @@ func TestACPProcessHandshakePromptPermissionCancelAndLoad(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if err != nil {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
@@ -375,7 +375,11 @@ func TestRuntimeSessionFIFOIncludesNativeSubmissionBarrier(t *testing.T) {
 			if !record.Complete {
 				complete = false
 			}
-			if record.Complete && c.ID != "reject-second" && !boolValue(record.Result, "ok") {
+			if record.Complete && c.ID == "prompt-immediate" {
+				if boolValue(record.Result, "ok") || stringValue(record.Result, "error") != context.Canceled.Error() {
+					t.Errorf("interrupted prompt should report cancellation: %v", record.Result)
+				}
+			} else if record.Complete && c.ID != "reject-second" && !boolValue(record.Result, "ok") {
 				t.Errorf("%s failed: %v", c.ID, record.Result)
 			}
 			if record.Complete && c.ID == "reject-second" && boolValue(record.Result, "ok") {

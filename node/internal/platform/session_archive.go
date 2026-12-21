@@ -20,7 +20,10 @@ import (
 )
 
 const maxSessionArchive = 32 << 20
+const maxNativeOnlyArchive = 64 << 20
 const maxArchiveExtracted = 64 << 20
+const maxArchiveNativeFile = maxArchiveExtracted
+const maxArchiveFiles = 10000
 const maxArchiveGitBundle = 20 << 20
 
 type nativeArchiveMeta struct {
@@ -104,11 +107,56 @@ func packSessionArchive(ctx context.Context, cwd, vendor, nativeID string) ([]by
 }
 
 func packSessionArchiveMode(ctx context.Context, cwd, vendor, nativeID, mode string, roots ...string) ([]byte, error) {
-	var compressed bytes.Buffer
+	return (&archiveUsage{}).pack(ctx, cwd, vendor, nativeID, mode, roots...)
+}
+
+type archiveUsage struct {
+	percent      int
+	allowEmptyPi bool
+}
+
+// Measure each independent limit during packing. A highly compressible
+// transcript can hit its per-file limit even in a tiny archive.
+func (u *archiveUsage) measure(used, limit int64) {
+	u.percent = max(u.percent, int(100*used/limit))
+}
+
+func (s *ownedSession) archiveWarningDue(usage archiveUsage) bool {
+	if usage.percent < 80 {
+		s.archiveWarned.Store(false)
+	}
+	return usage.percent >= 90 && !s.archiveWarned.Swap(true)
+}
+
+func (u *archiveUsage) packPiHistory(root, nativeID string, add archiveAdd) error {
+	// Pi identifies the session by its absolute file path. A basename search
+	// can select another project's history, including when this file is gone.
+	nativeID = filepath.Clean(nativeID)
+	relative, ok := pathWithin(root, nativeID)
+	relative = filepath.ToSlash(relative)
+	if !ok || !safeArchiveRelative(relative) || (path.Ext(relative) != ".jsonl" && path.Ext(relative) != ".json") {
+		return errors.New("invalid Pi native session file")
+	}
+	data, mode, err := readCheckedFile(nativeID, "native session", maxArchiveNativeFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read Pi native session file: %w", err)
+	}
+	if len(data) == 0 {
+		if u.allowEmptyPi {
+			return nil
+		}
+		return errors.New("Pi native session history is missing or empty")
+	}
+	u.measure(int64(len(data)), maxArchiveNativeFile)
+	return add("native/"+relative, data, mode)
+}
+
+func (u *archiveUsage) pack(ctx context.Context, cwd, vendor, nativeID, mode string, roots ...string) ([]byte, error) {
 	limit := maxSessionArchive
 	if mode == "native_only" {
-		limit = (1 << 20) - 1
+		limit = maxNativeOnlyArchive
 	}
+	var compressed bytes.Buffer
 	gz := gzip.NewWriter(archiveLimitWriter{out: &compressed, limit: limit})
 	tw := tar.NewWriter(gz)
 	total, count := int64(0), 0
@@ -118,7 +166,7 @@ func packSessionArchiveMode(ctx context.Context, cwd, vendor, nativeID, mode str
 		}
 		total += int64(len(data))
 		count++
-		if total > maxArchiveExtracted || count > 10000 {
+		if total > maxArchiveExtracted || count > maxArchiveFiles {
 			return errors.New("session archive exceeds extracted size/file limits")
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: int64(0600 | mode.Perm()&0111), Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
@@ -140,7 +188,11 @@ func packSessionArchiveMode(ctx context.Context, cwd, vendor, nativeID, mode str
 	if err != nil {
 		return nil, err
 	}
-	if root != "" && nativeID != "" {
+	if mode == "native_only" && vendor == "pi" && filepath.IsAbs(nativeID) {
+		if err := u.packPiHistory(root, nativeID, add); err != nil {
+			return nil, err
+		}
+	} else if root != "" && nativeID != "" {
 		match := filepath.Base(nativeID)
 		nativeCount := 0
 		err = filepath.WalkDir(root, func(file string, entry os.DirEntry, err error) error {
@@ -166,22 +218,16 @@ func packSessionArchiveMode(ctx context.Context, cwd, vendor, nativeID, mode str
 			if !strings.Contains(entry.Name(), match) || (filepath.Ext(entry.Name()) != ".jsonl" && filepath.Ext(entry.Name()) != ".json") {
 				return nil
 			}
-			info, err := entry.Info()
+			data, mode, err := readCheckedFile(file, "native session", maxArchiveNativeFile)
 			if err != nil {
 				return err
 			}
-			if info.Size() > 32<<20 {
-				return errors.New("native session file exceeds 32 MiB")
-			}
-			data, err := os.ReadFile(file)
-			if err != nil {
-				return err
-			}
+			u.measure(int64(len(data)), maxArchiveNativeFile)
 			relative, err := filepath.Rel(root, file)
 			if err != nil {
 				return err
 			}
-			return add("native/"+filepath.ToSlash(relative), data, info.Mode())
+			return add("native/"+filepath.ToSlash(relative), data, mode)
 		})
 		if err != nil {
 			return nil, err
@@ -193,6 +239,9 @@ func packSessionArchiveMode(ctx context.Context, cwd, vendor, nativeID, mode str
 	if err := gz.Close(); err != nil {
 		return nil, err
 	}
+	u.measure(int64(compressed.Len()), int64(limit))
+	u.measure(total, maxArchiveExtracted)
+	u.measure(int64(count), maxArchiveFiles)
 	return compressed.Bytes(), nil
 }
 func safeArchiveRelative(name string) bool {
@@ -200,8 +249,8 @@ func safeArchiveRelative(name string) bool {
 }
 func decodeSessionArchive(raw []byte) (map[string]archiveFile, nativeArchiveMeta, error) {
 	var meta nativeArchiveMeta
-	if len(raw) > maxSessionArchive {
-		return nil, meta, errors.New("session archive exceeds 32 MiB")
+	if len(raw) > maxNativeOnlyArchive {
+		return nil, meta, errors.New("session archive exceeds 64 MiB")
 	}
 	gz, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
@@ -229,12 +278,18 @@ func decodeSessionArchive(raw []byte) (map[string]archiveFile, nativeArchiveMeta
 		if _, exists := files[header.Name]; exists {
 			return nil, meta, errors.New("archive contains duplicate file names")
 		}
-		if len(files) >= 10000 || header.Size < 0 || header.Size > maxArchiveExtracted-total {
+		if len(raw) > maxSessionArchive && strings.HasPrefix(header.Name, "workspace/") {
+			return nil, meta, errors.New("session archive containing workspace files exceeds 32 MiB")
+		}
+		if strings.HasPrefix(header.Name, "native/") && header.Size > maxArchiveNativeFile {
+			return nil, meta, fmt.Errorf("native session file exceeds %d MiB", maxArchiveNativeFile>>20)
+		}
+		if len(files) >= maxArchiveFiles || header.Size < 0 || header.Size > maxArchiveExtracted-total {
 			return nil, meta, errors.New("archive exceeds 64 MiB extracted limit")
 		}
 		total += header.Size
-		data, err := io.ReadAll(tr)
-		if err != nil {
+		data := make([]byte, header.Size)
+		if _, err := io.ReadFull(tr, data); err != nil {
 			return nil, meta, err
 		}
 		files[header.Name] = archiveFile{data, os.FileMode(header.Mode) & 0777}
@@ -324,7 +379,11 @@ func restoreSessionArchiveMode(ctx context.Context, raw []byte, cwd, vendor, res
 	if meta.Vendor != vendor || resume != "" && meta.NativeID != resume {
 		return "", errors.New("archive belongs to a different native session or provider")
 	}
-	if mode != "native_only" {
+	if mode == "native_only" {
+		if _, err := canonicalDirectory(cwd); err != nil {
+			return "", fmt.Errorf("native-only restore requires an existing workspace: %w", err)
+		}
+	} else {
 		if err := restoreWorkspaceArchiveFiles(ctx, cwd, files); err != nil {
 			return "", err
 		}
@@ -332,6 +391,9 @@ func restoreSessionArchiveMode(ctx context.Context, raw []byte, cwd, vendor, res
 	nativeRoot, err := nativeArchiveRoot(vendor)
 	if err != nil {
 		return "", err
+	}
+	if mode == "native_only" && vendor == "pi" && filepath.IsAbs(meta.NativeID) {
+		return restorePiHistory(nativeRoot, meta.NativeID, resume, files)
 	}
 	restoredResume := resume
 	for name, file := range files {
@@ -349,6 +411,37 @@ func restoreSessionArchiveMode(ctx context.Context, raw []byte, cwd, vendor, res
 		}
 	}
 	return restoredResume, nil
+}
+
+// A legacy full archive may contain similarly named Pi sessions. The
+// history root can move between workers, but its relative path cannot.
+func restorePiHistory(root, original, resume string, files map[string]archiveFile) (string, error) {
+	original = filepath.ToSlash(filepath.Clean(original))
+	selected := ""
+	hasHistory := false
+	for name := range files {
+		relative, ok := strings.CutPrefix(name, "native/")
+		if !ok {
+			continue
+		}
+		hasHistory = true
+		if strings.HasSuffix(original, "/sessions/"+relative) {
+			if selected != "" {
+				return "", errors.New("ambiguous Pi native session history")
+			}
+			selected = relative
+		}
+	}
+	if !hasHistory {
+		return resume, nil
+	}
+	if selected == "" || (path.Ext(selected) != ".jsonl" && path.Ext(selected) != ".json") {
+		return "", errors.New("archive does not contain the expected Pi native history")
+	}
+	if err := writeArchiveFile(root, selected, files["native/"+selected]); err != nil {
+		return "", err
+	}
+	return filepath.Join(root, filepath.FromSlash(selected)), nil
 }
 
 func restoreWorkspaceArchiveFiles(ctx context.Context, cwd string, files map[string]archiveFile) error {
@@ -395,6 +488,20 @@ func (c *Client) workspaceArchive(ctx context.Context, command string) ([]byte, 
 	}
 	return raw, nil
 }
+
+// Large native histories share bandwidth with other workers. Preserve the
+// existing transport and redirect policy without changing concurrent requests.
+func (c *Client) sessionArchiveClient(mode string) *Client {
+	if mode != "native_only" {
+		return c
+	}
+	scoped := *c
+	stream := *c.http
+	stream.Timeout = 90 * time.Second
+	scoped.http = &stream
+	return &scoped
+}
+
 func (c *Client) sessionArchive(ctx context.Context, session string, body []byte) ([]byte, error) {
 	if !safeID.MatchString(session) {
 		return nil, errors.New("invalid session archive identity")
@@ -418,27 +525,79 @@ func (c *Client) sessionArchive(ctx context.Context, session string, body []byte
 	if response.StatusCode != 200 {
 		return nil, &ControllerError{Status: response.StatusCode, Code: "SESSION_ARCHIVE_FAILED", Message: "controller rejected the session archive request"}
 	}
-	limit := maxSessionArchive
+	limit := maxNativeOnlyArchive
 	if body != nil {
 		limit = 8192
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
-	if err != nil || len(raw) > limit {
+	if response.ContentLength > int64(limit) {
 		return nil, errors.New("session archive response exceeds limit")
 	}
-	return raw, nil
+	var raw bytes.Buffer
+	if response.ContentLength > 0 {
+		raw.Grow(int(response.ContentLength) + bytes.MinRead)
+	}
+	if _, err := raw.ReadFrom(io.LimitReader(response.Body, int64(limit)+1)); err != nil {
+		return nil, fmt.Errorf("read session archive response: %w", err)
+	}
+	if raw.Len() > limit {
+		return nil, errors.New("session archive response exceeds limit")
+	}
+	return raw.Bytes(), nil
 }
+func (r *Runtime) notifyArchiveFailure(id string, s *ownedSession, cause error, reclaimContinuing bool) error {
+	// Wrapped errors can contain repository paths. Only send a fixed description.
+	reason := cause.Error()
+	message := "会话归档失败。"
+	retained := "已保留当前会话，平台会自动重试。"
+	if errors.Is(cause, errWorkspaceArchiveBudget) {
+		reason = errWorkspaceArchiveBudget.Error()
+		message = fmt.Sprintf("工作区中需要归档的文件合计超过 %d MiB，本次归档未完成。", maxArchiveWorkspaceMiB)
+		retained += "请先备份重要文件，再整理工作区。"
+	}
+	s.archiveNoticeMu.Lock()
+	defer s.archiveNoticeMu.Unlock()
+	if reclaimContinuing {
+		message += "Worker 将继续回收，恢复时可能只能使用之前的归档。"
+	} else {
+		if s.archiveFailure == reason {
+			return nil
+		}
+		message += retained
+	}
+	if err := r.emit(id, "notice", message, map[string]any{"kind": "platform_archive_failed", "reclaimContinuing": reclaimContinuing}); err != nil {
+		s.archiveFailure = ""
+		return err
+	}
+	s.archiveFailure = reason
+	return nil
+}
+
 func (r *Runtime) persistSessionArchive(id string, s *ownedSession) error {
 	if !s.persistArchive {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, 15*time.Second)
+	client := r.client.sessionArchiveClient(s.archiveMode)
+	ctx, cancel := context.WithTimeout(r.ctx, client.http.Timeout)
 	defer cancel()
-	raw, err := packSessionArchiveMode(ctx, s.cwd, s.archiveVendor, s.nativeSessionID, s.archiveMode, r.cfg.Roots...)
+	usage := archiveUsage{allowEmptyPi: s.allowEmptyPi}
+	raw, err := usage.pack(ctx, s.cwd, s.archiveVendor, s.nativeSessionID, s.archiveMode, r.cfg.Roots...)
 	if err == nil {
-		_, err = r.client.sessionArchive(ctx, id, raw)
+		_, err = client.sessionArchive(ctx, id, raw)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	s.archiveNoticeMu.Lock()
+	s.archiveFailure = ""
+	s.archiveNoticeMu.Unlock()
+	if s.archiveWarningDue(usage) {
+		message := fmt.Sprintf("会话归档已用到一项容量上限的 %d%%。请保存关键进度，必要时清理工作区或交接到新会话。", usage.percent)
+		// A failed notice does not invalidate a successful upload. Retry next turn.
+		if noticeErr := r.emit(id, "notice", message, map[string]any{"kind": "platform_archive_pressure", "percent": usage.percent}); noticeErr != nil {
+			s.archiveWarned.Store(false)
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) prepareArchiveDirectory(cwd string) error {

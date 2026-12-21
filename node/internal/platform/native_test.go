@@ -123,7 +123,7 @@ func TestCodexPublicProtocolLifecycle(t *testing.T) {
 	}
 	select {
 	case err = <-holdDone:
-		if err != nil {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
@@ -209,7 +209,7 @@ func TestPiRPCSettledAndResume(t *testing.T) {
 	}
 	select {
 	case err = <-finished:
-		if err != nil {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
@@ -316,7 +316,7 @@ func TestCodexSteer(t *testing.T) {
 	if err := c.Interrupt(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil {
+	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -343,7 +343,7 @@ func TestNativeSubmissionBarrierAllowsImmediateInterrupt(t *testing.T) {
 			}
 			select {
 			case err = <-completion:
-				if err != nil {
+				if !errors.Is(err, context.Canceled) {
 					t.Fatal(err)
 				}
 			case <-ctx.Done():
