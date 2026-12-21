@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"encoding/base64"
 	"maps"
 	"net/http"
 	"time"
@@ -10,8 +11,30 @@ import (
 )
 
 type IncomingAsset struct {
-	ID, Name string
-	Content  []byte
+	ID, Name, SessionID string
+	Content             []byte
+}
+
+// DecodeAsset applies the same file limits to browser uploads and session deliveries.
+func (s *Store) DecodeAsset(name, encoded string) ([]byte, error) {
+	if !ValidFilename(name) {
+		return nil, invalid("Asset names must be safe filenames without paths or control characters.")
+	}
+	limit := s.Limits().MaxAssetBytes
+	tooLarge := func() error {
+		return problem(413, "RESOURCE_TOO_LARGE", "Asset content exceeds the configured byte limit.")
+	}
+	if int64(len(encoded)) > (limit+2)/3*4 {
+		return nil, tooLarge()
+	}
+	content, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil {
+		return nil, invalid("contentBase64 must contain valid standard Base64 file data.")
+	}
+	if int64(len(content)) > limit {
+		return nil, tooLarge()
+	}
+	return content, nil
 }
 
 // SaveIncomingAssets stores a batch while the caller holds the store lock through commit.
@@ -26,7 +49,7 @@ func (s *Store) SaveIncomingAssets(ctx context.Context, tx pgx.Tx, owner, projec
 			if err != nil {
 				return nil, err
 			}
-			record = Record{ID: asset.ID, Kind: "asset", OwnerID: owner, ProjectID: project, Name: asset.Name,
+			record = Record{ID: asset.ID, Kind: "asset", OwnerID: owner, ProjectID: project, SessionID: asset.SessionID, Name: asset.Name,
 				BlobID: blob, Size: int64(len(asset.Content)), Hash: digest(asset.Content), MediaType: http.DetectContentType(asset.Content),
 				Version: 1, CreatedAt: now, UpdatedAt: now}
 			if err := s.CheckQuota(next, record); err != nil {

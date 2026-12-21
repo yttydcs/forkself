@@ -4,6 +4,7 @@ import { Check, Copy, Globe, Link2, Trash2, Users } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { ProjectDetail, Session, SessionEvent, SessionShare, SessionShareContentMode, SessionShareInput, SessionSharePermission, SessionShareScope } from './types'
 import { roleLabels } from './composer-helpers'
+import { parseEventAttachments } from './conversation-attachments'
 import { FormField } from './form-controls'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
@@ -74,6 +75,11 @@ function buildSnapshotCutoffOptions(events: readonly SessionEvent[]): { latestSe
     if (ev.type === 'user_message') {
       flushAssistant()
       turns.push({ seq: ev.sequence, role: '用户', text: ev.text ?? '' })
+    } else if (ev.type === 'file_delivery') {
+      const files = parseEventAttachments(ev.data?.attachments)
+      if (!files.length) continue
+      flushAssistant()
+      turns.push({ seq: ev.sequence, role: '助手', text: files.map((file) => file.name || '附件').join('、') })
     } else if (ev.type === 'assistant_delta') {
       assistantSeq = ev.sequence
       assistantText += ev.text ?? ''

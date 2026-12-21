@@ -20,6 +20,75 @@ afterEach(() => {
 })
 
 describe('message Markdown', () => {
+  it.each([
+    'file:///C:/Users/dev/.gemini/antigravity-cli/brain/native-session/图%20表.png',
+    'C:/tmp/图%20表.png', 'C:\\tmp\\图%20表.png', '/tmp/图%20表.png', 'reports/图%20表.png',
+  ])(
+    'safely resolves a delivered image referenced as %s without turning remote images into local actions',
+    (destination) => {
+      const file = { assetId: 'real', name: '图 表.png', mediaType: 'image/png', previewable: true }
+      const delivery = { files: [file], onPreview: vi.fn(), resolveUrl: vi.fn() }
+      const view = render(<MessageMarkdown delivery={delivery} text={[
+        '![图表](' + destination + ')',
+        '[查看图表](' + destination + '#section)',
+        '![外部](https://tracker.invalid/图%20表.png)',
+        '[不可读](file:///root/../图%20表.png) [空](file:///broken/%GG.png)',
+        '[网络](file://server/share/图%20表.png)',
+        '> [引用](file:///elsewhere/图%20表.png)',
+        '`[代码](file:///elsewhere/图%20表.png)`',
+      ].join('\n\n')} />)
+      expect(view.container.querySelector('img')).toBeNull()
+      expect(screen.getByRole('link', { name: '外部' }).getAttribute('href')).toMatch(/^https:\/\/tracker\.invalid\//)
+      expect(screen.getAllByText('仅在执行设备上')).toHaveLength(4)
+      expect(screen.getByRole('button', { name: '查看图表' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '图表' }))
+      expect(delivery.onPreview).toHaveBeenCalledExactlyOnceWith(file)
+      expect(delivery.resolveUrl).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps pressed delivery links alive while focus moves between workspace panes', () => {
+    const file = { assetId: 'chart', name: 'chart.png', mediaType: 'image/png', previewable: true }
+    const text = '[看图](chart.png) ![图表](chart.png)'
+    const delivery = { files: [file], onPreview: vi.fn(), resolveUrl: vi.fn() }
+    const view = render(<MessageMarkdown text={text} delivery={delivery} />)
+    const link = screen.getByRole('button', { name: '看图' })
+    const image = screen.getByRole('button', { name: '图表' })
+    fireEvent.pointerDown(link)
+    const onPreview = vi.fn()
+    view.rerender(<MessageMarkdown text={text} delivery={{ ...delivery, onPreview }} />)
+    expect(screen.getByRole('button', { name: '看图' })).toBe(link)
+    expect(screen.getByRole('button', { name: '图表' })).toBe(image)
+    fireEvent.click(link)
+    expect(onPreview).toHaveBeenCalledExactlyOnceWith(file)
+    expect(delivery.onPreview).not.toHaveBeenCalled()
+  })
+
+  it('shows a device-only hint on standalone local Markdown images', () => {
+    const view = render(<MessageMarkdown text="![图表](file:///home/private/chart.png)" />)
+    expect(screen.getByText('仅在执行设备上')).toBeTruthy()
+    expect(view.container.textContent).toContain('图表')
+    expect(view.container.querySelector('img, a')).toBeNull()
+  })
+
+  it('labels local file references without disclosing their paths or fetching them', () => {
+    const view = render(<MessageMarkdown text={[
+      '[图表.png](file:///C:/private/chart.png)',
+      '![封面](FILE:///home/private/cover.png)',
+      '![未上传](C:\\private\\cover.png)',
+      '[明细](./private/data%2Ecsv)',
+      '[文件](/tmp/private/Report.MD#L160-L217)',
+      '<file:///C:/private/report.md>',
+      '[资源](aib://table/tbl_demo)',
+    ].join('\n\n')} />)
+    expect(screen.getAllByText('仅在执行设备上')).toHaveLength(6)
+    expect(view.container.textContent).toContain('图表.png')
+    expect(view.container.textContent).toContain('封面')
+    expect(view.container.textContent).toContain('report.md')
+    expect(view.container.innerHTML).not.toMatch(/file:|private/i)
+    expect(view.container.querySelector('img, a')).toBeNull()
+  })
+
   it('renders headings, inline styles, nested lists, tasks, quotes and GFM tables', () => {
     const text = ['## 检查结果', '', '**通过**，*继续*，~~旧项~~和 `inline()`。', '', '- 主项', '  - 子项', '- [x] 已完成', '- [ ] 待办', '', '1. 第一步', '2. 第二步', '', '> 保留上下文', '', '| 模型 | 状态 |', '| --- | --- |', '| 本机 | 正常 |'].join('\n')
     const view = render(<MessageMarkdown text={text} />)

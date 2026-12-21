@@ -75,6 +75,27 @@ forkself files diff assets/icon.png --machine machine_linux --details
 forkself files push assets/icon.png --machine machine_linux --expect-sha256 "$REMOTE_SHA256"
 ```
 
+## 把文件交给当前对话的用户
+
+用户需要拿到文件时，请逐个执行交付命令并确认成功。用户可以在聊天记录和「产出物」中找到附件，换设备后也能打开。如果缺少附件，用同一命令补交相应文件。
+
+```sh
+forkself file deliver charts/timing.png
+forkself file deliver results.md --name "测试报告.md"
+forkself file deliver bundle.zip
+```
+
+本轮成功结束后，Node 还会尝试自动交付最终回复中用 Markdown 明确链接的文件，例如 `[报告](results.md)` 或 `![图表](charts/timing.png)`。纯文本路径、代码示例、引用块和之前的消息都不会触发交付。优先使用相对路径，避免在回复中暴露私人目录。绝对路径和 `file:///` 链接也受以下限制。
+
+- 仅处理会话工作目录下本轮新建或更新的普通文件。Antigravity 还可使用当前原生会话的输出目录。隐藏文件、敏感路径、符号链接和含 `..` 的路径会被排除。
+- 支持 PNG、JPEG、WebP、GIF、PDF、ZIP、DOCX、XLSX、PPTX，以及 UTF-8 编码的 MD、TXT、CSV、TSV。每轮最多检查 16 个不同路径，文件合计不超过 64 MiB。最终回复超过 256 KiB 时跳过自动交付。
+
+在工作台点开可预览的附件，文件会显示在对话右侧。切换同一会话的附件时，当前标签页会复用已有的预览面板。窄屏一次显示一个面板，关闭预览即可回到对话。
+
+图片可切换原始尺寸，1 MiB 以内的 UTF-8 文本可查看原文。较短的 Markdown 报告还可切换到排版预览。预览只显示文内链接和图片的文字说明，不会访问引用的地址。ZIP 可查看前 100 项的文件名和大小，预览时不会解压。所有文件都可以下载。单个文件默认上限为 16 MiB，实际大小受平台配置和账户配额限制。
+
+项目会话将文件保存为项目资产，项目成员可以按资产权限访问。个人会话保存为个人资产。会话分享的查看者可访问分享范围内的附件，静态快照不包含之后交付的文件。添加链接或交付文件前，请确认读者范围并移除敏感信息。
+
 ## 发送临时材料或发布项目资产
 
 ```sh

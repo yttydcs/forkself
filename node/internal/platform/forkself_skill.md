@@ -1,6 +1,6 @@
 ---
 name: forkself
-description: Use ForkSelf project memory, session inbox, cross-machine delegation, workspace file comparisons and platform resources through forkself.
+description: Use ForkSelf project memory, session inbox, cross-machine delegation, file delivery to chat, workspace file comparisons and platform resources through forkself.
 ---
 
 # ForkSelf
@@ -31,6 +31,9 @@ Never store passwords, tokens or private keys in memory, prompts or logs.
 - Run `forkself skill pull <slug-or-id> [--dest <dir>]` to unpack one and get its path and file list as JSON.
 
 ## Work with files
+- When the user needs a file, run `forkself file deliver PATH [--name NAME]` once per finished output. Confirm success before claiming delivery. Use the same command for any missing attachment.
+- Only link or deliver files safe for the chat's viewers and the asset's audience (project or personal). Never include secrets. Prefer relative paths to keep private directories out of replies.
+- After a successful turn, the Node also tries to attach supported files explicitly linked in the final Markdown reply, e.g. `[Report](results.md)` or `![Chart](charts/timing.png)`. Only regular files written this turn in the working directory or this Antigravity session’s output directory qualify (up to 16 paths and 64 MiB total, subject to file limits and quotas). Bare paths, code samples and `/artifact` alone do not trigger delivery.
 - Discover replicas with `forkself session targets --format json`. Delegate with `forkself session start --machine NAME_OR_ID --harness ID --prompt TEXT`. The child inherits the logical workspace. Use `--workspace ws_...` for a particular physical replica. New replicas start empty. Existing replicas keep their contents.
 - When needed, run `forkself workspace checkout` in an empty workspace to initialize configured repositories. Verify the intended commit independently. Use `forkself workspace fork --name NAME` for an isolated local branch workspace.
 - Inspect paths relative to the workspace root with `forkself files list PATH`. Compare one file or a directory with `forkself files diff PATH --machine NAME_OR_ID --details --changed-only`. The two Nodes exchange SHA-256 manifests. Check exclusions, unknown baselines and conflicting files before choosing a direction. Avoid transmitting credentials.

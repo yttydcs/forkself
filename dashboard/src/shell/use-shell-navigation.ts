@@ -15,6 +15,7 @@ import { errorMessage } from '@/use-platform'
 import { useToast } from '@/toast'
 import {
   activeWorkspace,
+  attachmentPaneLimit,
   computeClosedWorkspace,
   findMemoryView,
   findCaseView,
@@ -27,6 +28,7 @@ import {
   focusView,
   hasExplicitNewContext,
   isWorkView,
+  openAttachmentPane,
   openOrFocusWorkView,
   openResource,
   panesOf,
@@ -178,6 +180,7 @@ export function useShellNavigation({
     if (resource.kind === 'new') return resource.resumeTitle ? `继续 ${resource.resumeTitle}` : '新对话'
     if (resource.kind === 'work-overview') return '工作总览'
     if (resource.kind === 'work-usage') return '运行统计'
+    if (resource.kind === 'attachment') return '文件预览'
     if (resource.kind === 'session') return sessionTitles.get(resource.sessionId) ?? '对话'
     if (resource.kind === 'case') return resource.title || 'Case 看板'
     if (resource.kind === 'project') return projectNames.get(resource.projectId) ?? '项目'
@@ -516,7 +519,16 @@ export function useWorkspaceRouting({
   }, [newComposeRef, newDraftsRef, submittingPaneLocksRef])
 
   const open = useCallback(
-    (resource: Resource, placement?: OpenPlacement): void | false => {
+    (resource: Resource, placement?: OpenPlacement, sourcePaneId?: string): void | false => {
+      if (resource.kind === 'attachment' && sourcePaneId) {
+        const limit = attachmentPaneLimit(workspaceRef.current, resource.sessionId)
+        if (limit) {
+          toast.warning(limit)
+          return false
+        }
+        setWorkspace(current => openAttachmentPane(current, sourcePaneId, resource.sessionId, resource.assetId))
+        return
+      }
       if (resource.kind === 'machine' || resource.kind === 'machines') {
         setDeviceResource(resource.kind === 'machine' ? { ...resource, section: resolveMachineSection(resource.section) } : resource)
         selectSection('devices')

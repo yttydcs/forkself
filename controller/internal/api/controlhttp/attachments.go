@@ -48,6 +48,7 @@ func (h *Handler) resolveAttachments(ctx context.Context, owner, project string,
 }
 
 func (h *Handler) registerAttachments(r api.Registrar) {
+	r.HandleHTTP("POST /api/v1/runtime/files/deliver", h.deliverFile)
 	r.HandleHTTP("GET /api/v1/sessions/{id}/attachments/{assetId}", func(w http.ResponseWriter, req *http.Request) {
 		actor, err := h.Actor(req, "")
 		if err != nil {
@@ -55,7 +56,15 @@ func (h *Handler) registerAttachments(r api.Registrar) {
 			return
 		}
 		id, asset := req.PathValue("id"), req.PathValue("assetId")
-		view, err := h.Control.Sessions.View(req.Context(), h.Viewer(actor, req.Header.Get("X-Share-View-Token")), id, h.now())
+		token := req.Header.Get("X-Share-View-Token")
+		if q := req.URL.Query().Get("viewToken"); q != "" {
+			if token != "" && token != q {
+				api.WriteError(w, invalid("Conflicting share view tokens."))
+				return
+			}
+			token = q
+		}
+		view, err := h.Control.Sessions.View(req.Context(), h.Viewer(actor, token), id, h.now())
 		if err != nil {
 			api.WriteError(w, err)
 			return
@@ -67,6 +76,15 @@ func (h *Handler) registerAttachments(r api.Registrar) {
 		}
 		if !present {
 			api.WriteError(w, missing())
+			return
+		}
+		if req.URL.Query().Get("metadata") == "1" {
+			entry, _, err := h.Assets(req.Context(), asset, false)
+			if err != nil {
+				api.WriteError(w, err)
+				return
+			}
+			api.WriteJSON(w, http.StatusOK, map[string]sessions.Attachment{"attachment": entry.Attachment})
 			return
 		}
 		h.downloadAttachment(w, req, asset)
@@ -96,12 +114,27 @@ func (h *Handler) downloadAttachment(w http.ResponseWriter, r *http.Request, id 
 		api.WriteError(w, err)
 		return
 	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Add("Vary", "Accept")
+	if r.Header.Get("Accept") == zipIndexMediaType && r.URL.Query().Get("preview") == "1" {
+		if asset.MediaType != "application/zip" {
+			api.WriteError(w, problem(415, "NOT_A_ZIP", "Directory preview requires a ZIP file."))
+			return
+		}
+		index, err := previewZip(raw)
+		if err != nil {
+			api.WriteError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", zipIndexMediaType)
+		api.WriteJSON(w, 200, index)
+		return
+	}
 	disposition := "attachment"
 	if asset.Previewable && r.URL.Query().Get("download") != "1" {
 		disposition = "inline"
 	}
 	w.Header().Set("Content-Type", asset.MediaType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": asset.Name}))
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.ServeContent(w, r, asset.Name, time.Time{}, bytes.NewReader(raw))
 }

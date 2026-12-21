@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -103,6 +104,8 @@ Usage:
   forkself files inbox
       Paths are workspace-relative. Directories are recursive. Transfers skip conflicts and never delete files.
   forkself file list [--project ID | --personal]
+  forkself file deliver PATH [--name NAME] [--format compact|json]
+      Attach one local file to this chat. Project sessions store project assets and personal sessions store personal assets.
   forkself file upload PATH [--name NAME] [--project ID | --personal]
   forkself file download ID --out PATH
   forkself file delete ID [--expected-version N]
@@ -286,6 +289,11 @@ func newAIBClient(c aibCredentials) (*aibClient, error) {
 }
 
 var errAIBTransport = errors.New("ForkSelf request failed; check the endpoint and connectivity")
+
+func aibResponseLost(err error) bool {
+	var networkError net.Error
+	return errors.Is(err, errAIBTransport) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError)
+}
 
 func (c *aibClient) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var raw []byte

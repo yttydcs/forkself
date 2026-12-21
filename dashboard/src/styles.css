@@ -2873,7 +2873,7 @@
 .message-attachment-image-btn:hover {
   border-color: var(--border-strong);
 }
-.message-attachment-thumb {
+.message-attachment-image-btn .message-attachment-thumb {
   display: block;
   max-height: 180px;
   max-width: 100%;
@@ -2901,6 +2901,10 @@
   background: var(--secondary);
   border-color: var(--border-strong);
 }
+.message-attachments .is-flash {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
 .message-attachment-file > svg {
   flex-shrink: 0;
   color: var(--muted-foreground);
@@ -2915,40 +2919,6 @@
 .message-attachment-file-size {
   flex-shrink: 0;
   font-size: 11px;
-  color: var(--muted-foreground);
-}
-.attachment-preview-modal-body {
-  display: grid;
-  gap: 12px;
-}
-.attachment-preview-stage {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px;
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  overflow: auto;
-}
-.attachment-preview-full {
-  display: block;
-  max-width: 100%;
-  max-height: 68dvh;
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  border-radius: 6px;
-}
-.attachment-preview-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.attachment-preview-meta {
-  font-size: 12px;
   color: var(--muted-foreground);
 }
 .message-inbox {

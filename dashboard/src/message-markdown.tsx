@@ -1,11 +1,12 @@
-import { memo, useMemo, useState } from 'react'
+import { createContext, memo, useContext, useMemo, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { BookOpen, Check, Copy, FileCode, FileCode2, FileText, Folder, HardDrive, Image as ImageIcon, Table2 } from 'lucide-react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import type { Components, ExtraProps, Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Element, Root, RootContent, Text } from 'hast'
-import type { MessageReference, ResourceActivityData, ResourceActivityKind, Token } from './types'
+import type { MessageAttachment, MessageReference, ResourceActivityData, ResourceActivityKind, Token } from './types'
+import { DeliveredFileLink, type AttachmentActions } from './conversation-attachments'
 import { parseAibResourceUri, resourceActivityActionTip } from './chat-resource-card'
 import { segmentReferenceHighlights } from './composer-helpers'
 import { DeviceIcon } from './device-icon'
@@ -19,7 +20,70 @@ import './message-markdown.css'
 
 const remarkPlugins = [remarkGfm]
 
-function safeUrl(value: string): string {
+type ReplyDelivery = AttachmentActions & { files: readonly MessageAttachment[] }
+
+function localDestination(value: string) {
+  const raw = value.split('#', 1)[0]
+  if (!raw || raw.includes('?')) return
+  let path: string
+  try {
+    path = decodeURIComponent(raw.replace(/^file:\/\/\//i, '/'))
+  } catch { return }
+  if (path.includes('?') || (/^file:/i.test(raw) && path.includes('\\'))) return
+  path = path.replaceAll('\\', '/')
+  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1)
+  if (/^(?:[a-z]:)?\/\//i.test(path) || path.replace(/^[a-z]:\//i, '').includes(':')) return
+  const parts = path.split('/')
+  if (parts.some((part) => part === '..')) return
+  return { path, name: parts.at(-1) }
+}
+
+// Match only the source reply's parsed links. Two paths with the same basename
+// cannot be disambiguated by an attachment name, so leave both as local text.
+function linkDeliveredFiles({ files }: Pick<ReplyDelivery, 'files'>) {
+  return (tree: Root) => {
+    const matches = new Map<string, { index: number; path?: string; nodes: Element[] }>()
+    files.forEach(({ name, assetId }, index) => {
+      if (!name) return
+      const match = matches.get(name)
+      if (!match) matches.set(name, { index, nodes: [] })
+      else if (files[match.index]?.assetId !== assetId) match.index = -1
+    })
+    function visit(parent: Root | Element) {
+      for (const node of parent.children) {
+        if (node.type !== 'element' || node.tagName === 'blockquote') continue
+        if (node.tagName !== 'a' && node.tagName !== 'img') {
+          visit(node)
+          continue
+        }
+        const key = node.tagName === 'a' ? 'href' : 'src'
+        const value = node.properties[key]
+        if (typeof value !== 'string') continue
+        const destination = localDestination(value)
+        if (!destination?.name) continue
+        const match = matches.get(destination.name)
+        if (!match) continue
+        if (match.path && match.path !== destination.path) match.index = -1
+        match.path = destination.path
+        match.nodes.push(node)
+        node.properties['data-local-file'] = true
+        delete node.properties[key]
+      }
+    }
+    visit(tree)
+    for (const { index, nodes } of matches.values()) {
+      if (index >= 0) for (const node of nodes) node.properties['data-file-index'] = index
+    }
+  }
+}
+
+function safeUrl(value: string, _key: string, node: Element): string {
+  const local = localDestination(value)
+  if (/^(?:file:|[a-z]:(?:[\\/]|%5c)(?![\\/]))/i.test(value.trim()) ||
+      (local?.name && /\.(?:png|jpe?g|webp|gif|pdf|zip|docx|xlsx|pptx|md|txt|[ct]sv)$/i.test(local.name))) {
+    node.properties['data-local-file'] = true
+    return ''
+  }
   if (/^aib:\/\//i.test(value.trim())) {
     return parseAibResourceUri(value) ? value.trim() : ''
   }
@@ -71,19 +135,31 @@ function AibInlineIcon({ kind }: { kind: ResourceActivityKind }) {
   return <FileText size={12} aria-hidden="true" />
 }
 
-function MarkdownLink({
-  href,
-  title,
-  children,
-  readOnly = false,
-  onOpenResource,
-}: {
+// Focusing a split pane on pointer-down can replace the callbacks before click.
+// Keep the link component types stable so the pressed DOM node survives.
+const MarkdownLinkContext = createContext<{
+  readOnly: boolean
+  onOpenResource?: (item: ResourceActivityData) => void
+  delivery?: ReplyDelivery
+}>({ readOnly: true })
+
+function MarkdownLink({ href, node, title, children }: {
   href?: string
+  node?: Element
   title?: string
   children?: ReactNode
-  readOnly?: boolean
-  onOpenResource?: (item: ResourceActivityData) => void
 }) {
+  const { readOnly, onOpenResource, delivery } = useContext(MarkdownLinkContext)
+  if (node?.properties['data-local-file']) {
+    const label = node.tagName === 'img' ? String(node.properties.alt ?? '') : nodeText(node)
+    const name = label.trim().split(/[\\/]/).at(-1)
+    const index = node.properties['data-file-index']
+    const file = typeof index === 'number' ? delivery?.files[index] : undefined
+    if (delivery && file) {
+      return <DeliveredFileLink attachment={file} label={name || file.name || '查看文件'} resolveUrl={delivery.resolveUrl} onPreview={delivery.onPreview} />
+    }
+    return <span>{name || '本地文件'} <small className="markdown-local-file">仅在执行设备上</small></span>
+  }
   if (!href) return <span>{children}</span>
   const parsedAib = parseAibResourceUri(href)
   if (parsedAib) {
@@ -143,11 +219,20 @@ const inlineRefHint: Record<MessageReference['kind'], string> = {
   machine: '查看机器',
 }
 
+// Agent output must not silently request arbitrary remote images or tracking URLs.
+function MarkdownImage({ src, alt, node }: ComponentProps<'img'> & ExtraProps) {
+  return (
+    <span className="markdown-image">
+      <ImageIcon size={14} aria-hidden="true" />
+      <MarkdownLink node={node} href={typeof src === 'string' ? src : undefined}>{alt || '查看图片'}</MarkdownLink>
+    </span>
+  )
+}
+
 const baseComponents: Components = {
   pre: MarkdownCodeBlock,
   a: MarkdownLink,
-  // Agent output must not silently request arbitrary remote images or tracking URLs.
-  img: ({ src, alt }) => <span className="markdown-image"><ImageIcon size={14} aria-hidden="true" /><MarkdownLink href={typeof src === 'string' ? src : undefined}>{alt || '查看图片'}</MarkdownLink></span>,
+  img: MarkdownImage,
   table: ({ children }) => <div className="markdown-table-scroll" tabIndex={0} role="region" aria-label="表格"><table>{children}</table></div>,
   span: ({ children, className, node }) => {
     const id = node?.properties['data-stream-id']
@@ -238,6 +323,7 @@ function animateAppendedText({ source, ranges }: AnimationOptions) {
 // Stable historical messages avoid reparsing when another message receives a delta.
 export const MessageMarkdown = memo(function MessageMarkdown({
   text,
+  delivery,
   active = false,
   historyReady = true,
   readOnly = false,
@@ -247,6 +333,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   onOpenResource,
 }: InlineMentions & {
   text: string
+  delivery?: ReplyDelivery
   active?: boolean
   historyReady?: boolean
   readOnly?: boolean
@@ -255,59 +342,53 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   const ranges = useStreamingRanges(text, active, historyReady)
   const hasRefs = Boolean(references && references.length > 0)
-  const hasAibLinks = text.includes('aib://')
+  const files = delivery?.files
   const rehypePlugins = useMemo<Options['rehypePlugins']>(() => {
     const plugins: NonNullable<Options['rehypePlugins']> = []
+    if (files) plugins.push([linkDeliveredFiles, { files }])
     if (ranges.length) plugins.push([animateAppendedText, { source: text, ranges }])
     if (hasRefs || skills?.size) plugins.push([inlineReferencesPlugin, { references, skills }])
     return plugins
-  }, [text, ranges, hasRefs, references, skills])
+  }, [text, ranges, hasRefs, references, skills, files])
 
   const components = useMemo<Components>(() => {
-    if (!hasRefs && !hasAibLinks) return baseComponents
+    if (!hasRefs) return baseComponents
     const byKey = new Map((references ?? []).map((item) => [`${item.kind}:${item.id}`, item]))
     return {
       ...baseComponents,
-      ...(hasAibLinks
-        ? {
-            a: ({ href, title, children }) => (
-              <MarkdownLink href={href} title={title} readOnly={readOnly} onOpenResource={onOpenResource}>
-                {children}
-              </MarkdownLink>
-            ),
-          }
-        : {}),
-      ...(hasRefs
-        ? {
-            span: ({ children, className, node }) => {
-              const refKey = node?.properties['data-ref-key']
-              const matched = typeof refKey === 'string' ? byKey.get(refKey) : undefined
-              if (matched) {
-                const tip = matched.kind === 'file'
-                  ? `${matched.label ?? matched.id} · ${inlineRefHint.file}`
-                  : matched.sublabel
-                    ? `${matched.label ?? matched.id} · ${matched.sublabel}`
-                    : inlineRefHint[matched.kind]
-                return (
-                  <Tooltip content={tip}>
-                    <button
-                      type="button"
-                      className="message-inline-ref"
-                      onClick={() => onOpenReference?.(matched)}
-                    >
-                      <InlineRefIcon item={matched} />
-                      <span>{matched.label ?? matched.id}</span>
-                    </button>
-                  </Tooltip>
-                )
-              }
-              const id = node?.properties['data-stream-id']
-              return <span key={id?.toString()} className={className} data-stream-id={id}>{children}</span>
-            },
-          }
-        : {}),
+      span: ({ children, className, node }) => {
+        const refKey = node?.properties['data-ref-key']
+        const matched = typeof refKey === 'string' ? byKey.get(refKey) : undefined
+        if (matched) {
+          const tip = matched.kind === 'file'
+            ? `${matched.label ?? matched.id} · ${inlineRefHint.file}`
+            : matched.sublabel
+              ? `${matched.label ?? matched.id} · ${matched.sublabel}`
+              : inlineRefHint[matched.kind]
+          return (
+            <Tooltip content={tip}>
+              <button
+                type="button"
+                className="message-inline-ref"
+                onClick={() => onOpenReference?.(matched)}
+              >
+                <InlineRefIcon item={matched} />
+                <span>{matched.label ?? matched.id}</span>
+              </button>
+            </Tooltip>
+          )
+        }
+        const id = node?.properties['data-stream-id']
+        return <span key={id?.toString()} className={className} data-stream-id={id}>{children}</span>
+      },
     }
-  }, [hasRefs, hasAibLinks, references, readOnly, onOpenReference, onOpenResource])
+  }, [hasRefs, references, onOpenReference])
 
-  return <div className="message-markdown"><Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={safeUrl} skipHtml>{text}</Markdown></div>
+  return (
+    <MarkdownLinkContext.Provider value={{ readOnly, onOpenResource, delivery }}>
+      <div className="message-markdown">
+        <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={safeUrl} skipHtml>{text}</Markdown>
+      </div>
+    </MarkdownLinkContext.Provider>
+  )
 })

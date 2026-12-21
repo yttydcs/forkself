@@ -75,6 +75,27 @@ forkself files diff assets/icon.png --machine machine_linux --details
 forkself files push assets/icon.png --machine machine_linux --expect-sha256 "$REMOTE_SHA256"
 ```
 
+## Deliver a file to the current conversation
+
+When the user needs a file, run one command per file and check that it succeeds. The attachment appears in chat and the conversation's outputs across devices. If an expected attachment is missing, use the same command for that file.
+
+```sh
+forkself file deliver charts/timing.png
+forkself file deliver results.md --name "Test report.md"
+forkself file deliver bundle.zip
+```
+
+After a successful turn, the Node also tries to attach files explicitly linked in the final Markdown reply, such as `[Report](results.md)` or `![Chart](charts/timing.png)`. It ignores bare paths, code examples, block quotes and earlier messages. Prefer relative paths to keep private directories out of replies. Absolute paths and `file:///` links follow the same rules.
+
+- Only regular files created or updated this turn under the session's working directory qualify. Antigravity can also use its current native session's output directory. Hidden files, sensitive paths, symbolic links and paths containing `..` are excluded.
+- Supported formats are PNG, JPEG, WebP, GIF, PDF, ZIP, DOCX, XLSX, PPTX and UTF-8 MD, TXT, CSV and TSV. The Node checks up to 16 distinct paths and 64 MiB total per turn. It skips automatic delivery for replies over 256 KiB.
+
+In the workspace, clicking a previewable attachment opens a pane to the right of the conversation. Other attachments from the same session reuse that pane in the current tab. Narrow screens show one pane at a time. Close the preview to return to the conversation.
+
+Viewers can zoom into supported images and read UTF-8 text up to 1 MiB. Short Markdown reports also offer a formatted view. Links and images in reports appear as text without fetching their targets. ZIP previews list names and sizes for the first 100 entries without extracting them. All files can be downloaded. The default per-file limit is 16 MiB, subject to server configuration and account quotas.
+
+Project sessions save project assets accessible to members with asset access. Personal sessions save personal assets. People viewing a shared conversation can access attachments within the share's history. Static snapshots exclude later deliveries. Check the audience and remove secrets before linking or delivering files.
+
 ## Send a temporary delivery or publish project assets
 
 ```sh

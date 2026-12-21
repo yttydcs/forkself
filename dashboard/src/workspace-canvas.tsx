@@ -90,7 +90,7 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: CanvasProps)
               onChange={(next) => props.onFocus(next)}
             />
           </div>
-          {focusedPane ? <div className="workspace-pane-actions mobile-pane-actions">
+          {focusedPane && focusedPane.resource.kind !== 'attachment' ? <div className="workspace-pane-actions mobile-pane-actions">
             {props.onMovePane ? <Button variant="quiet" className="icon-button" aria-label={`移动或组合当前面板 ${focusedTitle}`} title="移动或组合" onClick={() => props.onMovePane?.(focusedPane.id)}><GripVertical size={14} /></Button> : null}
             {props.onDetachPane ? (
               <Button variant="quiet" className="icon-button" aria-label={`当前面板：将 ${focusedTitle} 移为独立标签`} title="移为独立标签" onClick={() => props.onDetachPane?.(focusedPane.id)}>
@@ -293,7 +293,7 @@ function Layout(props: CanvasProps & { node: LayoutNode; isSplit: boolean }) {
     }
   }
 
-  const integratedHeader = ['new', 'project', 'session', 'work-overview', 'work-usage', 'terminal', 'kubernetes', 'kubernetes-logs', 'script-run', 'table', 'memory'].includes(node.resource.kind)
+  const integratedHeader = ['new', 'project', 'session', 'attachment', 'work-overview', 'work-usage', 'terminal', 'kubernetes', 'kubernetes-logs', 'script-run', 'table', 'memory'].includes(node.resource.kind)
   if (!isSplit || integratedHeader) {
     const singleItems: ActionMenuItem[] = [
       ...(onMovePane ? [{ id: 'move-pane', label: '移动或组合…', ariaLabel: `移动或组合面板 ${name}`, icon: <GripVertical size={14} />, onSelect: () => onMovePane(node.id) }] : []),

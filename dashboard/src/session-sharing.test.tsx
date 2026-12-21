@@ -366,7 +366,11 @@ describe('SessionShareModal', () => {
       <SessionShareModal
         api={api}
         session={baseSession}
-        events={sampleEvents}
+        events={[
+          ...sampleEvents,
+          { ...sampleEvents[1], eventId: 'ev_3', type: 'file_delivery', text: '', data: { attachments: [{ assetId: 'asset_report', name: '分析.md' }] }, sequence: 3 },
+          { ...sampleEvents[1], eventId: 'ev_4', type: 'status', text: '', data: { status: 'idle' }, sequence: 4 },
+        ]}
         projectDetail={sampleProjectDetail}
         origin="https://workspace.example"
         onSharesChanged={onSharesChanged}
@@ -401,6 +405,7 @@ describe('SessionShareModal', () => {
     expect((within(dialog).getByRole('button', { name: /^访问权限/ }) as HTMLButtonElement).disabled).toBe(true)
 
     fireEvent.click(within(dialog).getByRole('button', { name: /^快照截止位置/ }))
+    expect(screen.getByRole('option', { name: /#3 · 助手：分析.md/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('option', { name: /#1 · 用户：排查数据库连接超时/ }))
     fireEvent.click(within(dialog).getByRole('button', { name: /^有效期/ }))
     fireEvent.click(screen.getByRole('option', { name: '永久有效' }))
@@ -734,8 +739,13 @@ describe('PublicShareView and Conversation sender attribution', () => {
             },
             createdAt: '2026-12-03T10:01:00Z',
           },
+          {
+            eventId: 'ev_delivery', sessionId: 'sess_1', sequence: 2, type: 'file_delivery',
+            data: { attachments: [{ assetId: 'asset_zip', name: '结果.zip', mediaType: 'application/zip', previewable: false }] },
+            createdAt: '2026-12-03T10:02:00Z',
+          },
         ],
-        nextSequence: 1,
+        nextSequence: 2,
         viewers: [],
         viewToken: 'vt_burn_1',
         me: { key: 'visitor:vis_1', name: '访客', isAnonymous: true, role: 'read', lastSeenAt: '2026-12-03T10:05:00Z' },
@@ -747,6 +757,10 @@ describe('PublicShareView and Conversation sender attribution', () => {
     expect(img.src).toContain('shareToken=sharetok_strict_once_12345678901234')
     expect(img.src).toContain('viewToken=vt_burn_1')
     expect(img.src).toContain('preview=1')
+    const download = screen.getByRole('link', { name: /结果.zip/ }) as HTMLAnchorElement
+    expect(download.href).toContain('/api/v1/public-shares/attachments/asset_zip?')
+    expect(download.href).toContain('viewToken=vt_burn_1')
+    expect(download.href).not.toContain('preview=1')
     expect(openSpy).toHaveBeenCalledTimes(1)
     view.unmount()
   })

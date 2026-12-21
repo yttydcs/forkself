@@ -2,7 +2,6 @@ package resourceshttp
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -416,21 +415,8 @@ func (s *Handler) mutatePersonalResource(next *resources.State, r *http.Request,
 	var content []byte
 	if assets {
 		if record.Version == 0 {
-			if !resources.ValidFilename(upload.Name) {
-				err = invalid("Asset names must be safe filenames without paths or control characters.")
-				return
-			}
-			if len(upload.ContentBase64) > int((s.resources.Limits().MaxAssetBytes+2)/3*4) {
-				err = problem(413, "RESOURCE_TOO_LARGE", "Asset content exceeds the configured byte limit.")
-				return
-			}
-			content, err = base64.StdEncoding.Strict().DecodeString(upload.ContentBase64)
+			content, err = s.resources.DecodeAsset(upload.Name, upload.ContentBase64)
 			if err != nil {
-				err = invalid("contentBase64 must contain valid standard Base64 file data.")
-				return
-			}
-			if int64(len(content)) > s.resources.Limits().MaxAssetBytes {
-				err = problem(413, "RESOURCE_TOO_LARGE", "Asset content exceeds the configured byte limit.")
 				return
 			}
 			record.ProjectID = upload.ProjectID

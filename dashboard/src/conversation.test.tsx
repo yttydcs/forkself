@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
 import { Conversation, HandoffSessionModal, SaveMemoryDialog, transcript } from './conversation'
 import { buildCodeReviewPrompt, parseUnifiedDiffSections } from './git-diff-modal'
@@ -13,6 +13,272 @@ const baseProps = { machine, events: [], eventError: null, onMachine: () => {}, 
 const modelError = JSON.stringify({ type: 'error', status: 400, error: { type: 'invalid_request_error', message: "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.", code: 'model_not_found', subreason: 'model_not_accessible_catalog' } })
 function event(sequence: number, type: string, text?: string, data?: Record<string, unknown>): SessionEvent { return { eventId: `event-${sequence}`, sessionId: session.id, sequence, type, text, data, createdAt: session.createdAt } }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+describe('assistant file deliveries', () => {
+  beforeAll(() => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+  })
+
+  const props = { ...baseProps, session, apiOrigin: 'https://controller.example', busy: false, onAction: vi.fn() }
+  const image = { assetId: 'asset_chart', name: '图表.png', size: 80, mediaType: 'image/png', previewable: true }
+  const report = { assetId: 'asset_md', name: '报告.md', size: 97, mediaType: 'text/plain; charset=utf-8', previewable: false }
+  const zip = { assetId: 'asset_zip', name: '资料.zip', size: 1024, mediaType: 'application/zip', previewable: false }
+
+  it('turns local links from a streamed reply into previews using only the scoped share URL', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response('report contents'))
+    vi.stubGlobal('fetch', fetcher)
+    const reply = [
+      event(1, 'assistant_delta', '[完整报告](file:///C:/private/%E6%8A%A5'),
+      event(2, 'assistant_delta', '%E5%91%8A.md#L160-L217)\n\n![对比图](file:///C:/private/图表.png)'),
+    ]
+    const url = (id: string, preview: boolean) => '/share/' + id + '?viewToken=guest' + (preview ? '&preview=1' : '')
+    const view = render(<Conversation {...props} readOnly events={reply} attachmentUrl={url} />)
+    expect(screen.getAllByText('仅在执行设备上')).toHaveLength(2)
+    const events = [
+      ...reply,
+      event(3, 'file_delivery', '', { sourceEventId: 'event-1', attachments: [report] }),
+      event(4, 'file_delivery', '', { sourceEventId: 'event-1', attachments: [image] }),
+    ]
+    view.rerender(<Conversation {...props} readOnly events={events} attachmentUrl={url} />)
+    expect(screen.queryByText('仅在执行设备上')).toBeNull()
+    expect(view.container.innerHTML).not.toContain('C:/private')
+    expect(screen.getAllByAltText(image.name)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '预览文件 报告.md' })).toBeTruthy()
+    expect(fetcher).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '完整报告' }))
+    const pane = screen.getByRole('region', { name: report.name })
+    expect(await within(pane).findByText('report contents')).toBeTruthy()
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(url(report.assetId, true), expect.anything())
+    fireEvent.click(within(pane).getByRole('button', { name: '关闭预览' }))
+    fireEvent.click(screen.getByRole('button', { name: '对比图' }))
+    expect(within(screen.getByRole('region', { name: image.name })).getByRole('img').getAttribute('src')).toBe(url(image.assetId, true))
+  })
+
+  it('links only the named assistant reply, including coalesced or out-of-order messages', () => {
+    const pdf = { assetId: 'a_pdf', mediaType: 'application/pdf', name: 'final 1.pdf' }
+    const text = '[设计稿](./outputs/final%201.pdf)'
+    const events = [
+      event(1, 'user_message', '[用户输入](file:///home/报告.md)'),
+      event(2, 'assistant_message', '[上一条](file:///home/报告.md)'),
+      event(3, 'file_delivery', '', { attachments: [report] }),
+      event(4, 'assistant_delta', text),
+      event(5, 'assistant_message', text),
+      event(6, 'file_delivery', '', { sourceEventId: 'event-5', attachments: [pdf] }),
+      event(7, 'file_delivery', '', { sourceEventId: 'event-8', attachments: [report] }),
+      event(8, 'assistant_message', '[本条报告](/home/报告.md)'),
+      event(9, 'assistant_message', '[未送达](file:///home/报告.md)'),
+      { ...event(10, 'file_delivery', '', { sourceEventId: 'event-9', attachments: [report] }), sessionId: 'different' },
+    ]
+    render(<Conversation {...props} events={events} />)
+    expect(screen.getAllByText('仅在执行设备上')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: '本条报告' })).toBeTruthy()
+    const link = screen.getByRole('link', { name: '设计稿' })
+    expect(link.getAttribute('download')).toBe('final 1.pdf')
+    expect(link.getAttribute('href')).toBe('https://controller.example/api/v1/sessions/session/attachments/a_pdf')
+    expect(screen.getByRole('button', { name: '产出物 (2)' })).toBeTruthy()
+  })
+
+  it('links an earlier CLI delivery only with a verified receipt and keeps one card', () => {
+    const events = [
+      event(1, 'file_delivery', '', { attachments: [report] }),
+      event(2, 'assistant_message', '[打开报告](报告.md)'),
+      event(3, 'file_delivery_link', '', { sourceEventId: 'event-2', assetId: report.assetId }),
+      event(4, 'assistant_message', '[别的会话](报告.md)'),
+      { ...event(5, 'file_delivery_link', '', { sourceEventId: 'event-4', assetId: report.assetId }), sessionId: 'different' },
+      event(6, 'assistant_message', '[缺少文件](报告.md)'),
+      event(7, 'file_delivery_link', '', { sourceEventId: 'event-6', assetId: 'missing' }),
+    ]
+    render(<Conversation {...props} events={events} />)
+    expect(screen.getByRole('button', { name: '打开报告' })).toBeTruthy()
+    expect(screen.getAllByText('仅在执行设备上')).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: '预览文件 报告.md' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '产出物 (1)' })).toBeTruthy()
+  })
+
+  it('keeps verified files with the reply above the actions and preserves the text cutoff', () => {
+    const events = [
+      event(1, 'file_delivery', '', { attachments: [report] }),
+      event(2, 'assistant_delta', '[性能报告](报告.md)'),
+      event(3, 'assistant_delta', '和[对比图](图表.png)'),
+      event(4, 'file_delivery_link', '', { sourceEventId: 'event-2', assetId: report.assetId }),
+      event(5, 'file_delivery', '', { sourceEventId: 'event-2', attachments: [image] }),
+    ]
+    const onHandoff = vi.fn()
+    const view = render(<Conversation {...props} events={events} onHandoff={onHandoff} />)
+    const messages = view.container.querySelectorAll('.message-assistant')
+    expect(messages).toHaveLength(1)
+    expect(messages[0].getAttribute('data-seq-start')).toBe('1')
+    expect(messages[0].getAttribute('data-seq-end')).toBe('5')
+    const content = messages[0].querySelector('.message-content')!
+    expect(content.querySelectorAll('.message-attachments')).toHaveLength(1)
+    expect(content.querySelector('.message-attachments + .message-actions-bar')).toBeTruthy()
+    expect(content.querySelectorAll('[data-resource-key]')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: '从此处交接' }))
+    expect(onHandoff).toHaveBeenCalledWith({ upToSequence: 3 })
+  })
+
+  it('keeps delivery order across intervening tools and turn boundaries', () => {
+    const events = [
+      event(1, 'assistant_message', '[报告](报告.md)'),
+      event(2, 'tool_call', '', { toolCallId: 'check' }),
+      event(3, 'file_delivery', '', { sourceEventId: 'event-1', attachments: [report] }),
+      event(4, 'user_message', '下一轮'),
+      event(5, 'assistant_message', '[图表](图表.png)'),
+      event(6, 'status', '', { status: 'idle' }),
+      event(7, 'status', '', { status: 'running' }),
+      event(8, 'file_delivery', '', { sourceEventId: 'event-5', attachments: [image] }),
+    ]
+    const view = render(<Conversation {...props} events={events} />)
+    expect(Array.from(view.container.querySelectorAll('.message-assistant'), (el) => el.getAttribute('data-focus-seq')))
+      .toEqual(['1', '3', '5', '8'])
+  })
+
+  it('does not pick an arbitrary attachment for ambiguous paths or duplicate names', () => {
+    const events = [
+      event(1, 'assistant_message', '[甲](file:///a/报告.md) [乙](file:///b/报告.md) ![图](file:///x/图表.png)'),
+      event(2, 'file_delivery', '', { sourceEventId: 'event-1', attachments: [image, { ...image, assetId: 'other' }, report] }),
+    ]
+    render(<Conversation {...props} events={events} />)
+    expect(screen.getAllByText('仅在执行设备上')).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: '预览图片 图表.png' })).toHaveLength(2)
+  })
+
+  it('retains controller deliveries across native conversation resumes', () => {
+    const events = [
+      event(1, 'native_session'), event(2, 'status', '', { status: 'idle' }),
+      event(3, 'file_delivery', '', { attachments: [image] }), event(4, 'assistant_message', '已送达'), event(5, 'native_session'),
+    ]
+    expect(transcript(events).map((item) => item.key)).toEqual(['event-3', 'event-4'])
+  })
+
+  it('keeps delivery under one assistant header in sequence with calls and streaming replies', () => {
+    const events = [
+      event(1, 'assistant_delta', '先看图'),
+      event(2, 'tool_call', undefined, { toolCallId: 'deliver' }),
+      event(3, 'file_delivery', '', { attachments: [image, image] }),
+      event(4, 'tool_result', undefined, { toolCallId: 'deliver', status: 'completed' }),
+      event(5, 'assistant_delta', '资料'),
+      event(6, 'assistant_delta', '如下'),
+      event(7, 'file_delivery', '', { attachments: [zip] }),
+      event(8, 'assistant_delta', '结束'),
+    ]
+    const view = render(<Conversation {...props} events={events} />)
+    expect(view.container.querySelectorAll('.transcript .message-meta')).toHaveLength(1)
+    expect(Array.from(view.container.querySelectorAll('.transcript [data-focus-seq]'), e => e.getAttribute('data-focus-seq')))
+      .toEqual(['1', '4', '3', '6', '7', '8'])
+    expect(screen.getByText('资料如下')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '产出物 (2)' })).toBeTruthy()
+    const button = screen.getByRole('button', { name: '预览图片 图表.png' })
+    expect(button.closest('.message-assistant')).toBeTruthy()
+    expect(button.querySelector('img')?.src).toBe('https://controller.example/api/v1/sessions/session/attachments/asset_chart?preview=1')
+    const download = screen.getByRole('link', { name: /资料\.zip/ })
+    expect(download.getAttribute('href')).toBe('https://controller.example/api/v1/sessions/session/attachments/asset_zip')
+    expect(download.getAttribute('download')).toBe('资料.zip')
+    fireEvent.click(button)
+    const pane = screen.getByRole('region', { name: '图表.png' })
+    const img = within(pane).getByRole('img', { name: '图表.png' })
+    const stage = img.closest('.attachment-preview-stage')!
+    fireEvent.click(img)
+    expect(stage.classList.contains('is-actual-size')).toBe(true)
+    fireEvent.click(within(pane).getByRole('button', { name: '适应窗口' }))
+    expect(stage.classList.contains('is-actual-size')).toBe(false)
+    expect(within(pane).getByRole('button', { name: '查看原始大小' })).toBeTruthy()
+    expect(within(pane).getByRole('link', { name: '下载原图' }).getAttribute('download')).toBe('图表.png')
+  })
+
+  it('previews text only on request via the shared session resolver and leaves markup inert', async () => {
+    const text = '# 报告\n\n<script>bad()</script>\n\n![image](https://example.invalid/a.png) [link](file:///data.txt)\n\n| 任务 | 结果 |\n| -- | -- |\n| 预览 | OK |'
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(text))
+    vi.stubGlobal('fetch', fetcher)
+    const events = [event(1, 'file_delivery', '', { attachments: [report, image, zip] })]
+    const url = (id: string, preview: boolean) => '/share/' + id + (preview ? '?preview=1' : '')
+    render(<Conversation {...props} readOnly events={events} attachmentUrl={url} />)
+    expect(screen.getByAltText('图表.png').getAttribute('src')).toBe(url(image.assetId, true))
+    expect(screen.getByRole('link', { name: /资料\.zip/ }).getAttribute('href')).toBe(url(zip.assetId, false))
+    expect(fetcher).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '预览文件 报告.md' }))
+    const pane = screen.getByRole('region', { name: '报告.md' })
+    expect(await within(pane).findByRole('heading', { name: '报告' })).toBeTruthy()
+    const preview = within(pane).getByRole('article', { name: '报告预览' })
+    expect(within(preview).getByRole('cell', { name: 'OK' })).toBeTruthy()
+    expect(preview.querySelector('a, img, script, iframe')).toBeNull()
+    expect(preview.textContent).not.toContain('data.txt')
+    fireEvent.click(within(pane).getByRole('button', { name: '查看原文' }))
+    expect(pane.querySelector('pre')?.textContent).toBe(text)
+    fireEvent.click(within(pane).getByRole('button', { name: '查看排版' }))
+    expect(within(pane).getByRole('article')).toBeTruthy()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledWith(url(report.assetId, true), expect.objectContaining({ credentials: 'include', redirect: 'error' }))
+    expect(pane.querySelector('img, script, iframe')).toBeNull()
+    expect(within(pane).getByRole('link', { name: '下载文件' }).getAttribute('href')).toBe(url(report.assetId, false))
+  })
+
+  it('keeps one-click archive download and only requests a bounded inert ZIP directory on demand', async () => {
+    const indexType = 'application/vnd.forkself.zip-index+json'
+    const entries = Array.from({ length: 101 }, (_, i) => ({ name: i === 0 ? '<img src=x>.png' : `src/${i}.ts`, size: 123 }))
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ entries, total: 160, truncated: true }), {
+      headers: { 'Content-Type': indexType },
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    const events = [
+      event(1, 'user_message', '', { attachments: [{ ...zip, assetId: 'user_zip', name: '输入.zip' }] }),
+      event(2, 'file_delivery', '', { attachments: [
+        zip,
+        { ...zip, assetId: 'unknown', name: '其他.zip', mediaType: 'application/octet-stream' },
+        { ...zip, assetId: 'office', name: '方案.docx' },
+      ] }),
+    ]
+    const url = (id: string, preview: boolean) => '/share/' + id + (preview ? '?preview=1' : '')
+    render(<Conversation {...props} readOnly events={events} attachmentUrl={url} />)
+    expect(screen.getByRole('link', { name: /资料\.zip/ }).getAttribute('href')).toBe('/share/asset_zip')
+    expect(screen.getAllByRole('button', { name: /预览压缩包/ })).toHaveLength(1)
+    expect(screen.getByRole('link', { name: /方案\.docx/ }).getAttribute('href')).toBe('/share/office')
+    expect(fetcher).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '预览压缩包 资料.zip' }))
+    const pane = screen.getByRole('region', { name: '资料.zip' })
+    const list = await within(pane).findByRole('list', { name: '压缩包目录' })
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith('/share/asset_zip?preview=1', expect.objectContaining({
+      method: 'GET', headers: { Accept: indexType }, credentials: 'include', redirect: 'error',
+    }))
+    expect(within(pane).getByText('共 160 项，仅显示前 100 项')).toBeTruthy()
+    expect(within(list).getAllByRole('listitem')).toHaveLength(100)
+    expect(within(list).getByText('<img src=x>.png')).toBeTruthy()
+    expect(list.querySelector('img, a, iframe')).toBeNull()
+    expect(within(pane).getByRole('link', { name: '下载文件' }).getAttribute('href')).toBe('/share/asset_zip')
+  })
+
+  it.each(['application/zip', 'application/vnd.forkself.zip-index+json'])('leaves a download when a %s ZIP index is unavailable or invalid', async (type) => {
+    const body = JSON.stringify({ entries: [{ name: 'x', size: -1 }], total: 1, truncated: false })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(body, { headers: { 'Content-Type': type } })))
+    render(<Conversation {...props} events={[event(1, 'file_delivery', '', { attachments: [zip] })]} />)
+    fireEvent.click(screen.getByRole('button', { name: '预览压缩包 资料.zip' }))
+    const pane = screen.getByRole('region', { name: '资料.zip' })
+    expect(await within(pane).findByRole('alert')).toBeTruthy()
+    expect(within(pane).getByRole('link', { name: '下载文件' }).getAttribute('download')).toBe('资料.zip')
+  })
+
+  it('skips malformed events and does not preview untrusted image types or oversized reports', () => {
+    const events = [
+      event(1, 'file_delivery', '', { attachments: [null, {}, { assetId: '..' }, { assetId: 'a/b' }] }),
+      event(2, 'assistant_message', '正文', { attachments: [image] }),
+      event(3, 'file_delivery', '', { attachments: [{ ...image, mediaType: 'image/svg+xml', name: '图.svg' }, { ...report, size: 2 << 20 }] }),
+    ]
+    const view = render(<Conversation {...props} events={events} />)
+    expect(view.container.querySelectorAll('.message-assistant')).toHaveLength(2)
+    expect(view.container.querySelectorAll('.message-attachments img')).toHaveLength(0)
+    expect(screen.getByRole('link', { name: /图\.svg/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /报告\.md/ })).toBeTruthy()
+  })
+
+  it('stops overlong previews even with underreported sizes and preserves the download', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('x'.repeat((1 << 20) + 1))))
+    render(<Conversation {...props} events={[event(1, 'file_delivery', '', { attachments: [report] })]} />)
+    fireEvent.click(screen.getByRole('button', { name: '预览文件 报告.md' }))
+    expect(await screen.findByText('无法预览此文件，请尝试下载。')).toBeTruthy()
+    expect(screen.getByRole('link', { name: '下载文件' })).toBeTruthy()
+  })
+})
 
 describe('session inbox', () => {
   it('only lets the owner resume an account hold and explains message priority', async () => {
@@ -1556,7 +1822,7 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     expect(onRefreshCatalog).toHaveBeenCalledOnce()
   })
 
-  it('renders user_message and inbox_received attachments with image modal preview, file download capsule, pure-attachment send, and @file copy toast', async () => {
+  it('renders user_message and inbox_received attachments with image pane preview, file download capsule, pure-attachment send, and @file copy toast', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -1602,18 +1868,18 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
         />,
       )
 
-      // Image thumbnail renders with ?preview=1 URL and opens wide modal on click
+      // Image thumbnail renders with ?preview=1 URL and opens a preview pane on click
       const imgBtn = screen.getByRole('button', { name: '预览图片 layout.png' })
       const img = imgBtn.querySelector('img') as HTMLImageElement
       expect(img.src).toBe(`https://controller.example/api/v1/sessions/${session.id}/attachments/asset_img?preview=1`)
       expect(imgBtn.getAttribute('title')).toBeNull()
 
       fireEvent.click(imgBtn)
-      const modal = screen.getByRole('dialog', { name: 'layout.png' })
-      expect(modal.className).toContain('dialog-wide')
-      const downloadLink = within(modal).getByRole('link', { name: '下载原图' }) as HTMLAnchorElement
+      const pane = screen.getByRole('region', { name: 'layout.png' })
+      expect(pane.className).toContain('attachment-preview-pane')
+      const downloadLink = within(pane).getByRole('link', { name: '下载原图' }) as HTMLAnchorElement
       expect(downloadLink.href).toBe(`https://controller.example/api/v1/sessions/${session.id}/attachments/asset_img`)
-      fireEvent.click(within(modal).getByRole('button', { name: '关闭窗口' }))
+      fireEvent.click(within(pane).getByRole('button', { name: '关闭预览' }))
 
       // Non-image attachment renders downloadable capsule
       const fileLink = screen.getByRole('link', { name: /trace\.log/ }) as HTMLAnchorElement

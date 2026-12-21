@@ -1,6 +1,6 @@
 import type { Session, SessionEvent, SessionStatus } from './types'
 
-export const resultEventTypes = new Set(['assistant_delta', 'assistant_message', 'tool_result', 'error'])
+export const resultEventTypes = new Set(['assistant_delta', 'assistant_message', 'tool_result', 'file_delivery', 'error'])
 export const completedResultStatuses = new Set<SessionStatus>(['idle', 'closed', 'error', 'interrupted'])
 export const maximumReadCheckpoints = 2000
 const maximumStoredBytes = 768_000

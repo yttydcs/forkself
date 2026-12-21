@@ -38,6 +38,49 @@ describe('optional result sequence compatibility', () => {
   })
 })
 
+describe('session attachment metadata', () => {
+  const attachment = { assetId: 'asset_1', name: '报告.md', mediaType: 'text/markdown', size: 0, previewable: false }
+  it('restores an attachment by session and asset ID using the inherited share header', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ ok: true, viewToken: 'view-only' }))
+      .mockResolvedValueOnce(response({ attachment: { ...attachment, ownerId: 'not-for-display' } }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example')
+    await api.openSharedSession('parent')
+    api.registerChildShareSession('child/1', 'parent')
+    await expect(api.getSessionAttachment('child/1', attachment.assetId)).resolves.toEqual(attachment)
+    expect(fetcher).toHaveBeenLastCalledWith('https://controller.example/api/v1/sessions/child%2F1/attachments/asset_1?metadata=1', expect.objectContaining({
+      method: 'GET', credentials: 'include', cache: 'no-store',
+      headers: expect.objectContaining({ 'X-Share-View-Token': 'view-only' }),
+    }))
+  })
+
+  it('keeps bearer authorization and reports expired access without retrying a public route', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ error: { code: 'SHARE_REVOKED', message: '撤销' } }, 410))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'test-token')
+    await expect(api.getSessionAttachment('session', 'asset?1')).rejects.toMatchObject({ status: 410, code: 'SHARE_REVOKED' })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledWith('https://controller.example/api/v1/sessions/session/attachments/asset%3F1?metadata=1', expect.objectContaining({
+      credentials: 'omit', headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+    }))
+  })
+
+  it.each([null, { ...attachment, assetId: 'another' }, { ...attachment, size: -1 }, { ...attachment, previewable: 'yes' }, { ...attachment, name: '' }])('rejects inconsistent attachment metadata %j', async (invalid) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response({ attachment: invalid })))
+    await expect(new PlatformApi().getSessionAttachment('session', attachment.assetId)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
+
+  it('does not load a preview after the pane has been closed', async () => {
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(new PlatformApi().getSessionAttachment('session', attachment.assetId, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+})
+
 describe('Controller boundary', () => {
   it('archives a closed session normally and requests an idle close only when explicitly selected', async () => {
     const archived = { ...session, status: 'closed', archivedAt: session.updatedAt }

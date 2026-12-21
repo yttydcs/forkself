@@ -50,6 +50,7 @@ func (a *App) mountResources(c Config, h *controlhttp.Handler, r api.Registrar, 
 
 func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registrar, db *resources.Store, st boundSkills) (*resourceshttp.Handler, error) {
 	a.resources = db
+	h.FileAssets = db
 	h.Assets = func(ctx context.Context, id string, withBody bool) (controlhttp.Asset, []byte, error) {
 		var record resources.Record
 		q := `SELECT record FROM aib_res_records WHERE id=$1 AND record->>'kind'='asset'`

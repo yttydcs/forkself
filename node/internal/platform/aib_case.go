@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -426,11 +425,6 @@ func readCaseFindings(file string, in io.Reader) ([]reviewFinding, error) {
 
 const caseResponseLimit = 8 << 20
 
-func submissionResponseLost(err error) bool {
-	var networkError net.Error
-	return errors.Is(err, errAIBTransport) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError)
-}
-
 func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out io.Writer) error {
 	cred, err := loadAIBCredentials()
 	if err != nil {
@@ -475,11 +469,11 @@ func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out 
 		}
 	}
 	raw, _, err := client.requestWithLimit(ctx, method, prefix+cmd.path, body, caseResponseLimit)
-	if cmd.idempotencyKey != "" && submissionResponseLost(err) && ctx.Err() == nil {
+	if cmd.idempotencyKey != "" && aibResponseLost(err) && ctx.Err() == nil {
 		// The first submit may already have committed. Replay the exact request
 		// without re-reading the task or superseding a newer review.
 		raw, _, err = client.requestWithLimit(ctx, method, prefix+cmd.path, body, caseResponseLimit)
-		if submissionResponseLost(err) {
+		if aibResponseLost(err) {
 			return fmt.Errorf("submission outcome unknown; check forkself task show %s --case %s before resubmitting: %w", cmd.id, cmd.caseID, err)
 		}
 	}

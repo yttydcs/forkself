@@ -26,6 +26,7 @@ export type Resource = RemoteResource
       resumeTitle?: string
     }
   | { kind: 'session'; sessionId: string }
+  | { kind: 'attachment'; sessionId: string; assetId: string }
   | { kind: 'work-overview' }
   | { kind: 'work-usage' }
   | { kind: 'case'; caseId: string; projectId?: string; title?: string }
@@ -161,6 +162,34 @@ export function openResource(state: WorkspaceState, resource: Resource, placemen
     if (placement !== 'focused') return placeBeside(tab, focused.id, resource, placement)
     const root = replaceNode(tab.root, focused.id, (node) => node.type === 'pane' ? { ...node, resource } : node)
     return { ...tab, root, focusedPaneId: focused.id }
+  })
+}
+
+function findAttachmentPane(panes: Pane[], sessionId: string, assetId?: string) {
+  return panes.find(({ resource }) => resource.kind === 'attachment' && resource.sessionId === sessionId &&
+    (assetId === undefined || resource.assetId === assetId))
+}
+
+export function attachmentPaneLimit(state: WorkspaceState, sessionId: string): string | undefined {
+  const panes = panesOf(activeWorkspace(state).root)
+  if (panes.length >= MAX_WORKSPACE_PANES && !findAttachmentPane(panes, sessionId)) return WORKSPACE_PANE_LIMIT_MESSAGE
+}
+
+export function openAttachmentPane(state: WorkspaceState, sourcePaneId: string, sessionId: string, assetId: string): WorkspaceState {
+  return updateActive(state, (tab) => {
+    if (!tab.root) return tab
+    const panes = panesOf(tab.root)
+    const source = panes.find(pane => pane.id === sourcePaneId)
+    if (source?.resource.kind !== 'session' || source.resource.sessionId !== sessionId) return tab
+
+    const exact = findAttachmentPane(panes, sessionId, assetId)
+    if (exact) return tab.focusedPaneId === exact.id ? tab : { ...tab, focusedPaneId: exact.id }
+
+    const resource: Resource = { kind: 'attachment', sessionId, assetId }
+    const existing = findAttachmentPane(panes, sessionId)
+    if (!existing) return placeBeside(tab, sourcePaneId, resource, 'right')
+    const root = replaceNode(tab.root, existing.id, () => ({ ...existing, resource }))
+    return { ...tab, root, focusedPaneId: existing.id }
   })
 }
 

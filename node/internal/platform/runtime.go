@@ -27,6 +27,9 @@ type turnInterrupt struct {
 }
 
 type ownedSession struct {
+	deliveryCredentials aibCredentials
+	reply               *replyFiles
+
 	caseID             string
 	execution          caseExecution
 	catalogOpenID      string
@@ -1099,6 +1102,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
 	s := &ownedSession{execution: execution, caseID: stringValue(c.Payload, "caseId"), workspaceGrounding: grounding, archiveMode: archiveMode, catalogOpenID: c.ID, persistArchive: boolValue(c.Payload, "persistArchive"), archiveVendor: accountVendor(profile), autoApprove: boolValue(c.Payload, "autoApprove"), cancel: cancel, ctx: ctx, harnessID: profile.ID, cwd: cwd, projectID: projectID, catalogSnapshot: r.catalogSnapshot(profile)}
+	s.deliveryCredentials = aibCredentials{Endpoint: profile.runtimeEnv["AIB_RUNTIME_ENDPOINT"], Token: profile.runtimeEnv["AIB_SESSION_TOKEN"]}
 	r.lifecycleMu.Lock()
 	r.mu.Lock()
 	if r.updating {
@@ -1455,8 +1459,12 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	s.turnFinished = finished
 	s.turnHadProgress, s.lastErrorEvent = false, ""
 	s.lastActive = time.Now()
+	if s.deliveryCredentials.Token != "" {
+		s.reply = &replyFiles{since: s.lastActive}
+	}
 	r.mu.Unlock()
 	finish := func(err error) error {
+		r.finishReplyFiles(turnCtx, c.SessionID, s, err)
 		r.mu.Lock()
 		attempt := s.interrupt
 		s.interrupt, s.turnCancel = nil, nil
@@ -1632,16 +1640,6 @@ func (r *Runtime) emit(sessionID, kind, text string, data map[string]any) error 
 	}
 	id, _ := r.store.Credentials()
 	text = strings.ReplaceAll(strings.ToValidUTF8(text, "\uFFFD"), "\x00", "")
-	if utf8.RuneCountInString(text) > 100000 {
-		runes := []rune(text)
-		for len(runes) > 100000 {
-			if err := r.emit(sessionID, kind, string(runes[:100000]), data); err != nil {
-				return err
-			}
-			runes = runes[100000:]
-		}
-		text = string(runes)
-	}
 	if kind == "permission_request" {
 		data = maps.Clone(data)
 		for _, key := range []string{"details", "toolCall", "params"} {
@@ -1665,11 +1663,39 @@ func (r *Runtime) emit(sessionID, kind, text string, data map[string]any) error 
 		}
 	}
 	event := Event{EventID: randomID(), Type: kind, Text: text, Data: data, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	err := r.store.Queue("/machines/"+id+"/sessions/"+sessionID+"/events", map[string]any{"events": []Event{event}})
-	if err != nil {
-		r.fail(err)
+	// Split only on the wire. Delivery parses the original message once,
+	// preserving code fences and enforcing its total byte limit.
+	part := event
+	for {
+		const maxRunes = 100000
+		end := len(text)
+		if len(text) > maxRunes {
+			count := 0
+			for i := range text {
+				if count == maxRunes {
+					end = i
+					break
+				}
+				count++
+			}
+		}
+		part.Text = text[:end]
+		if err := r.store.Queue("/machines/"+id+"/sessions/"+sessionID+"/events", map[string]any{"events": []Event{part}}); err != nil {
+			r.fail(err)
+			return err
+		}
+		if end == len(text) {
+			break
+		}
+		text = text[end:]
+		part.EventID = randomID()
 	}
-	return err
+	r.mu.Lock()
+	if s := r.sessions[sessionID]; s != nil && s.reply != nil {
+		s.reply.observe(event)
+	}
+	r.mu.Unlock()
+	return nil
 }
 
 func truncatedDetails(raw []byte) string {

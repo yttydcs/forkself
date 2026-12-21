@@ -66,7 +66,6 @@ func (a *App) storage(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Ha
 	if err != nil {
 		return err
 	}
-	h.FileAssets = inventory
 	pat := func(r *http.Request) (*storage.PAT, bool, error) {
 		if r.Header.Get("Authorization") == "" {
 			return nil, false, nil

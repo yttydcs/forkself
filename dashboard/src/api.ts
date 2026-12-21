@@ -1,4 +1,4 @@
-import type { ProjectTimer, ProjectTimerAction } from './types'
+import type { MessageAttachment, ProjectTimer, ProjectTimerAction } from './types'
 import {
   machineUpdateStates,
   nodeSelfUpdateModes,
@@ -2833,6 +2833,20 @@ export class PlatformApi {
     signal?: AbortSignal,
   ): Promise<WorkspaceFilesResponse> {
     return this.request(`/machines/${encodeURIComponent(machineId)}/workspace-files`, input, signal, parseWorkspaceFilesResponse)
+  }
+  async getSessionAttachment(sessionId: string, assetId: string, signal?: AbortSignal): Promise<MessageAttachment> {
+    const path = `/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(assetId)}?metadata=1`
+    return this.request(path, undefined, signal, (value) => {
+      const data = object(object(value, '附件响应').attachment, '附件')
+      if (identifier(data.assetId, '附件 ID') !== assetId) throw new ApiError('Controller 返回的附件与请求不匹配。', 0, 'INVALID_RESPONSE')
+      return {
+        assetId,
+        name: identifier(data.name, '附件名称'),
+        mediaType: identifier(data.mediaType, '附件类型'),
+        size: number(data.size, '附件大小'),
+        previewable: boolean(data.previewable, '附件预览'),
+      }
+    })
   }
   async sendMessage(id: string, input: MessageInput, signal?: AbortSignal): Promise<SendMessageResult> {
     return this.request(`/sessions/${encodeURIComponent(id)}/messages`, input, signal, (value) => {

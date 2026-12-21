@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
+import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
 import type { Case, CaseMergeBackResult, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, SessionInboxItem, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
 import { friendlyWorkspace, ProposalCard } from './case-chat'
 import type { ProposalActions, Resolution } from './case-chat'
@@ -10,7 +10,7 @@ import { boardCaseStatusLabels, type BoardCase } from './case-board-contract'
 import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
-import { buildSkillHighlightIndex, canCreateProjectSession, formatAttachmentSize, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
+import { buildSkillHighlightIndex, canCreateProjectSession, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import { catalogAutoRefreshSignal } from './catalog-status'
 import type { EnsureCatalogFn, EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { GitDiffModal } from './git-diff-modal'
@@ -46,6 +46,7 @@ import { MachineIcon } from './machine-icon'
 import { SessionActivity } from './session-activity'
 import { MessagePresenceReaders, SessionPresenceBar, isSelfViewer } from './session-presence'
 import { MessageMarkdown } from './message-markdown'
+import { AttachmentPreview, deliveredPreview, MessageAttachments, parseEventAttachments } from './conversation-attachments'
 import { ContentEditor } from './content-editor'
 import { ToolCallCard, toolCallIdentity } from './conversation-tools'
 import type { ToolTranscriptItem } from './conversation-tools'
@@ -84,7 +85,7 @@ type DiagnosticReport = { raw: string; sequence?: number; createdAt?: string }
 type DiagnosticItem = { key: string; role: 'diagnostic'; text: string; diagnostic: Diagnostic; reports: DiagnosticReport[] }
 type DelegationItem = { key: string; role: 'delegation'; text: string; event: SessionEvent; delegation: DelegationStartedData }
 type ResourceActivityItem = { key: string; role: 'resource-activity'; text: string; event: SessionEvent; events: SessionEvent[]; activity: ResourceActivityData; turnKey: string }
-type TranscriptItem = { key: string; role: 'user' | 'assistant' | 'notice' | 'inbox'; text: string; event: SessionEvent; endSequence?: number; settled?: boolean; inboxEvents?: InboxEventItem[]; turnKey?: string } | ToolTranscriptItem | DiagnosticItem | DelegationItem | ResourceActivityItem
+type TranscriptItem = { key: string; role: 'user' | 'assistant' | 'notice' | 'inbox'; text: string; event: SessionEvent; endSequence?: number; settled?: boolean; inboxEvents?: InboxEventItem[]; deliveries?: MessageAttachment[]; linkedFiles?: MessageAttachment[]; deliveryRange?: [number, number]; turnKey?: string } | ToolTranscriptItem | DiagnosticItem | DelegationItem | ResourceActivityItem
 
 const validRefKinds = new Set<MessageReference['kind']>(['file', 'drive_file', 'session', 'memory', 'table', 'device', 'machine'])
 const validInboxKinds = new Set<InboxEventItem['kind']>(['user', 'agent_message', 'session_watch', 'schedule', 'connector'])
@@ -196,88 +197,6 @@ function parseEventReferences(value: unknown): MessageReference[] {
     })
   }
   return refs
-}
-
-function parseEventAttachments(value: unknown): MessageAttachment[] {
-  if (!Array.isArray(value)) return []
-  const attachments: MessageAttachment[] = []
-  const seen = new Set<string>()
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const obj = entry as Record<string, unknown>
-    if (typeof obj.assetId !== 'string' || !obj.assetId.trim()) continue
-    const assetId = obj.assetId.trim()
-    if (seen.has(assetId)) continue
-    seen.add(assetId)
-    attachments.push({
-      assetId,
-      ...(typeof obj.name === 'string' && obj.name.trim() ? { name: obj.name.trim() } : {}),
-      ...(typeof obj.mediaType === 'string' && obj.mediaType.trim() ? { mediaType: obj.mediaType.trim() } : {}),
-      ...(typeof obj.size === 'number' && Number.isFinite(obj.size) && obj.size >= 0 ? { size: obj.size } : {}),
-      ...(typeof obj.previewable === 'boolean' ? { previewable: obj.previewable } : {}),
-    })
-  }
-  return attachments
-}
-
-function isImageAttachment(att: MessageAttachment): boolean {
-  return Boolean(att.previewable || att.mediaType?.startsWith('image/'))
-}
-
-function MessageAttachments({
-  attachments,
-  resolveUrl,
-  onPreviewImage,
-}: {
-  attachments: readonly MessageAttachment[]
-  resolveUrl: (assetId: string, preview: boolean) => string
-  onPreviewImage: (att: MessageAttachment) => void
-}) {
-  if (!attachments.length) return null
-  return (
-    <div className="message-attachments" aria-label="消息附件">
-      {attachments.map((att) => {
-        const displayName = att.name || att.assetId
-        if (isImageAttachment(att)) {
-          return (
-            <Tooltip key={att.assetId} content={`查看大图：${displayName}`}>
-              <button
-                type="button"
-                className="message-attachment-image-btn"
-                aria-label={`预览图片 ${displayName}`}
-                onClick={() => onPreviewImage(att)}
-              >
-                <img
-                  className="message-attachment-thumb"
-                  src={resolveUrl(att.assetId, true)}
-                  alt={displayName}
-                />
-              </button>
-            </Tooltip>
-          )
-        }
-        const downloadTip = att.size !== undefined
-          ? `下载附件：${displayName}（${formatAttachmentSize(att.size)}）`
-          : `下载附件：${displayName}`
-        return (
-          <Tooltip key={att.assetId} content={downloadTip}>
-            <a
-              className="message-attachment-file"
-              href={resolveUrl(att.assetId, false)}
-              download={displayName}
-            >
-              <FileText size={14} aria-hidden="true" />
-              <span className="message-attachment-file-name">{displayName}</span>
-              {att.size !== undefined ? (
-                <span className="message-attachment-file-size">{formatAttachmentSize(att.size)}</span>
-              ) : null}
-              <Download size={12} aria-hidden="true" />
-            </a>
-          </Tooltip>
-        )
-      })}
-    </div>
-  )
 }
 
 function parseEventInboxItems(value: unknown): InboxEventItem[] {
@@ -469,7 +388,7 @@ function detectReplayedResumeIndices(events: readonly SessionEvent[]): Set<numbe
     const candidates: number[] = []
     while (cursor > firstNativeIdx) {
       const candidate = events[cursor]
-      if (candidate.eventId.startsWith('controller_') || candidate.type === 'status' || candidate.type === 'native_session') {
+      if (candidate.eventId.startsWith('controller_') || candidate.type === 'file_delivery' || candidate.type === 'file_delivery_link' || candidate.type === 'status' || candidate.type === 'native_session') {
         break
       }
       candidates.push(cursor)
@@ -490,6 +409,8 @@ function detectReplayedResumeIndices(events: readonly SessionEvent[]): Set<numbe
 
 export function transcript(events: SessionEvent[], sessionError?: string, startupError?: string | null): TranscriptItem[] {
   const result: TranscriptItem[] = []
+  const replies = new Map<string, TranscriptItem>()
+  const linkedDeliveries: { source: string; sessionId: string; assetId: string }[] = []
   const replayedIndices = detectReplayedResumeIndices(events)
   let failures = new Map<string, DiagnosticItem>()
   let tools = new Map<string, ToolTranscriptItem>()
@@ -541,6 +462,25 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
         if (diagnostic.mergeable !== false) failures.set(diagnostic.fingerprint, item)
         result.push(item)
       }
+      continue
+    }
+    if (event.type === 'file_delivery_link') {
+      const { sourceEventId: source, assetId } = event.data ?? {}
+      if (typeof source === 'string' && typeof assetId === 'string') {
+        linkedDeliveries.push({ source, sessionId: event.sessionId, assetId })
+      }
+      continue
+    }
+    if (event.type === 'file_delivery') {
+      const deliveries = parseEventAttachments(event.data?.attachments)
+      if (!deliveries.length) continue
+      const source = event.data?.sourceEventId
+      if (typeof source === 'string' && source) {
+        for (const { assetId } of deliveries) linkedDeliveries.push({ source, sessionId: event.sessionId, assetId })
+      }
+      groupKey = event.eventId
+      finalizeMessageTail()
+      result.push({ key: event.eventId, role: 'assistant', text: '', event, settled: true, turnKey, deliveries })
       continue
     }
     if (event.type === 'assistant_delta') {
@@ -598,6 +538,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       const previous = result.at(-1)
       groupKey = event.eventId
       if (role === 'assistant' && previous === messageTail && previous?.role === 'assistant' && previous.text === event.text) {
+        replies.set(`${event.sessionId}:${event.eventId}`, previous)
         previous.endSequence = event.sequence
         previous.settled = true
         continue
@@ -700,6 +641,23 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       result.push({ key: event.eventId, role: 'notice', text: event.text ?? '会话状态已更新。', event })
     }
   }
+  // Upload receipts and the final text can arrive in either order.
+  if (linkedDeliveries.length) {
+    const delivered = new Map<string, MessageAttachment>()
+    for (const item of result) {
+      if (item.role !== 'assistant') continue
+      if (!item.deliveries) replies.set(`${item.event.sessionId}:${item.event.eventId}`, item)
+      for (const file of item.deliveries ?? []) delivered.set(`${item.event.sessionId}:${file.assetId}`, file)
+    }
+    for (const { source, sessionId, assetId } of linkedDeliveries) {
+      const reply = replies.get(`${sessionId}:${source}`)
+      const attachment = delivered.get(`${sessionId}:${assetId}`)
+      if (reply?.role === 'assistant' && reply.event.sessionId === sessionId && attachment) {
+        reply.linkedFiles ??= []
+        reply.linkedFiles.push(attachment)
+      }
+    }
+  }
   for (const [key, error] of [['session-error', sessionError], ['startup-error', startupError]] as const) {
     if (!error) continue
     const diagnostic = presentDiagnostic(error)
@@ -714,7 +672,44 @@ type ToolGroupItem = { key: string; role: 'tool-group'; items: ToolTranscriptIte
 type ResourceGroupItem = { key: string; role: 'resource-group'; items: ResourceActivityItem[]; turnKey: string }
 type GroupedTranscriptItem = TranscriptItem | ToolGroupItem | ResourceGroupItem
 
-export function groupTranscript(items: readonly TranscriptItem[]): GroupedTranscriptItem[] {
+// Only join adjacent receipts to the reply the Controller verified. Keep
+// the original reply cutoff for branching and the full range for presence.
+function groupReplyFiles(items: readonly TranscriptItem[]): TranscriptItem[] {
+  const grouped: TranscriptItem[] = []
+  for (let i = 0; i < items.length; i++) {
+    const reply = items[i]
+    if (reply.role !== 'assistant' || !reply.linkedFiles?.length) {
+      grouped.push(reply)
+      continue
+    }
+    const linked = new Map(reply.linkedFiles.map((file) => [file.assetId, file]))
+    const files = new Set<string>()
+    let first = reply.event.sequence
+    let last = reply.endSequence ?? first
+    const collect = (item?: TranscriptItem) => {
+      if (item?.role !== 'assistant' || item.event.type !== 'file_delivery' ||
+          item.turnKey !== reply.turnKey || item.event.sessionId !== reply.event.sessionId ||
+          !item.deliveries?.every((file) => linked.has(file.assetId))) return false
+      for (const file of item.deliveries) files.add(file.assetId)
+      first = Math.min(first, item.event.sequence)
+      last = Math.max(last, item.event.sequence)
+      return true
+    }
+    // A CLI receipt can precede the text. Automatic delivery follows it.
+    while (collect(grouped.at(-1))) grouped.pop()
+    while (collect(items[i + 1])) i++
+    if (!files.size) {
+      grouped.push(reply)
+      continue
+    }
+    const deliveries = [...linked.values()].filter((file) => files.has(file.assetId))
+    grouped.push({ ...reply, deliveries, deliveryRange: [first, last] })
+  }
+  return grouped
+}
+
+export function groupTranscript(entries: readonly TranscriptItem[]): GroupedTranscriptItem[] {
+  const items = groupReplyFiles(entries)
   // Collect all resource-activity items by turnKey so a turn's platform mutations
   // render together cleanly right below the turn's final assistant reply (or in place while running).
   const resourcesByTurn = new Map<string, ResourceActivityItem[]>()
@@ -803,6 +798,10 @@ function itemSequenceRange(item: GroupedTranscriptItem): { anchorSeq: number; se
       }
     }
     return max > 0 ? { anchorSeq: max, seqStart: min, seqEnd: max } : { anchorSeq: 0, seqStart: 0, seqEnd: 0 }
+  }
+  if (item.role === 'assistant' && item.deliveryRange) {
+    const [seqStart, seqEnd] = item.deliveryRange
+    return { anchorSeq: seqEnd, seqStart, seqEnd }
   }
   const start = item.event.sequence
   const end = 'endSequence' in item && item.endSequence ? Math.max(start, item.endSequence) : start
@@ -1777,6 +1776,7 @@ type ConversationProps = {
   api?: PlatformApi
   apiOrigin?: string
   attachmentUrl?: (assetId: string, preview: boolean) => string
+  onOpenAttachment?: (attachment: MessageAttachment) => void
   onUploadAsset?: (file: File, projectId?: string) => Promise<MessageAttachment>
   attachments?: ComposerAttachmentItem[]
   onAttachmentsChange?: Dispatch<SetStateAction<ComposerAttachmentItem[]>>
@@ -1895,6 +1895,7 @@ function ConversationInner({
   api,
   apiOrigin,
   attachmentUrl,
+  onOpenAttachment,
   onUploadAsset,
   attachments,
   onAttachmentsChange,
@@ -2006,6 +2007,7 @@ function ConversationInner({
       attachmentUrl ? attachmentUrl(assetId, preview) : sessionAttachmentUrl(effectiveApiOrigin, session.id, assetId, preview),
     [attachmentUrl, effectiveApiOrigin, session.id],
   )
+  const openAttachment = onOpenAttachment ?? setPreviewAttachment
   const scroll = useRef<HTMLDivElement>(null)
   const transcriptRef = useRef<HTMLDivElement>(null)
   const skillIndex = useMemo(() => buildSkillHighlightIndex(tokens), [tokens])
@@ -2473,6 +2475,13 @@ function ConversationInner({
           else byKey.set(key, act.activity)
         }
       } else if (item.role === 'assistant') {
+        for (const attachment of item.deliveries ?? []) {
+          const file: ResourceActivityData = {
+            resourceKind: 'file', action: 'sent', resourceId: attachment.assetId,
+            title: attachment.name || attachment.assetId,
+          }
+          byKey.set(resourceActivityKey(file), file)
+        }
         for (const found of extractAibResourceLinks(item.text)) {
           const key = resourceActivityKey(found)
           if (!byKey.has(key)) byKey.set(key, found)
@@ -2483,6 +2492,16 @@ function ConversationInner({
   }, [renderedEntries, sessionMap])
 
   const handleSelectSessionArtifact = useCallback((item: ResourceActivityData) => {
+    if (item.resourceKind === 'file') {
+      for (const { item: entry } of renderedEntries) {
+        if (entry.role !== 'assistant') continue
+        const attachment = entry.deliveries?.find(file => file.assetId === item.resourceId)
+        if (attachment && deliveredPreview(attachment)) {
+          openAttachment(attachment)
+          return
+        }
+      }
+    }
     const key = resourceActivityKey(item)
     const container = scroll.current
     const targetEl = container?.querySelector<HTMLElement>(`[data-resource-key="${CSS.escape(key)}"]`)
@@ -2493,7 +2512,7 @@ function ConversationInner({
       resourceHighlightTimerRef.current = window.setTimeout(() => setHighlightedResourceKey(null), 1500)
     }
     if (!readOnly) handleOpenResourceItem(item)
-  }, [readOnly, handleOpenResourceItem])
+  }, [readOnly, handleOpenResourceItem, renderedEntries, openAttachment])
 
   const resolvePlatformAssetUrl = useCallback((assetId: string, preview: boolean) => {
     const base = (apiOrigin ?? '').replace(/\/+$/, '')
@@ -2530,7 +2549,7 @@ function ConversationInner({
   const showEmptyState = !items.length && (starting || !['running', 'waiting_permission'].includes(session.status))
   const nativeOnlyArchive = machine?.clusterConfig?.workspaceStorage === 'pvc'
 
-  return (
+  const conversation = (
     <>
       <div className="conversation-heading">
         <div className="conversation-title">
@@ -2909,7 +2928,7 @@ function ConversationInner({
                               <MessageAttachments
                                 attachments={itemAttachments}
                                 resolveUrl={resolveAttachmentUrl}
-                                onPreviewImage={setPreviewAttachment}
+                                onPreview={openAttachment}
                               />
                             ) : null}
                             {unmatchedInboxRefs.length > 0 ? (
@@ -2941,7 +2960,7 @@ function ConversationInner({
                       <MessageAttachments
                         attachments={extraEventAttachments}
                         resolveUrl={resolveAttachmentUrl}
-                        onPreviewImage={setPreviewAttachment}
+                        onPreview={setPreviewAttachment}
                       />
                     </div>
                   ) : null}
@@ -2949,7 +2968,7 @@ function ConversationInner({
               )
             }
             const messageRefs = item.role === 'user' ? parseEventReferences(item.event.data?.references) : []
-            const messageAttachments = item.role === 'user' ? parseEventAttachments(item.event.data?.attachments) : []
+            const messageAttachments = item.role === 'user' ? parseEventAttachments(item.event.data?.attachments) : item.deliveries ?? []
             const unmatchedMessageRefs = messageRefs.filter((ref) => {
               const clean = ref.label?.trim()
               return !clean || !item.text.includes(`@${clean}`)
@@ -2996,7 +3015,7 @@ function ConversationInner({
             const isSessionStreaming = session.status === 'running' || session.status === 'opening'
             const isStreamingAssistant = item.role === 'assistant' && !item.settled && item.event.type === 'assistant_delta' && isSessionStreaming
             const isSettledAssistantReply = item.role === 'assistant' && (Boolean(item.settled) || !isSessionStreaming) && !isStreamingAssistant && Boolean(item.text.trim())
-            const replyCutoffSequence = seqEnd > 0 ? seqEnd : item.event.sequence
+            const replyCutoffSequence = item.endSequence ?? item.event.sequence
             const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
             const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
             const canHandoffCaseReply = Boolean(!readOnly && !session.archivedAt && onHandoffCase && replyCutoffSequence > 0)
@@ -3053,6 +3072,7 @@ function ConversationInner({
                     ) : item.text.trim() || messageAttachments.length === 0 ? (
                       <MessageMarkdown
                         text={item.text}
+                        delivery={item.linkedFiles && { files: item.linkedFiles, resolveUrl: resolveAttachmentUrl, onPreview: openAttachment }}
                         active={isStreamingAssistant}
                         historyReady={historyReady}
                         readOnly={readOnly}
@@ -3066,6 +3086,15 @@ function ConversationInner({
                     {isSettledAssistantReply && workCases && workCasesById.size > 0 && item.text.includes('case_') ? (
                       <ReplyCaseCards text={item.text} byId={workCasesById} openCase={workCases.openCase} />
                     ) : null}
+                    {messageAttachments.length > 0 ? (
+                      <MessageAttachments
+                        attachments={messageAttachments}
+                        resolveUrl={resolveAttachmentUrl}
+                        onPreview={openAttachment}
+                        delivered={Boolean(item.deliveries)}
+                        highlightedKey={highlightedResourceKey}
+                      />
+                    ) : null}
                     {isSettledAssistantReply ? (
                       <AssistantMessageActions
                         text={item.text}
@@ -3075,13 +3104,6 @@ function ConversationInner({
                         onHandoff={canHandoffReply ? (seq) => onHandoff?.({ upToSequence: seq }) : undefined}
                         onHandoffCase={canHandoffCaseReply ? (seq, body) => onHandoffCase?.({ upToSequence: seq, initialObjective: body }) : undefined}
                         onSaveMemory={canSaveReplyMemory ? (body) => onSaveMemory?.(body) : undefined}
-                      />
-                    ) : null}
-                    {messageAttachments.length > 0 ? (
-                      <MessageAttachments
-                        attachments={messageAttachments}
-                        resolveUrl={resolveAttachmentUrl}
-                        onPreviewImage={setPreviewAttachment}
                       />
                     ) : null}
                     {unmatchedMessageRefs.length > 0 ? (
@@ -3371,44 +3393,22 @@ function ConversationInner({
         />
       ) : null}
 
-      {previewAttachment ? (
-        <Modal
-          wide
-          dismissOnBackdrop
-          title={previewAttachment.name || '图片预览'}
-          close={() => setPreviewAttachment(null)}
-        >
-          <div className="dialog-body attachment-preview-modal-body">
-            <div className="attachment-preview-stage">
-              <img
-                className="attachment-preview-full"
-                src={previewAttachment.platformAsset
-                  ? resolvePlatformAssetUrl(previewAttachment.assetId, true)
-                  : resolveAttachmentUrl(previewAttachment.assetId, true)}
-                alt={previewAttachment.name || '图片预览'}
-              />
-            </div>
-            <div className="dialog-actions attachment-preview-actions">
-              {previewAttachment.size !== undefined ? (
-                <span className="attachment-preview-meta">
-                  {previewAttachment.mediaType ? `${previewAttachment.mediaType} · ` : ''}{formatAttachmentSize(previewAttachment.size)}
-                </span>
-              ) : null}
-              <a
-                className="button button-default button-sm"
-                href={previewAttachment.platformAsset
-                  ? resolvePlatformAssetUrl(previewAttachment.assetId, false)
-                  : resolveAttachmentUrl(previewAttachment.assetId, false)}
-                download={previewAttachment.name || previewAttachment.assetId}
-              >
-                <Download size={14} aria-hidden="true" />
-                <span>下载原图</span>
-              </a>
-            </div>
-          </div>
-        </Modal>
-      ) : null}
     </>
+  )
+
+  // Standalone shares and pop-outs have no workspace layout to modify.
+  return (
+    <div className={previewAttachment ? 'attachment-split is-open' : 'attachment-split'}>
+      <div className="attachment-split-conversation">{conversation}</div>
+      {previewAttachment ? (
+        <AttachmentPreview
+          key={previewAttachment.assetId}
+          attachment={previewAttachment}
+          resolveUrl={previewAttachment.platformAsset ? resolvePlatformAssetUrl : resolveAttachmentUrl}
+          close={() => setPreviewAttachment(null)}
+        />
+      ) : null}
+    </div>
   )
 }
 

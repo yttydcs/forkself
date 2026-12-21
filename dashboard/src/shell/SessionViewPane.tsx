@@ -104,7 +104,7 @@ export type SessionViewPaneProps = {
   reopenConversation: (session: Session) => void
   archiveSession: (session: Session) => Promise<void>
   unarchiveSession: (session: Session) => Promise<void>
-  open: (resource: Resource, placement?: OpenPlacement) => void
+  open: (resource: Resource, placement?: OpenPlacement, sourcePaneId?: string) => void
   exitPopoutToWorkspace: (sessionId?: string) => void
   popoutSession: (sessionId: string) => void
   onOpenReference: (ref: MessageReference) => void
@@ -446,6 +446,9 @@ export const SessionViewPane = memo(function SessionViewPane({
               })
             }
             apiOrigin={api.origin}
+            onOpenAttachment={paneId && !isPopoutMode
+              ? ({ assetId }) => open({ kind: 'attachment', sessionId: session.id, assetId }, 'right', paneId)
+              : undefined}
             attachmentUrl={shareViewToken ? (assetId, preview) => sessionAttachmentUrl(api.origin, session.id, assetId, preview, shareViewToken) : undefined}
             onUploadAsset={!readOnly && !api.hasLegacyCredential && Boolean(api.currentUser) ? uploadComposerAsset : undefined}
             attachments={sessionAttachments[session.id] ?? EMPTY_SESSION_ATTACHMENTS}

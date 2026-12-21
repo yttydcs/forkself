@@ -91,12 +91,33 @@ func (h *Handler) publicHistory(r *http.Request, v publicViewer) (map[string]any
 		chars := []rune(name)
 		name = string(chars[:min(128, len(chars))])
 	}
-	viewers := h.presence.Update(source.ID, "public:"+v.TabID, stream.PresenceViewer{Key: "public:" + v.VisitorID, Name: name, Role: "read", IsAnonymous: true, FocusSequence: v.FocusSequence}, v.Leave, source.LastSequence, h.now())
-	return map[string]any{"session": source, "events": page.Events, "nextSequence": page.NextSequence, "hasMore": page.NextSequence < page.HighWater, "presence": viewers, "viewers": viewers}, nil
+	now := h.now()
+	me := stream.PresenceViewer{Key: "public:" + v.VisitorID, Name: name, Role: "read", IsAnonymous: true,
+		FocusSequence: min(v.FocusSequence, source.LastSequence), LastSeenAt: now}
+	viewers := h.presence.Update(source.ID, "public:"+v.TabID, me, v.Leave, source.LastSequence, now)
+	return map[string]any{"session": source, "events": page.Events, "nextSequence": page.NextSequence, "hasMore": page.NextSequence < page.HighWater, "presence": viewers, "viewers": viewers, "me": me}, nil
 }
 
 func AllowQueryCredentials(r *http.Request) bool {
-	return r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/public-shares/attachments/")
+	if r.Method != http.MethodGet {
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/public-shares/attachments/") {
+		return true
+	}
+	// Browser image and download requests cannot set the project share header.
+	suffix, isSession := strings.CutPrefix(r.URL.Path, "/api/v1/sessions/")
+	id, asset, found := strings.Cut(suffix, "/attachments/")
+	if !isSession || !found || !contract.EntityID(id).Valid() || !contract.EntityID(asset).Valid() {
+		return false
+	}
+	q := r.URL.Query()
+	for key, values := range q {
+		if len(values) != 1 || key != "viewToken" && key != "preview" && key != "download" {
+			return false
+		}
+	}
+	return q.Get("viewToken") != ""
 }
 
 func (h *Handler) sessionPresence(w http.ResponseWriter, r *http.Request, raw []byte) {

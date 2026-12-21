@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   activateTab,
   activeWorkspace,
+  attachmentPaneLimit,
   closeOtherTabs,
   closePane,
   closeTab,
@@ -16,6 +17,7 @@ import {
   MAX_WORKSPACE_TABS,
   mergeTabIntoPane,
   movePaneToPane,
+  openAttachmentPane,
   openOrFocusWorkView,
   openResource,
   openResourceAtTabIndex,
@@ -93,6 +95,66 @@ describe('workspace capacity', () => {
     const singleSource: WorkspaceState = { ...fits, tabs: [...fits.tabs, workspaceTab('third')] }
     expect(mergeTabIntoPane(singleSource, 'third', 'target-0', 'right')).toBe(singleSource)
     expect(mergeTabIntoPane(singleSource, 'third', 'target-0', 'center')).not.toBe(singleSource)
+  })
+})
+
+describe('session attachment panes', () => {
+  it('opens to the right of the source and replaces a moved preview in place without touching other sessions', () => {
+    const initial = { tabs: [workspaceTab('a', 3)], activeTabId: 'a' }
+    const first = openAttachmentPane(initial, 'a-1', 'a-1', 'report')
+    const preview = activeWorkspace(first).focusedPaneId!
+    const originalRoot = activeWorkspace(initial).root as Split
+    const root = activeWorkspace(first).root as Split
+    expect((root.first as Split).second).toMatchObject({
+      direction: 'horizontal', first: { id: 'a-1' },
+      second: { id: preview, resource: { kind: 'attachment', sessionId: 'a-1', assetId: 'report' } },
+    })
+    expect(root.second).toBe(originalRoot.second)
+    expect(openAttachmentPane(first, 'a-1', 'a-1', 'report')).toBe(first)
+    const moved = movePaneToPane(first, preview, 'a-0', 'bottom')
+    const resized = resizeSplit(moved, activeWorkspace(moved).root!.id, 0.62)
+    const other = openAttachmentPane(resized, 'a-2', 'a-2', 'report')
+    const updated = openAttachmentPane(other, 'a-1', 'a-1', 'chart')
+    const before = activeWorkspace(other).root as Split
+    const after = activeWorkspace(updated).root as Split
+    expect(after.ratio).toBe(0.62)
+    expect(after.second).toBe(before.second)
+    expect(activeWorkspace(updated).focusedPaneId).toBe(preview)
+    expect(panesOf(after).map(pane => pane.id)).toEqual(panesOf(before).map(pane => pane.id))
+    expect(panesOf(after).filter(pane => pane.resource.kind === 'attachment').map(pane => pane.resource))
+      .toEqual([{ kind: 'attachment', sessionId: 'a-1', assetId: 'chart' }, { kind: 'attachment', sessionId: 'a-2', assetId: 'report' }])
+  })
+
+  it('focuses the exact file before reusing another preview, only from a matching source in the active tab', () => {
+    const state = { tabs: [workspaceTab('a', 3)], activeTabId: 'a' }
+    const opened = openAttachmentPane(state, 'a-1', 'a-1', 'report')
+    const second = openResource(opened, { kind: 'attachment', sessionId: 'a-1', assetId: 'chart' }, 'right')
+    const focused = openAttachmentPane(focusPane(second, 'a-1'), 'a-1', 'a-1', 'chart')
+    expect(activeWorkspace(focused).root).toBe(activeWorkspace(second).root)
+    expect(activeWorkspace(focused).focusedPaneId).toBe(activeWorkspace(second).focusedPaneId)
+    for (const id of ['a-0', 'a-2', 'missing', activeWorkspace(focused).focusedPaneId!]) {
+      expect(openAttachmentPane(focused, id, 'a-1', 'report')).toBe(focused)
+    }
+    const other = openResource(focused, { kind: 'session', sessionId: 'a-1' }, 'tab')
+    expect(openAttachmentPane(other, 'a-1', 'a-1', 'report')).toBe(other)
+    const next = openAttachmentPane(other, activeWorkspace(other).focusedPaneId!, 'a-1', 'report')
+    expect(next.activeTabId).toBe(other.activeTabId)
+    expect(next.tabs[0]).toBe(other.tabs[0])
+    expect(panesOf(activeWorkspace(next).root)).toHaveLength(2)
+  })
+
+  it('allows reuse at the pane limit but refuses a new preview for a different session', () => {
+    const state = { tabs: [workspaceTab('a', MAX_WORKSPACE_PANES - 1)], activeTabId: 'a' }
+    expect(attachmentPaneLimit(state, 'a-1')).toBeUndefined()
+    const full = openAttachmentPane(state, 'a-1', 'a-1', 'one')
+    expect(attachmentPaneLimit(full, 'a-1')).toBeUndefined()
+    expect(attachmentPaneLimit(full, 'a-2')).toBe(workspaceOpenLimit(full, 'right'))
+    expect(attachmentPaneLimit(full, 'a-2')).toContain('100')
+    expect(openAttachmentPane(full, 'a-2', 'a-2', 'one')).toBe(full)
+    const next = openAttachmentPane(full, 'a-1', 'a-1', 'two')
+    expect(panesOf(activeWorkspace(next).root)).toHaveLength(MAX_WORKSPACE_PANES)
+    expect(panesOf(activeWorkspace(next).root).find(pane => pane.id === activeWorkspace(full).focusedPaneId)?.resource)
+      .toEqual({ kind: 'attachment', sessionId: 'a-1', assetId: 'two' })
   })
 })
 

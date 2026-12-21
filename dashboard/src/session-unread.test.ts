@@ -143,5 +143,6 @@ describe('read-result watermarks', () => {
   it('only advances result cursors for actual assistant/tool/error outputs', () => {
     const events = ['assistant_delta', 'tool_result', 'user_message', 'notice', 'status'].map((type, index) => ({ eventId: String(index), sessionId: 's', sequence: index + 1, type, createdAt: '' })) satisfies SessionEvent[]
     expect(latestResultSequence(events)).toBe(2)
+    expect(latestResultSequence([...events, { ...events[0], sequence: 6, type: 'file_delivery' }])).toBe(6)
   })
 })

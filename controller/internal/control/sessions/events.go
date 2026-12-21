@@ -53,7 +53,7 @@ func prepareEvents(in Ingest) ([]proposedEvent, error) {
 		}
 		switch e.Type {
 		case "status", "native_session", "capabilities", "context_usage", "token_usage", "permission_request", "permission_resolved",
-			"worktree_ready", "worktree_not_needed", "error", "assistant_delta", "assistant_message", "tool_call", "tool_result", "user_message", "notice":
+			"worktree_ready", "worktree_not_needed", "error", "assistant_delta", "assistant_message", "tool_call", "tool_result", "user_message", "notice", "file_delivery", "file_delivery_link":
 		default:
 			return nil, invalid("Unknown session event type.")
 		}
@@ -69,6 +69,9 @@ func prepareEvents(in Ingest) ([]proposedEvent, error) {
 
 func (r *Repository) Append(ctx context.Context, node Node, id string, in Ingest, now time.Time) (AppendResult, error) {
 	for _, e := range in.Events {
+		if _, claimed := e.Data["attachments"]; e.Type == "file_delivery" || e.Type == "file_delivery_link" || claimed && e.Type != "user_message" {
+			return AppendResult{}, invalid("File deliveries are Controller events.")
+		}
 		if e.Type == "status" {
 			for _, field := range []string{"actor", "actorSessionId", "turnOutcome"} {
 				if _, claimed := e.Data[field]; claimed {
@@ -118,6 +121,13 @@ func (r *Repository) Append(ctx context.Context, node Node, id string, in Ingest
 		if s.CaseExecution != nil {
 			if err := checkCase(ctx, tx, s); err != nil {
 				return err
+			}
+		}
+		for _, e := range in.Events {
+			if echo := e.Data["attachments"]; echo != nil {
+				if err := checkAttachmentEcho(ctx, tx, id, echo); err != nil {
+					return err
+				}
 			}
 		}
 		result, err = appendTx(ctx, tx, &s, prepared, in.ExpectedSequence, now)
@@ -223,7 +233,7 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 }
 
 func isResult(kind string) bool {
-	return kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_result" || kind == "error"
+	return kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_result" || kind == "error" || kind == "file_delivery"
 }
 
 func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingEvent, now time.Time) (bool, error) {

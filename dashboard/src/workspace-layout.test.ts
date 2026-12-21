@@ -26,6 +26,7 @@ describe('workspace layout snapshots', () => {
       { kind: 'work-overview' }, { kind: 'work-usage' }, { kind: 'session', sessionId: 'abc.123' }, { kind: 'project', projectId: 'p' },
       { kind: 'case', caseId: 'c', projectId: 'p', title: '验收' }, { kind: 'script-run', runId: 'r', title: '脚本' },
       { kind: 'table', tableId: 't', title: '表格' }, { kind: 'memory', memoryId: 'm', title: '记忆' },
+      { kind: 'attachment', sessionId: 'session_abc', assetId: 'asset-123' },
       { kind: 'machines' }, { kind: 'machine', machineId: 'm', section: 'directories', harnessId: 'pi', cwd: '/work' },
       { kind: 'terminal', sessionId: 'ssh' }, { kind: 'kubernetes-logs', sessionId: 'logs' }, kube,
     ]
@@ -39,6 +40,11 @@ describe('workspace layout snapshots', () => {
     const invalid = [
       { kind: 'new', draft: 'private' }, { kind: 'new', requireModelReview: 'no' },
       { kind: 'work-usage', projectId: 'private' }, { kind: 'work-usage', rows: [] },
+      { kind: 'attachment', sessionId: 's' }, { kind: 'attachment', assetId: 'a' },
+      { kind: 'attachment', sessionId: 's', assetId: '../a' }, { kind: 'attachment', sessionId: '.', assetId: 'a' },
+      { kind: 'attachment', sessionId: 's', assetId: 'a', url: 'blob:private' },
+      { kind: 'attachment', sessionId: 's', assetId: 'a', viewToken: 'secret' },
+      { kind: 'attachment', sessionId: 's', assetId: 'a', title: 'report' },
       { kind: 'new', cwd: 'a'.repeat(4097) }, { kind: 'machine', machineId: 'm', section: 'delete' },
       { kind: 'table', tableId: '..' }, { kind: 'project', projectId: 'p/q' }, { kind: 'session' },
       { kind: 'case', caseId: 'c', title: 'title\n' }, { kind: 'terminal', sessionId: 's', command: ['ls'] },
@@ -109,6 +115,18 @@ describe('workspace layout synchronization', () => {
     expect(applyLayoutDelta(next, { ...structuredClone(next), revision: 1 }).layout).toBe(next.layout)
     expect(applyLayoutDelta(next, empty)).toEqual(empty)
     expect(applyLayoutDelta(empty, { ...raw, tabs: [replacement, b] })).toEqual(next)
+  })
+
+  it('syncs a replacement attachment while retaining the original conversation and split position', () => {
+    const layout = (assetId: string) => ({ ...tab(1, split(3, pane(4),
+      pane(5, { kind: 'attachment', sessionId: 'session-4', assetId }), 0.61)), focusedPaneId: id(5) })
+    const base = snapshot(layout('first'))
+    const updated = layout('second')
+    const patch = layoutPatch(base, workspace(updated))
+    expect(patch).toEqual({ revision: 1, tabs: [updated] })
+    const next = applyLayoutDelta(base, { ...patch, revision: 2, activeTabId: id(1), order: [id(1)] })
+    expect(next.layout).toEqual(workspace(updated))
+    expect(panesOf(next.layout!.tabs[0].root)[0]).toBe(panesOf(base.layout.tabs[0].root)[0])
   })
 
   it('rejects malformed deltas and collisions with omitted but retained tabs', () => {

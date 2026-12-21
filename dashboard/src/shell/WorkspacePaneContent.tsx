@@ -55,6 +55,7 @@ import type {
   SharedOpenStatus,
 } from './types'
 import { SessionViewPane } from './SessionViewPane'
+import { SessionAttachmentPane } from './SessionAttachmentPane'
 import type { SessionViewPaneProps } from './SessionViewPane'
 
 type ToastLike = {
@@ -194,6 +195,27 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     markReadThrough,
     sessionViewSharedProps, hasMemorySaveTarget, toast,
   } = ctx
+
+  if (resource.kind === 'attachment') {
+    const session = allSessions.find((item) => item.id === resource.sessionId)
+    const shared = !api.hasLegacyCredential && session?.ownerId && session.ownerId !== activeUser?.id
+    const ready = !shared || sharedOpenState[resource.sessionId] === 'ready'
+    const viewToken = shared && ready ? api.getShareViewToken(resource.sessionId) : undefined
+    const available = session && ready && (!shared || viewToken)
+    return (
+      <SessionAttachmentPane
+        key={JSON.stringify([identityKey, resource.sessionId, resource.assetId])}
+        api={api}
+        sessionId={resource.sessionId}
+        assetId={resource.assetId}
+        viewToken={viewToken}
+        active={tabActive && section === 'workspace' && !accountLocked}
+        available={Boolean(available)}
+        actions={actions}
+        leadingAction={dragHandle}
+      />
+    )
+  }
 
   if (resource.kind === 'work-overview' || resource.kind === 'work-usage') {
     if (api.hasLegacyCredential || accountLocked) {

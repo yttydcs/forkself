@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type aibFile struct {
@@ -42,7 +43,7 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 	var personal bool
 	var version int
 	switch action {
-	case "list", "upload", "download", "delete":
+	case "list", "upload", "deliver", "download", "delete":
 	default:
 		return errors.New("unknown file subcommand; run forkself file --help")
 	}
@@ -54,6 +55,12 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 		f.BoolVar(&personal, "personal", false, "use personal files")
 	}
 	switch action {
+	case "deliver":
+		f.StringVar(&name, "name", filepath.Base(subject), "attachment filename (defaults to local filename)")
+		f.Usage = func() {
+			fmt.Fprintln(out, "Usage: forkself file deliver PATH [--name NAME] [--format compact|json]")
+			fmt.Fprintln(out, "Attach a regular local file to this chat. Project sessions store project assets and personal sessions store personal assets.")
+		}
 	case "upload":
 		f.StringVar(&name, "name", "", "uploaded filename (defaults to local filename)")
 	case "download":
@@ -81,6 +88,8 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 		return errors.New("format must be compact or json")
 	}
 	switch action {
+	case "deliver":
+		return deliverAIBFile(ctx, subject, name, *format, out)
 	case "list", "upload":
 		if personal && project != "" {
 			return errors.New("--project cannot be combined with --personal")
@@ -197,6 +206,89 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 		return printAIB(out, raw, *format)
 	}
 	return nil
+}
+
+func validDeliveryName(name string) bool {
+	// Match the Controller's portable asset filename limit before reading the file.
+	if !validRelativeFileReference(name) || len(name) > 180 || strings.TrimSpace(name) != name || strings.HasSuffix(name, ".") || strings.ContainsAny(name, "/<>\"|?*") {
+		return false
+	}
+	base, _, _ := strings.Cut(strings.ToUpper(name), ".")
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return false
+	}
+	return !(len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9')
+}
+
+func deliverAIBFile(ctx context.Context, source, name, format string, out io.Writer) error {
+	if source == "" || strings.Contains(source, "://") {
+		return errors.New("file deliver requires one local file path")
+	}
+	if !validDeliveryName(name) {
+		return errors.New("use --name with a safe filename up to 180 bytes, without paths or control characters")
+	}
+	credentials, ok := injectedAIBCredentials()
+	if !ok || os.Getenv("AIB_RUN_ID") != "" || os.Getenv("AIB_SCRIPT_RUN_ID") != "" || os.Getenv("AIB_RUNTIME_RELAY_KEY") == "" && !strings.HasPrefix(credentials.Token, "asess_") {
+		return errors.New("file deliver requires an active ForkSelf session")
+	}
+	client, err := newAIBClient(credentials)
+	if err != nil {
+		return err
+	}
+	local, err := filepath.Abs(source)
+	if err != nil {
+		return err
+	}
+	if filepath.Separator == '\\' && (len(filepath.VolumeName(local)) != 2 || strings.Contains(local[2:], ":")) {
+		return errors.New("file deliver requires a local drive path without alternate data streams")
+	}
+	content, _, err := readCheckedFile(local, "attachment", 64<<20)
+	if err != nil {
+		return err
+	}
+	client.http.Timeout = 6 * time.Minute
+	att, raw, err := client.deliverFile(ctx, name, content, "")
+	if err != nil {
+		return err
+	}
+	if format == "json" {
+		return printAIB(out, raw, format)
+	}
+	_, err = fmt.Fprintf(out, "Attached to this chat: %s  %d  %s  %s\n", att.AssetID, att.Size, aibTerminalText(att.MediaType), att.Name)
+	return err
+}
+
+func (client *aibClient) deliverFile(ctx context.Context, name string, content []byte, sourceEventID string) (MessageAttachment, json.RawMessage, error) {
+	body := struct {
+		Name          string `json:"name"`
+		Content       []byte `json:"contentBase64"`
+		SourceEventID string `json:"sourceEventId,omitempty"`
+	}{Name: name, Content: content, SourceEventID: sourceEventID}
+	client.idempotencyKey = randomID()
+	const endpoint = "/runtime/files/deliver"
+	raw, _, err := client.request(ctx, http.MethodPost, endpoint, body)
+	if aibResponseLost(err) && ctx.Err() == nil {
+		// The attachment may already be visible. Replay the same bytes and key.
+		raw, _, err = client.request(ctx, http.MethodPost, endpoint, body)
+	}
+	if aibResponseLost(err) {
+		return MessageAttachment{}, nil, fmt.Errorf("delivery outcome unknown. Check the conversation before sending again: %w", err)
+	}
+	if err != nil {
+		return MessageAttachment{}, nil, err
+	}
+	var result struct {
+		Attachment MessageAttachment `json:"attachment"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return MessageAttachment{}, nil, err
+	}
+	att := result.Attachment
+	if !safeID.MatchString(att.AssetID) || att.Name != name || att.Size != int64(len(content)) || att.MediaType == "" {
+		return MessageAttachment{}, nil, errors.New("API returned inconsistent attachment metadata. Check the conversation before sending again")
+	}
+	return att, raw, nil
 }
 
 func aibFileMetadata(raw json.RawMessage) (aibFile, error) {

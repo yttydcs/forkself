@@ -39,14 +39,14 @@ func (r *Repository) attachRuntimeToken(c *Command, encoded, endpoint string) er
 }
 
 func (r *Repository) Runtime(ctx context.Context, secret string) (Session, error) {
-	return runtimeSource(ctx, pgutil.Executor(ctx, r.pool), secret, false)
+	return runtimeSource(ctx, pgutil.Executor(ctx, r.pool), secret, false, false)
 }
 
 func (r *Repository) RuntimeTx(ctx context.Context, tx pgx.Tx, secret string, write bool) (Session, error) {
-	return runtimeSource(ctx, tx, secret, write)
+	return runtimeSource(ctx, tx, secret, write, false)
 }
 
-func runtimeSource(ctx context.Context, db pgutil.DB, secret string, write bool) (Session, error) {
+func runtimeSource(ctx context.Context, db pgutil.DB, secret string, write, lockSession bool) (Session, error) {
 	deny := contract.NewProblem(401, "UNAUTHORIZED", "A current runtime session credential is required.")
 	if !strings.HasPrefix(secret, "asess_") || len(secret) > 256 {
 		return Session{}, deny
@@ -57,6 +57,9 @@ func runtimeSource(ctx context.Context, db pgutil.DB, secret string, write bool)
  AND s.archived_at IS NULL AND s.status IN ('opening','idle','running','waiting_permission')`
 	if write {
 		q += ` FOR SHARE OF m`
+	}
+	if lockSession {
+		q += ` FOR UPDATE OF s`
 	}
 	var id string
 	if err := db.QueryRow(ctx, q, digest([]byte(secret))).Scan(&id); err != nil {
