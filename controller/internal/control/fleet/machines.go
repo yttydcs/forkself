@@ -143,8 +143,15 @@ type Machine struct {
 
 func (m Machine) instance() Instance { return Instance{m.ID, m.InstanceID} }
 
+// OnlineWindow gives the inclusive heartbeat bounds used by both scheduler
+// queries and the final machine check, including the clock skew allowance.
+func OnlineWindow(now time.Time) (time.Time, time.Time) {
+	return now.Add(-onlineTTL), now.Add(time.Second)
+}
+
 func (m Machine) online(now time.Time) bool {
-	return !m.Revoked && !m.LastSeen.IsZero() && !m.LastSeen.After(now.Add(time.Second)) && now.Sub(m.LastSeen) <= onlineTTL
+	from, through := OnlineWindow(now)
+	return !m.Revoked && !m.LastSeen.IsZero() && !m.LastSeen.Before(from) && !m.LastSeen.After(through)
 }
 
 func invalid(message string) error { return contract.NewProblem(400, "INVALID_REQUEST", message) }

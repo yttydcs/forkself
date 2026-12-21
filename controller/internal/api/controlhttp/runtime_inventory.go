@@ -135,7 +135,7 @@ func (h *Handler) runtimeTargets(w http.ResponseWriter, r *http.Request) {
 	}
 	targets := []runtimeTarget{}
 	for _, m := range machines {
-		if !targetOnline(m) || targetID != "" && targetID != m.ID || inspect != "" && !availableHarness(m, inspect) {
+		if !targetOnline(m) || targetID != "" && targetID != m.ID || inspect != "" && m.CheckOpenHarness(inspect) != nil {
 			continue
 		}
 		// Virtual clusters have no heartbeat. Use the same worker and relay
@@ -179,15 +179,6 @@ func (h *Handler) runtimeTargets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond(w, 200, map[string]any{"targets": targets, "projectId": project, "logicalWorkspaces": logical}, nil)
-}
-
-func availableHarness(m fleet.Machine, id string) bool {
-	for _, h := range m.Harnesses {
-		if h.ID == id && h.Available {
-			return true
-		}
-	}
-	return false
 }
 
 func (h *Handler) authorizeRuntimeWorkspace(secret, project, owner string) workspaces.Authorize {

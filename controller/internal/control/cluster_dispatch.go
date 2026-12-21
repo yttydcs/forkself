@@ -16,14 +16,8 @@ import (
 type PrepareClusterAccount func(context.Context, pgx.Tx, sessions.ClusterOpen, fleet.Machine, time.Time) (bool, error)
 
 func (s *Service) DispatchClusterSessions(ctx context.Context, prepare PrepareClusterAccount, now time.Time) error {
-	rows, err := s.pool.Query(ctx, `SELECT q.session_id,q.cluster_id,s.owner_id,s.project_id,s.workspace_id,s.harness_id,
-        s.meta#>>'{session,cwd}' FROM aib_cp_cluster_session_queue q JOIN aib_cp_sessions s ON s.id=q.session_id
-        LEFT JOIN LATERAL (
-          SELECT reason,priority FROM aib_cp_inbox_schedule i WHERE i.session_id=s.id
-          ORDER BY (reason<>''),priority,ord LIMIT 1
-        ) candidate ON true
-        WHERE coalesce(candidate.reason,aib_cp_budget_reason(s.id,'',false))=''
-        ORDER BY coalesce(candidate.priority,-1),q.queued_at,q.session_id LIMIT 32`)
+	rows, err := s.pool.Query(ctx, `SELECT session_id,cluster_id,owner_id,project_id,workspace_id,harness_id,cwd
+        FROM (`+fleet.DispatchableClusterOpens+`) q ORDER BY priority,queued_at,session_id LIMIT 32`)
 	if err != nil {
 		return err
 	}
@@ -91,9 +85,8 @@ func (s *Service) bindClusterWorkspace(ctx context.Context, tx pgx.Tx, session s
 	if err != nil {
 		return err
 	}
-	payload["workspace"] = w.Workspace
-	if session.ProjectID != "" {
-		payload["scopeCwd"] = w.Path
+	if err := applyClusterWorkspace(session, w.Workspace, ephemeral, payload); err != nil {
+		return err
 	}
 	if w.AutoDirectory && !session.Worktree {
 		payload["createDirectory"] = true
@@ -114,4 +107,30 @@ func (s *Service) cancelClusterOpen(ctx context.Context, tx pgx.Tx, id string, n
 		s.publishAfter(ctx, changes)
 	}
 	return err
+}
+
+// A PVC worktree is created once, then reopened in place. The workspace
+// descriptor describes the execution directory, while scopeCwd authorizes
+// the directory the worker must enter before it creates a new worktree.
+func applyClusterWorkspace(s sessions.Session, w workspaces.Workspace, ephemeral bool, payload map[string]any) error {
+	scope := w.Path
+	if !ephemeral && s.Worktree {
+		expected, valid := contract.MachinePath(s.ExpectedWorktreePath, false)
+		cwd, ok := contract.MachinePath(s.Cwd, false)
+		if !valid || !ok || s.WorktreeSourceCwd != w.Path || (s.Cwd != w.Path && cwd != expected) {
+			return contract.NewProblem(409, "WORKSPACE_CHANGED", "Verify the original workspace and its assigned worktree before reopening this session.")
+		}
+		w.Path = expected
+		if cwd == expected {
+			scope = s.Cwd
+			delete(payload, "worktree")
+			delete(payload, "archiveWorktreeSource")
+			delete(payload, "locationMode")
+		}
+	}
+	payload["workspace"] = w
+	if s.ProjectID != "" {
+		payload["scopeCwd"] = scope
+	}
+	return nil
 }

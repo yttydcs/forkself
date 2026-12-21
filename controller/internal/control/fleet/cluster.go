@@ -137,13 +137,41 @@ func (r *Repository) PutManagedMachine(ctx context.Context, owner string, reques
 		if m.Kind != kind || m.MetadataVersion != request.ExpectedVersion {
 			return conflict("VERSION_CONFLICT", "Managed machine changed.")
 		}
-		if m.ClusterConfig != nil && (m.ClusterConfig.DeviceResourceID != request.Cluster.DeviceResourceID || m.ClusterConfig.Namespace != request.Cluster.Namespace) {
-			var active bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_cluster_workers WHERE cluster_id=$1 AND phase<>'deleted')`, m.ID).Scan(&active); err != nil {
-				return err
+		if current, next := m.ClusterConfig, request.Cluster; current != nil {
+			targetChanged := current.DeviceResourceID != next.DeviceResourceID || current.Namespace != next.Namespace
+			// Both platform and emptyDir use ephemeral storage. A PVC is scoped
+			// to the target cluster and namespace, even when its name is unchanged.
+			pvc := current.WorkspaceStorage == "pvc"
+			storageChanged := pvc != (next.WorkspaceStorage == "pvc") ||
+				pvc && (targetChanged || current.ExistingPVCName != next.ExistingPVCName)
+			if targetChanged || storageChanged {
+				var active bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_cluster_workers WHERE cluster_id=$1 AND phase<>'deleted')`, m.ID).Scan(&active); err != nil {
+					return err
+				}
+				if active && targetChanged {
+					return conflict("CLUSTER_WORKERS_ACTIVE", "Drain cluster workers before changing the device or namespace.")
+				}
+				if active {
+					return conflict("CLUSTER_WORKERS_ACTIVE", "Drain cluster workers before changing workspace storage.")
+				}
 			}
-			if active {
-				return conflict("CLUSTER_WORKERS_ACTIVE", "Drain cluster workers before changing the device or namespace.")
+			if storageChanged {
+				// Sessions may target a worker directly. Its machine row retains
+				// the cluster ID after the pod has been removed.
+				var inUse bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(
+                    SELECT FROM aib_cp_workspaces WHERE machine_id=$1 AND NOT deleted
+                ) OR EXISTS(
+                    SELECT FROM aib_cp_session_archives a JOIN aib_cp_sessions s ON s.id=a.session_id
+                    JOIN aib_cp_machines target ON target.id=s.machine_id
+                    WHERE a.native_only AND (s.machine_id=$1 OR target.cluster_id=$1)
+                )`, m.ID).Scan(&inUse); err != nil {
+					return err
+				}
+				if inUse {
+					return conflict("CLUSTER_STORAGE_IN_USE", "Workspaces or session archives depend on this storage. Create a new cluster or migrate the data before switching storage.")
+				}
 			}
 		}
 		if m.K8sNodeConfig != nil && (m.K8sNodeConfig.DeviceResourceID != request.Node.DeviceResourceID || m.K8sNodeConfig.Namespace != request.Node.Namespace) {
@@ -227,10 +255,25 @@ type Worker struct {
 	LastActiveAt       *time.Time `json:"lastActiveAt,omitempty"`
 	UpdatedAt          time.Time  `json:"updatedAt"`
 	busy               bool
-	liveSession        bool
+	liveSessionAt      *time.Time
 	enrollmentActive   bool
 	generation         int64
 	cipher             []byte
+}
+
+// Command staging (including account sync) may briefly prevent dispatch on a
+// healthy worker. It must not create fresh demand on every reconciliation.
+func (w Worker) blocked() bool {
+	return !w.Online || w.liveSessionAt != nil
+}
+
+func (w Worker) replaceable(now time.Time, ttl time.Duration) bool {
+	if w.liveSessionAt != nil {
+		// Heartbeats include idle sessions, so the machine's last_active_at
+		// can advance indefinitely. Only an online Node can archive a binding.
+		return w.Online && now.Sub(*w.liveSessionAt) >= ttl
+	}
+	return !w.Online && now.Sub(w.UpdatedAt) >= ttl
 }
 
 type WorkerTask struct {
@@ -249,6 +292,17 @@ type ReconcilePlan struct {
 	Remove          bool
 	DeleteStorage   bool
 }
+
+// DispatchableClusterOpens keeps capacity planning and dispatch on the same
+// budget and priority rules. Dispatch applies its batch limit after ordering.
+const DispatchableClusterOpens = `SELECT q.session_id,q.cluster_id,s.owner_id,s.project_id,s.workspace_id,s.harness_id,
+        s.meta#>>'{session,cwd}' AS cwd,coalesce(candidate.priority,-1) AS priority,q.queued_at,s.status,s.archived_at
+        FROM aib_cp_cluster_session_queue q JOIN aib_cp_sessions s ON s.id=q.session_id
+        LEFT JOIN LATERAL (
+          SELECT reason,priority FROM aib_cp_inbox_schedule i WHERE i.session_id=s.id
+          ORDER BY (reason<>''),priority,ord LIMIT 1
+        ) candidate ON true
+        WHERE coalesce(candidate.reason,aib_cp_budget_reason(s.id,'',false))=''`
 
 // BuildReconcilePlan writes provisioning intent before any relay or Kubernetes
 // calls. The caller can retry named tasks and later commit the lease outcome.
@@ -276,26 +330,52 @@ func (r *Repository) BuildReconcilePlan(ctx context.Context, lease ReconcileLeas
 		if err != nil {
 			return err
 		}
-		active := 0
+		active, blocked := 0, 0
 		for _, w := range workers {
 			if w.Phase == "ready" || w.Phase == "provisioning" && w.generation == lease.Generation && w.enrollmentActive {
 				active++
 			}
+			if w.Phase == "ready" && w.blocked() {
+				blocked++
+			}
 		}
+		// demand already includes assigned sessions. Only eligible queued
+		// opens need a free worker in addition to the blocked ones.
+		replace := 0
+		if !m.Revoked && demand > 0 && blocked > 0 {
+			var queued int
+			err := tx.QueryRow(ctx, `SELECT count(*) FROM (`+DispatchableClusterOpens+`) q
+				WHERE cluster_id=$1 AND archived_at IS NULL AND status='opening'`, m.ID).Scan(&queued)
+			if err != nil {
+				return err
+			}
+			if queued > 0 {
+				plan.Desired = min(config.MaxReplicas, max(plan.Desired, blocked+queued))
+				free := active - blocked
+				growth := max(0, config.MaxReplicas-active)
+				replace = max(0, queued-free-growth)
+			}
+		}
+		ttl := time.Duration(config.IdleTTLSeconds) * time.Second
 		for _, w := range workers {
+			scaleDown := active > plan.Desired && now.Sub(w.UpdatedAt) >= ttl
+			makeRoom := replace > 0 && w.replaceable(now, ttl)
 			switch {
-			case w.Phase == "ready" && !w.busy && (m.Revoked || active > plan.Desired && now.Sub(w.UpdatedAt) >= time.Duration(config.IdleTTLSeconds)*time.Second):
+			case w.Phase == "ready" && !w.busy && (m.Revoked || scaleDown || makeRoom):
+				if makeRoom {
+					replace--
+				}
 				active--
 				if err := drainWorker(ctx, tx, m.ID, w.WorkerID, now); err != nil {
 					return err
 				}
 				w.Phase = "draining"
-				if w.liveSession && !m.Revoked {
+				if w.liveSessionAt != nil && !m.Revoked {
 					plan.Reclaim = append(plan.Reclaim, w)
 					continue
 				}
 				plan.Workers = append(plan.Workers, WorkerTask{Worker: w, Remove: true})
-			case w.Phase == "draining" && !m.Revoked && (w.busy || w.liveSession):
+			case w.Phase == "draining" && !m.Revoked && (w.busy || w.liveSessionAt != nil):
 				if !w.busy {
 					plan.Reclaim = append(plan.Reclaim, w)
 				}
@@ -314,7 +394,8 @@ func (r *Repository) BuildReconcilePlan(ctx context.Context, lease ReconcileLeas
 				plan.Workers = append(plan.Workers, WorkerTask{Worker: w, EnrollmentToken: string(token)})
 			}
 		}
-		for active < plan.Desired {
+		// Draining and failed Pods still count until the relay confirms exit.
+		for slots := config.MaxReplicas - len(workers); slots > 0 && active < plan.Desired; slots-- {
 			task, err := r.provisionWorker(ctx, tx, m, lease.Generation, now)
 			if err != nil {
 				return err
@@ -353,11 +434,11 @@ func clusterWorkers(ctx context.Context, tx pgx.Tx, cluster string, now time.Tim
 	rows, err := tx.Query(ctx, `SELECT w.worker_id,coalesce(w.machine_id,''),w.pod_name,w.phase,w.generation,
         w.updated_at,m.last_active_at,greatest(w.updated_at,m.last_active_at) AS updated_at,w.enrollment_cipher,
         coalesce(NOT e.used AND e.expires_at>$2,false),
-        coalesce(NOT m.revoked AND m.last_seen>=$3,false),
+        coalesce(NOT m.revoked AND m.instance_id<>'' AND m.last_seen BETWEEN $3 AND $2+interval '1 second',false),
         (SELECT count(*) FROM aib_cp_sessions s WHERE s.worker_machine_id=w.machine_id
             AND s.archived_at IS NULL AND s.status IN ('opening','running','waiting_permission','closing')),
         EXISTS(SELECT 1 FROM aib_cp_commands c WHERE c.machine_id=w.machine_id AND c.result IS NULL AND NOT c.retired),
-		EXISTS(SELECT 1 FROM aib_cp_sessions s WHERE s.worker_machine_id=w.machine_id AND s.archived_at IS NULL
+		(SELECT max(s.updated_at) FROM aib_cp_sessions s WHERE s.worker_machine_id=w.machine_id AND s.archived_at IS NULL
 			AND s.status NOT IN('closed','error','interrupted') AND NOT coalesce((s.meta->>'hibernated')::boolean,false))
         FROM aib_cp_cluster_workers w LEFT JOIN aib_cp_machines m ON m.id=w.machine_id
         LEFT JOIN aib_cp_enrollments e ON e.token_hash=w.enrollment_hash
@@ -370,7 +451,7 @@ func clusterWorkers(ctx context.Context, tx pgx.Tx, cluster string, now time.Tim
 		var pendingCommand bool
 		err := row.Scan(&w.WorkerID, &w.MachineID, &w.PodName, &w.Phase, &w.generation,
 			&w.CreatedAt, &w.LastActiveAt, &w.UpdatedAt, &w.cipher, &w.enrollmentActive, &w.Online,
-			&w.ActiveSessionCount, &pendingCommand, &w.liveSession)
+			&w.ActiveSessionCount, &pendingCommand, &w.liveSessionAt)
 		w.busy = w.ActiveSessionCount > 0 || pendingCommand
 		return w, err
 	})

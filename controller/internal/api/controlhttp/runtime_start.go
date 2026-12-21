@@ -101,8 +101,8 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 			return 0, nil, problem(409, "MACHINE_OFFLINE", "The selected Node is offline.")
 		}
 		cluster := machine.Kind == "kubernetes_cluster"
-		if !availableHarness(machine, input.HarnessID) {
-			return 0, nil, problem(409, "HARNESS_UNAVAILABLE", "The Node has no available matching harness.")
+		if err := machine.CheckOpenHarness(input.HarnessID); err != nil {
+			return 0, nil, err
 		}
 		if input.ProjectID == "" {
 			if input.WorkspaceID != "" {

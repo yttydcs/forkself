@@ -57,6 +57,10 @@ type Inspection struct {
 	command                             Command
 }
 
+func (m Machine) CheckOpenHarness(id string) error {
+	return supportsHarness(m, id, "open")
+}
+
 func supportsHarness(m Machine, id string, purpose string) error {
 	for _, h := range m.Harnesses {
 		if h.ID == id && h.Available {
