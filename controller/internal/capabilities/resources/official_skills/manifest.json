@@ -30,7 +30,7 @@
       "key": "official-skill:team-management",
       "slug": "team-management",
       "name": "组织项目协作",
-      "description": "用户授权组织多人协作、分配职责或建立长期角色时使用。按交付需要选择已有会话、临时会话或常驻角色。",
+      "description": "用户委托组织团队、分配职责、长期维护或改进协作流程时使用。按需复用会话和分身，主动发现重复劳动、等待和返工，验证脚本或分工调整能否改善交付。",
       "path": "skills/team-management",
       "files": [
         "SKILL.md"

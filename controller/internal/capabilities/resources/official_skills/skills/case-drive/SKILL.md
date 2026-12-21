@@ -11,6 +11,8 @@ description: 用户明确选择用 Case 推进工作时，创建或继续项目�
 
 ## 接住目标
 
+要让有协作权限的项目分身长期担任负责人，创建 Case 时用 `--owner-resident ROLE_ID` 替换下方示例中的 `--owner-session SELF_ID`。已有 Case 可执行 `forkself case assign-owner CASE_ID --owner-resident ROLE_ID`。分身开启新对话后，新会话继续负责该 Case。直接指定的负责人会话、执行任务和复查任务保持原指派。
+
 先执行 `forkself status` 和 `forkself case list --limit 25`，确认项目、当前 Session 和已有事项。按需用 `--query` 搜索或用 `--after` 翻页。用户给出 Case ID 或收到事项通知时，直接读 `forkself case summary CASE_ID`，核对目标和当前责任人。明确属于同一目标才复用。已有负责人时处理自己的职责，勿擅自接管。暂停、取消、结案或已改派时尊重当前状态。
 
 新需求在动工前执行 `forkself case create --title "标题" --objective "目标和验收条件" --owner-session SELF_ID`，从返回值保存真实 ID。把首个可验收结果登记为 Task，明确谁接手。开工后向用户简报 Case ID 和下一项可验证结果。若项目未绑定、命令不可用或没有权限，说明具体阻碍，不把本地待办当成平台记录。
@@ -20,7 +22,7 @@ Case、任务和复查问题的标题会直接显示在看板上。用一句短�
 ## 按需协作
 
 - 自行决定如何拆分。小事可由负责人自领一项任务。需要并行、独立测试或审查时，先检查 `forkself case budget` 和当前参与者。优先复用合适的 Session，不强制建立固定团队，不擅自加预算。
-- 确实需要新会话时，用 `forkself session start --harness HARNESS --title "职责" --prompt "说明 Case ID、范围、验收与返回方式" --watch=true`。沿用用户指定的模型和设置，必要时显式传 `--model` 和 `--option`。把此角色需要的命令和边界告诉接收者，它未必继承本技能。明确写入范围，避免并发改同一文件。先记录返回的会话 ID，再完成分派，勿让父子互等。
+- 确实需要新会话时，用 `forkself session start --harness HARNESS --title "职责" --prompt "说明 Case ID、范围、验收与返回方式" --watch=true`。沿用用户指定的模型和设置，必要时显式传 `--model` 和 `--option`。新会话未必继承本技能，请交代完成任务所需的命令和操作边界。明确写入范围，避免并发改同一文件。先记录返回的会话 ID，再完成分派，勿让父子互等。
 - 负责人用 `forkself task create --case CASE_ID --title "成果" --acceptance "如何验证" --assign EXEC_ID`。有独立复查要求时在**创建任务时**加 `--review REVIEW_SESSION_ID` 或 `--test TEST_SESSION_ID`，值用对应的 Session ID。执行者不能自审。之前发现问题的会话应继续承担对应复查。不能靠提醒消息代替正式指派。
 - 创建任务时，用 `--depends-on T1,T2` 登记它必须依赖的任务。例如集成要用到两项开发成果，即使两项都已完成，也要保留这两条依赖。可以独立完成的任务不用连线。前置任务未完成时省略 `--assign`。就绪后用 `forkself task assign TASK_ID --case CASE_ID --session EXEC_ID` 或由执行者 `forkself task claim TASK_ID --case CASE_ID`。不要只建卡就等待系统猜测负责人。
 

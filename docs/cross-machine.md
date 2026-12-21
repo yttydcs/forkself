@@ -23,6 +23,14 @@ Child sessions inherit the project's current logical workspace (`logicalWorkspac
 
 **First use does not clone Git repositories or copy files.** A remote session can inspect its environment, check out code or receive just the files it needs.
 
+## Session hibernation and workspace recovery
+
+- **Persistent volume (PVC).** Each session archive contains native history and resume metadata. The replacement worker mounts the same volume and uses the latest files, even when resuming from an older archive that also contains workspace files. The 16 MiB workspace file limit does not apply to files on the volume. Back up the volume separately.
+- **Platform archives (ephemeral storage).** The platform includes workspace files in the archive to recover them after the container exits. Regular workspace files have a combined limit of 16 MiB before compression. Only archives containing a workspace are eligible for a rebuild.
+- Native-only archives allow up to 64 MiB compressed. Archives that include a workspace allow up to 32 MiB compressed. The combined extracted contents in either mode must fit within 64 MiB. A single native history file can use the remaining extracted budget after metadata and other files. Large histories can still prevent hibernation. If an archive fails, keep the worker until you have verified backups of the native history and workspace.
+
+Back up the database and retain existing workers before upgrading. Each session picks up the new policy on its next open. Before replacing a volume, migrate the data and verify its bindings. If workspaces or native-only archives still depend on the old storage, use a new cluster for the new volume.
+
 ## Check out code explicitly
 
 Run `forkself workspace checkout` in the target's empty main workspace to initialize the project's configured repository manifest and default branches. The command refuses missing manifests, nonempty directories, existing checkouts and isolated session worktrees. Existing manual bindings and managed checkout settings remain in effect.
