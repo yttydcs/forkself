@@ -22,6 +22,10 @@ func (workAccessFixture) CheckWorkWorkspaceTx(_ context.Context, _ pgx.Tx, _ Act
 	return forbidden()
 }
 
+func (workAccessFixture) WorkResidentSessionTx(_ context.Context, _ pgx.Tx, _ Actor, _, _ string) (string, error) {
+	return "", forbidden()
+}
+
 func (workAccessFixture) CheckWorkSessionTx(_ context.Context, _ pgx.Tx, _ Actor, _, id string) error {
 	if id == "foreign" {
 		return forbidden()

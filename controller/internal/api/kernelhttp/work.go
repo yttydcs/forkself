@@ -331,7 +331,7 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 				return 0, nil, e
 			}
 		}
-		if a.Runtime && startsWorkTurn(input, a.SessionID) {
+		if a.Runtime && startsWorkTurn(input, a.SessionID, detail.Case.OwnerSessionID) {
 			if e = h.Sessions.AttachWorkTurnTx(ctx, tx, a.SessionID, detail.Case.ID); e != nil {
 				return 0, nil, e
 			}
@@ -347,12 +347,12 @@ func (h WorkHandler) dispatchWork(r *http.Request, op string, b []byte) (int, an
 
 // A foreground conversation can begin work without first receiving a Case
 // notification. Charge its turn before it can delegate to another session.
-func startsWorkTurn(input any, session string) bool {
+func startsWorkTurn(input any, session, ownerSession string) bool {
 	switch x := input.(type) {
 	case *k.WorkCreate:
 		return true
 	case *k.WorkManage:
-		return x.Action == "join" || x.Action == "assign_owner" && x.SessionID == session
+		return x.Action == "join" || x.Action == "assign_owner" && ownerSession == session
 	case *k.WorkTaskCreate:
 		return x.AssigneeSessionID == session
 	case *k.WorkTaskManage:

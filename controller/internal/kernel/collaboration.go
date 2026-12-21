@@ -15,7 +15,7 @@ import (
 var CollaborationSchema string
 
 const caseFields = `select c.created_by,c.id,c.project_id,c.title,c.objective,c.priority,c.max_sessions,c.status,c.version,
- coalesce(c.owner_session_id,''),coalesce(c.source_session_id,''),coalesce(c.workspace_id,''),coalesce(c.parent_case_id,''),`
+ coalesce(c.owner_session_id,''),coalesce(c.owner_resident_id,''),coalesce(c.source_session_id,''),coalesce(c.workspace_id,''),coalesce(c.parent_case_id,''),`
 
 const boardSelect = caseFields + `
  array(select session_id from aib_work_sessions where case_id=c.id order by joined_at,session_id),` + boardTotals
@@ -194,7 +194,8 @@ type workNotice struct {
 
 func (w *workChange) record(kind, subject string, input any, notices map[string]workNotice) error {
 	c := w.Case
-	if e := w.exec(`update aib_work_cases set version=$2,status=$3,owner_session_id=nullif($4,''),priority=$5,max_sessions=$6,updated_at=clock_timestamp() where id=$1`, c.ID, c.Version+1, c.Status, c.OwnerSessionID, c.Priority, c.MaxSessions); e != nil {
+	if e := w.exec(`update aib_work_cases set version=$2,status=$3,owner_session_id=nullif($4,''),priority=$5,max_sessions=$6,
+ owner_resident_id=nullif($7,''),updated_at=clock_timestamp() where id=$1`, c.ID, c.Version+1, c.Status, c.OwnerSessionID, c.Priority, c.MaxSessions, c.OwnerResidentID); e != nil {
 		return e
 	}
 	if e := w.exec(`insert into aib_work_events(case_id,seq,actor_user_id,actor_session_id,kind,subject_id,payload)
@@ -263,7 +264,16 @@ func (s Collaboration) CreateTx(ctx context.Context, tx pgx.Tx, a Actor, in Work
 	if !workText(in.Title, 256) || !workText(in.Objective, 32000) {
 		return BoardDetail{}, invalid("Case needs a title and objective")
 	}
-	if in.OwnerSessionID == "" {
+	if in.OwnerResidentID != "" {
+		if in.OwnerSessionID != "" {
+			return BoardDetail{}, invalid("Choose a session or a resident owner, not both")
+		}
+		session, e := s.Access.WorkResidentSessionTx(ctx, tx, a, in.ProjectID, in.OwnerResidentID)
+		if e != nil {
+			return BoardDetail{}, e
+		}
+		in.OwnerSessionID = session
+	} else if in.OwnerSessionID == "" {
 		in.OwnerSessionID = a.SessionID
 	}
 	if _, e := s.authorize(ctx, tx, a, in.ProjectID, []string{in.OwnerSessionID}); e != nil {
@@ -283,7 +293,7 @@ func (s Collaboration) CreateTx(ctx context.Context, tx pgx.Tx, a Actor, in Work
 			return BoardDetail{}, conflict("Parent case is not active")
 		}
 	}
-	c := BoardCase{ID: newID("case_"), Priority: in.Priority, MaxSessions: *in.MaxSessions, OwnerSessionID: in.OwnerSessionID, Status: "open"}
+	c := BoardCase{ID: newID("case_"), Priority: in.Priority, MaxSessions: *in.MaxSessions, OwnerSessionID: in.OwnerSessionID, OwnerResidentID: in.OwnerResidentID, Status: "open"}
 	if c.OwnerSessionID != "" {
 		c.Status = "active"
 	}
@@ -304,6 +314,20 @@ func (s Collaboration) CreateTx(ctx context.Context, tx pgx.Tx, a Actor, in Work
 }
 
 func (s Collaboration) ManageTx(ctx context.Context, tx pgx.Tx, a Actor, id string, in WorkManage) (BoardDetail, error) {
+	if in.OwnerResidentID != "" {
+		if in.Action != "assign_owner" || in.SessionID != "" {
+			return BoardDetail{}, invalid("Use ownerResidentId only for assigning a resident instead of a session")
+		}
+		var project string
+		if e := tx.QueryRow(ctx, `select project_id from aib_work_cases where id=$1`, id).Scan(&project); e != nil {
+			return BoardDetail{}, workMissing(e)
+		}
+		session, e := s.Access.WorkResidentSessionTx(ctx, tx, a, project, in.OwnerResidentID)
+		if e != nil {
+			return BoardDetail{}, e
+		}
+		in.SessionID = session
+	}
 	w, e := s.lock(ctx, tx, a, id, in.SessionID)
 	if e != nil {
 		return BoardDetail{}, e
@@ -360,12 +384,8 @@ func (s Collaboration) ManageTx(ctx context.Context, tx pgx.Tx, a Actor, id stri
 			return BoardDetail{}, e
 		}
 		if in.Action == "assign_owner" || in.Action == "join" && c.OwnerSessionID == "" {
-			if e = w.exec(`update aib_work_notices set status='superseded' where case_id=$1 and kind in ('owner_assigned','dependencies_ready','task_completed','task_turn_failed') and status in ('pending','sent')`, id); e != nil {
+			if e = w.assignOwner(in.SessionID, in.OwnerResidentID); e != nil {
 				return BoardDetail{}, e
-			}
-			c.OwnerSessionID = in.SessionID
-			if c.Status == "open" {
-				c.Status = "active"
 			}
 			if c.OwnerSessionID != a.SessionID {
 				notices[c.OwnerSessionID] = workNotice{kind: "owner_assigned", payload: in}

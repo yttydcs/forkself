@@ -62,6 +62,22 @@ const eligibleWorkSession = `s.archived_at IS NULL AND s.status NOT IN ('closed'
  AND s.meta#>>'{session,caseExecution,caseId}' IS NULL
  AND (s.meta->'automationScopes' IS NULL OR (s.meta->'automationScopes') ? 'sessions')`
 
+func (p *casePorts) WorkResidentSessionTx(ctx context.Context, tx pgx.Tx, a kernel.Actor, project, resident string) (string, error) {
+	if !contract.EntityID(resident).Valid() {
+		return "", contract.NewProblem(400, "INVALID_ARGUMENT", "Choose a valid project role.")
+	}
+	// The shared lock keeps the role assignment stable through the Case commit.
+	var id string
+	err := tx.QueryRow(ctx, `SELECT s.id FROM aib_cp_resident_agents r JOIN aib_cp_sessions s
+ ON s.id=r.active_session_id AND s.resident_id=r.id AND s.resident_epoch=r.epoch AND s.project_id=r.project_id AND s.owner_id=r.owner_id
+ WHERE r.id=$1 AND r.owner_id=$2 AND r.project_id=$3 AND r.record->>'scope'='project' AND r.record->>'enabled'='true'
+ AND `+eligibleWorkSession+` FOR SHARE OF r`, resident, a.UserID, project).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", contract.NewProblem(422, "WORK_RESIDENT_UNAVAILABLE", "Choose an enabled project role you own with an active conversation available for Case work.")
+	}
+	return id, err
+}
+
 func (p *casePorts) CheckWorkSessionTx(ctx context.Context, tx pgx.Tx, a kernel.Actor, project, id string) error {
 	// Project membership alone cannot grant control of another user's conversations.
 	var valid bool

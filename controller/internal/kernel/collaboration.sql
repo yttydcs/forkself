@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS aib_work_cases (
     FOREIGN KEY (project_id,parent_case_id) REFERENCES aib_work_cases(project_id,id)
 );
 CREATE INDEX IF NOT EXISTS aib_work_board ON aib_work_cases(project_id,updated_at DESC);
+ALTER TABLE aib_work_cases ADD COLUMN IF NOT EXISTS owner_resident_id text;
+CREATE INDEX IF NOT EXISTS aib_work_resident_owners ON aib_work_cases(owner_resident_id,id)
+    WHERE owner_resident_id IS NOT NULL AND status IN ('open','active','paused');
 
 CREATE TABLE IF NOT EXISTS aib_work_sessions (
     case_id text NOT NULL REFERENCES aib_work_cases(id),

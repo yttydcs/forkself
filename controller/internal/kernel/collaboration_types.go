@@ -12,6 +12,7 @@ import (
 type CollaborationAccess interface {
 	AuthorizeWorkTx(ctx context.Context, tx pgx.Tx, a Actor, projectID string, write bool) (admin bool, err error)
 	CheckWorkSessionTx(ctx context.Context, tx pgx.Tx, a Actor, projectID, sessionID string) error
+	WorkResidentSessionTx(ctx context.Context, tx pgx.Tx, a Actor, projectID, residentID string) (string, error)
 	CheckWorkWorkspaceTx(ctx context.Context, tx pgx.Tx, a Actor, projectID, workspaceID string) error
 }
 
@@ -32,17 +33,19 @@ type WorkEvent struct {
 }
 
 type WorkCreate struct {
-	ProjectID      string `json:"projectId,omitempty"`
-	Title          string `json:"title"`
-	Objective      string `json:"objective"`
-	WorkspaceID    string `json:"workspaceId,omitempty"`
-	OwnerSessionID string `json:"ownerSessionId,omitempty"`
-	Priority       string `json:"priority,omitempty"`
-	MaxSessions    *int   `json:"maxSessions,omitempty"`
-	ParentCaseID   string `json:"parentCaseId,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+	Title           string `json:"title"`
+	Objective       string `json:"objective"`
+	WorkspaceID     string `json:"workspaceId,omitempty"`
+	OwnerSessionID  string `json:"ownerSessionId,omitempty"`
+	OwnerResidentID string `json:"ownerResidentId,omitempty"`
+	Priority        string `json:"priority,omitempty"`
+	MaxSessions     *int   `json:"maxSessions,omitempty"`
+	ParentCaseID    string `json:"parentCaseId,omitempty"`
 }
 
 type WorkManage struct {
+	OwnerResidentID string `json:"ownerResidentId,omitempty"`
 	Action          string `json:"action"`
 	ExpectedVersion int64  `json:"expectedVersion"`
 	Priority        string `json:"priority,omitempty"`
@@ -109,6 +112,7 @@ type BoardCase struct {
 	Status          string    `json:"status"`
 	Version         int64     `json:"version"`
 	OwnerSessionID  string    `json:"ownerSessionId,omitempty"`
+	OwnerResidentID string    `json:"ownerResidentId,omitempty"`
 	SourceSessionID string    `json:"sourceSessionId,omitempty"`
 	WorkspaceID     string    `json:"workspaceId,omitempty"`
 	ParentCaseID    string    `json:"parentCaseId,omitempty"`
