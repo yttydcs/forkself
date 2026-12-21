@@ -30,6 +30,7 @@ export type UseShellViewPropsParams =
     | 'handoffTarget'
   > & {
     workspaceRef: MutableRefObject<WorkspaceState>
+    handleSetResidentManagement: NonNullable<RailSharedProps['onSetResidentManagement']>
     platformError: string | null
     unreadSessionIds: ReadonlySet<string>
     selected: Resource | undefined
@@ -74,7 +75,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     setMemoryFocusTarget, setScriptsFocusTarget, open, exitPopoutToWorkspace,
     popoutSession, openOrFocusSplitTable, openHarnesses, popoutRemote, newRemoteTerminal,
     reconnectRemoteTerminal, startFromPane, resumeOnlyFromPane, handleOpenResidentAgent,
-    handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
+    handleOpenCreateResidentAgent, handleOpenEditResidentAgent, handleSetResidentManagement, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, setDeleteSessionTarget,
     setPurgeArchivedTargets, handleBootstrapProjectResidentTeam,
     markReadThrough, handleOpenReference,
@@ -112,6 +113,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     error: Boolean(platformError),
     onOpen: open,
     onOpenResidentAgent: !api.hasLegacyCredential ? (agent: ResidentAgent, placement?: OpenPlacement) => void handleOpenResidentAgent(agent, placement) : undefined,
+    onSetResidentManagement: !api.hasLegacyCredential ? handleSetResidentManagement : undefined,
     onCreateResidentAgent: !api.hasLegacyCredential ? handleOpenCreateResidentAgent : undefined,
     onEditResidentAgent: !api.hasLegacyCredential ? handleOpenEditResidentAgent : undefined,
     onRolloverResidentAgent: !api.hasLegacyCredential ? (agent: ResidentAgent) => setRolloverAgentTarget(agent) : undefined,
@@ -133,7 +135,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
   }), [
     remote, startWorkspaceDrag, api, machines, allSessions, residentAgents,
     unreadSessionIds, projects, selected, platformError, open,
-    handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent,
+    handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent, handleSetResidentManagement,
     setRolloverAgentTarget, handleToggleResidentAgentEnabled, setDeleteAgentTarget,
     popoutSession, canControlSession, archiveSession, unarchiveSession,
     setDeleteSessionTarget, setPurgeArchivedTargets, setHandoffTarget,

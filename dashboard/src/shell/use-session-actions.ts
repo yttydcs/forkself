@@ -682,11 +682,11 @@ export function useSessionActions({
       closeDeletedSessionViews(result.deletedIds)
       await refreshPlatform().catch(() => {})
       if (result.deletedCount > 0 && result.skippedCount > 0) {
-        toast.success(`已清空 ${result.deletedCount} 条已归档会话（另有 ${result.skippedCount} 条因存在未归档子会话或常驻绑定而保留）。`)
+        toast.success(`已清空 ${result.deletedCount} 条已归档会话（另有 ${result.skippedCount} 条因存在未归档子会话或分身绑定而保留）。`)
       } else if (result.deletedCount > 0) {
         toast.success(`已清空 ${result.deletedCount} 条已归档会话。`)
       } else if (result.skippedCount > 0) {
-        toast.info(`当前 ${result.skippedCount} 条已归档会话因存在未归档子会话或常驻绑定暂不可删除。`)
+        toast.info(`当前 ${result.skippedCount} 条已归档会话因存在未归档子会话或分身绑定暂不可删除。`)
       } else {
         toast.info('当前没有可清空的已归档会话。')
       }

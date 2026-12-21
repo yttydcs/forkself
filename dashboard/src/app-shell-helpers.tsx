@@ -38,8 +38,8 @@ export function AppDangerConfirmDialogs({
     <>
       <ConfirmDialog
         open={Boolean(deleteAgentTarget)}
-        title={deleteAgentTarget ? `移除常驻槽位「${deleteAgentTarget.name}」？` : '移除常驻槽位？'}
-        description="移除后将归档其当前活跃会话、暂停指向该节点的消息路由目标，并将其直接下级节点自动上移一级。"
+        title={deleteAgentTarget ? `移除分身「${deleteAgentTarget.name}」？` : '移除分身？'}
+        description="移除前请先关闭分身当前的对话，并将它负责的 Case 改派或结案。移除后，发给这个分身的消息将停止投递。"
         confirmLabel="确认移除"
         busyLabel="移除中…"
         variant="danger"
@@ -65,7 +65,7 @@ export function AppDangerConfirmDialogs({
         title="清空已归档会话？"
         description={
           purgeArchivedTargets && purgeArchivedTargets.length > 0
-            ? `将永久删除当前账号下 ${purgeArchivedTargets.length} 条可清理的已归档会话及其记录与分享链接，且无法恢复（绑定活跃常驻节点或仍有未归档子会话的条目会自动跳过）。`
+            ? `将永久删除当前账号下 ${purgeArchivedTargets.length} 条可清理的已归档会话及其记录与分享链接，且无法恢复（分身正在使用的会话或仍有未归档子会话的条目会自动跳过）。`
             : '将永久删除当前账号下所有可清理的已归档会话，且无法恢复。'
         }
         confirmLabel="确认清空"

@@ -1,11 +1,13 @@
 import { Component, createRef, memo, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, LayoutDashboard, MessageSquare, Monitor, Network, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Clock, Columns2, ExternalLink, FolderKanban, LayoutDashboard, MessageSquare, Monitor, Network, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
 import { residentAgentRoleKindLabels } from './types'
 import type { OpenPlacement, Resource } from './workspace-state'
-import { ActionMenu, Button, ContextMenu, statusNames } from './ui'
+import { ActionMenu, Button, ContextMenu, Modal, statusNames } from './ui'
+import { ProjectTimers } from './project-timers'
+import { ResidentManagementDialog } from './resident-management-dialog'
 import type { ActionMenuItem } from './ui'
 import { canCreateProjectSession, canManageProject } from './composer-helpers'
 import { isBusySession, terminalStatuses } from './session-state'
@@ -21,6 +23,7 @@ import { buildAccountViewScope } from './workspace-window-sync'
 import { useWorkspaceFilters } from './use-workspace-filters'
 import { MachineIcon } from './machine-icon'
 import { NavTree, NavTreeItem } from './nav-tree'
+import { currentResidentSession } from './resident-agent-helpers'
 import { buildResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
 import type { ResidentAgentTreeNode } from './resident-agent-modal'
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, RailSearch, useRailResize } from './section-rail'
@@ -42,7 +45,8 @@ type Props = {
   onCollapse?: () => void
   onOpen: (resource: Resource, placement?: OpenPlacement) => void
   onOpenResidentAgent?: (agent: ResidentAgent, placement?: OpenPlacement) => void
-  onCreateResidentAgent?: (params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }) => void
+  onCreateResidentAgent?: (params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string; bindSession?: Session }) => void
+  onSetResidentManagement?: (sessionId: string, enabled: boolean) => Promise<void>
   onEditResidentAgent?: (agent: ResidentAgent) => void
   onRolloverResidentAgent?: (agent: ResidentAgent) => void
   onToggleResidentAgentEnabled?: (agent: ResidentAgent, enabled: boolean) => void
@@ -172,6 +176,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   onOpen,
   onOpenResidentAgent,
   onCreateResidentAgent,
+  onSetResidentManagement,
   onEditResidentAgent,
   onRolloverResidentAgent,
   onToggleResidentAgentEnabled,
@@ -193,6 +198,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   const { projects: showProjects, machines: showMachines, archived: showArchived } = filters
   const [folded, setFolded] = useState<Set<string>>(new Set())
   const [foldedProjects, setFoldedProjects] = useState<Set<string>>(new Set())
+  const [managementTarget, setManagementTarget] = useState<Session | null>(null)
+  const [personalTimersOpen, setPersonalTimersOpen] = useState(false)
   const [foldedResidentGroups, setFoldedResidentGroups] = useState<Set<string>>(new Set())
   const [foldedAgents, setFoldedAgents] = useState<Set<string>>(new Set())
   const [expandedIdleParents, setExpandedIdleParents] = useState<Set<string>>(new Set())
@@ -219,6 +226,10 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   const visibleMachines = machines.filter((machine) => !machine.revoked)
   const machineMap = new Map(visibleMachines.map((item) => [item.id, item]))
   const allSessionsById = new Map(sessions.map((item) => [item.id, item]))
+  const managementSession = managementTarget && allSessionsById.get(managementTarget.id)
+  const managementChanged = !managementSession || managementSession.ownerId !== user?.id ||
+    managementSession.residentAgentId !== managementTarget?.residentAgentId ||
+    Boolean(managementSession.residentManagement) !== Boolean(managementTarget?.residentManagement)
 
   // A project session can arrive before its project list refresh. Keep its ownership intact.
   const projectGroupId = (session: Session) => showProjects && session.projectId !== 'personal' ? session.projectId : undefined
@@ -281,6 +292,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   const isSiteAdmin = Boolean(user?.isSiteAdmin)
   const systemAgents = !isLegacy && isSiteAdmin ? residentAgents.filter((agent) => agent.scope === 'system') : []
   const personalAgents = !isLegacy ? residentAgents.filter((agent) => agent.scope === 'personal') : []
+  const agentsById = new Map(residentAgents.map(agent => [agent.id, agent]))
   const projectAgentsByProject = new Map<string, ResidentAgent[]>()
   if (!isLegacy) {
     for (const agent of residentAgents) {
@@ -300,6 +312,13 @@ export const WorkspaceRail = memo(function WorkspaceRail({
 
   // Align each ResidentAgent with any live unarchived session carrying residentAgentId
   // (e.g., lazily spawned by backend message routes or rolled over remotely before residentAgents refreshes).
+  const residentHistory = new Map<string, Session[]>()
+  for (const s of allSessionsById.values()) {
+    if (!s.residentAgentId) continue
+    const list = residentHistory.get(s.residentAgentId) ?? []
+    list.push(s)
+    residentHistory.set(s.residentAgentId, list)
+  }
   const liveSessionsByResidentId = new Map<string, Session[]>()
   for (const session of activeSessions) {
     if (!session.residentAgentId) continue
@@ -318,14 +337,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
       return b.updatedAt.localeCompare(a.updatedAt)
     })[0]
     const configuredSession = agent.activeSessionId ? allSessionsById.get(agent.activeSessionId) : undefined
-    const configuredUnarchived = configuredSession && !configuredSession.archivedAt ? configuredSession : undefined
-    const preferLive = Boolean(
-      newestLive &&
-        (!agent.activeSessionId ||
-          !configuredUnarchived ||
-          (newestLive.residentEpoch ?? 0) >= agent.epoch),
-    )
-    const resolvedSession = preferLive ? newestLive : configuredUnarchived
+    const resolvedSession = currentResidentSession(agent, configuredSession, newestLive)
     const resolvedSessionId = resolvedSession?.id ?? agent.activeSessionId
     const resolvedEpoch = Math.max(agent.epoch, resolvedSession?.residentEpoch ?? 0)
     effectiveSessionByAgentId.set(agent.id, {
@@ -404,7 +416,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     !isLegacy &&
     Boolean(user) &&
     (hasQuery
-      ? personalAgentTree.length > 0 || '个人常驻管家'.includes(query)
+      ? personalAgentTree.length > 0 || '我的分身'.includes(query)
       : personalAgents.length > 0 || Boolean(onCreateResidentAgent))
 
   const unresolvedSessions = activeSessions.filter((session) => {
@@ -522,6 +534,34 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     }
   }
 
+  function canSetResident(session: Session, canControl: boolean): boolean {
+    if (!canControl || isLegacy || !user || (session.ownerId && session.ownerId !== user.id)) return false
+    if (session.shared || session.sharedAccess || session.residentManagementRestricted || session.residentScope === 'system') return false
+    if (session.caseId || session.caseRole || session.archivedAt || terminalStatuses.has(session.status) || session.status === 'closing') return false
+    const machine = machineMap.get(session.machineId)
+    if (!machine || machine.kind === 'kubernetes_cluster' || (machine.ownerId && machine.ownerId !== user.id)) return false
+    return !session.projectId || canManageProject(projectMap.get(session.projectId)?.myRole)
+  }
+
+  function residentManagementItems(session: Session, eligible: boolean): ActionMenuItem[] {
+    if (!onSetResidentManagement || isLegacy || !user || session.ownerId !== user.id) return []
+    const enabled = !session.residentManagement
+    // Owners must still be able to revoke after a project, role or device changes.
+    if (enabled && !eligible) return []
+    if (enabled && session.residentAgentId) {
+      const agent = agentsById.get(session.residentAgentId)
+      if (!agent?.enabled || agent.ownerId !== user.id || agent.scope === 'system' ||
+        agent.activeSessionId !== session.id || agent.automationScopes !== undefined ||
+        session.parentSessionId || session.delegationDepth) return []
+    }
+    return [{
+      id: 'resident-management',
+      label: enabled ? '允许管理分身…' : '撤销分身管理权限',
+      icon: <Shield size={13} />,
+      onSelect: () => setManagementTarget(session),
+    }]
+  }
+
   function residentAgentMenuItems(agent: ResidentAgent): ActionMenuItem[] {
     const canManage = canManageResidentAgent(agent)
     const canOpen = Boolean(onOpenResidentAgent || agent.activeSessionId)
@@ -548,7 +588,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           ...(onEditResidentAgent
             ? [{
                 id: 'edit',
-                label: '配置职责与值班',
+                label: '配置分身',
                 icon: <Pencil size={13} />,
                 dividerBefore: openItems.length > 0,
                 onSelect: () => onEditResidentAgent(agent),
@@ -557,7 +597,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           ...(onRolloverResidentAgent
             ? [{
                 id: 'rollover',
-                label: '换新上下文',
+                label: '开启新对话',
                 icon: <RefreshCw size={13} />,
                 onSelect: () => onRolloverResidentAgent(agent),
               }]
@@ -573,7 +613,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           ...(onDeleteResidentAgent
             ? [{
                 id: 'delete',
-                label: '移除常驻职责',
+                label: '移除分身',
                 icon: <Trash2 size={13} />,
                 danger: true,
                 dividerBefore: true,
@@ -581,7 +621,25 @@ export const WorkspaceRail = memo(function WorkspaceRail({
               }]
             : []),
         ]
-    return [...openItems, ...manageItems]
+    const current = effectiveSessionByAgentId.get(agent.id)
+    const currentId = current?.sessionId
+    const history = (residentHistory.get(agent.id) ?? []).filter(s => s.id !== currentId)
+      .sort((a, b) => (b.residentEpoch ?? 0) - (a.residentEpoch ?? 0))
+    if (history.length) openItems.push({
+      id: 'history',
+      label: '历史对话',
+      icon: <Archive size={13} />,
+      children: history.map(s => ({
+        id: s.id,
+        label: `第 ${s.residentEpoch ?? '?'} 次 · ${s.createdAt.slice(0, 10)} · ${s.title}`,
+        onSelect: () => onOpen({ kind: 'session', sessionId: s.id }),
+      })),
+    })
+    const session = current?.session
+    const managementItems = session?.residentAgentId === agent.id
+      ? residentManagementItems(session, canSetResident(session, canControlSession?.(session) ?? true))
+      : []
+    return [...openItems, ...managementItems, ...manageItems]
   }
 
   function renderResidentAgentNode(node: ResidentAgentTreeNode, keyPrefix: string): ReactNode {
@@ -616,7 +674,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const descId = `${statusId}-${keyPrefix}-agent-${encodeURIComponent(agent.id)}`
     const menuItems = residentAgentMenuItems(agent)
     const isCircuitBroken = Boolean(agent.circuitBroken || activeSession?.circuitBroken)
-    const statusSummary = isCircuitBroken
+    const accountHeld = activeSession?.accountFailureHold && activeSession.status === 'idle'
+    const statusSummary = accountHeld ? '账号受限' : isCircuitBroken
       ? '已熔断'
       : isHibernated
         ? '休眠'
@@ -643,14 +702,14 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         expandToggleDisabled={hasQuery}
         expandLabel={hasNested ? `${isExpanded ? '收起' : '展开'} ${agent.name}` : undefined}
         onToggle={hasNested ? () => toggleAgentNode(agent.id) : undefined}
-        groupLabel={hasNested ? `${agent.name} 的下级节点与子会话` : undefined}
+        groupLabel={hasNested ? `${agent.name} 的下级分身与子会话` : undefined}
         meta={
           <>
-            {activeSession ? <SessionActivity status={activeSession.status} unread={unread} tooltip={false} /> : null}
-            {isCircuitBroken ? (
+            {activeSession ? <SessionActivity status={activeSession.status} accountFailureHold={accountHeld} unread={unread} tooltip={false} /> : null}
+            {isCircuitBroken && !accountHeld ? (
               <span className="resident-alert-tag is-broken">已熔断</span>
             ) : null}
-            {agent.enabled && isHibernated && !isCircuitBroken ? (
+            {agent.enabled && isHibernated && !isCircuitBroken && !accountHeld ? (
               <span className="resident-hibernated-tag" aria-hidden="true">休眠</span>
             ) : null}
             {!agent.enabled ? <span className="resident-paused-tag" aria-hidden="true">已暂停</span> : null}
@@ -781,9 +840,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         groupLabel={hasChildren ? `${session.title} 的子会话` : undefined}
         meta={
           <>
-            <SessionActivity status={session.status} unread={unread} tooltip={false} />
+            <SessionActivity status={session.status} accountFailureHold={session.accountFailureHold} unread={unread} tooltip={false} />
             {hasChildren ? <span className="nav-tree-count" aria-hidden="true">{children.length}</span> : null}
-            <span className="sr-only" id={descId}>状态：{statusNames[session.status]}{unread ? ' · 有未读结果' : ''}</span>
+            <span className="sr-only" id={descId}>状态：{session.accountFailureHold && session.status === 'idle' ? '账号受限' : statusNames[session.status]}{unread ? ' · 有未读结果' : ''}</span>
           </>
         }
         actions={
@@ -813,6 +872,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
 
   function sessionMenuItems(session: Session): ActionMenuItem[] {
     const canControl = canControlSession ? canControlSession(session) : true
+    const eligible = canSetResident(session, canControl)
     const archiveItems: ActionMenuItem[] = !canControl
       ? []
       : session.archivedAt
@@ -838,6 +898,13 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           }] : [])
     return [
       { id: 'tab', label: '在新工作区打开', icon: <Plus size={13} />, onSelect: () => onOpen({ kind: 'session', sessionId: session.id }, 'tab') },
+      ...(onCreateResidentAgent && !session.residentAgentId && eligible ? [{
+          id: 'bind-resident',
+          label: '设为分身',
+          icon: <Bot size={13} />,
+          onSelect: () => onCreateResidentAgent({ scope: session.projectId ? 'project' : 'personal', projectId: session.projectId, bindSession: session }),
+        }] : []),
+      ...residentManagementItems(session, eligible),
       {
         id: 'split',
         label: '分屏打开',
@@ -1101,25 +1168,31 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                 <NavTreeItem
                   nodeKey="resident:personal"
                   emphasis="root"
-                  label="个人常驻管家"
-                  ariaLabel="个人常驻管家"
+                  label="我的分身"
+                  ariaLabel="我的分身"
                   icon={<Bot size={15} aria-hidden="true" />}
                   expandable={personalAgentTree.length > 0}
                   expanded={hasQuery ? true : !foldedResidentGroups.has('personal')}
                   expandToggleDisabled={hasQuery}
                   onToggle={personalAgentTree.length > 0 ? () => toggleResidentGroup('personal') : undefined}
-                  actions={
-                    onCreateResidentAgent ? (
-                      <Button
-                        variant="quiet"
-                        className="icon-button"
-                        aria-label="新建个人常驻管家"
-                        onClick={() => onCreateResidentAgent({ scope: 'personal' })}
-                      >
-                        <Plus size={14} />
-                      </Button>
-                    ) : undefined
-                  }
+                  actions={<>
+                    {api && <Button
+                      variant="quiet"
+                      className="icon-button"
+                      aria-label="个人定时任务"
+                      onClick={() => setPersonalTimersOpen(true)}
+                    >
+                      <Clock size={14} />
+                    </Button>}
+                    {onCreateResidentAgent && <Button
+                      variant="quiet"
+                      className="icon-button"
+                      aria-label="创建分身"
+                      onClick={() => onCreateResidentAgent({ scope: 'personal' })}
+                    >
+                      <Plus size={14} />
+                    </Button>}
+                  </>}
                 >
                   {personalAgentTree.map((node) => renderResidentAgentNode(node, 'personal'))}
                 </NavTreeItem>
@@ -1362,6 +1435,27 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         />
       ) : null}
 
+      {managementTarget && onSetResidentManagement && (
+        <ResidentManagementDialog
+          key={managementTarget.id}
+          session={managementTarget}
+          changed={managementChanged}
+          onSubmit={onSetResidentManagement}
+          onClose={() => setManagementTarget(null)}
+        />
+      )}
+      {personalTimersOpen && api && (
+        <Modal title="个人定时任务" wide close={() => setPersonalTimersOpen(false)}>
+          <div className="dialog-body">
+            <ProjectTimers key={scope} api={api} projectId="" sessions={sessions} residentAgents={personalAgents}
+              onOpenSession={session => {
+                setPersonalTimersOpen(false)
+                onOpen({ kind: 'session', sessionId: session.id })
+              }}
+            />
+          </div>
+        </Modal>
+      )}
       <ContextMenu
         open={contextMenu !== null}
         x={contextMenu?.x ?? 0}

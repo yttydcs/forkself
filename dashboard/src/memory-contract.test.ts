@@ -44,7 +44,7 @@ const summary = {
   updatedAt: '2026-11-28T01:00:00Z',
 }
 const projectSummary = { ...summary, id: 'mem_2c3d', scope: 'project', projectId: 'project_1' }
-const scopeInfo = { scope: 'global', name: '全局记忆', role: 'owner', canWrite: true, canDelete: true, activeCount: 3, archivedCount: 0 }
+const scopeInfo = { scope: 'global', name: '个人空间记忆', role: 'owner', canWrite: true, canDelete: true, activeCount: 3, archivedCount: 0 }
 const token = { id: 'memtok_1a2b', name: 'Codex Desktop', prefix: 'amem_1a2b3c4d', mode: 'write', scopes: ['memory'], allowDelete: false, allScopes: true, includeGlobal: true, projectIds: [], createdAt: '2026-11-28T00:00:00Z' }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })

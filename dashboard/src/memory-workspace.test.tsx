@@ -17,7 +17,7 @@ const initialAsyncTimeout = getConfig().asyncUtilTimeout
 const limits: MemoryLimits = { maxContentBytes: 65536, maxItemsPerScope: 2000, maxTotalItems: 10000, maxHistoryPerItem: 10, maxTokensPerUser: 32 }
 const assetLimits: LibraryLimits = { maxAssetBytes: 16777216, maxConfigurationBytes: 262144, maxAccountBytes: 268435456, maxAssets: 1000, maxConfigurations: 1000 }
 const scopes: MemoryScopeInfo[] = [
-  { scope: 'global', name: '全局记忆', role: 'owner', canWrite: true, canDelete: true, activeCount: 3, archivedCount: 1 },
+  { scope: 'global', name: '个人空间记忆', role: 'owner', canWrite: true, canDelete: true, activeCount: 3, archivedCount: 1 },
   { scope: 'project', projectId: 'project_1', name: '测试项目', role: 'editor', canWrite: true, canDelete: false, activeCount: 1, archivedCount: 0 },
   { scope: 'project', projectId: 'project_2', name: '只读项目', role: 'viewer', canWrite: false, canDelete: false, activeCount: 1, archivedCount: 0 },
 ]
@@ -148,7 +148,7 @@ describe('information workspace (memory, tables, messages, files)', () => {
     renderWorkspace(value)
     await screen.findByRole('button', { name: /部署约定/ })
     const header = document.querySelector('.memory-toolbar') as HTMLElement
-    expect(within(header).getByRole('heading', { name: '全局记忆' })).toBeTruthy()
+    expect(within(header).getByRole('heading', { name: '个人空间记忆' })).toBeTruthy()
     expect(within(header).getByRole('button', { name: '刷新记忆' })).toBeTruthy()
     expect(within(header).getByRole('button', { name: '新建记忆' })).toBeTruthy()
     expect(header.querySelector('.memory-heading p')).toBeNull()
@@ -168,7 +168,7 @@ describe('information workspace (memory, tables, messages, files)', () => {
     expect(row.textContent).toContain('deploy')
     expect(row.textContent).not.toContain('v2')
     expect(within(row).getByLabelText('置顶')).toBeTruthy()
-    expect(nav().getByRole('button', { name: /全局记忆/ })).toBeTruthy()
+    expect(nav().getByRole('button', { name: /个人空间记忆/ })).toBeTruthy()
 
     fireEvent.click(nav().getByRole('button', { name: /测试项目/ }))
     await screen.findByRole('button', { name: /项目约定/ })
@@ -176,10 +176,10 @@ describe('information workspace (memory, tables, messages, files)', () => {
     expect(screen.queryByRole('button', { name: /部署约定/ })).toBeNull()
   }, 20000)
 
-  it('debounces Chinese BM25 search, shows explicit global source tags in project scopes, and restores the list with clear button', async () => {
+  it('limits project search to project memory and linked libraries, then restores the list when cleared', async () => {
     const value = api()
     const { search } = stubWorkspace(value)
-    const hit: MemorySearchHit = { item: globalItem, score: 4.25, snippet: '…部署前先读取本条…', matchedBy: ['bm25', 'title'] }
+    const hit: MemorySearchHit = { item: projectItem, score: 4.25, snippet: '…部署前先读取本条…', matchedBy: ['bm25', 'title'] }
     search.mockResolvedValue({ hits: [hit], totalMatched: 1, truncated: false })
     renderWorkspace(value)
     await screen.findByRole('button', { name: /部署约定/ })
@@ -194,9 +194,9 @@ describe('information workspace (memory, tables, messages, files)', () => {
     await screen.findByText('…部署前先读取本条…')
     expect(search).toHaveBeenCalledTimes(1)
     expect(screen.getByText('命中：全文 / 标题')).toBeTruthy()
-    const hitRow = screen.getByRole('button', { name: /部署约定/ })
-    expect(within(hitRow).getByText('全局')).toBeTruthy()
-    expect(search).toHaveBeenCalledWith(expect.objectContaining({ query: '部署', projectId: 'project_1', status: 'active', includeGlobal: true, limit: 20 }), expect.anything())
+    const hitRow = screen.getByRole('button', { name: /项目约定/ })
+    expect(within(hitRow).getByText('测试项目')).toBeTruthy()
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({ query: '部署', projectId: 'project_1', status: 'active', includeGlobal: false, limit: 20 }), expect.anything())
 
     fireEvent.click(screen.getByRole('button', { name: '清空搜索' }))
     await waitFor(() => expect(screen.queryByText('…部署前先读取本条…')).toBeNull())
@@ -209,14 +209,14 @@ describe('information workspace (memory, tables, messages, files)', () => {
     const created: MemoryItemDetail = { ...detailOf(globalItem, '# 约定\n先读后写'), id: 'mem_new', title: '新的约定', summary: '需要时读取', tags: ['deploy', '运维'], version: 1, historyCount: 0 }
     const create = vi.spyOn(value, 'createMemoryItem').mockResolvedValue({ item: created })
     renderWorkspace(value)
-    await nav().findByRole('button', { name: /全局记忆/ })
+    await nav().findByRole('button', { name: /个人空间记忆/ })
 
     fireEvent.click(nav().getByRole('button', { name: '已归档' }))
     await screen.findByRole('button', { name: /归档条目/ })
     fireEvent.click(screen.getAllByRole('button', { name: '新建记忆' })[0])
 
     const dialog = await screen.findByRole('dialog', { name: '新建记忆' })
-    expect(within(dialog).getByRole('button', { name: /目标分区/ }).textContent).toContain('全局记忆')
+    expect(within(dialog).getByRole('button', { name: /目标分区/ }).textContent).toContain('个人空间记忆')
     fireEvent.change(within(dialog).getByLabelText('记忆标题'), { target: { value: '新的约定' } })
     fireEvent.change(within(dialog).getByLabelText('简介'), { target: { value: '需要时读取' } })
     fireEvent.change(within(dialog).getByLabelText('记忆标签'), { target: { value: 'Deploy, 运维' } })
@@ -236,7 +236,7 @@ describe('information workspace (memory, tables, messages, files)', () => {
     stubWorkspace(value)
     const create = vi.spyOn(value, 'createMemoryItem').mockRejectedValue(new ApiError('保存失败：配额已满', 400, 'QUOTA_EXCEEDED'))
     renderWorkspace(value)
-    await nav().findByRole('button', { name: /全局记忆/ })
+    await nav().findByRole('button', { name: /个人空间记忆/ })
     fireEvent.click(screen.getAllByRole('button', { name: '新建记忆' })[0])
     const dialog = await screen.findByRole('dialog', { name: '新建记忆' })
 
@@ -367,7 +367,7 @@ describe('information workspace (memory, tables, messages, files)', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建记忆' }))
     const dialog = await screen.findByRole('dialog', { name: '新建记忆' })
     const targetTrigger = within(dialog).getByRole('button', { name: /目标分区/ })
-    expect(targetTrigger.textContent).toContain('全局记忆')
+    expect(targetTrigger.textContent).toContain('个人空间记忆')
     fireEvent.click(targetTrigger)
     const listbox = screen.getByRole('listbox', { name: '目标分区' })
     expect(within(listbox).queryByRole('option', { name: '只读项目' })).toBeNull()
@@ -762,7 +762,7 @@ describe('information workspace (memory, tables, messages, files)', () => {
     const searchHit: MemorySearchHit = { item: projectItem, score: 5.0, snippet: '命中项目排障', matchedBy: ['bm25'] }
     search.mockResolvedValue({ hits: [searchHit], totalMatched: 1, truncated: false })
 
-    fireEvent.click(nav().getByRole('button', { name: /全局记忆/ }))
+    fireEvent.click(nav().getByRole('button', { name: /个人空间记忆/ }))
     await screen.findByRole('button', { name: /部署约定/ })
     fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
     const secondLoadMoreSignal = signals.at(-1)
@@ -812,7 +812,7 @@ describe('information workspace (memory, tables, messages, files)', () => {
     items.mockResolvedValue({ items: [], total: 0, hasMore: false })
     render(<StrictMode><MemoryWorkspace api={value} active onDirtyChange={vi.fn()} /></StrictMode>)
 
-    fireEvent.click(await nav().findByRole('button', { name: /全局记忆/ }))
+    fireEvent.click(await nav().findByRole('button', { name: /个人空间记忆/ }))
     fireEvent.click((await screen.findAllByRole('button', { name: '新建记忆' }))[0])
     const createDialog = await screen.findByRole('dialog', { name: '新建记忆' })
     fireEvent.change(within(createDialog).getByLabelText('记忆标题'), { target: { value: 'StrictMode 记忆' } })
@@ -859,7 +859,7 @@ describe('conversation save-as-memory dialog', () => {
     vi.spyOn(value, 'memoryScopes').mockResolvedValue({ scopes: scopes.map((entry) => entry.projectId === 'project_1' ? { ...entry, canWrite: false, canDelete: false } : entry), limits })
     const create = vi.spyOn(value, 'createMemoryItem').mockResolvedValue({ item: detailOf(globalItem) })
     render(<SaveMemoryDialog api={value} session={session} projectRole="viewer" events={[]} close={vi.fn()} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: /目标分区/ }).textContent).toContain('全局记忆'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /目标分区/ }).textContent).toContain('个人空间记忆'))
     expect(screen.getByRole('button', { name: /目标分区/ }).textContent).not.toContain('测试项目')
     expect(screen.getByText(/只读成员/)).toBeTruthy()
     fireEvent.change(screen.getByRole('textbox', { name: '简介' }), { target: { value: '只读会话的结论' } })
@@ -988,7 +988,7 @@ describe('conversation save-as-memory dialog', () => {
     })
 
     const view = render(<MemoryWorkspace api={value} active={true} />)
-    await screen.findByRole('button', { name: /全局记忆/ })
+    await screen.findByRole('button', { name: /个人空间记忆/ })
 
     fireEvent.click(screen.getByRole('button', { name: '新建记忆库' }))
     const dialog = screen.getByRole('dialog', { name: '新建记忆库' })

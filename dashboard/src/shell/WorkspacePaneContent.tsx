@@ -448,6 +448,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             key={project.id}
             project={project}
             timerApi={api.hasLegacyCredential ? undefined : api}
+            onOpenSession={session => open({ kind: 'session', sessionId: session.id }, 'tab')}
             detail={projectDetails[project.id]}
             detailLoading={Boolean(projectDetailLoading[project.id])}
             detailError={projectDetailErrors[project.id] ?? null}

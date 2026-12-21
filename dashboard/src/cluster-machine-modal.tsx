@@ -577,7 +577,7 @@ export function ClusterMachineForm({
               onClick={() => setDraft(cur => ({ ...cur, workspaceStorage: 'platform' }))}
             >
               <strong>平台归档持久化（推荐）</strong>
-              <span>Pod 缩容销毁后跨新 Pod 自动还原原生会话与未提交代码</span>
+              <span>临时工作区和会话一起归档。普通文件合计上限为 16 MiB。</span>
             </button>
             <button
               type="button"
@@ -586,7 +586,7 @@ export function ClusterMachineForm({
               onClick={() => setDraft(cur => ({ ...cur, workspaceStorage: 'pvc' }))}
             >
               <strong>Kubernetes PVC 共享持久卷</strong>
-              <span>工作区目录直接落盘到集群共享 PVC，支持同节点多 Pod 共享挂载</span>
+              <span>只归档原生会话。工作区文件由共享卷保存，请另行备份。</span>
             </button>
           </div>
         </FormField>

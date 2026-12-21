@@ -111,7 +111,7 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
     fireEvent.click(screen.getByRole('combobox', { name: /测试 K8s 集群 权限档位/ }))
     fireEvent.click(screen.getByRole('option', { name: '允许自动执行' }))
 
-    fireEvent.click(screen.getByRole('button', { name: '创建常驻智能体' }))
+    fireEvent.click(screen.getByRole('button', { name: '创建分身' }))
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
@@ -124,6 +124,57 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
       ],
     })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('binds a delegated conversation without additional permissions or a new parent', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const session: Session = {
+      id: 'child', machineId: sampleMachine.id, harnessId: 'codex', cwd: '/srv', title: '巡检',
+      status: 'idle', createdAt: sampleMachine.lastSeen, updatedAt: sampleMachine.lastSeen,
+      capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
+      parentSessionId: 'parent', delegationDepth: 1, residentManagement: true,
+    }
+    const memoryScopes = vi.fn()
+    render(<ResidentAgentModal scope="personal" bindSession={session} api={{ memoryScopes }}
+      siblingAgents={[]} machines={[sampleMachine]} onSubmit={onSubmit} onClose={vi.fn()} />)
+    expect(screen.getByText(/保留原来的派发关系/)).toBeTruthy()
+    expect(screen.getByText(/撤销这条对话的分身管理权限/)).toBeTruthy()
+    expect(screen.queryByText('允许分身维护个人空间记忆')).toBeNull()
+    expect(screen.queryByText('职责定位')).toBeNull()
+    expect(memoryScopes).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '确认绑定' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit.mock.calls[0][0]).toEqual({
+      bindSessionId: session.id, scope: 'personal', roleKind: 'specialist', name: session.title, enabled: true, sortOrder: 0,
+    })
+  })
+
+  it('promotes an existing conversation in place and allows only explicitly granted memory', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const session: Session = {
+      id: 'session_abc', machineId: sampleMachine.id, harnessId: 'codex', cwd: '/srv', title: '长期工作',
+      status: 'idle', createdAt: sampleMachine.lastSeen, updatedAt: sampleMachine.lastSeen,
+      capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
+    }
+    const memoryScopes = vi.fn().mockResolvedValue({ scopes: [
+      { scope: 'library', libraryId: 'memlib_1', name: '工作笔记', role: 'owner' },
+      { scope: 'library', libraryId: 'memlib_2', name: '其他人的库', role: 'editor' },
+    ] })
+    render(<ResidentAgentModal scope="personal" bindSession={session} api={{ memoryScopes }}
+      siblingAgents={[]} machines={[sampleMachine]} onSubmit={onSubmit} onClose={vi.fn()} />)
+    expect(screen.queryByText('立即开启第一段对话')).toBeNull()
+    fireEvent.click(await screen.findByText('独立记忆库'))
+    expect(screen.queryByText('其他人的库')).toBeNull()
+    fireEvent.click(await screen.findByText('工作笔记'))
+    fireEvent.click(screen.getByText('允许分身维护个人空间记忆'))
+    fireEvent.click(screen.getByRole('button', { name: '确认绑定' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    const payload = onSubmit.mock.calls[0][0]
+    expect(payload).toMatchObject({ bindSessionId: session.id, name: session.title, roleKind: 'router',
+      personalMemoryWrite: true, memoryLibraryBindings: [{ libraryId: 'memlib_1', mode: 'read' }] })
+    expect(payload).not.toHaveProperty('openSession')
+    expect(payload).not.toHaveProperty('automationScopes')
+    expect(payload).not.toHaveProperty('harnessId')
   })
 
   it('supports explicit automationScopes on personal router resident without legacy duty mode form', async () => {
@@ -141,10 +192,10 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
 
     expect(screen.queryByRole('switch', { name: /开启自动值班/ })).toBeNull()
     fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '个人总管' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: '允许跨项目委派后台事项' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '允许查询项目、转交需求及委派后台事项' }))
     fireEvent.click(screen.getByRole('checkbox', { name: '允许起草与预演自动化配置' }))
 
-    fireEvent.click(screen.getByRole('button', { name: '创建常驻智能体' }))
+    fireEvent.click(screen.getByRole('button', { name: '创建分身' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
       scope: 'personal',
@@ -230,7 +281,7 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
     fireEvent.click(screen.getByRole('button', { name: '选择' }))
 
     // Rollover switch appears because cwd changed on active session
-    const rolloverCheckbox = await screen.findByRole('checkbox', { name: '保存后立即换新上下文生效' })
+    const rolloverCheckbox = await screen.findByRole('checkbox', { name: '保存后立即开启新对话' })
     fireEvent.click(rolloverCheckbox)
 
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
@@ -463,7 +514,7 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
     expect(screen.getByText('按需启动独立总控')).toBeTruthy()
     expect(screen.getByText(/项目所有者委托的业务问题.*负责人主动上报或无法接手.*总控上报或无法接手时转交本人/)).toBeTruthy()
     expect(screen.queryByText(/默认延迟 60 秒/)).toBeNull()
-    const bootstrapBtn = screen.getByRole('button', { name: '一键开启故障值班' })
+    const bootstrapBtn = screen.getByRole('button', { name: '使用默认分身' })
     fireEvent.click(bootstrapBtn)
     await waitFor(() => expect(onBootstrapResidentTeam).toHaveBeenCalledTimes(1))
 
@@ -474,7 +525,7 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
         projectId: 'proj_1',
         ownerId: 'user_1',
         name: DEFAULT_PROJECT_RESIDENT_NAME,
-        roleKind: 'specialist',
+        roleKind: 'router',
         enabled: true,
         sortOrder: 0,
         epoch: 2,
@@ -513,8 +564,8 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
 
     expect(screen.getByText(DEFAULT_PROJECT_RESIDENT_NAME)).toBeTruthy()
     expect(screen.getByText('已熔断')).toBeTruthy()
-    expect(screen.getByText(/主常驻节点.*已熔断/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: `为 ${DEFAULT_PROJECT_RESIDENT_NAME} 换新上下文` }))
+    expect(screen.getByText(/分身.*已熔断/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: `为 ${DEFAULT_PROJECT_RESIDENT_NAME} 开启新对话` }))
     expect(onRolloverResidentAgent).toHaveBeenCalledWith(team[0])
   })
 
@@ -537,7 +588,7 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
       projectId: 'proj_1',
       ownerId: 'user_1',
       name: DEFAULT_PROJECT_RESIDENT_NAME,
-      roleKind: 'specialist',
+      roleKind: 'router',
       enabled: true,
       sortOrder: 0,
       epoch: 3,
@@ -570,20 +621,21 @@ describe('CaseLedgerPanel & ProjectView cases', () => {
 
     const view = render(settings([rootAgent]))
     fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
-    expect(screen.queryByRole('button', { name: /常驻总控会话/ })).toBeNull()
-    expect(screen.getByText(/主常驻节点.*尚未启动/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /项目总控会话/ })).toBeNull()
+    expect(screen.getByText(/分身.*尚未启动/)).toBeTruthy()
     expect(screen.queryByText(/按需启动独立总控/)).toBeNull()
     const started = { ...rootAgent, activeSessionId: 'sess_resident' }
     view.rerender(settings([{ ...started, enabled: false }]))
-    expect(screen.getByText(/主常驻节点.*已暂停/)).toBeTruthy()
+    expect(screen.getByText(/分身.*已暂停/)).toBeTruthy()
     view.rerender(settings([started]))
-    expect(screen.getByText(`已指定主常驻节点「${DEFAULT_PROJECT_RESIDENT_NAME}」的第 3 代会话。`)).toBeTruthy()
+    expect(screen.getByText(`分身「${DEFAULT_PROJECT_RESIDENT_NAME}」担任项目总控。`)).toBeTruthy()
 
-    view.rerender(settings([]))
-    fireEvent.click(screen.getByRole('button', { name: /常驻总控会话.*普通研发对话/ }))
+    // A specialist should leave the independently configured coordinator in place.
+    view.rerender(settings([{ ...started, roleKind: 'specialist' }]))
+    fireEvent.click(screen.getByRole('button', { name: /项目总控会话.*普通研发对话/ }))
     fireEvent.click(screen.getByRole('option', { name: '按需启动独立总控' }))
     expect(screen.getByText(/无需预建会话/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /常驻总控会话.*按需启动独立总控/ }))
+    fireEvent.click(screen.getByRole('button', { name: /项目总控会话.*按需启动独立总控/ }))
     fireEvent.click(screen.getByRole('option', { name: /普通研发对话/ }))
     expect(screen.queryByText(/无需预建会话/)).toBeNull()
     expect((screen.getByRole('button', { name: '保存默认设置' }) as HTMLButtonElement).disabled).toBe(true)
@@ -623,9 +675,16 @@ describe('bootstrapProjectResidentTeam clean foreground resident preset', () => 
     expect(first.createdAgents).toBe(1)
     expect(storedAgents).toHaveLength(1)
     expect(storedAgents[0].name).toBe(DEFAULT_PROJECT_RESIDENT_NAME)
+    expect(storedAgents[0].roleKind).toBe('router')
 
     const second = await bootstrapProjectResidentTeam(mockApi, { id: 'proj_1' })
     expect(second.createdAgents).toBe(0)
     expect(storedAgents).toHaveLength(1)
+
+    storedAgents[0].name = '项目常驻助手'
+    const existing = await bootstrapProjectResidentTeam(mockApi, { id: 'proj_1' })
+    expect(existing.createdAgents).toBe(0)
+    expect(storedAgents).toHaveLength(1)
+    expect(storedAgents[0].name).toBe('项目常驻助手')
   })
 })

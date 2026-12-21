@@ -302,7 +302,7 @@ function searchInput(selection: Selection, query: string, tag: string): MemorySe
     if (selection.scope === 'library' && selection.libraryId) {
       return { ...shared, status: 'active', includeGlobal: false, libraryId: selection.libraryId }
     }
-    return { ...shared, status: 'active', includeGlobal: true, ...(selection.projectId ? { projectId: selection.projectId } : {}) }
+    return { ...shared, status: 'active', includeGlobal: selection.scope === 'global', ...(selection.projectId ? { projectId: selection.projectId } : {}) }
   }
   if (selection.kind === 'archived') return { ...shared, status: 'archived', includeGlobal: true, allProjects: true }
   return null
@@ -1165,7 +1165,7 @@ function InformationWorkspaceInner({
   ])].filter((value) => Boolean(value)).sort((left, right) => left.localeCompare(right))
   const tagOptions: ChoiceOption<string>[] = [{ value: '', label: '全部标签' }, ...tagValues.map((value) => ({ value, label: value }))]
   const visibleScopeName = selection.kind === 'scope'
-    ? (selectionScope?.name ?? (selection.scope === 'global' ? '全局记忆' : selection.scope === 'library' ? '独立记忆库' : '项目记忆'))
+    ? (selectionScope?.name ?? (selection.scope === 'global' ? '个人空间记忆' : selection.scope === 'library' ? '独立记忆库' : '项目记忆'))
     : selection.kind === 'archived'
       ? '已归档'
       : selection.kind === 'tables'
@@ -3667,7 +3667,7 @@ function InformationWorkspaceInner({
                         selection.kind !== 'scope' ||
                         (isSearchMode && (selection.scope === 'project' || !sameScope(item, selection)))
                       const sourceLabel = item.scope === 'global'
-                        ? (selection.kind === 'scope' && selection.scope === 'project' ? '全局' : (scope?.name ?? '全局记忆'))
+                        ? (scope?.name ?? '个人空间记忆')
                         : (scope?.name ?? (item.scope === 'library' ? '独立记忆库' : '项目记忆'))
                       return (
                         <button type="button" key={item.id} aria-current={item.id === selectedId} className={`memory-row${item.id === selectedId ? ' memory-row-active' : ''}`} disabled={busy} onClick={() => choose(item.id)}>

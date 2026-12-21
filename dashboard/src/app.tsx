@@ -308,7 +308,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   })
   const {
     deleteAgentTarget, setDeleteAgentTarget, deletingAgent,
-    handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent,
+    handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent, handleSetResidentManagement,
     handleSaveResidentAgent, handleToggleResidentAgentEnabled,
     handleConfirmRolloverResidentAgent, handleConfirmDeleteResidentAgent,
     handleBootstrapProjectResidentTeam,
@@ -645,7 +645,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setMemoryFocusTarget, setScriptsFocusTarget, open, exitPopoutToWorkspace,
     popoutSession, openOrFocusSplitTable, openHarnesses, popoutRemote, newRemoteTerminal,
     reconnectRemoteTerminal, startFromPane, resumeOnlyFromPane, handleOpenResidentAgent,
-    handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
+    handleOpenCreateResidentAgent, handleOpenEditResidentAgent, handleSetResidentManagement, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, setDeleteSessionTarget,
     setPurgeArchivedTargets, handleBootstrapProjectResidentTeam,
     markReadThrough, handleOpenReference,

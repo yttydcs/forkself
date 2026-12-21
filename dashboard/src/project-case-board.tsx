@@ -172,7 +172,7 @@ export function ProjectCaseBoard({ api, project, sessions, residents = [], works
       </div>
       {edit && <Modal className="cb-modal" close={close} preventClose={saving} title={editTitles[edit.kind]}>
         <fieldset disabled={saving}>{message}
-          <CaseEditor key={edit.kind} edit={edit} api={api} projectId={project.id} sessions={projectSessions} workspaces={projectWorkspaces}
+          <CaseEditor key={edit.kind} edit={edit} api={api} projectId={project.id} sessions={projectSessions} residents={residents} workspaces={projectWorkspaces}
             save={save} close={close} />
         </fieldset>
       </Modal>}
@@ -197,7 +197,7 @@ export function ProjectCaseBoard({ api, project, sessions, residents = [], works
         {message}
         {detailError && <Notice tone="error">{detailError}</Notice>}
         {scope && board ? <BudgetEditor scope={scope} budget={board.budget[scope]} editable={scope === 'user' || canManageProject(project.myRole)} save={input => void save(() => api.setSessionBudget(project.id, input))} />
-        : edit ? <CaseEditor key={edit.kind} edit={edit} api={api} projectId={project.id} sessions={projectSessions} workspaces={projectWorkspaces}
+        : edit ? <CaseEditor key={edit.kind} edit={edit} api={api} projectId={project.id} sessions={projectSessions} residents={residents} workspaces={projectWorkspaces}
           save={save} close={close} />
         : caseTasks ? caseTasks
         : <div className="dialog-body">{detailError ? <Button onClick={refresh}>重试</Button> : '正在加载详情…'}</div>}

@@ -1,4 +1,4 @@
-import type { Case, ComposerAttachmentItem, ResidentAgent, ResidentAgentScope } from '@/types'
+import type { Case, ComposerAttachmentItem, ResidentAgent, ResidentAgentScope, Session } from '@/types'
 import type { CloudSkillSummary } from '@/cloud-skill-contract'
 import { parseEmailActionTokenFromLocation } from '@/message-contract'
 import type { useCatalogCache } from '@/use-catalog-cache'
@@ -17,7 +17,7 @@ export type ComposerReferencesApi = ReturnType<typeof useComposerReferences>
 export type WorkspaceDragSource = NonNullable<ReturnType<typeof useWorkspaceDnd>['activeDrag']>
 
 export type ResidentAgentModalState =
-  | { mode: 'create'; scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }
+  | { mode: 'create'; scope: ResidentAgentScope; projectId?: string; parentAgentId?: string; bindSession?: Session }
   | { mode: 'edit'; agent: ResidentAgent }
   | null
 

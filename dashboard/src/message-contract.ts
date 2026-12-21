@@ -344,7 +344,7 @@ export const routeSourceKindLabels: Record<RouteSourceKind, string> = {
   session: '指定会话',
   project_sessions: '项目全部会话',
   my_case_interactions: '我的 Case 待处理',
-  resident_agent: '常驻智能体',
+  resident_agent: '分身',
   system_health: '系统健康与报错',
   project_health: '项目健康与报错',
   machine: '机器节点状态',
@@ -377,7 +377,7 @@ export const routeTargetKindLabels: Record<RouteTargetKind, string> = {
   case_owner: '当前 Case 负责人',
   project_coordinator: '项目总控会话',
   channel: '收发渠道',
-  resident_agent: '常驻智能体',
+  resident_agent: '分身',
   session: '唤醒会话',
   script: '执行脚本',
   table: '写入数据表格',
@@ -1269,7 +1269,7 @@ export function parseMessageRoute(value: unknown): MessageRoute {
   const targets = data.targets === undefined || data.targets === null
     ? []
     : asArray(data.targets, '路由目标列表').map(parseMessageRouteTarget)
-  const managedByAgentId = asOptionalString(data.managedByAgentId, '托管常驻节点 ID')
+  const managedByAgentId = asOptionalString(data.managedByAgentId, '托管分身 ID')
   const managedModeVersion =
     typeof data.managedModeVersion === 'number' && Number.isFinite(data.managedModeVersion) && data.managedModeVersion > 0
       ? Math.trunc(data.managedModeVersion)

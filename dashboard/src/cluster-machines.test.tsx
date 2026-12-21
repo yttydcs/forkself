@@ -602,7 +602,10 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
     fireEvent.change(within(dialog).getByLabelText(/最大并发 Pod/), { target: { value: '6' } })
 
     // Switch storage to PVC and verify Mode-A RWO + RWX + existingPvcName controls without blocking maxReplicas > 1
-    fireEvent.click(within(dialog).getByRole('button', { name: /Kubernetes PVC 共享持久卷/ }))
+    expect(within(dialog).getByRole('button', { name: /平台归档持久化/ }).textContent).toContain('16 MiB')
+    const persistent = within(dialog).getByRole('button', { name: /Kubernetes PVC 共享持久卷/ })
+    expect(persistent.textContent).toContain('只归档原生会话')
+    fireEvent.click(persistent)
     const accessPicker = within(dialog).getByRole('button', { name: /^PVC 访问模式/ })
     expect(accessPicker.textContent).toContain('单节点共享 (RWO)')
     fireEvent.click(accessPicker)

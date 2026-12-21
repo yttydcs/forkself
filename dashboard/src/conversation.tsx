@@ -344,6 +344,7 @@ type QueuedFollowup = {
   id: string
   envelopeId?: string
   text: string
+  scheduledOnly?: boolean
   submittedAtRevision?: number
 }
 
@@ -357,7 +358,11 @@ function steerNotice(mode: SteerMode) {
 function mergeInbox(items: SessionInboxItem[], current: QueuedFollowup[], revision: number) {
   const ids = new Set(items.map(item => item.id))
   return [
-    ...items.map(({ id, text }) => ({ id, envelopeId: id, text })),
+    ...items.map(({ id, text, source, kind, scheduledOnly }) => ({
+      id, envelopeId: id, text,
+      scheduledOnly: scheduledOnly === true || source === 'work_case' || kind === 'project_request'
+        || (kind === 'message' && (source === 'resident' || source === 'timer')),
+    })),
     // A read started before a send completed may not include its envelope yet.
     ...current.filter(item => item.submittedAtRevision === revision && !ids.has(item.id)),
   ]
@@ -425,14 +430,14 @@ function QueueDock({ items, disabled, nativeSteer, onMove, onSteer, onCancel }: 
             <span className="composer-queue-text" title={item.text}>{item.text || '[附件]'}</span>
             {item.envelopeId && (
               <div className="composer-queue-actions">
-                {onSteer && (
+                {onSteer && !item.scheduledOnly && (
                   <button type="button" disabled={disabled} onClick={() => onSteer(item)}
                     aria-label={label}
                     title={nativeSteer ? '引导当前回合' : '中断当前回合并立即发送'}>
                     <ArrowUp size={14} aria-hidden="true" />
                   </button>
                 )}
-                {onCancel && (
+                {onCancel && !item.scheduledOnly && (
                   <>
                     <button type="button" disabled={disabled || !item.text} aria-label="返回编辑" title="返回编辑" onClick={() => onCancel(item, true)}>
                       <Pencil size={13} />
@@ -959,8 +964,8 @@ function DelegationCard({
               </span>
             </span>
             <span className="delegation-card-status">
-              {liveChild ? <SessionActivity status={liveChild.status} /> : null}
-              <span>{liveChild ? statusNames[liveChild.status] : '子会话'}</span>
+              {liveChild ? <SessionActivity status={liveChild.status} accountFailureHold={liveChild.accountFailureHold} /> : null}
+              {!(liveChild?.accountFailureHold && liveChild.status === 'idle') && <span>{liveChild ? statusNames[liveChild.status] : '子会话'}</span>}
               <PanelRightOpen size={13} className="delegation-card-split-icon" aria-hidden="true" />
             </span>
           </button>
@@ -2116,8 +2121,10 @@ function ConversationInner({
   const configNeedsReview = session.configState === 'unknown' && !unknownConfirmed
   const canAutoResume = isTerminal && canAutoResumeSession(session)
   const showRecovery = isTerminal && !canAutoResume
-  const canSend = !configNeedsReview && !readOnly && online && session.capabilities.prompt && (session.status === 'idle' || canAutoResume) && !effectiveBusy
-  const canQueue = !configNeedsReview && !readOnly && online && session.capabilities.prompt && session.status === 'running' && !effectiveBusy
+  const accountHeld = session.accountFailureHold && !showRecovery
+  const ownerRequired = Boolean(accountHeld && (readOnly || session.sharedAccess || !currentUser?.id || session.ownerId !== currentUser.id))
+  const canSend = !ownerRequired && !configNeedsReview && !readOnly && online && session.capabilities.prompt && (session.status === 'idle' || canAutoResume) && !effectiveBusy
+  const canQueue = !accountHeld && !configNeedsReview && !readOnly && online && session.capabilities.prompt && session.status === 'running' && !effectiveBusy
   const showInterrupt = !readOnly && session.capabilities.interrupt && ['running', 'waiting_permission'].includes(session.status)
   const canInterrupt = showInterrupt && online && !effectiveBusy
   const activeModelId = selectedModelId ?? localModelId
@@ -2320,7 +2327,7 @@ function ConversationInner({
     }
   }
 
-  const placeholder = readOnly
+  const placeholder = ownerRequired ? '等待会话所有者恢复…' : readOnly
     ? '只读项目权限，仅可查看对话历史…'
     : starting
       ? '正在初始化对话并发送首条消息…'
@@ -2349,6 +2356,9 @@ function ConversationInner({
     }
     if (match.item.role === 'user') {
       if (match.item.event.data?.source === 'work_case') return '正在看：Case 协作通知'
+      if (match.item.event.data?.notification === true) return '正在看：通知'
+      if (match.item.event.data?.source === 'resident') return '正在看：分身职责'
+      if (match.item.event.data?.source === 'timer') return '正在看：定时任务'
       if (runtimeSender(match.item.event)) return '正在看：会话消息'
       return '正在看：用户消息'
     }
@@ -2387,6 +2397,10 @@ function ConversationInner({
 
   const sessionMap = useMemo(() => new Map((sessions ?? []).map((item) => [item.id, item])), [sessions])
   const machineMap = useMemo(() => new Map((machines ?? []).map((item) => [item.id, item])), [machines])
+
+  const previousResidentSession = session.residentAgentId && session.handoffFromSessionId
+    ? sessionMap.get(session.handoffFromSessionId)
+    : undefined
 
   function openRelatedSession(targetSessionId: string, placement: 'right' | 'focused' = 'right') {
     if (onOpenSession) onOpenSession(targetSessionId, placement)
@@ -2522,7 +2536,7 @@ function ConversationInner({
           {leadingAction ? <div className="conversation-leading-action">{leadingAction}</div> : null}
           <HarnessIcon harness={harness} size={16} />
           <h2 className={showTitle ? undefined : 'sr-only'}>{session.title}</h2>
-          <Status status={session.status} />
+          {accountHeld ? <SessionActivity status={session.status} accountFailureHold /> : <Status status={session.status} />}
           {!effectiveWorkspace && session.worktree ? (
             <Tooltip content={`Git Worktree 分支：${session.worktreeBranch || 'Worktree'}`}>
               <span className="worktree-pill">
@@ -2665,6 +2679,17 @@ function ConversationInner({
             >
               <Briefcase size={14} />
               <span>转后台处理</span>
+            </Button>
+          ) : null}
+          {previousResidentSession && (onOpenSession || onOpenReference) ? (
+            <Button
+              variant="quiet"
+              size="sm"
+              title={`在右侧打开上次对话「${previousResidentSession.title}」`}
+              onClick={() => openRelatedSession(previousResidentSession.id)}
+            >
+              <PanelRightOpen size={14} />
+              上次对话
             </Button>
           ) : null}
           {!readOnly && !session.archivedAt && onHandoff ? (
@@ -2939,6 +2964,10 @@ function ConversationInner({
             const senderUserId = item.role === 'user' && typeof item.event.data?.senderUserId === 'string'
               ? item.event.data.senderUserId
               : undefined
+            const systemSender = item.role !== 'user' ? null
+              : item.event.data?.notification === true ? senderName ?? '平台通知'
+                : item.event.data?.source === 'resident' ? '分身职责'
+                  : item.event.data?.source === 'timer' ? '定时任务' : null
             const isWorkCaseNotice = item.role === 'user' && item.event.data?.source === 'work_case'
             const summary = isWorkCaseNotice && noticeSummary(item.event.data?.noticeKind)
             const noticeCase = isWorkCaseNotice && typeof item.event.data?.workCaseId === 'string'
@@ -2947,7 +2976,7 @@ function ConversationInner({
             const senderSessionId = item.role === 'user' ? runtimeSender(item.event) : ''
             const senderSession = senderSessionId ? sessionMap.get(senderSessionId) : undefined
             const sessionTitle = senderSession?.projectId === session.projectId ? senderSession?.title : undefined
-            const isCollaboration = isWorkCaseNotice || Boolean(senderSessionId)
+            const isCollaboration = isWorkCaseNotice || Boolean(systemSender) || Boolean(senderSessionId)
             const userAvatarTarget = item.role === 'user' && !isCollaboration
               ? (senderAnonymous
                   ? { name: senderName ?? '访客' }
@@ -2976,7 +3005,7 @@ function ConversationInner({
             return (
               <div key={item.key}>
                 <article
-                  className={`message message-${isWorkCaseNotice ? 'work-case' : senderSessionId ? 'inbox' : item.role}${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
+                  className={`message message-${isWorkCaseNotice ? 'work-case' : isCollaboration ? 'inbox' : item.role}${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
                   {...focusAttrs}
                 >
                   {item.role === 'assistant' ? entryMeta : (
@@ -2984,11 +3013,12 @@ function ConversationInner({
                       <span className={`message-avatar${isSafeAvatarUrl(userAvatarTarget?.avatar) ? ' message-avatar-image' : ''}`} aria-hidden="true">
                         {isWorkCaseNotice
                           ? <FolderKanban size={14} />
-                          : senderSessionId
+                          : isCollaboration
                             ? <Mail size={14} />
                             : <UserAvatar user={userAvatarTarget} size={24} iconSize={14} shape="rounded" />}
                       </span>
                       <strong>{isWorkCaseNotice ? 'Case 协作通知'
+                        : systemSender ? systemSender
                         : senderSessionId ? (sessionTitle ? `来自会话 · ${sessionTitle}` : '来自协作会话')
                         : senderName ?? '你'}</strong>
                       <time>{time(item.event.createdAt)}</time>
@@ -3159,7 +3189,13 @@ function ConversationInner({
             ) : null}
           </Notice>
         ) : null}
-        {session.circuitBroken ? (
+        {accountHeld ? (
+          <Notice tone="warning" className="archived-session-notice">
+            <span>{ownerRequired
+              ? '账号受限，排队消息已暂停。请等待会话所有者恢复。'
+              : '排队消息已暂停。确认账号可用后，发送一条新消息恢复。新消息会优先处理。'}</span>
+          </Notice>
+        ) : session.circuitBroken ? (
           <Notice tone="warning" className="archived-session-notice">
             <span>连续自动唤醒已达上限并暂停，发送一条人工消息即可恢复处理信箱。</span>
           </Notice>
@@ -3193,14 +3229,14 @@ function ConversationInner({
             onChange={(next) => setText(next)}
             onSubmit={send}
             placeholder={placeholder}
-            disabled={readOnly || (!online && !canDraftOffline) || !session.capabilities.prompt || showRecovery || session.status === 'closing'}
+            disabled={ownerRequired || readOnly || (!online && !canDraftOffline) || !session.capabilities.prompt || showRecovery || session.status === 'closing'}
             canSend={canSend}
             canQueue={canQueue}
             steerMode={allowSteer ? (session.capabilities.steer ? 'steer' : 'interrupt_and_send') : undefined}
             queueDock={!readOnly && queuedItems.length > 0 && (
               <QueueDock
                 items={queuedItems}
-                disabled={queuePending || !online || effectiveBusy}
+                disabled={Boolean(accountHeld) || queuePending || !online || effectiveBusy}
                 nativeSteer={session.capabilities.steer}
                 onMove={onReorderQueuedMessages && queuedItems.every(item => item.envelopeId) ? reorderQueued : undefined}
                 onSteer={onSteerQueuedMessage && (item => actOnQueued(item, 'steer'))}
@@ -3535,7 +3571,7 @@ function SaveMemoryDialogInner({ api, session, projectRole, events, initialConte
       <Modal title="存为记忆" wide close={requestClose} preventClose={busy}>
         <form className="dialog-body memory-save-form" onSubmit={(event) => { event.preventDefault(); void save() }}>
           {error ? <Notice tone="error">{error}</Notice> : null}
-          {viewer ? <Notice tone="info">你在该项目是只读成员，只能保存到全局记忆。</Notice> : null}
+          {viewer ? <Notice tone="info">你在该项目是只读成员，只能保存到个人空间记忆。</Notice> : null}
           <FormField label="目标分区">
             <SelectControl
               label="目标分区"

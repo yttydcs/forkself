@@ -1773,6 +1773,12 @@ describe('Repository-first project configuration and zero-location creation', ()
     fireEvent.click(within(memSection).getByRole('button', { name: /后端架构规范.*额外绑定/ }))
     expect(onOpenMemoryScope).toHaveBeenCalledWith({ scope: 'library', libraryId: 'lib-1' })
 
+    const grant = within(memSection).getByLabelText('允许项目写入 后端架构规范') as HTMLInputElement
+    expect(grant.checked).toBe(false)
+    fireEvent.click(grant)
+    await waitFor(() => expect(onUpdateProject).toHaveBeenCalledWith('proj-1', { memoryLibraryWriteIds: ['lib-1'] }))
+    onUpdateProject.mockClear()
+
     // Bind an existing unbound independent memory library
     fireEvent.click(within(memSection).getByRole('button', { name: '绑定记忆库' }))
     const bindMemDialog = screen.getByRole('dialog', { name: '绑定记忆库' })
@@ -1788,10 +1794,12 @@ describe('Repository-first project configuration and zero-location creation', ()
     fireEvent.click(within(createBindDialog).getByRole('button', { name: '新建并绑定', pressed: false }))
     fireEvent.change(within(createBindDialog).getByLabelText(/^记忆库名称/), { target: { value: '运维手册' } })
     fireEvent.change(within(createBindDialog).getByLabelText(/^说明/), { target: { value: '线上排障' } })
+    fireEvent.click(within(createBindDialog).getByLabelText('允许项目编辑者和会话写入'))
     fireEvent.click(createBindDialog.querySelector('button[type="submit"]') as HTMLButtonElement)
     await waitFor(() => expect(onCreateMemoryLibrary).toHaveBeenCalledWith({ name: '运维手册', description: '线上排障' }))
     await waitFor(() => expect(onUpdateProject).toHaveBeenCalledWith('proj-1', {
       memoryLibraryIds: ['lib-1', 'lib-new'],
+      memoryLibraryWriteIds: ['lib-new'],
     }))
 
     // Unbind an extra bound memory library
@@ -1799,6 +1807,7 @@ describe('Repository-first project configuration and zero-location creation', ()
     fireEvent.click(within(memSection).getByRole('button', { name: '解绑记忆库 后端架构规范' }))
     await waitFor(() => expect(onUpdateProject).toHaveBeenCalledWith('proj-1', {
       memoryLibraryIds: [],
+      memoryLibraryWriteIds: [],
     }))
 
     // Keyboard navigation across the 3 tabs

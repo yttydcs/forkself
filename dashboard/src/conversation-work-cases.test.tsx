@@ -121,6 +121,25 @@ describe('project work Cases in a conversation', () => {
     expect(within(notices[1]).queryByText('查看看板')).toBeNull()
   })
 
+  it.each(['resident', 'timer'])('keeps the external sender when the source is named %s', (source) => {
+    const events = [{ ...event(1, '任务完成', 'user_message'), data: { source, notification: true, senderName: '构建系统' } }]
+    render(<Conversation {...props} events={events} />)
+    expect(screen.getByText('构建系统').closest('article')?.textContent).toContain('任务完成')
+  })
+
+  it('displays platform notifications separately from human conversations', () => {
+    const events = [
+      { ...event(1, '状态变更', 'user_message'), data: { source: 'messaging', notification: true } },
+      { ...event(2, '构建完成', 'user_message'), data: { source: 'messaging', notification: true, senderName: '构建通知' } },
+      { ...event(3, '手动回复', 'user_message'), data: { source: 'messaging', senderName: '小张' } },
+    ]
+    render(<Conversation {...props} events={events} />)
+    expect(screen.getByText('平台通知').closest('article')?.classList.contains('message-inbox')).toBe(true)
+    expect(screen.getByText('构建通知').closest('article')?.textContent).toContain('构建完成')
+    expect(screen.getByText('小张').closest('article')?.classList.contains('message-inbox')).toBe(false)
+    expect(screen.queryByText('你')).toBeNull()
+  })
+
   it('distinguishes an authenticated sending session from a personal message without exposing unavailable sessions', () => {
     const sender = { ...session, id: 'session_captain', title: '交付负责人' }
     const other = { ...sender, id: 'session_other', projectId: 'other', title: '其他项目负责人' }

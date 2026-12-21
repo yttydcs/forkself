@@ -35,12 +35,12 @@ const NONE_OPTION = '__none__'
 const ON_DEMAND_COORDINATOR = '按需启动独立总控'
 
 function residentCoordinatorStatus(agent?: ResidentAgent) {
-  if (!agent) return '未找到主常驻节点，请检查「值班职责」。'
-  const name = `主常驻节点「${agent.name}」`
-  if (!agent.enabled) return `${name}已暂停，可在「值班职责」中恢复。`
-  if (agent.circuitBroken) return `${name}已熔断，请检查「值班职责」。`
-  if (!agent.activeSessionId) return `${name}尚未启动，可在「值班职责」中点击「对话」启动会话。`
-  return `已指定${name}的第 ${agent.epoch} 代会话。`
+  if (!agent) return '未找到负责总控的分身，请检查「项目分身」。'
+  const name = `分身「${agent.name}」`
+  if (!agent.enabled) return `${name}已暂停，可在「项目分身」中恢复。`
+  if (agent.circuitBroken) return `${name}已熔断，请检查「项目分身」。`
+  if (!agent.activeSessionId) return `${name}尚未启动，可在「项目分身」中点击「对话」启动会话。`
+  return `${name}担任项目总控。`
 }
 
 type ProjectTabId = 'overview' | 'settings' | 'timers' | 'members'
@@ -492,6 +492,7 @@ function ProjectViewInner({
   showTitle = true,
   onRefresh,
   onStartChat,
+  onOpenSession,
   onOpenHarnesses,
   onAddLocation,
   onRemoveLocation,
@@ -598,7 +599,8 @@ function ProjectViewInner({
   const [newLibDesc, setNewLibDesc] = useState('')
   const [memoryModalBusy, setMemoryModalBusy] = useState(false)
   const [memoryModalError, setMemoryModalError] = useState<string | null>(null)
-  const [unbindingLibraryId, setUnbindingLibraryId] = useState<string | null>(null)
+  const [changingLibraryId, setChangingLibraryId] = useState<string | null>(null)
+  const [bindWritable, setBindWritable] = useState(false)
 
   const [defaultMachineId, setDefaultMachineId] = useState(effectiveProject.defaultMachineId ?? '')
   const [defaultHarnessId, setDefaultHarnessId] = useState(effectiveProject.defaultHarnessId ?? '')
@@ -627,7 +629,7 @@ function ProjectViewInner({
   )
   const hasResidentAgents = residentAgents.length > 0
   const primaryRootResidentAgent = useMemo(
-    () => flatResidentNodes.find((node) => node.depth === 1)?.agent ?? flatResidentNodes[0]?.agent,
+    () => flatResidentNodes.find(({ agent }) => !agent.parentAgentId && agent.roleKind === 'router')?.agent,
     [flatResidentNodes],
   )
 
@@ -685,7 +687,7 @@ function ProjectViewInner({
     setNewLibDesc('')
     setMemoryModalBusy(false)
     setMemoryModalError(null)
-    setUnbindingLibraryId(null)
+    setChangingLibraryId(null)
     setInviteModalOpen(false)
     setInviteRole('editor')
     setInviteEmail('')
@@ -908,6 +910,7 @@ function ProjectViewInner({
 
   function openMemoryModal() {
     const hasUnbound = unboundMemoryLibraries.length > 0
+    setBindWritable(false)
     setMemoryModalMode(hasUnbound ? 'existing' : 'create')
     setSelectedLibraryId(unboundMemoryLibraries[0]?.libraryId ?? '')
     setNewLibName('')
@@ -947,7 +950,10 @@ function ProjectViewInner({
       const nextIds = boundMemoryLibraryIds.includes(targetLibraryId)
         ? boundMemoryLibraryIds
         : [...boundMemoryLibraryIds, targetLibraryId]
-      await onUpdateProject(targetProjectId, { memoryLibraryIds: nextIds })
+      await onUpdateProject(targetProjectId, {
+        memoryLibraryIds: nextIds,
+        ...(bindWritable ? { memoryLibraryWriteIds: [...(effectiveProject.memoryLibraryWriteIds ?? []), targetLibraryId] } : {}),
+      })
       if (activeProjectIdRef.current !== targetProjectId) return
       setMemoryModalOpen(false)
       setSelectedLibraryId('')
@@ -965,15 +971,19 @@ function ProjectViewInner({
     }
   }
 
-  async function handleUnbindMemoryLibrary(libraryId: string) {
-    if (!canManage || !onUpdateProject || unbindingLibraryId) return
+  async function changeMemoryLibrary(libraryId: string, mode: 'read' | 'write' | 'unbind') {
+    if (!canManage || !onUpdateProject || changingLibraryId) return
     const targetProjectId = project.id
-    setUnbindingLibraryId(libraryId)
+    setChangingLibraryId(libraryId)
     try {
-      const nextIds = boundMemoryLibraryIds.filter((id) => id !== libraryId)
-      await onUpdateProject(targetProjectId, { memoryLibraryIds: nextIds })
+      const writeIds = (effectiveProject.memoryLibraryWriteIds ?? []).filter((id) => id !== libraryId)
+      if (mode === 'write') writeIds.push(libraryId)
+      await onUpdateProject(targetProjectId, {
+        ...(mode === 'unbind' ? { memoryLibraryIds: boundMemoryLibraryIds.filter((id) => id !== libraryId) } : {}),
+        memoryLibraryWriteIds: writeIds,
+      })
       if (activeProjectIdRef.current === targetProjectId) {
-        toast.success('已解绑记忆库')
+        toast.success(mode === 'unbind' ? '已解绑记忆库' : mode === 'write' ? '已允许项目写入记忆库' : '已将项目访问改为只读')
       }
     } catch (caught) {
       if (activeProjectIdRef.current === targetProjectId) {
@@ -981,7 +991,7 @@ function ProjectViewInner({
       }
     } finally {
       if (activeProjectIdRef.current === targetProjectId) {
-        setUnbindingLibraryId((current) => (current === libraryId ? null : current))
+        setChangingLibraryId((current) => (current === libraryId ? null : current))
       }
     }
   }
@@ -1288,7 +1298,7 @@ function ProjectViewInner({
     defaultModelId.trim() !== (effectiveProject.defaultModelId ?? '') ||
     defaultAutoApprove !== Boolean(effectiveProject.defaultAutoApprove) ||
     defaultWorktree !== Boolean(effectiveProject.defaultWorktree) ||
-    (!hasResidentAgents && superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '')) ||
+    (!primaryRootResidentAgent && superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '')) ||
     (isOwner && gitCredentialId !== (effectiveProject.gitCredentialId ?? '')) ||
     gitCredentialIdsDirty ||
     accountPoolIdsDirty
@@ -1306,7 +1316,7 @@ function ProjectViewInner({
         defaultModelId: defaultModelId.trim(),
         ...(defaultAutoApprove !== Boolean(effectiveProject.defaultAutoApprove) ? { defaultAutoApprove } : {}),
         ...(defaultWorktree !== Boolean(effectiveProject.defaultWorktree) ? { defaultWorktree } : {}),
-        ...(!hasResidentAgents && superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '') ? { superAgentSessionId } : {}),
+        ...(!primaryRootResidentAgent && superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '') ? { superAgentSessionId } : {}),
         ...(isOwner && gitCredentialId !== (effectiveProject.gitCredentialId ?? '') ? { gitCredentialId } : {}),
         ...(gitCredentialIdsDirty ? { gitCredentialIds: normalizedDraftGitCredentialIds } : {}),
         ...(accountPoolIdsDirty ? { accountPoolIds: normalizedDraftAccountPoolIds } : {}),
@@ -2274,7 +2284,7 @@ function ProjectViewInner({
                     <h3>记忆库</h3>
                   </div>
                   {canManage && onUpdateProject ? (
-                    <Button size="sm" onClick={openMemoryModal}>
+                    <Button size="sm" disabled={Boolean(changingLibraryId)} onClick={openMemoryModal}>
                       <Plus size={14} />绑定记忆库
                     </Button>
                   ) : null}
@@ -2304,7 +2314,8 @@ function ProjectViewInner({
                     {boundMemoryLibraryIds.map((libraryId) => {
                       const info = memoryLibraryScopeMap.get(libraryId)
                       const resolvedName = info?.name ?? libraryId
-                      const isUnbinding = unbindingLibraryId === libraryId
+                      const writable = effectiveProject.memoryLibraryWriteIds?.includes(libraryId) ?? false
+                      const canToggleWrite = canManage && onUpdateProject && info?.role === 'owner'
                       return (
                         <div className="flat-row memory-library-bound-row" key={libraryId}>
                           <button
@@ -2318,6 +2329,7 @@ function ProjectViewInner({
                                 <BookOpen size={14} aria-hidden="true" />
                                 <strong>{resolvedName}</strong>
                                 <span className="muted-tag">额外绑定</span>
+                                {!canToggleWrite ? <span className="muted-tag">{writable ? '可写' : '只读'}</span> : null}
                                 {info ? <span className="muted-tag">{info.activeCount} 条</span> : null}
                               </div>
                               {info?.description ? (
@@ -2328,13 +2340,23 @@ function ProjectViewInner({
                           </button>
                           {canManage && onUpdateProject ? (
                             <div className="flat-row-actions">
+                              {canToggleWrite ? (
+                                <SwitchControl
+                                  aria-label={`允许项目写入 ${resolvedName}`}
+                                  checked={writable}
+                                  disabled={Boolean(changingLibraryId)}
+                                  onChange={(event) => void changeMemoryLibrary(libraryId, event.target.checked ? 'write' : 'read')}
+                                >
+                                  {writable ? '可写' : '只读'}
+                                </SwitchControl>
+                              ) : null}
                               <Button
                                 variant="quiet"
                                 className="icon-button"
-                                disabled={isUnbinding || Boolean(unbindingLibraryId)}
+                                disabled={Boolean(changingLibraryId)}
                                 aria-label={`解绑记忆库 ${resolvedName}`}
                                 title="解绑记忆库"
-                                onClick={() => void handleUnbindMemoryLibrary(libraryId)}
+                                onClick={() => void changeMemoryLibrary(libraryId, 'unbind')}
                               >
                                 <Trash2 size={14} />
                               </Button>
@@ -2550,10 +2572,10 @@ function ProjectViewInner({
               </section>
 
               {(residentAgents.length > 0 || (canManage && (onCreateResidentAgent || onBootstrapResidentTeam))) ? (
-                <section className="management-section" aria-label="值班职责">
+                <section className="management-section" aria-label="项目分身">
                   <div className="management-section-head">
                     <div className="section-title-group">
-                      <h3>值班职责</h3>
+                      <h3>项目分身</h3>
                     </div>
                     {canManage ? (
                       <div className="row-actions">
@@ -2579,13 +2601,13 @@ function ProjectViewInner({
                             {bootstrappingTeam
                               ? '初始化中…'
                               : hasResidentAgents
-                                ? '补齐默认故障值班'
-                                : '一键开启故障值班'}
+                                ? '添加默认分身'
+                                : '使用默认分身'}
                           </Button>
                         ) : null}
                         {onCreateResidentAgent ? (
                           <Button variant="default" size="sm" onClick={() => onCreateResidentAgent()}>
-                            <Plus size={14} />新建常驻职责
+                            <Plus size={14} />创建分身
                           </Button>
                         ) : null}
                       </div>
@@ -2593,7 +2615,7 @@ function ProjectViewInner({
                   </div>
                   {bootstrapTeamError ? <Notice tone="error">{bootstrapTeamError}</Notice> : null}
                   {flatResidentNodes.length > 0 ? (
-                    <div className="project-resident-list" role="list" aria-label="项目值班职责列表">
+                    <div className="project-resident-list" role="list" aria-label="项目分身列表">
                       {flatResidentNodes.map(({ agent, depth }) => (
                         <div
                           key={agent.id}
@@ -2615,7 +2637,7 @@ function ProjectViewInner({
                                 {[
                                   agent.description || residentAgentRoleKindLabels[agent.roleKind],
                                   residentAgentRoleKindShortLabels[agent.roleKind],
-                                  `第 ${agent.epoch} 代`,
+                                  agent.epoch > 0 ? `第 ${agent.epoch} 段对话` : '尚未对话',
                                   agent.defaultWorktree ? '工作区隔离' : null,
                                 ]
                                   .filter(Boolean)
@@ -2635,7 +2657,7 @@ function ProjectViewInner({
                                 size="sm"
                                 className="icon-button"
                                 aria-label={`编辑 ${agent.name}`}
-                                title="配置值班职责"
+                                title="配置分身"
                                 onClick={() => onEditResidentAgent(agent)}
                               >
                                 <Pencil size={13} />
@@ -2646,8 +2668,8 @@ function ProjectViewInner({
                                 variant="quiet"
                                 size="sm"
                                 className="icon-button"
-                                aria-label={`为 ${agent.name} 换新上下文`}
-                                title="换新上下文"
+                                aria-label={`为 ${agent.name} 开启新对话`}
+                                title="开启新对话"
                                 onClick={() => onRolloverResidentAgent(agent)}
                               >
                                 <RefreshCw size={13} />
@@ -2671,7 +2693,7 @@ function ProjectViewInner({
                                 size="sm"
                                 className="icon-button"
                                 aria-label={`移除 ${agent.name}`}
-                                title="移除常驻职责"
+                                title="移除分身"
                                 onClick={() => onDeleteResidentAgent(agent)}
                               >
                                 <Trash2 size={13} />
@@ -2683,7 +2705,7 @@ function ProjectViewInner({
                     </div>
                   ) : (
                     <div className="project-empty-card">
-                      <p className="muted-note">尚未配置值班职责，可开启默认故障值班，或按需新建常驻职责。</p>
+                      <p className="muted-note">还没有项目分身。可以使用默认配置，也可以自己设置分身职责。</p>
                     </div>
                   )}
                 </section>
@@ -2750,15 +2772,15 @@ function ProjectViewInner({
                         />
                       </FormField>
                     )}
-                    {hasResidentAgents ? (
-                      <FormField className="field-block" label="常驻总控会话">
+                    {primaryRootResidentAgent ? (
+                      <FormField className="field-block" label="项目总控会话">
                         <p className="field-hint" role="status">{residentCoordinatorStatus(primaryRootResidentAgent)}</p>
                       </FormField>
                     ) : (
-                      <FormField className="field-block" label="常驻总控会话">
+                      <FormField className="field-block" label="项目总控会话">
                         {superAgentOptions.length > 1 ? (
                           <SelectControl
-                            label="常驻总控会话"
+                            label="项目总控会话"
                             value={superAgentSessionId || NONE_OPTION}
                             options={superAgentOptions}
                             disabled={defaultsBusy}
@@ -2950,7 +2972,7 @@ function ProjectViewInner({
           ) : null}
 
           {activeTab === 'timers' && timerApi ? (
-            <ProjectTimers key={`${currentUserId}:${project.id}`} api={timerApi} projectId={project.id} sessions={sessions} residentAgents={residentAgents} />
+            <ProjectTimers key={`${currentUserId}:${project.id}`} api={timerApi} projectId={project.id} sessions={sessions} residentAgents={residentAgents} onOpenSession={onOpenSession} />
           ) : null}
           {activeTab === 'members' ? (
             <>
@@ -3637,6 +3659,9 @@ function ProjectViewInner({
               <p className="muted-note">暂无可绑定的独立记忆库，请先在「信息」模块中创建独立记忆库。</p>
             )}
 
+            <SwitchControl checked={bindWritable} disabled={memoryModalBusy} onChange={(event) => setBindWritable(event.target.checked)}>
+              允许项目编辑者和会话写入
+            </SwitchControl>
             {memoryModalError ? <Notice tone="error">{memoryModalError}</Notice> : null}
             <div className="dialog-actions">
               <Button variant="quiet" disabled={memoryModalBusy} onClick={() => setMemoryModalOpen(false)}>取消</Button>

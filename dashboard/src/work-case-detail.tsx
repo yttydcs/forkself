@@ -5,7 +5,8 @@ import type { PlatformApi } from './api'
 import { SessionLimit } from './case-budget-editor'
 import { priorities } from './case-board-contract'
 import type { BoardCase, BoardDetail } from './case-board-contract'
-import type { Session, Workspace } from './types'
+import { terminalStatuses } from './session-state'
+import type { ResidentAgent, Session, Workspace } from './types'
 import { Notice, time } from './ui'
 
 type Task = BoardDetail['tasks'][number]
@@ -48,9 +49,10 @@ function EditorSelect({ name, label, options, empty, initial, autoFocus }: {
   </div>
 }
 
-export function CaseEditor({ api, projectId, sessions, workspaces, edit, save, close }: {
+export function CaseEditor({ api, projectId, sessions, residents = [], workspaces, edit, save, close }: {
   api: PlatformApi
   projectId: string
+  residents?: readonly ResidentAgent[]
   sessions: Session[]
   workspaces: Workspace[]
   edit: CaseEdit
@@ -61,7 +63,13 @@ export function CaseEditor({ api, projectId, sessions, workspaces, edit, save, c
   const config = edit.kind === 'configure' ? edit.item : undefined
   const [unlimited, setUnlimited] = useState(config?.maxSessions === 0)
   const [max, setMax] = useState(String(config?.maxSessions || defaultCaseSessions))
-  const available = sessions.filter(item => !item.archivedAt && !item.platformArchived)
+  const restricted = new Set(residents.filter(r => r.automationScopes && !r.automationScopes.includes('sessions'))
+    .map(r => r.activeSessionId))
+  const available = sessions.filter(item => !restricted.has(item.id) && !item.archivedAt && !item.shared && !terminalStatuses.has(item.status) && item.status !== 'closing')
+  const availableIds = new Set(available.map(s => s.id))
+  const owners = residents.filter(r => r.scope === 'project' && r.projectId === projectId && r.enabled &&
+    r.activeSessionId && availableIds.has(r.activeSessionId))
+    .map(r => ({ value: 'role:' + r.id, label: '分身 · ' + r.name }))
   const titleCounts = new Map<string, number>()
   for (const item of available) titleCounts.set(item.title, (titleCounts.get(item.title) ?? 0) + 1)
   const duplicates = new Map<string, number>()
@@ -72,7 +80,9 @@ export function CaseEditor({ api, projectId, sessions, workspaces, edit, save, c
     return { value: item.id, label: count === 1 ? name : `${name}（${count}）` }
   })
   const sessionField = (name: string, label: string, empty?: string) =>
-    <EditorSelect name={name} label={label} empty={empty} options={sessionOptions} autoFocus={!empty} />
+    <EditorSelect name={name} label={label} empty={empty} options={
+      name === 'sessionId' && (edit.kind === 'create' || edit.kind === 'assign_owner') ? [...owners, ...sessionOptions] : sessionOptions
+    } autoFocus={!empty} />
   const needsSession = ['assign_owner', 'add_session', 'assign', 'reassign'].includes(edit.kind)
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -81,6 +91,7 @@ export function CaseEditor({ api, projectId, sessions, workspaces, edit, save, c
     const field = (key: string) => String(form.get(key) ?? '').trim()
     const selection = (key: string) => form.get(key) === emptyChoice ? '' : field(key)
     const sessionId = selection('sessionId')
+    const ownerResidentId = sessionId.startsWith('role:') ? sessionId.slice(5) : undefined
     const reason = field('reason')
     const title = field('title')
     const objective = field('objective')
@@ -96,7 +107,7 @@ export function CaseEditor({ api, projectId, sessions, workspaces, edit, save, c
       }))
       if (!objective) return setError('请填写目标。')
       return save(() => api.createWorkCase({ projectId, title, objective, priority, maxSessions,
-        parentCaseId: 'parentId' in edit ? edit.parentId : undefined, ownerSessionId: sessionId || undefined, workspaceId: selection('workspaceId') || undefined }))
+        parentCaseId: 'parentId' in edit ? edit.parentId : undefined, ...(ownerResidentId ? { ownerResidentId } : { ownerSessionId: sessionId || undefined }), workspaceId: selection('workspaceId') || undefined }))
     }
     const { item } = edit
     const action = edit.kind
@@ -116,6 +127,7 @@ export function CaseEditor({ api, projectId, sessions, workspaces, edit, save, c
       case 'reassign':
         return save(() => api.reassignWorkReview(item.id, edit.review.id, { assignmentRev: edit.review.assignmentRev, sessionId, reason }))
       default:
+        if (action === 'assign_owner' && ownerResidentId) return save(() => api.manageWorkCase(item.id, { action, expectedVersion: item.version, ownerResidentId }))
         if (action === 'assign_owner' || action === 'add_session') return save(() => api.manageWorkCase(item.id, { action, expectedVersion: item.version, sessionId }))
         if (action === 'cancel' || action === 'finalize') return save(() => api.manageWorkCase(item.id, { action, expectedVersion: item.version, reason: reason || undefined }))
     }
@@ -159,6 +171,8 @@ export function CaseEditor({ api, projectId, sessions, workspaces, edit, save, c
       </details>
     </>}
     {needsSession && sessionField('sessionId', '目标会话')}
+    {owners.length > 0 && (edit.kind === 'create' || edit.kind === 'assign_owner') &&
+      <p className="cb-hint">选择分身后，它会在新对话中继续负责。选择具体会话则固定由该会话负责。复查人单独指定。</p>}
     {(canceling || edit.kind === 'reassign') && <label>原因<Textarea required name="reason" rows={2} /></label>}
     {edit.kind === 'finalize' && <p>确认目标和验收要求均已满足？结案不会自动合并代码。</p>}
     {error && <Notice tone="error">{error}</Notice>}

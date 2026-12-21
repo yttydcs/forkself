@@ -655,3 +655,17 @@
     align-items: flex-start;
   }
 }
+
+.resident-libraries > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.resident-library-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 5px;
+}

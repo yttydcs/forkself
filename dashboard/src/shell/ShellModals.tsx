@@ -428,6 +428,8 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
             projectName={targetProject?.name}
             editingAgent={residentAgentModal.mode === 'edit' ? residentAgentModal.agent : null}
             initialParentAgentId={residentAgentModal.mode === 'create' ? residentAgentModal.parentAgentId : undefined}
+            bindSession={residentAgentModal.mode === 'create' ? residentAgentModal.bindSession : undefined}
+            api={api}
             siblingAgents={siblings}
             machines={machines}
             devices={ownerDevices}

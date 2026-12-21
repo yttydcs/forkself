@@ -9,6 +9,7 @@ import type {
   ResidentAgentRoleKind,
   ResidentAgentScope,
   ResidentAutomationScope,
+  Session,
 } from './types'
 import { residentAutomationScopeLabels, residentAutomationScopes } from './types'
 import { Button, Modal, Notice } from './ui'
@@ -19,6 +20,16 @@ export const RESIDENT_DEVICE_MODE_OPTIONS: ReadonlyArray<{ value: ProjectBoundDe
   { value: 'ask', label: '需确认' },
   { value: 'allow', label: '允许自动执行' },
 ]
+
+// Session and role updates arrive independently. A late session list may
+// contain only the predecessor, which is still useful for history.
+export function currentResidentSession(agent: ResidentAgent, configured?: Session, newestLive?: Session) {
+  const liveEpoch = newestLive?.residentEpoch ?? 0
+  if (newestLive && (liveEpoch > agent.epoch || (!agent.activeSessionId && liveEpoch === agent.epoch))) {
+    return newestLive
+  }
+  return configured?.archivedAt ? undefined : configured
+}
 
 export function ResidentRoleIcon({ roleKind, size = 14 }: { roleKind: ResidentAgentRoleKind; size?: number }) {
   switch (roleKind) {
@@ -115,14 +126,14 @@ export function collectDescendantIds(agentId: string, agents: readonly ResidentA
 
 export function residentScopeLabel(scope: ResidentAgentScope, projectName?: string): string {
   if (scope === 'system') return '系统守护'
-  if (scope === 'project') return projectName ? `项目 · ${projectName}` : '项目常驻'
-  return '个人常驻管家'
+  if (scope === 'project') return projectName ? `项目 · ${projectName}` : '项目分身'
+  return '我的分身'
 }
 
 export function residentScopePermissionSummary(scope: ResidentAgentScope): string {
   if (scope === 'system') return '可访问系统全局资源与运维状态，不直接操作私人或未授权项目内容。'
   if (scope === 'project') return '仅在当前项目边界内协作，遵循项目成员角色与工作区授权。'
-  return '运行在个人空间，默认仅操作个人资源；勾选下方授权后方可跨项目委派或起草自动化配置。'
+  return '默认只操作个人资源。项目委托与自动化配置需要分别授权。'
 }
 
 export function parentPathOf(current: string, roots: readonly string[], os?: string): string | null {
@@ -145,6 +156,7 @@ export function ResidentPermissionBox({
   formId,
   scope,
   projectName,
+  allowProjectDelegate,
   showAutomationScopes,
   automationScopes,
   busy,
@@ -153,6 +165,7 @@ export function ResidentPermissionBox({
   formId: string
   scope: ResidentAgentScope
   projectName?: string
+  allowProjectDelegate?: boolean
   showAutomationScopes: boolean
   automationScopes: readonly string[]
   busy: boolean
@@ -167,7 +180,7 @@ export function ResidentPermissionBox({
       <p className="field-hint">{residentScopePermissionSummary(scope)}</p>
       {showAutomationScopes ? (
         <div className="resident-automation-scopes" role="group" aria-label="自动化能力授权">
-          {residentAutomationScopes.map((item) => {
+          {residentAutomationScopes.filter(item => item !== 'project_delegate' || allowProjectDelegate).map((item) => {
             const checkboxId = `${formId}-scope-${item}`
             return (
               <label key={item} className="resident-checkbox-label" htmlFor={checkboxId}>
@@ -217,11 +230,11 @@ export function RolloverResidentAgentModal({
   }
 
   return (
-    <Modal title={`换新上下文 · ${agent.name}`} close={onClose} preventClose={busy}>
+    <Modal title={`开启新对话 · ${agent.name}`} close={onClose} preventClose={busy}>
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <Notice tone="info">
-          将开启第 {agent.epoch + 1} 代新会话并自动迁移排队消息，前台常驻配置与权限范围保持不变。
+          {agent.activeSessionId ? '当前对话将结束，未发送的消息会转到新对话。你仍可在「历史对话」查看原记录。' : '分身会按已保存的配置开启第一段对话。'}
         </Notice>
         <FormField label="交接备注（可选）" htmlFor={noteId}>
           <Textarea
@@ -232,12 +245,12 @@ export function RolloverResidentAgentModal({
             disabled={busy}
             onChange={(event) => setNote(event.target.value)}
           />
-          <span className="field-hint">会随上下文摘要注入新接班会话的首回合</span>
+          <span className="field-hint">备注会发给新对话。设备、模型和 Harness 都未改变时，还会附上可用的最后一段回复，最多 1200 字。</span>
         </FormField>
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
           <Button type="submit" variant="primary" disabled={busy}>
-            <RefreshCw size={13} />{busy ? '交接中…' : '确认换新上下文'}
+            <RefreshCw size={13} />{busy ? '交接中…' : '开启新对话'}
           </Button>
         </div>
       </form>

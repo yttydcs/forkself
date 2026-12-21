@@ -32,7 +32,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-function setup(myRole: Project['myRole'] = 'owner', initialBudget = budget) {
+function setup(myRole: Project['myRole'] = 'owner', initialBudget = budget, withResident = false) {
   const api = {
     currentUser: { id: myRole },
     listMessageInteractions: vi.fn().mockResolvedValue({ interactions: [], openCount: 0 }),
@@ -50,9 +50,28 @@ function setup(myRole: Project['myRole'] = 'owner', initialBudget = budget) {
     inspectCache={{}} onEnsureCatalog={vi.fn()} onStart={vi.fn()} onCreateProject={vi.fn()} onOpenMachines={vi.fn()}
     onOpenProject={onOpenProject} onOpenHarnesses={vi.fn()}
     renderCaseBoard={selected => <ProjectCaseBoard api={api as unknown as PlatformApi} project={selected}
+      residents={withResident ? [{ id: 'agt_1', name: '项目管家', roleKind: 'router', ownerId: project.ownerId, scope: 'project',
+        projectId: project.id, activeSessionId: sessions[0].id, enabled: true, epoch: 1, sortOrder: 0, createdAt: now, updatedAt: now },
+        { id: 'agt_2', name: '只读专员', roleKind: 'specialist', ownerId: project.ownerId, scope: 'project', automationScopes: [],
+          projectId: project.id, activeSessionId: sessions[1].id, enabled: true, epoch: 1, sortOrder: 1, createdAt: now, updatedAt: now }] : []}
       sessions={sessions} workspaces={[]} onOpenSession={vi.fn()} />} />)
   return { api, onOpenProject }
 }
+
+it('delegates ownership to a role only when the role was explicitly selected', async () => {
+  const { api } = setup('owner', budget, true)
+  fireEvent.click(await screen.findByRole('button', { name: '新建 Case' }))
+  fireEvent.change(screen.getByLabelText('标题'), { target: { value: item.title } })
+  fireEvent.change(screen.getByLabelText('目标'), { target: { value: item.objective } })
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '负责人' }), { key: 'ArrowDown' })
+  const owners = within(await screen.findByRole('listbox'))
+  expect(owners.queryByRole('option', { name: /只读专员|reviewer/ })).toBeNull()
+  fireEvent.click(owners.getByRole('option', { name: '分身 · 项目管家' }))
+  fireEvent.click(screen.getByText('创建'))
+  await waitFor(() => expect(api.createWorkCase).toHaveBeenCalledWith({
+    projectId: project.id, title: item.title, objective: item.objective, priority: 'P2', maxSessions: 5, ownerResidentId: 'agt_1',
+  }))
+})
 
 async function openCaseFilter() {
   fireEvent.click(screen.getByRole('button', { name: /^筛选 Case/ }))

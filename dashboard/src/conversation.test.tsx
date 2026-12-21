@@ -15,6 +15,24 @@ function event(sequence: number, type: string, text?: string, data?: Record<stri
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('session inbox', () => {
+  it('only lets the owner resume an account hold and explains message priority', async () => {
+    const held: Session = { ...session, ownerId: 'me', accountFailureHold: true, circuitBroken: true }
+    const action = vi.fn().mockResolvedValue(true)
+    const user = { id: 'me', email: 'me@example.com', name: 'Owner' }
+    const view = render(<Conversation {...baseProps} session={held} currentUser={{ ...user, id: 'other' }} busy={false} onAction={action} />)
+    expect(screen.getByText(/等待会话所有者恢复/)).toBeTruthy()
+    expect((screen.getByLabelText('会话消息') as HTMLTextAreaElement).disabled).toBe(true)
+    expect(screen.queryByText(/连续自动唤醒/)).toBeNull()
+    expect(action).not.toHaveBeenCalled()
+    view.rerender(<Conversation {...baseProps} session={held} currentUser={user} busy={false} onAction={action} />)
+    expect(screen.getByText(/新消息会优先处理/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('会话消息'), { target: { value: '继续核对' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => expect(action).toHaveBeenCalledExactlyOnceWith('messages', { text: '继续核对' }))
+    view.rerender(<Conversation {...baseProps} session={{ ...held, accountFailureHold: false }} currentUser={user} busy={false} onAction={action} />)
+    expect(screen.getByText(/连续自动唤醒/)).toBeTruthy()
+  })
+
   const running: Session = { ...session, status: 'running', capabilities: { ...capabilities, steer: true } }
   const items = ['第一条', '第二条'].map((text, index) => ({
     id: `env_${index}`, kind: 'user_message', text, createdAt: session.createdAt,
@@ -32,6 +50,25 @@ describe('session inbox', () => {
       />,
     )
   }
+
+  it.each(['resident', 'timer'])('distinguishes internal %s messages from a connector with the same name', async (source) => {
+    renderInbox(vi.fn().mockResolvedValueOnce(Response.json({ items: [
+      { ...items[0], source, kind: 'message' },
+      { ...items[1], source, kind: 'connector' },
+    ] })))
+    await screen.findByText('待发送 · 2 条')
+    expect(screen.getByText('第一条').parentElement!.querySelectorAll('button')).toHaveLength(0)
+    expect(screen.getByText('第二条').parentElement!.querySelector('[aria-label="引导"]')).toBeTruthy()
+  })
+
+  it('leaves scheduled notifications to the dispatcher without disabling user queue actions', async () => {
+    const notification = { ...items[0], source: 'messaging', kind: 'message', scheduledOnly: true }
+    renderInbox(vi.fn().mockResolvedValueOnce(Response.json({ items: [notification, items[1]] })))
+    await screen.findByText('待发送 · 2 条')
+    expect(screen.getByText('第一条').parentElement!.querySelectorAll('button')).toHaveLength(0)
+    expect(screen.getByText('第二条').parentElement!.querySelector('[aria-label="引导"]')).toBeTruthy()
+    expect(screen.getAllByLabelText('撤回排队消息')).toHaveLength(1)
+  })
 
   it('keeps a new envelope across a slow initial read and deduplicates it on refresh', async () => {
     let finishRead!: (value: typeof items) => void

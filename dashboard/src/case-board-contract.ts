@@ -33,11 +33,12 @@ export type BudgetInput = { scope: 'user' | 'project' } & (
   | { maxSessions: number; foregroundReserve: number; maxPerAccount: number }
 )
 export type CaseAllocation = { priority: typeof priorities[number]; maxSessions: number }
-export type NewWorkCase = CaseAllocation & { projectId: string; title: string; objective: string; ownerSessionId?: string; workspaceId?: string; parentCaseId?: string }
+export type NewWorkCase = CaseAllocation & { projectId: string; title: string; objective: string; ownerSessionId?: string; ownerResidentId?: string; workspaceId?: string; parentCaseId?: string }
 export type CaseCommand = { expectedVersion: number } & (
   | { action: 'configure' } & CaseAllocation
   | { action: 'pause' | 'resume' | 'finalize' | 'cancel'; reason?: string }
   | { action: 'assign_owner' | 'add_session'; sessionId: string }
+  | { action: 'assign_owner'; ownerResidentId: string }
 )
 export type NewTask = { title: string; acceptance?: string; assigneeSessionId?: string; reviewers?: { key: string; sessionId: string }[]; dependsOn?: string[] }
 export type TaskCommand = { expectedVersion: number } & ({ action: 'assign'; sessionId: string } | { action: 'cancel'; reason: string })

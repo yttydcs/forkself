@@ -8,7 +8,7 @@ export type BootstrapStandardTeamResult = {
   repairedRoutes: number
 }
 
-export const DEFAULT_PROJECT_RESIDENT_NAME = '项目常驻助手'
+export const DEFAULT_PROJECT_RESIDENT_NAME = '项目助手'
 
 export async function bootstrapProjectResidentTeam(
   api: Pick<PlatformApi, 'listResidentAgents' | 'createResidentAgent'>,
@@ -32,7 +32,9 @@ export async function bootstrapProjectResidentTeam(
 
   let createdAgents = 0
 
-  const existingDefault = existingAgents.find((agent) => agent.name === DEFAULT_PROJECT_RESIDENT_NAME)
+  // Older projects identify their default by name. Never rename or duplicate an existing assistant.
+  const existingDefault = existingAgents.find((agent) =>
+    agent.name === DEFAULT_PROJECT_RESIDENT_NAME || agent.name === '项目常驻助手')
 
   if (!existingDefault) {
     const created = await api.createResidentAgent({
@@ -40,9 +42,9 @@ export async function bootstrapProjectResidentTeam(
       projectId,
       name: DEFAULT_PROJECT_RESIDENT_NAME,
       description: '负责项目前台协作、现场诊断与后台事项交接',
-      roleKind: 'specialist',
+      roleKind: 'router',
       instructions:
-        '负责本项目的前台协作与日常排查。遇到需要异步执行、验证与审批的复杂任务时，通过已发布协议交接为后台事项。',
+        '负责本项目的前台协作与日常排查。收到委托先核对范围和权限，需要分工或复查时用 Case 跟进，并把结果回复给委托方。',
       enabled: true,
       sortOrder: 0,
       defaultWorktree: true,

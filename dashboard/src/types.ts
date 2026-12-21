@@ -506,6 +506,8 @@ export type Session = {
   lastResultSequence?: number
   role?: SessionRole
   residentAgentId?: string
+  residentManagement?: boolean
+  residentManagementRestricted?: boolean
   accountFailureHold?: boolean
   residentEpoch?: number
   residentScope?: ResidentAgentScope
@@ -632,6 +634,7 @@ export type HandoffFromData = {
 }
 export type SessionInboxItem = {
   id: string
+  scheduledOnly?: boolean
   kind: string
   text: string
   source?: string
@@ -732,7 +735,12 @@ export type ResidentAgentBoundDevice = {
   namespace?: string
 }
 
-export type ResidentAgent = {
+export type ResidentMemoryAccess = {
+  memoryLibraryBindings?: Array<{ libraryId: string; mode: 'read' | 'write' }>
+  personalMemoryWrite?: boolean
+}
+
+export type ResidentAgent = ResidentMemoryAccess & {
   id: string
   scope: ResidentAgentScope
   projectId?: string
@@ -761,7 +769,8 @@ export type ResidentAgent = {
   updatedAt: string
 }
 
-export type CreateResidentAgentInput = {
+export type CreateResidentAgentInput = ResidentMemoryAccess & {
+  bindSessionId?: string
   scope: ResidentAgentScope
   projectId?: string
   parentAgentId?: string
@@ -782,7 +791,7 @@ export type CreateResidentAgentInput = {
   openSession?: boolean
 }
 
-export type UpdateResidentAgentInput = {
+export type UpdateResidentAgentInput = ResidentMemoryAccess & {
   parentAgentId?: string
   name?: string
   description?: string
@@ -808,6 +817,9 @@ export type ProjectLocationMode = '' | 'attached' | 'managed'
 export type ProjectLocationSyncStatus = 'idle' | 'syncing' | 'ready' | 'failed'
 export type ProjectTimer = {
   id: string
+  executionMode: 'wake' | 'isolated' | 'child'
+  context?: string
+  lastSessionId?: string
   projectId: string
   targetKind: 'session' | 'resident_agent'
   targetId: string
@@ -840,6 +852,7 @@ export type Project = {
   gitCredentialIds?: Record<string, string>
   repoManifest?: RepoManifest
   memoryLibraryIds?: string[]
+  memoryLibraryWriteIds?: string[]
   accountPoolIds?: Record<string, string>
   ownerId: string
   createdAt: string
@@ -882,6 +895,7 @@ export type CreateProjectInput = {
   gitPushPolicy?: GitPushPolicy
   repoManifest?: RepoManifest
   memoryLibraryIds?: string[]
+  memoryLibraryWriteIds?: string[]
   initialLocations?: ProjectLocationInput[]
 }
 export type UpdateProjectInput = {
@@ -898,6 +912,7 @@ export type UpdateProjectInput = {
   gitCredentialIds?: Record<string, string>
   repoManifest?: RepoManifest
   memoryLibraryIds?: string[]
+  memoryLibraryWriteIds?: string[]
   boundDevices?: ProjectBoundDevice[]
   accountPoolIds?: Record<string, string>
 }

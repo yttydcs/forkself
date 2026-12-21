@@ -731,8 +731,8 @@ export function MessagesRoutesView({
     [residentAgents, selectedRoute?.managedByAgentId],
   )
   const managedReadOnlyHint = managedOwnerAgent
-    ? `该路由由常驻职责「${managedOwnerAgent.name}」自动托管，请前往其职责配置中调整`
-    : '该路由由常驻自动值班职责托管，请前往对应职责配置中调整'
+    ? `该路由由分身「${managedOwnerAgent.name}」管理，请在分身配置中调整`
+    : '该路由由分身管理，请在对应的分身配置中调整'
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -996,7 +996,7 @@ export function MessagesRoutesView({
                     setDraft((cur) => ({ ...cur, delaySessionSeconds: seconds }))
                   }}
                 />
-                <span className="text-xs text-muted-foreground">适用于指定会话和常驻智能体的普通提醒。</span>
+                <span className="text-xs text-muted-foreground">适用于指定会话和分身的普通提醒。</span>
               </FormField>
             ) : null}
             <FormField label={draft.deliveryClass === 'interaction' ? '外部渠道延迟（秒）' : '防打扰延迟（秒）'} htmlFor={`${formId}-delay`}>

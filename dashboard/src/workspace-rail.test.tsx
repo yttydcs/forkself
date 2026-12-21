@@ -800,31 +800,6 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.queryByRole('menuitem', { name: '交接到新会话…' })).toBeNull()
   })
 
-  it('distinguishes the project coordinator and specialist by icon without repeated role badges', () => {
-    const base: ResidentAgent = {
-      id: 'lead', name: '青禾', scope: 'project', projectId: project.id, ownerId: project.ownerId, roleKind: 'router',
-      enabled: true, sortOrder: 0, epoch: 1, createdAt: project.createdAt, updatedAt: project.updatedAt,
-    }
-    const { container } = render(<WorkspaceRail {...props()} residentAgents={[
-      { ...base, id: 'other', name: '分发助手', sortOrder: 2 },
-      { ...base, id: 'worker', name: '林屿', roleKind: 'specialist', sortOrder: 1 },
-      base,
-    ]} />)
-    const lead = screen.getByRole('button', { name: '青禾' })
-    const worker = screen.getByRole('button', { name: '林屿' })
-    expect(lead.querySelector('.nav-tree-icon .lucide-network')).toBeTruthy()
-    expect(worker.querySelector('.nav-tree-icon .lucide-bot')).toBeTruthy()
-    expect(description(lead)).toContain('项目总控 · 状态：待命')
-    expect(description(worker)).toContain('领域专家 · 状态：待命')
-    expect(container.querySelector('.resident-role-tag')).toBeNull()
-    const search = screen.getByLabelText('搜索工作区')
-    fireEvent.change(search, { target: { value: '分发助手' } })
-    expect(description(screen.getByRole('button', { name: '分发助手' }))).toContain('路由分发')
-    fireEvent.change(search, { target: { value: '总控' } })
-    expect(screen.getByRole('button', { name: '青禾' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '分发助手' })).toBeNull()
-  })
-
   it('pins multi-level project resident agents above ordinary sessions, deduplicates activeSessionId, nests child workers beneath the agent, and isolates system guardians to site admins', async () => {
     const routerActiveSession: Session = {
       ...firstSession,
@@ -955,7 +930,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
 
     // Verify ordering: Router precedes ordinary session; worker is nested under healer
     expect(Boolean(routerBtn.compareDocumentPosition(ordinaryBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
-    const healerGroup = screen.getByRole('group', { name: '排障自愈专家 的下级节点与子会话' })
+    const healerGroup = screen.getByRole('group', { name: '排障自愈专家 的下级分身与子会话' })
     expect(within(healerGroup).getByRole('button', { name: delegatedWorker.title })).toBe(workerBtn)
     expect(healerBtn.textContent).toContain('已暂停')
 
@@ -965,7 +940,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
 
     // Action menu exposes rollover
     fireEvent.click(screen.getByRole('button', { name: '项目总 Router 操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '换新上下文' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '开启新对话' }))
     expect(onRolloverResidentAgent).toHaveBeenCalledWith(agents[2])
 
     // 2. Site admin sees 系统守护 at top with system guardian node
@@ -982,6 +957,206 @@ describe('workspace resource rail accessibility, permanent search and navigation
     )
     expect(screen.getByRole('button', { name: '系统守护' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '平台集群守护' })).toBeTruthy()
+  })
+
+  it('distinguishes the project coordinator and specialist by icon without repeated role badges', () => {
+    const base: ResidentAgent = {
+      id: 'lead', name: '青禾', scope: 'project', projectId: project.id, ownerId: project.ownerId, roleKind: 'router',
+      enabled: true, sortOrder: 0, epoch: 1, createdAt: project.createdAt, updatedAt: project.updatedAt,
+    }
+    const { container } = render(<WorkspaceRail {...props()} residentAgents={[
+      { ...base, id: 'other', name: '分发助手', sortOrder: 2 },
+      { ...base, id: 'worker', name: '林屿', roleKind: 'specialist', sortOrder: 1 },
+      base,
+    ]} />)
+    const lead = screen.getByRole('button', { name: '青禾' })
+    const worker = screen.getByRole('button', { name: '林屿' })
+    expect(lead.querySelector('.nav-tree-icon .lucide-network')).toBeTruthy()
+    expect(worker.querySelector('.nav-tree-icon .lucide-bot')).toBeTruthy()
+    expect(description(lead)).toContain('项目总控 · 状态：待命')
+    expect(description(worker)).toContain('领域专家 · 状态：待命')
+    expect(container.querySelector('.resident-role-tag')).toBeNull()
+    const search = screen.getByLabelText('搜索工作区')
+    fireEvent.change(search, { target: { value: '分发助手' } })
+    expect(description(screen.getByRole('button', { name: '分发助手' }))).toContain('路由分发')
+    fireEvent.change(search, { target: { value: '总控' } })
+    expect(screen.getByRole('button', { name: '青禾' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '分发助手' })).toBeNull()
+  })
+
+  it('labels held sessions and active roles without showing them as idle', () => {
+    const role: ResidentAgent = {
+      id: 'helper', scope: 'personal', ownerId: 'user-1', name: '巡检', roleKind: 'specialist',
+      enabled: true, sortOrder: 0, epoch: 1, activeSessionId: secondSession.id,
+      createdAt: secondSession.createdAt, updatedAt: secondSession.updatedAt,
+    }
+    render(<WorkspaceRail {...props()} sessions={[
+      { ...firstSession, accountFailureHold: true },
+      { ...secondSession, status: 'idle', accountFailureHold: true, residentAgentId: role.id, residentEpoch: 1 },
+    ]} residentAgents={[role]} />)
+    for (const name of [role.name, firstSession.title]) {
+      expect(description(screen.getByRole('button', { name }))).toContain('状态：账号受限')
+    }
+  })
+
+  describe('session-scoped resident management', () => {
+    const owned = { ...firstSession, ownerId: 'user-1', projectId: project.id, workspaceId: 'workspace-a' }
+    function showMenu(title: string) {
+      fireEvent.contextMenu(screen.getAllByRole('button', { name: title })[0].closest('.nav-tree-row')!)
+    }
+
+    beforeEach(() => {
+      Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+      Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+    })
+
+    it('keeps the original parent and limits delegated conversations to self-promotion', async () => {
+      const child = { ...owned, status: 'running' as const, title: '核对岗位', id: 'child', parentSessionId: owned.id, delegationDepth: 1 }
+      const create = vi.fn()
+      const grant = vi.fn().mockResolvedValue(undefined)
+      render(<WorkspaceRail {...props()} sessions={[owned, child]} onCreateResidentAgent={create} onSetResidentManagement={grant} />)
+      showMenu(child.title)
+      fireEvent.click(await screen.findByRole('menuitem', { name: '设为分身' }))
+      expect(create).toHaveBeenCalledWith({ scope: 'project', projectId: project.id, bindSession: child })
+      showMenu(child.title)
+      fireEvent.click(await screen.findByRole('menuitem', { name: '允许管理分身…' }))
+      expect(screen.getByText(/子会话只能将自己设为分身/)).toBeTruthy()
+      expect(screen.queryByText(/工作区创建/)).toBeNull()
+      expect(grant).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '允许' }))
+      await waitFor(() => expect(grant).toHaveBeenCalledExactlyOnceWith(child.id, true))
+    })
+
+    it('explains the scope, allows cancellation, and reports a rejected grant', async () => {
+      const grant = vi.fn().mockRejectedValue(new Error('工作区不可用'))
+      render(<WorkspaceRail {...props()} sessions={[owned]} onSetResidentManagement={grant} />)
+      showMenu(owned.title)
+      fireEvent.click(await screen.findByRole('menuitem', { name: '允许管理分身…' }))
+      expect(screen.getByText(/直接派发的同项目/)).toBeTruthy()
+      expect(screen.getByText(/已就绪的工作区/)).toBeTruthy()
+      expect(screen.getByText(/交接后的新对话都不会继承/)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '取消' }))
+      expect(grant).not.toHaveBeenCalled()
+      showMenu(owned.title)
+      fireEvent.click(await screen.findByRole('menuitem', { name: '允许管理分身…' }))
+      fireEvent.click(screen.getByRole('button', { name: '允许' }))
+      expect(await screen.findByText(/工作区不可用/)).toBeTruthy()
+    })
+
+    it('targets the current conversation of an existing role without offering another binding', async () => {
+      const role: ResidentAgent = {
+        id: 'helper', scope: 'project', projectId: project.id, ownerId: owned.ownerId, name: '日常巡检', roleKind: 'specialist',
+        enabled: true, sortOrder: 0, epoch: 1, activeSessionId: owned.id, createdAt: owned.createdAt, updatedAt: owned.updatedAt,
+      }
+      const current = { ...owned, residentAgentId: role.id, residentEpoch: 1 }
+      const grant = vi.fn().mockResolvedValue(undefined)
+      render(<WorkspaceRail {...props()} sessions={[current]} residentAgents={[role]}
+        onCreateResidentAgent={vi.fn()} onSetResidentManagement={grant} />)
+      showMenu(current.title)
+      expect(await screen.findByRole('menuitem', { name: '允许管理分身…' })).toBeTruthy()
+      showMenu(role.name)
+      expect(screen.queryByRole('menuitem', { name: '设为分身' })).toBeNull()
+      fireEvent.click(await screen.findByRole('menuitem', { name: '允许管理分身…' }))
+      expect(screen.queryByText(/将自己设为分身/)).toBeNull()
+      expect(screen.getByText(/已就绪的工作区/)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '允许' }))
+      await waitFor(() => expect(grant).toHaveBeenCalledExactlyOnceWith(current.id, true))
+    })
+
+    it('disables a pending grant if the conversation was already bound in another window', async () => {
+      const grant = vi.fn()
+      const current = props()
+      const view = render(<WorkspaceRail {...current} sessions={[owned]} onSetResidentManagement={grant} />)
+      showMenu(owned.title)
+      fireEvent.click(await screen.findByRole('menuitem', { name: '允许管理分身…' }))
+      view.rerender(<WorkspaceRail {...current} sessions={[{ ...owned, residentAgentId: 'bound' }]} onSetResidentManagement={grant} />)
+      expect(screen.getByText(/绑定或权限已变化/)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '允许' }))
+      expect(grant).not.toHaveBeenCalled()
+    })
+
+    it('can revoke from an active resident after restrictions change', async () => {
+      const role: ResidentAgent = {
+        id: 'helper', scope: 'personal', ownerId: owned.ownerId, name: '日常巡检', roleKind: 'specialist',
+        enabled: true, sortOrder: 0, epoch: 1, activeSessionId: owned.id, createdAt: owned.createdAt, updatedAt: owned.updatedAt,
+      }
+      const current = { ...firstSession, ownerId: owned.ownerId, residentAgentId: role.id, residentEpoch: 1,
+        residentManagement: true, residentManagementRestricted: true }
+      const grant = vi.fn().mockResolvedValue(undefined)
+      render(<WorkspaceRail {...props()} sessions={[current]} residentAgents={[role]} onSetResidentManagement={grant} />)
+      showMenu(role.name)
+      fireEvent.click(await screen.findByRole('menuitem', { name: '撤销分身管理权限' }))
+      expect(screen.getByText(/已有分身和对话都会保留/)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '撤销权限' }))
+      await waitFor(() => expect(grant).toHaveBeenCalledExactlyOnceWith(current.id, false))
+    })
+
+    it.each([
+      { projects: [{ ...project, myRole: 'editor' as const }] },
+      { machines: [{ ...firstMachine, kind: 'kubernetes_cluster' as const }] },
+      { isLegacy: true },
+    ])('rejects grants outside managed projects and standalone nodes %j', async (changes) => {
+      render(<WorkspaceRail {...props()} {...changes} sessions={[owned]}
+        onCreateResidentAgent={vi.fn()} onSetResidentManagement={vi.fn()} />)
+      showMenu(owned.title)
+      await screen.findByRole('menu')
+      expect(screen.queryByRole('menuitem', { name: '设为分身' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: '允许管理分身…' })).toBeNull()
+    })
+
+    it.each([
+      { ownerId: 'someone-else' }, { shared: true }, { residentManagementRestricted: true },
+      { caseRole: 'legacy' }, { residentScope: 'system' as const }, { status: 'closing' as const },
+    ])('hides new bindings and grants for ineligible sessions %j', async (changes) => {
+      render(<WorkspaceRail {...props()} sessions={[{ ...owned, ...changes }]}
+        onCreateResidentAgent={vi.fn()} onSetResidentManagement={vi.fn()} />)
+      showMenu(owned.title)
+      await screen.findByRole('menu')
+      expect(screen.queryByRole('menuitem', { name: '设为分身' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: '允许管理分身…' })).toBeNull()
+    })
+  })
+
+  it('opens the personal timer list without selecting a project and links back to its last run', async () => {
+    const current = props()
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+    const personalApi = new PlatformApi('https://controller.example', 'test-owner-token')
+    const list = vi.spyOn(personalApi, 'projectTimers').mockResolvedValue([{
+      id: 'once', projectId: '', targetId: firstSession.id, targetKind: 'session', executionMode: 'wake',
+      message: '跟进个人事项', lastSessionId: firstSession.id, status: 'completed',
+      at: firstSession.createdAt, createdAt: firstSession.createdAt, updatedAt: firstSession.updatedAt,
+    }])
+    render(<WorkspaceRail {...current} api={personalApi} onCreateResidentAgent={vi.fn()} />)
+    expect(screen.getByRole('button', { name: '我的分身' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '创建分身' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '个人定时任务' }))
+    fireEvent.click(await screen.findByRole('button', { name: '查看上次会话' }))
+    expect(list).toHaveBeenCalledWith('', expect.anything())
+    expect(current.onOpen).toHaveBeenCalledWith({ kind: 'session', sessionId: firstSession.id })
+  })
+
+  it('keeps the original conversation when promoting it and never reopens a predecessor as the current role', async () => {
+    const current = props()
+    const previous: Session = { ...secondSession, residentAgentId: 'assistant', residentEpoch: 1, title: '第一轮' }
+    const role: ResidentAgent = {
+      id: 'assistant', scope: 'personal', ownerId: current.user.id, name: '我的管家', roleKind: 'router',
+      enabled: true, sortOrder: 0, epoch: 2, activeSessionId: 'still-loading',
+      createdAt: previous.createdAt, updatedAt: previous.updatedAt,
+    }
+    const create = vi.fn()
+    const open = vi.fn()
+    render(<WorkspaceRail {...current} sessions={[firstSession, previous]} residentAgents={[role]}
+      onCreateResidentAgent={create} onOpenResidentAgent={open} />)
+    fireEvent.contextMenu(screen.getByRole('button', { name: firstSession.title }).closest('.nav-tree-row')!)
+    fireEvent.click(await screen.findByRole('menuitem', { name: '设为分身' }))
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ scope: 'personal', bindSession: firstSession }))
+    fireEvent.click(screen.getByRole('button', { name: role.name }))
+    expect(open).toHaveBeenCalledWith(role, undefined)
+    fireEvent.click(screen.getByRole('button', { name: '我的管家 操作' }))
+    fireEvent.mouseEnter(screen.getByRole('menuitem', { name: '历史对话' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /第一轮/ }))
+    expect(current.onOpen).toHaveBeenCalledWith({ kind: 'session', sessionId: previous.id })
   })
 
   it('aligns resident agents with newer live residentEpoch sessions, nests their child workers, and displays hibernated state', () => {
@@ -1054,7 +1229,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(description(routerBtn)).toContain('状态：休眠')
 
     // Child worker spawned by live epoch-2 session is nested beneath 项目总 Router
-    const routerGroup = screen.getByRole('group', { name: '项目总 Router 的下级节点与子会话' })
+    const routerGroup = screen.getByRole('group', { name: '项目总 Router 的下级分身与子会话' })
     expect(within(routerGroup).getByRole('button', { name: workerUnderEpoch2.title })).toBeTruthy()
     expect(projectGroup.getAllByRole('button', { name: workerUnderEpoch2.title })).toHaveLength(1)
 
@@ -1076,7 +1251,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
       id: 'agt-personal',
       scope: 'personal',
       ownerId: 'user-1',
-      name: '个人常驻助手',
+      name: '个人助手',
       roleKind: 'specialist',
       enabled: true,
       sortOrder: 0,
@@ -1111,8 +1286,8 @@ describe('workspace resource rail accessibility, permanent search and navigation
       screen.getByRole('button', { name: project.name }),
       screen.getByRole('button', { name: firstMachine.name }),
       screen.getByRole('button', { name: secondSession.title }),
-      screen.getByRole('button', { name: '个人常驻助手' }),
-      screen.getByRole('button', { name: '个人常驻助手 操作' }),
+      screen.getByRole('button', { name: '个人助手' }),
+      screen.getByRole('button', { name: '个人助手 操作' }),
       screen.getByRole('button', { name: `${secondSession.title} 打开方式` }),
       screen.getByRole('button', { name: '收起工作区导航' }),
     ]
@@ -1223,10 +1398,10 @@ describe('workspace resource rail accessibility, permanent search and navigation
     fireEvent.contextMenu(agentRow, { clientX: 110, clientY: 140 })
     const agentMenu = await screen.findByRole('menu', { name: `${agent.name} 操作` })
     expect(within(agentMenu).getByRole('menuitem', { name: '打开对话' })).toBeTruthy()
-    expect(within(agentMenu).getByRole('menuitem', { name: '配置职责与值班' })).toBeTruthy()
-    expect(within(agentMenu).getByRole('menuitem', { name: '换新上下文' })).toBeTruthy()
+    expect(within(agentMenu).getByRole('menuitem', { name: '配置分身' })).toBeTruthy()
+    expect(within(agentMenu).getByRole('menuitem', { name: '开启新对话' })).toBeTruthy()
     expect(within(agentMenu).getByRole('menuitem', { name: '暂停自动唤醒' })).toBeTruthy()
-    expect(within(agentMenu).getByRole('menuitem', { name: '移除常驻职责' })).toBeTruthy()
+    expect(within(agentMenu).getByRole('menuitem', { name: '移除分身' })).toBeTruthy()
     fireEvent.click(within(agentMenu).getByRole('menuitem', { name: '暂停自动唤醒' }))
     expect(onToggleResidentAgentEnabled).toHaveBeenCalledExactlyOnceWith(agent, false)
 

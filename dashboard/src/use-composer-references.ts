@@ -164,7 +164,7 @@ export function useComposerReferences(options: {
     referenceFetchedRef.current.add(key)
     const expectedIdentity = api.identityKey
     const signal = identityAbortRef.current.signal
-    void api.memoryIndex({ ...(projectId ? { projectId } : {}), includeGlobal: true, limit: 30 }, signal)
+    void api.memoryIndex({ ...(projectId ? { projectId } : {}), includeGlobal: !projectId, limit: 30 }, signal)
       .then((result) => {
         if (api.identityKey !== expectedIdentity || signal.aborted) return
         setReferenceMemories((current) => {
@@ -424,14 +424,19 @@ export function useComposerReferences(options: {
         searchText: `${item.cwd} ${item.harnessId}`,
       }))
 
+    const boundLibraries = projects.find((project) => project.id === contextProjectId)?.memoryLibraryIds
     const memoryRefs: ComposerReferenceOption[] = referenceMemories
-      .filter((item) => item.scope === 'global' || item.scope === 'library' || !contextProjectId || item.projectId === contextProjectId)
+      .filter((item) => {
+        if (!contextProjectId) return item.scope === 'global'
+        if (item.scope === 'library') return item.libraryId && boundLibraries?.includes(item.libraryId)
+        return item.scope === 'project' && item.projectId === contextProjectId
+      })
       .map((item) => ({
         kind: 'memory',
         id: item.id,
         label: item.title,
         sublabel: item.summary,
-        searchText: item.scope === 'global' ? '全局记忆' : item.scope === 'library' ? '记忆库' : '项目记忆',
+        searchText: item.scope === 'global' ? '个人空间记忆' : item.scope === 'library' ? '记忆库' : '项目记忆',
       }))
 
     const tableRefs: ComposerReferenceOption[] = referenceTables

@@ -769,9 +769,11 @@ export function parseSession(value: unknown): Session {
   if (lastResultSequence !== undefined && (!Number.isSafeInteger(lastResultSequence) || lastResultSequence < 0)) throw new ApiError('Controller 返回了无效的结果序号。', 0, 'INVALID_RESPONSE')
   const role: SessionRole | undefined = data.role === undefined ? undefined : oneOf(data.role, ['', 'delegate', 'superagent'] as const, '会话角色')
   const accountFailureHold = data.accountFailureHold === undefined ? undefined : boolean(data.accountFailureHold, '账号暂停状态')
-  const residentAgentId = data.residentAgentId === undefined || data.residentAgentId === null || data.residentAgentId === '' ? undefined : string(data.residentAgentId, '常驻智能体 ID')
-  const residentEpoch = data.residentEpoch === undefined || data.residentEpoch === null ? undefined : number(data.residentEpoch, '常驻智能体代次')
-  const residentScope = data.residentScope === undefined || data.residentScope === null || data.residentScope === '' ? undefined : oneOf(data.residentScope, residentAgentScopes, '常驻智能体作用域')
+  const residentManagement = data.residentManagement === undefined ? undefined : boolean(data.residentManagement, '分身管理权限')
+  const residentManagementRestricted = data.residentManagementRestricted === undefined ? undefined : boolean(data.residentManagementRestricted, '分身管理限制')
+  const residentAgentId = data.residentAgentId === undefined || data.residentAgentId === null || data.residentAgentId === '' ? undefined : string(data.residentAgentId, '分身 ID')
+  const residentEpoch = data.residentEpoch === undefined || data.residentEpoch === null ? undefined : number(data.residentEpoch, '分身对话序号')
+  const residentScope = data.residentScope === undefined || data.residentScope === null || data.residentScope === '' ? undefined : oneOf(data.residentScope, residentAgentScopes, '分身作用域')
   const queuedInboxCount = data.queuedInboxCount === undefined ? undefined : number(data.queuedInboxCount, '排队消息数')
   const caseId = nonEmptyOptionalString(data.caseId, '关联事项 ID')
   const caseAttempt = data.caseAttempt === undefined || data.caseAttempt === null ? undefined : number(data.caseAttempt, '事项尝试轮次')
@@ -790,7 +792,7 @@ export function parseSession(value: unknown): Session {
     : oneOf(data.workspaceKind, workspaceKinds, '工作区类型')
   const workspaceOriginPath = nonEmptyOptionalString(data.workspaceOriginPath, '工作区派生源路径')
   const workspaceBranch = nonEmptyOptionalString(data.workspaceBranch, '工作区分支')
-  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(accountFailureHold === undefined ? {} : { accountFailureHold }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), ...(caseId ? { caseId } : {}), ...(caseAttempt === undefined ? {} : { caseAttempt }), ...(caseRole === undefined ? {} : { caseRole }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(handoffUpToSequence === undefined ? {} : { handoffUpToSequence }), ...(handoffMode === undefined ? {} : { handoffMode }), ...(contextUsage === undefined ? {} : { contextUsage }), ...(workspaceId ? { workspaceId } : {}), ...(workspaceName ? { workspaceName } : {}), ...(workspaceKind ? { workspaceKind } : {}), ...(workspaceOriginPath ? { workspaceOriginPath } : {}), ...(workspaceBranch ? { workspaceBranch } : {}), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
+  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(accountFailureHold === undefined ? {} : { accountFailureHold }), ...(residentManagementRestricted === undefined ? {} : { residentManagementRestricted }), ...(residentManagement === undefined ? {} : { residentManagement }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), ...(caseId ? { caseId } : {}), ...(caseAttempt === undefined ? {} : { caseAttempt }), ...(caseRole === undefined ? {} : { caseRole }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(handoffUpToSequence === undefined ? {} : { handoffUpToSequence }), ...(handoffMode === undefined ? {} : { handoffMode }), ...(contextUsage === undefined ? {} : { contextUsage }), ...(workspaceId ? { workspaceId } : {}), ...(workspaceName ? { workspaceName } : {}), ...(workspaceKind ? { workspaceKind } : {}), ...(workspaceOriginPath ? { workspaceOriginPath } : {}), ...(workspaceBranch ? { workspaceBranch } : {}), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
 }
 function parsePublicShareSession(value: unknown): Session {
   const data = object(value, '公开分享会话')
@@ -859,6 +861,7 @@ function parseSessionInbox(value: unknown): SessionInboxItem[] {
     const item = object(entry, '排队消息')
     return {
       id: identifier(item.id, '信箱 ID'),
+      ...(item.scheduledOnly === undefined ? {} : { scheduledOnly: boolean(item.scheduledOnly, '仅允许调度投递') }),
       kind: string(item.kind, '消息类型'),
       text: string(item.text, '消息内容'),
       source: optionalString(item.source, '消息来源'),
@@ -928,7 +931,7 @@ function signedInteger(value: unknown, label: string): number {
   return value
 }
 function parseResidentBoundDevice(value: unknown): ResidentAgentBoundDevice {
-  const data = object(value, '常驻智能体绑定设备')
+  const data = object(value, '分身绑定设备')
   const rawType = data.type === undefined || data.type === '' ? undefined : oneOf(data.type, deviceTypes, '设备类型')
   return {
     deviceId: identifier(data.deviceId, '设备 ID'),
@@ -941,15 +944,15 @@ function parseResidentBoundDevice(value: unknown): ResidentAgentBoundDevice {
   }
 }
 export function parseResidentAgent(value: unknown): ResidentAgent {
-  const data = object(value, '常驻智能体')
-  const scope = oneOf(data.scope, residentAgentScopes, '常驻智能体范围')
+  const data = object(value, '分身')
+  const scope = oneOf(data.scope, residentAgentScopes, '分身范围')
   const roleKind = data.roleKind === undefined || data.roleKind === ''
     ? 'specialist'
-    : oneOf(data.roleKind, residentAgentRoleKinds, '常驻智能体角色')
+    : oneOf(data.roleKind, residentAgentRoleKinds, '分身职责')
   const projectId = nonEmptyOptionalString(data.projectId, '项目 ID')
-  const parentAgentId = nonEmptyOptionalString(data.parentAgentId, '上级常驻智能体 ID')
+  const parentAgentId = nonEmptyOptionalString(data.parentAgentId, '上级分身 ID')
   const description = data.description === undefined || data.description === null ? undefined : string(data.description, '说明')
-  const instructions = data.instructions === undefined || data.instructions === null ? undefined : string(data.instructions, '角色指令')
+  const instructions = data.instructions === undefined || data.instructions === null ? undefined : string(data.instructions, '分身职责说明')
   const machineId = nonEmptyOptionalString(data.machineId, '机器 ID')
   const cwd = nonEmptyOptionalString(data.cwd, '工作目录')
   const harnessId = nonEmptyOptionalString(data.harnessId, 'Harness ID')
@@ -966,12 +969,22 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
   const activeSessionId = nonEmptyOptionalString(data.activeSessionId, '活跃会话 ID')
   const activeSessionStatus = nonEmptyOptionalString(data.activeSessionStatus, '活跃会话状态')
   return {
-    id: identifier(data.id, '常驻智能体 ID'),
+    id: identifier(data.id, '分身 ID'),
+    ...(data.personalMemoryWrite === undefined ? {} : { personalMemoryWrite: boolean(data.personalMemoryWrite, '维护个人记忆') }),
+    ...(data.memoryLibraryBindings == null ? {} : {
+      memoryLibraryBindings: array(data.memoryLibraryBindings, '分身记忆库').map(value => {
+        const binding = object(value, '分身记忆库绑定')
+        return {
+          libraryId: identifier(binding.libraryId, '记忆库 ID'),
+          mode: oneOf(binding.mode, ['read', 'write'] as const, '记忆库权限'),
+        }
+      }),
+    }),
     scope,
     ...(projectId ? { projectId } : {}),
     ownerId: optionalString(data.ownerId, '所有者 ID') ?? '',
     ...(parentAgentId ? { parentAgentId } : {}),
-    name: string(data.name, '常驻智能体名称'),
+    name: string(data.name, '分身名称'),
     ...(description ? { description } : {}),
     roleKind,
     ...(instructions ? { instructions } : {}),
@@ -984,7 +997,7 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
     ...(configOptions && Object.keys(configOptions).length > 0 ? { configOptions } : {}),
     ...(data.defaultWorktree === undefined ? {} : { defaultWorktree: boolean(data.defaultWorktree, '默认 Worktree 隔离') }),
     ...(boundDevices && boundDevices.length > 0 ? { boundDevices } : {}),
-    ...(automationScopes && automationScopes.length > 0 ? { automationScopes } : {}),
+    ...(automationScopes !== undefined ? { automationScopes } : {}),
     epoch: data.epoch === undefined || data.epoch === null ? 1 : number(data.epoch, '代次'),
     ...(activeSessionId ? { activeSessionId } : {}),
     ...(activeSessionStatus ? { activeSessionStatus } : {}),
@@ -1005,8 +1018,15 @@ function parseProjectTimer(value: unknown, projectId: string): ProjectTimer {
   const cron = optionalString(timer.cron, '定时表达式')
   const at = timer.at === undefined ? undefined : timestamp(timer.at)
   if (Boolean(cron?.trim()) === Boolean(at)) throw new ApiError('定时任务的执行时间不明确。', 0, 'INVALID_RESPONSE')
+  const executionMode = timer.executionMode === undefined
+    ? 'wake'
+    : oneOf(timer.executionMode, ['wake', 'isolated', 'child'] as const, '定时任务执行方式')
+  const context = optionalString(timer.context, '定时任务交接材料')
+  if ((executionMode === 'child') !== Boolean(context?.trim())) throw new ApiError('定时任务的交接材料与执行方式不一致。', 0, 'INVALID_RESPONSE')
   return {
     id: identifier(timer.id, '定时任务 ID'), projectId,
+    executionMode, context,
+    lastSessionId: timer.lastSessionId === undefined ? undefined : identifier(timer.lastSessionId, '上次执行会话'),
     targetKind: oneOf(timer.targetKind, ['session', 'resident_agent'] as const, '定时任务目标类型'),
     targetId: identifier(timer.targetId, '定时任务目标'),
     message: identifier(timer.message, '定时任务内容'),
@@ -1023,6 +1043,9 @@ function parseProject(value: unknown): Project {
   const memoryLibraryIds = data.memoryLibraryIds === undefined || data.memoryLibraryIds === null
     ? undefined
     : array(data.memoryLibraryIds, '关联记忆库').map((item) => identifier(item, '记忆库 ID'))
+  const memoryLibraryWriteIds = data.memoryLibraryWriteIds == null
+    ? undefined
+    : array(data.memoryLibraryWriteIds, '可写记忆库').map((item) => identifier(item, '可写记忆库 ID'))
   const accountPoolIds = data.accountPoolIds === undefined || data.accountPoolIds === null
     ? undefined
     : Object.fromEntries(
@@ -1053,11 +1076,12 @@ function parseProject(value: unknown): Project {
     ...(data.defaultAutoApprove === undefined ? {} : { defaultAutoApprove: boolean(data.defaultAutoApprove, '默认跳过审批') }),
     ...(data.defaultWorktree === undefined ? {} : { defaultWorktree: boolean(data.defaultWorktree, '默认启用 Worktree') }),
     ...(gitPushPolicy === undefined ? {} : { gitPushPolicy }),
-    superAgentSessionId: optionalString(data.superAgentSessionId, '常驻总控会话'),
+    superAgentSessionId: optionalString(data.superAgentSessionId, '项目总控会话'),
     gitCredentialId: optionalString(data.gitCredentialId, 'Git 凭据'),
     ...(gitCredentialIds === undefined ? {} : { gitCredentialIds }),
     ...(data.repoManifest === undefined || data.repoManifest === null ? {} : { repoManifest: parseRepoManifest(data.repoManifest) }),
     ...(memoryLibraryIds === undefined ? {} : { memoryLibraryIds }),
+    ...(memoryLibraryWriteIds === undefined ? {} : { memoryLibraryWriteIds }),
     ...(accountPoolIds === undefined ? {} : { accountPoolIds }),
     ownerId: identifier(data.ownerId, '项目所有者'),
     createdAt: string(data.createdAt, '创建时间'),
@@ -2910,11 +2934,13 @@ export class PlatformApi {
     return this.updateProject(projectId, patch, signal)
   }
   async projectTimers(projectId: string, signal?: AbortSignal): Promise<ProjectTimer[]> {
-    const data = object(await this.request(`/projects/${encodeURIComponent(projectId)}/timers`, undefined, signal), '定时任务列表')
+    const scope = projectId ? `/projects/${encodeURIComponent(projectId)}` : '/my'
+    const data = object(await this.request(`${scope}/timers`, undefined, signal), '定时任务列表')
     return array(data.timers, '定时任务列表').map(value => parseProjectTimer(value, projectId))
   }
   async changeProjectTimer(projectId: string, timerId: string, action: ProjectTimerAction, signal?: AbortSignal): Promise<ProjectTimer> {
-    const data = object(await this.request(`/projects/${encodeURIComponent(projectId)}/timers/${encodeURIComponent(timerId)}/${action}`, {}, signal), '定时任务更新')
+    const scope = projectId ? `/projects/${encodeURIComponent(projectId)}` : '/my'
+    const data = object(await this.request(`${scope}/timers/${encodeURIComponent(timerId)}/${action}`, {}, signal), '定时任务更新')
     const timer = parseProjectTimer(data.timer, projectId)
     if (timer.id !== timerId) throw new ApiError('定时任务与请求不一致。', 0, 'INVALID_RESPONSE')
     return timer
@@ -3822,9 +3848,18 @@ export class PlatformApi {
     if (params.projectId) query.set('projectId', params.projectId)
     const suffix = query.toString() ? `?${query.toString()}` : ''
     return this.request(`/resident-agents${suffix}`, undefined, signal, (value) => {
-      const data = object(value, '常驻智能体列表')
+      const data = object(value, '分身列表')
       const raw = data.agents ?? []
-      return { agents: raw === null ? [] : array(raw, '常驻智能体列表').map(parseResidentAgent) }
+      return { agents: raw === null ? [] : array(raw, '分身列表').map(parseResidentAgent) }
+    })
+  }
+  async setResidentManagement(sessionId: string, enabled: boolean, signal?: AbortSignal): Promise<Session> {
+    return this.request(`/sessions/${encodeURIComponent(sessionId)}/resident-management`, { enabled }, signal, (value) => {
+      const session = parseSession(object(value, '分身管理权限').session)
+      if (session.id !== sessionId || Boolean(session.residentManagement) !== enabled) {
+        throw new ApiError('Controller 返回的会话或分身管理权限与请求不一致。', 0, 'INVALID_RESPONSE')
+      }
+      return session
     })
   }
   async createResidentAgent(
@@ -3832,7 +3867,7 @@ export class PlatformApi {
     signal?: AbortSignal,
   ): Promise<{ agent: ResidentAgent; session?: Session }> {
     return this.request('/resident-agents', input, signal, (value) => {
-      const data = object(value, '创建常驻智能体结果')
+      const data = object(value, '创建分身结果')
       return {
         agent: parseResidentAgent(data.agent ?? data),
         ...(data.session === undefined || data.session === null ? {} : { session: parseSession(data.session) }),
@@ -3845,7 +3880,7 @@ export class PlatformApi {
     signal?: AbortSignal,
   ): Promise<{ agent: ResidentAgent }> {
     return this.request(`/resident-agents/${encodeURIComponent(id)}`, input, signal, (value) => {
-      const data = object(value, '更新常驻智能体结果')
+      const data = object(value, '更新分身结果')
       return { agent: parseResidentAgent(data.agent ?? data) }
     }, { method: 'PATCH' })
   }
@@ -3854,7 +3889,7 @@ export class PlatformApi {
     signal?: AbortSignal,
   ): Promise<{ agent: ResidentAgent; session: Session }> {
     return this.request(`/resident-agents/${encodeURIComponent(id)}/ensure-session`, {}, signal, (value) => {
-      const data = object(value, '打开常驻智能体会话结果')
+      const data = object(value, '打开分身会话结果')
       return {
         agent: parseResidentAgent(data.agent),
         session: parseSession(data.session),
@@ -3875,8 +3910,8 @@ export class PlatformApi {
       body,
       signal,
       (value) => {
-        const data = object(value, '换页交接结果')
-        const previousSessionId = nonEmptyOptionalString(data.previousSessionId, '前代会话 ID')
+        const data = object(value, '分身交接结果')
+        const previousSessionId = nonEmptyOptionalString(data.previousSessionId, '上次对话 ID')
         return {
           agent: parseResidentAgent(data.agent),
           session: parseSession(data.session),
@@ -3887,7 +3922,7 @@ export class PlatformApi {
   }
   async deleteResidentAgent(id: string, archiveSession = true, signal?: AbortSignal): Promise<{ ok: boolean }> {
     return this.request(`/resident-agents/${encodeURIComponent(id)}/delete`, { archiveSession }, signal, (value) => {
-      const data = object(value, '移除常驻智能体结果')
+      const data = object(value, '移除分身结果')
       return { ok: data.ok === undefined ? true : boolean(data.ok, '移除状态') }
     })
   }

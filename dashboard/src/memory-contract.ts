@@ -474,7 +474,7 @@ export function parseMemoryItemSummary(value: unknown): MemoryItemSummary {
   const scope = scopeValue(data.scope)
   const projectId = optionalText(data.projectId, '项目 ID')
   const libraryId = optionalText(data.libraryId, '记忆库 ID')
-  if (scope === 'global' && (projectId || libraryId)) throw new MemoryContractError('全局记忆不能关联项目或记忆库。')
+  if (scope === 'global' && (projectId || libraryId)) throw new MemoryContractError('个人空间记忆不能关联项目或记忆库。')
   if (scope === 'project' && !projectId) throw new MemoryContractError('项目记忆缺少项目 ID。')
   if (scope === 'library' && !libraryId) throw new MemoryContractError('独立记忆库条目缺少记忆库 ID。')
   const parentId = optionalItemId(data.parentId)
@@ -574,7 +574,7 @@ export function parseMemoryScopeInfo(value: unknown): MemoryScopeInfo {
   const projectId = optionalText(data.projectId, '分区项目 ID')
   const libraryId = optionalText(data.libraryId, '记忆库 ID')
   const description = optionalText(data.description, '记忆库说明')
-  if (scope === 'global' && (projectId || libraryId)) throw new MemoryContractError('全局分区不能关联项目或记忆库。')
+  if (scope === 'global' && (projectId || libraryId)) throw new MemoryContractError('个人空间记忆不能关联项目或记忆库。')
   if (scope === 'project' && !projectId) throw new MemoryContractError('项目分区缺少项目 ID。')
   if (scope === 'library' && !libraryId) throw new MemoryContractError('独立记忆库分区缺少记忆库 ID。')
   return {
@@ -642,7 +642,7 @@ export function parseMemoryToken(value: unknown): MemoryToken {
     scopes: tokenScopeList(data.scopes),
     allowDelete: boolean(data.allowDelete, '删除权限'),
     allScopes: boolean(data.allScopes, '全部分区'),
-    includeGlobal: boolean(data.includeGlobal, '全局分区'),
+    includeGlobal: boolean(data.includeGlobal, '个人空间记忆'),
     projectIds,
     createdAt: filled(data.createdAt, '创建时间'),
     ...(optionalText(data.lastUsedAt, '最后使用时间') ? { lastUsedAt: text(data.lastUsedAt, '最后使用时间') } : {}),

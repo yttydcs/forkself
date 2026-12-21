@@ -650,7 +650,7 @@ export const residentAutomationScopes = ['project_delegate', 'automation_config'
 export type ResidentAutomationScope = (typeof residentAutomationScopes)[number]
 
 export const residentAutomationScopeLabels: Record<ResidentAutomationScope, string> = {
-  project_delegate: '允许跨项目委派后台事项',
+  project_delegate: '允许查询项目、转交需求及委派后台事项',
   automation_config: '允许起草与预演自动化配置',
 }
 

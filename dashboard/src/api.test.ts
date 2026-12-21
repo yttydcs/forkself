@@ -913,6 +913,31 @@ describe('Controller boundary', () => {
 })
 
 describe('resident agents & tiered message flow contracts', () => {
+  it('grants and revokes management only on the requested session and validates returned permissions', async () => {
+    const target = { ...session, id: 'session/1' }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ session: { ...target, residentManagement: true } }))
+      .mockResolvedValueOnce(response({ session: target }))
+      .mockResolvedValueOnce(response({ session: { ...session, residentManagement: true } }))
+      .mockResolvedValueOnce(response({ session: target }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'private-token')
+    expect((await api.setResidentManagement(target.id, true)).residentManagement).toBe(true)
+    expect((await api.setResidentManagement(target.id, false)).residentManagement).toBeUndefined()
+    for (const [i, enabled] of [true, false].entries()) {
+      const [url, request] = fetcher.mock.calls[i]
+      expect(url).toBe('https://controller.example/api/v1/sessions/session%2F1/resident-management')
+      expect(request.method).toBe('POST')
+      expect(JSON.parse(request.body)).toEqual({ enabled })
+    }
+    await expect(api.setResidentManagement(target.id, true)).rejects.toThrow(ApiError)
+    await expect(api.setResidentManagement(target.id, true)).rejects.toThrow(ApiError)
+    expect(parseSession({ ...session, residentManagementRestricted: true }).residentManagementRestricted).toBe(true)
+    expect(() => parseSession({ ...session, residentManagement: 'true' })).toThrow(ApiError)
+    expect(() => parseSession({ ...session, residentManagementRestricted: 0 })).toThrow(ApiError)
+  })
+
+
   const sampleAgent = {
     id: 'agt_router_1',
     scope: 'project',
@@ -944,6 +969,7 @@ describe('resident agents & tiered message flow contracts', () => {
   }
 
   it('parses ResidentAgent fields including negative sortOrder, boundDevices, and Session resident metadata', () => {
+    expect(parseResidentAgent({ ...sampleAgent, automationScopes: [] }).automationScopes).toEqual([])
     const parsed = parseResidentAgent(sampleAgent)
     expect(parsed.id).toBe('agt_router_1')
     expect(parsed.parentAgentId).toBeUndefined()

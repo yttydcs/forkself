@@ -9,6 +9,7 @@ import type {
   Session,
   UpdateResidentAgentInput,
 } from '@/types'
+import { currentResidentSession } from '@/resident-agent-helpers'
 import type { ResidentAgentSubmitOptions } from '@/resident-agent-modal'
 import { bootstrapProjectResidentTeam } from '@/resident-agent-bootstrap'
 import { errorMessage } from '@/use-platform'
@@ -62,10 +63,7 @@ export function useResidentAndCaseActions({
       const configured = agent.activeSessionId
         ? allSessions.find((item) => item.id === agent.activeSessionId && !item.archivedAt)
         : undefined
-      const existing =
-        liveMatched && (!configured || (liveMatched.residentEpoch ?? 0) >= agent.epoch)
-          ? liveMatched
-          : configured
+      const existing = currentResidentSession(agent, configured, liveMatched)
       if (existing) {
         openRef.current({ kind: 'session', sessionId: existing.id }, placement)
         return
@@ -83,15 +81,21 @@ export function useResidentAndCaseActions({
           void refreshProjects()
         }
       } catch (caught) {
-        toast.error(`无法打开常驻智能体会话：${errorMessage(caught)}`)
+        toast.error(`无法打开分身的对话：${errorMessage(caught)}`)
       }
     },
     [allSessions, api, openRef, refreshProjects, setResidentAgents, toast, updatePlatformSession],
   )
 
+  const handleSetResidentManagement = useCallback(async (sessionId: string, enabled: boolean) => {
+    const session = await api.setResidentManagement(sessionId, enabled)
+    updatePlatformSession(session)
+    toast.success(enabled ? '已允许这条对话管理分身' : '已撤销分身管理权限')
+  }, [api, toast, updatePlatformSession])
+
   const handleOpenCreateResidentAgent = useCallback(
-    (params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }) => {
-      ensureOwnerDevicesRef.current()
+    (params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string; bindSession?: Session }) => {
+      if (!params.bindSession) ensureOwnerDevicesRef.current()
       setResidentAgentModal({ mode: 'create', ...params })
     },
     [ensureOwnerDevicesRef, setResidentAgentModal],
@@ -117,17 +121,17 @@ export function useResidentAndCaseActions({
         if (options?.rolloverAfterSave) {
           const rolled = await api.rolloverResidentAgent(
             res.agent.id,
-            '运行环境配置已更新，自动换新上下文生效',
+            '运行环境配置已更新，分身已切换到新对话',
             res.agent.epoch,
           )
           setResidentAgents((current) => current.map((item) => (item.id === rolled.agent.id ? rolled.agent : item)))
           updatePlatformSession(rolled.session)
           void refreshPlatform().catch(() => {})
           openRef.current({ kind: 'session', sessionId: rolled.session.id })
-          toast.success(`已保存并换新上下文至第 ${rolled.agent.epoch} 代会话`)
+          toast.success(`已保存配置，并为「${rolled.agent.name}」开启新对话`)
           return
         }
-        toast.success(`已更新常驻职责「${res.agent.name}」`)
+        toast.success(`已更新分身「${res.agent.name}」`)
         return
       }
       const res = await api.createResidentAgent(payload as CreateResidentAgentInput)
@@ -139,7 +143,7 @@ export function useResidentAndCaseActions({
       if (res.agent.scope === 'project' && res.agent.projectId) {
         void refreshProjects()
       }
-      toast.success(`已创建常驻职责「${res.agent.name}」`)
+      toast.success(`已创建分身「${res.agent.name}」`)
     },
     [api, openRef, refreshPlatform, refreshProjects, setResidentAgents, toast, updatePlatformSession],
   )
@@ -167,7 +171,7 @@ export function useResidentAndCaseActions({
         void refreshProjects()
       }
       openRef.current({ kind: 'session', sessionId: res.session.id })
-      toast.success(`「${res.agent.name}」已换页交接至第 ${res.agent.epoch} 代会话`)
+      toast.success(`已为「${res.agent.name}」开启新对话`)
     },
     [api, openRef, refreshPlatform, refreshProjects, setResidentAgents, toast, updatePlatformSession],
   )
@@ -184,7 +188,7 @@ export function useResidentAndCaseActions({
       if (target.scope === 'project' && target.projectId) {
         void refreshProjects()
       }
-      toast.success(`已移除常驻槽位「${target.name}」`)
+      toast.success(`已移除分身「${target.name}」`)
     } catch (caught) {
       toast.error(errorMessage(caught))
     } finally {
@@ -200,7 +204,7 @@ export function useResidentAndCaseActions({
       const updatedIds = new Set(result.agents.map((item) => item.id))
       setResidentAgents((current) => [...current.filter((item) => !updatedIds.has(item.id)), ...result.agents])
       void refreshProjects()
-      toast.success(result.createdAgents > 0 ? '已开启「项目常驻助手」' : '项目常驻助手已就绪')
+      toast.success(result.createdAgents > 0 ? '已创建默认项目分身' : '已有默认项目分身')
     },
     [api, projects, refreshProjects, residentAgents, setResidentAgents, toast],
   )
@@ -215,6 +219,7 @@ export function useResidentAndCaseActions({
     setDeleteAgentTarget,
     deletingAgent,
     handleOpenResidentAgent,
+    handleSetResidentManagement,
     handleOpenCreateResidentAgent,
     handleOpenEditResidentAgent,
     handleSaveResidentAgent,
