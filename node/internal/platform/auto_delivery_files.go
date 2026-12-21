@@ -207,7 +207,7 @@ func readAutoDeliveryFile(cwd, harnessID, nativeID, destination string, since, f
 
 // Pin every component, including the base itself. A symlink inside the
 // workspace could otherwise redirect a benign link into a private directory.
-func autoDeliveryParent(base, rel string) (*os.Root, error) {
+func walkAutoDeliveryParent(base, rel string) (*os.Root, error) {
 	volume := filepath.VolumeName(base) + string(filepath.Separator)
 	if !autoDeliveryLocalVolume(volume) {
 		return nil, errAutoDeliveryPath
