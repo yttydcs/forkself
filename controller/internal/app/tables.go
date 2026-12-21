@@ -61,7 +61,7 @@ func (a *App) tables(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Han
 		}
 		return user.Name
 	}
-	shares := tables.ShareServices{Seal: sealWith(cipher), Open: openWith(cipher), Sign: sign, Signature: sign, ViewerName: viewerName,
+	shares := tables.ShareServices{Seal: sealWith(cipher), Open: openWith(cipher), Signature: sign, ViewerName: viewerName,
 		Membership: func(user, project string, members []string) (map[string]string, map[string]bool) {
 			roles, _ := a.roles(context.Background(), user)
 			allowed := map[string]bool{}
@@ -101,7 +101,7 @@ func (a *App) tables(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Han
 		Attachment: func(w http.ResponseWriter, _ string, _ bool) {
 			api.WriteError(w, contract.NewProblem(404, "NOT_FOUND", "Attachment was not found."))
 		},
-		Sign: sign, ViewerName: viewerName, Activity: func(context.Context, tables.Actor, tables.TableSummary, string, string, any, error) {},
+		ViewerName: viewerName, Activity: func(context.Context, tables.Actor, tables.TableSummary, string, string, any, error) {},
 	}, c.Now)
 	tableshttp.Register(r, tableshttp.Routes{Table: table.Table, PublicTable: table.PublicTable, Collaboration: table.Collaboration, PublicCollaboration: table.PublicCollaboration, PublicAsset: table.PublicAsset})
 	return nil

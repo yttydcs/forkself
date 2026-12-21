@@ -47,7 +47,6 @@ type ShareServices struct {
 	Membership func(user, project string, members []string) (map[string]string, map[string]bool)
 	ViewerName func(user string) string
 	Seal, Open func([]byte) ([]byte, error)
-	Sign       func(share, table, viewer string) string
 	Signature  func(payload, table, viewer string) string
 }
 

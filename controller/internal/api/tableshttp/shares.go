@@ -94,7 +94,8 @@ func (s *Handler) PublicTable(w http.ResponseWriter, r *http.Request, action str
 		if err = decodeBody(body, &focus); err != nil {
 			break
 		}
-		share, err = s.tables.CountView(ctx, share)
+		var token string
+		share, token, err = s.tables.OpenView(ctx, share, viewer)
 		if err != nil {
 			break
 		}
@@ -103,7 +104,7 @@ func (s *Handler) PublicTable(w http.ResponseWriter, r *http.Request, action str
 			break
 		}
 		share.OwnerID, t.OwnerID, t.ProjectID = "", "", ""
-		result = map[string]any{"table": t, "share": share, "viewToken": s.control.Sign(share.ID, t.ID, viewer), "permissions": a.Permissions(t)}
+		result = map[string]any{"table": t, "share": share, "viewToken": token, "permissions": a.Permissions(t)}
 	case "query":
 		var q tables.TableQuery
 		if err = decodeBody(body, &q); err != nil {

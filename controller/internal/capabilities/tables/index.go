@@ -29,6 +29,10 @@ func NewIndex(endpoint, user, password, name string) (Index, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return Index{}, errors.New("configure an HTTP(S) Elasticsearch endpoint without embedded credentials")
 	}
+	// An empty path component would send settings and bulk requests to the cluster root.
+	if name == "" {
+		name = DefaultIndex
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 128
 	transport.MaxIdleConnsPerHost = 128

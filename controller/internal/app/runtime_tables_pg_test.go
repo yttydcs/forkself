@@ -60,6 +60,11 @@ func TestRuntimeProjectTables(t *testing.T) {
 	if len(query["rows"].([]any)) != 2 {
 		t.Fatal(query)
 	}
+	// Plain row order is served by Postgres. Check the search index at the same revision too.
+	_, indexed := node.request("POST", path+"/query", fmt.Sprintf(`{"minRevision":%.0f,"sort":[{"column":"Location","direction":"asc"}],"filter":{"column":"Location","op":"eq","value":"Chongqing"}}`, upsert["revision"]), second, "", 200)
+	if rows := indexed["rows"].([]any); len(rows) != 1 || rows[0].(map[string]any)["id"] != two {
+		t.Fatal(indexed)
+	}
 	_, updated := node.request("GET", path+"/rows/"+two, "", second, "", 200)
 	if updated["row"].(map[string]any)["updatedBy"] != session {
 		t.Fatal(updated)

@@ -25,6 +25,29 @@ func TableMockESResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+func TestTableIndexScope(t *testing.T) {
+	for _, tc := range []struct{ configured, want string }{{"", DefaultIndex}, {"custom_rows", "custom_rows"}} {
+		idx, err := NewIndex("http://es.test", "", "", tc.configured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx.Client.Transport = TableTestTransport(func(r *http.Request) (*http.Response, error) {
+			switch r.Method + " " + r.URL.Path {
+			case "HEAD /" + tc.want:
+				return TableMockESResponse(200, ""), nil
+			case "GET /" + tc.want + "/_settings/index.max_inner_result_window":
+				body := fmt.Sprintf(`{%q:{"settings":{"index.max_inner_result_window":"%d"}}}`, tc.want, SampleSize)
+				return TableMockESResponse(200, body), nil
+			default:
+				return nil, fmt.Errorf("unexpected index request %s %s", r.Method, r.URL.Path)
+			}
+		})
+		if err := idx.Ensure(t.Context()); err != nil {
+			t.Fatalf("configured index %q, got name %q: %v", tc.configured, idx.Name, err)
+		}
+	}
+}
+
 func tableMockOutboxStore(transport TableTestTransport) *Store {
 	return &Store{
 		Search:      Index{Client: &http.Client{Transport: transport}, Name: DefaultIndex, URL: "http://es.test"},

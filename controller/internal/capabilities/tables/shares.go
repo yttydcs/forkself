@@ -205,22 +205,31 @@ func (d *Store) checkTableShareActive(ctx context.Context, tx pgx.Tx, share Tabl
 	return nil
 }
 
-func (s *Store) CountView(ctx context.Context, share TableShare) (TableShare, error) {
+// OpenView issues the same viewer-bound ticket for public and project shares.
+// Generate its nonce before consuming a limited view.
+func (s *Store) OpenView(ctx context.Context, share TableShare, viewer string) (TableShare, string, error) {
+	payload, err := newID(share.ID + ":")
+	if err != nil {
+		return TableShare{}, "", err
+	}
 	tx, err := s.Pg.Begin(ctx)
 	if err != nil {
-		return TableShare{}, err
+		return TableShare{}, "", err
 	}
 	defer tx.Rollback(ctx)
 	accepted, err := ScanTableShare(tx.QueryRow(ctx, `UPDATE aib_table_shares SET view_count=view_count+1
 		WHERE table_id=$1 AND id=$2 AND revoked_at IS NULL AND (permanent OR expires_at>$3)
 		AND (unlimited_views OR view_count<max_views) RETURNING `+TableShareFields, share.TableID, share.ID, s.Now().UTC()))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return TableShare{}, shareExpired()
+		return TableShare{}, "", shareExpired()
 	}
 	if err != nil {
-		return TableShare{}, err
+		return TableShare{}, "", err
 	}
-	return accepted, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return TableShare{}, "", err
+	}
+	return accepted, payload + "." + s.shares.Signature(payload, accepted.TableID, viewer), nil
 }
 
 func (s *Store) ValidateView(share TableShare, Token, viewer string) bool {
@@ -248,11 +257,11 @@ func (s *Store) OpenProjectShare(ctx context.Context, a Actor, t TableSummary, i
 	if err != nil {
 		return nil, err
 	}
-	share, err = s.CountView(ctx, share)
+	share, token, err := s.OpenView(ctx, share, "user:"+a.UserID)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"share": share, "viewToken": s.shares.Sign(share.ID, t.ID, "user:"+a.UserID)}, nil
+	return map[string]any{"share": share, "viewToken": token}, nil
 }
 
 func (s *Store) AuthorizeProjectView(ctx context.Context, a *Actor, t TableSummary, Token string, require bool) error {

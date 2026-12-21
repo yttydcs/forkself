@@ -22,7 +22,6 @@ type Control struct {
 	Attachment   func(http.ResponseWriter, string, bool)
 	Browser      func(*http.Request) error
 	Origin       func(*http.Request) bool
-	Sign         func(share, table, viewer string) string
 	ViewerName   func(user string) string
 }
 
