@@ -2,7 +2,7 @@ import { Brain, Check, ChevronDown, CircleHelp, Clock3, Info, ListTodo, LoaderCi
 import type { SessionEvent, SessionStatus } from './types'
 import { Tooltip } from './ui'
 
-export type ToolTranscriptItem = { key: string; role: 'detail'; text: string; event: SessionEvent; events: SessionEvent[]; groupKey?: string }
+export type ToolTranscriptItem = { key: string; role: 'detail'; text: string; event: SessionEvent; events: SessionEvent[]; groupKey?: string; turnKey?: string }
 export type ToolCallState = 'running' | 'pending' | 'completed' | 'failed' | 'cancelled' | 'unknown'
 
 function record(value: unknown): value is Record<string, unknown> { return Boolean(value && typeof value === 'object' && !Array.isArray(value)) }

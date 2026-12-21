@@ -29,7 +29,7 @@
 .tool-call-group-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted-foreground); opacity: .85 }
 .tool-call-group-summary:hover { background: var(--surface) }
 .tool-call-group-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
-.tool-call-group-status { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px 8px; min-width: 0; margin-left: auto; font-size: 11px }
+.tool-call-group-status { display: flex; flex-shrink: 0; align-items: center; justify-content: flex-end; gap: 5px 8px; margin-left: auto; font-size: 11px }
 .tool-call-group-state { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap }
 .tool-call-group-state svg { flex-shrink: 0 }
 .tool-call-group-failure, .tool-call-group-failed .tool-call-group-state { color: var(--destructive) }

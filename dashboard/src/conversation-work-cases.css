@@ -1,17 +1,35 @@
+.conversation-heading:has(.conversation-case-bar) { container: case-toolbar / inline-size }
+
 .conversation-case-bar {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
-  padding: 3px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
 }
 
-.conversation-case-bar > .button { flex: none; white-space: nowrap }
-.conversation-case-bar .choice-picker { width: auto; min-width: 0; max-width: 240px }
+.conversation-case-bar > .button { min-height: 28px; padding: 4px 10px; font-size: 12.5px; white-space: nowrap }
+.conversation-case-bar .choice-picker,
+.conversation-case-bar .conversation-related-case { max-width: 200px }
 .conversation-case-bar .choice-picker-trigger { min-height: 28px; height: 28px; font-size: 12px }
+
+@container case-toolbar (max-width: 980px) {
+  .conversation-case-bar > .button > span,
+  .session-artifacts-label,
+  .conversation-actions > .button > span:not(.conversation-share-dot) { display: none }
+  .conversation-heading .conversation-actions > .button,
+  .conversation-case-bar > .button { padding-inline: 6px }
+  .conversation-case-bar .conversation-related-case { max-width: 140px }
+}
+
+@container case-toolbar (max-width: 640px) {
+  .conversation-heading .conversation-title { flex: 1 0 min(50cqi, 192px) }
+  .conversation-case-bar .conversation-related-case > span:first-child,
+  .conversation-case-bar .choice-picker-trigger-value { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .conversation-case-bar .choice-picker-trigger { min-width: 26px; padding-inline: 5px }
+  .conversation-heading .conversation-actions { flex-shrink: 1; overflow-x: auto; scrollbar-width: none }
+  .conversation-actions > * { flex-shrink: 0 }
+}
 
 .conversation-notice summary { cursor: pointer; width: fit-content; font-size: var(--text-base) }
 .conversation-notice summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }

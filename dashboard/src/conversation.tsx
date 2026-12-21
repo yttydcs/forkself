@@ -652,7 +652,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       const streamingTail = tail === messageTail && tail?.role === 'assistant' && tail.event.type === 'assistant_delta'
       if (isSubagentCall && streamingTail) {
         const beforeTail = result[result.length - 2]
-        const subagentGroupKey = beforeTail?.role === 'detail' ? beforeTail.groupKey : groupKey
+        const subagentGroupKey = beforeTail?.role === 'detail' && beforeTail.turnKey === turnKey ? beforeTail.groupKey : groupKey
         const item: ToolTranscriptItem = {
           key: event.eventId,
           role: 'detail',
@@ -660,6 +660,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
           event,
           events: [event],
           groupKey: subagentGroupKey,
+          turnKey,
         }
         if (id) tools.set(id, item)
         result.splice(result.length - 1, 0, item)
@@ -673,6 +674,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
         event,
         events: [event],
         groupKey,
+        turnKey,
       }
       if (id) tools.set(id, item)
       result.push(item)
@@ -755,6 +757,7 @@ export function groupTranscript(items: readonly TranscriptItem[]): GroupedTransc
 
 type RenderedEntry = {
   item: GroupedTranscriptItem
+  assistantHeader?: SessionEvent
   anchorSeq: number
   seqStart: number
   seqEnd: number
@@ -1614,16 +1617,19 @@ function ConversationCaseBar({ projectId, workCases }: { projectId: string; work
   const related = [...new Map(workCases.related.filter(item => item.projectId === projectId).map(item => [item.id, item])).values()]
   return (
     <nav className="conversation-case-bar" aria-label="会话关联的 Case">
-      <Button size="sm" variant="quiet" onClick={workCases.openBoard}>
-        <FolderKanban size={14} aria-hidden="true" />Case 看板
+      <Button size="sm" variant="quiet" aria-label="Case 看板" title="Case 看板" onClick={workCases.openBoard}>
+        <FolderKanban size={14} aria-hidden="true" /><span>Case 看板</span>
       </Button>
       {related.length === 1 ? (
-        <button type="button" className="conversation-related-case" onClick={() => workCases.openCase(related[0].id)}>
-          <span>{related[0].title}</span>
-          <span className="conversation-case-status" data-status={related[0].status}>{boardCaseStatusLabels[related[0].status]}</span>
-        </button>
+        <Tooltip content={`${related[0].title} · ${boardCaseStatusLabels[related[0].status]}`}>
+          <button type="button" className="conversation-related-case" onClick={() => workCases.openCase(related[0].id)}>
+            <span>{related[0].title}</span>
+            <span className="conversation-case-status" data-status={related[0].status}>{boardCaseStatusLabels[related[0].status]}</span>
+          </button>
+        </Tooltip>
       ) : related.length > 1 ? (
         <SelectControl
+          compact
           label="打开关联 Case"
           value=""
           placeholder={`关联 ${related.length} 个 Case`}
@@ -2018,11 +2024,22 @@ function ConversationInner({
     }
     return ''
   }, [items])
-  const renderedItems = useMemo(() => groupTranscript(items), [items])
-  const renderedEntries = useMemo<RenderedEntry[]>(
-    () => renderedItems.map((item) => ({ item, ...itemSequenceRange(item) })),
-    [renderedItems],
-  )
+  const renderedEntries = useMemo<RenderedEntry[]>(() => {
+    let lastAssistantTurn: string | undefined
+    return groupTranscript(items).map((item) => {
+      const entry: RenderedEntry = { item, ...itemSequenceRange(item) }
+      const first = item.role === 'tool-group' ? item.items[0] : item
+      if (first.role === 'user' || first.role === 'inbox') lastAssistantTurn = undefined
+      if (first.role === 'assistant' || first.role === 'detail') {
+        if (!first.turnKey || first.turnKey !== lastAssistantTurn) {
+          // A late result replaces the tool's current event, but not its start time.
+          entry.assistantHeader = first.role === 'detail' ? first.events[0] : first.event
+          lastAssistantTurn = first.turnKey
+        }
+      }
+      return entry
+    })
+  }, [items])
   const latestAnchorSeq = useMemo(() => {
     for (let i = renderedEntries.length - 1; i >= 0; i -= 1) {
       if (renderedEntries[i].anchorSeq > 0) return renderedEntries[i].anchorSeq
@@ -2580,6 +2597,7 @@ function ConversationInner({
           />
         ) : null}
         <div className="conversation-actions">
+          {workCases && session.projectId ? <ConversationCaseBar projectId={session.projectId} workCases={workCases} /> : null}
           <SessionArtifactsPopover
             items={sessionArtifacts}
             onSelect={handleSelectSessionArtifact}
@@ -2630,7 +2648,11 @@ function ConversationInner({
               <span className="conversation-diff-label">代码变更</span>
             </Button>
           ) : null}
-          {onSaveMemory ? <Button variant="quiet" onClick={() => onSaveMemory()}><BookmarkPlus size={15} />存为记忆</Button> : null}
+          {onSaveMemory ? (
+            <Button variant="quiet" aria-label="存为记忆" title="存为记忆" onClick={() => onSaveMemory()}>
+              <BookmarkPlus size={15} /><span>存为记忆</span>
+            </Button>
+          ) : null}
           {!readOnly && !session.archivedAt && onHandoffCase ? (
             <Button
               variant="quiet"
@@ -2688,7 +2710,6 @@ function ConversationInner({
         </div>
       </div>
 
-      {workCases && session.projectId ? <ConversationCaseBar projectId={session.projectId} workCases={workCases} /> : null}
       {session.caseId && <div className="case-line case-attribution">
         <span>隶属后台事项：{ownerCase ? ownerCase.title : session.title.split(' · ').slice(1).join(' · ') || '后台事项'}{session.caseRole && ` · ${session.caseRole} 节点`}</span>
         {onInspectCase && <Button size="sm" variant="quiet" onClick={() => onInspectCase(session.caseId!)}>事项总览</Button>}
@@ -2719,8 +2740,17 @@ function ConversationInner({
               <p>{emptyStateDescription}</p>
               <span className="mono">{session.cwd}</span>
             </div>
-          ) : renderedEntries.map(({ item, anchorSeq, seqStart, seqEnd }) => {
+          ) : renderedEntries.map(({ item, assistantHeader, anchorSeq, seqStart, seqEnd }) => {
             const itemReaders = readersByItemKey.get(item.key) ?? []
+            const readers = itemReaders.length > 0 ? <MessagePresenceReaders readers={itemReaders} /> : null
+            const entryMeta = assistantHeader ? (
+              <div className="message-meta">
+                <span className="message-avatar" aria-hidden="true"><HarnessIcon harness={harness} size={14} /></span>
+                <strong>{harnessDisplay}</strong>
+                <time>{time(assistantHeader.createdAt)}</time>
+                {readers}
+              </div>
+            ) : readers ? <div className="transcript-anchor-readers">{readers}</div> : null
             const isHighlighted = highlightedKey === item.key
             const focusAttrs = anchorSeq > 0
               ? { 'data-focus-seq': anchorSeq, 'data-seq-start': seqStart, 'data-seq-end': seqEnd }
@@ -2731,11 +2761,7 @@ function ConversationInner({
                 className={`transcript-focus-anchor${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
                 {...focusAttrs}
               >
-                {itemReaders.length > 0 ? (
-                  <div className="transcript-anchor-readers">
-                    <MessagePresenceReaders readers={itemReaders} />
-                  </div>
-                ) : null}
+                {entryMeta}
                 {node}
               </div>
             )
@@ -2846,7 +2872,7 @@ function ConversationInner({
                           </span>
                           <strong>来自 {sender}</strong>
                           <time>{time(inboxItem.createdAt ?? item.event.createdAt)}</time>
-                          {idx === 0 && itemReaders.length > 0 ? <MessagePresenceReaders readers={itemReaders} /> : null}
+                          {idx === 0 ? readers : null}
                         </div>
                         {bodyText || itemAttachments.length > 0 || unmatchedInboxRefs.length > 0 ? (
                           <div className="message-content">
@@ -2953,22 +2979,22 @@ function ConversationInner({
                   className={`message message-${isWorkCaseNotice ? 'work-case' : senderSessionId ? 'inbox' : item.role}${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
                   {...focusAttrs}
                 >
-                  <div className="message-meta">
-                    <span className={`message-avatar${item.role === 'user' && isSafeAvatarUrl(userAvatarTarget?.avatar) ? ' message-avatar-image' : ''}`} aria-hidden="true">
-                      {isWorkCaseNotice
-                        ? <FolderKanban size={14} />
-                        : senderSessionId
-                          ? <Mail size={14} />
-                          : item.role === 'user'
-                            ? <UserAvatar user={userAvatarTarget} size={24} iconSize={14} shape="rounded" />
-                            : <HarnessIcon harness={harness} size={14} />}
-                    </span>
-                    <strong>{isWorkCaseNotice ? 'Case 协作通知'
-                      : senderSessionId ? (sessionTitle ? `来自会话 · ${sessionTitle}` : '来自协作会话')
-                      : item.role === 'user' ? (senderName ?? '你') : harnessDisplay}</strong>
-                    <time>{time(item.event.createdAt)}</time>
-                    {itemReaders.length > 0 ? <MessagePresenceReaders readers={itemReaders} /> : null}
-                  </div>
+                  {item.role === 'assistant' ? entryMeta : (
+                    <div className="message-meta">
+                      <span className={`message-avatar${isSafeAvatarUrl(userAvatarTarget?.avatar) ? ' message-avatar-image' : ''}`} aria-hidden="true">
+                        {isWorkCaseNotice
+                          ? <FolderKanban size={14} />
+                          : senderSessionId
+                            ? <Mail size={14} />
+                            : <UserAvatar user={userAvatarTarget} size={24} iconSize={14} shape="rounded" />}
+                      </span>
+                      <strong>{isWorkCaseNotice ? 'Case 协作通知'
+                        : senderSessionId ? (sessionTitle ? `来自会话 · ${sessionTitle}` : '来自协作会话')
+                        : senderName ?? '你'}</strong>
+                      <time>{time(item.event.createdAt)}</time>
+                      {readers}
+                    </div>
+                  )}
                   <div className="message-content">
                     {handoffFrom ? (
                       <div className="message-handoff-row">

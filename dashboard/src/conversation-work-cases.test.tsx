@@ -33,7 +33,9 @@ describe('project work Cases in a conversation', () => {
   it('opens the project board even without related cases and lets users select each distinct related case', () => {
     const cases = bindings()
     const view = render(<Conversation {...props} events={[]} workCases={cases} />)
-    const bar = within(screen.getByRole('navigation', { name: '会话关联的 Case' }))
+    const navigation = screen.getByRole('navigation', { name: '会话关联的 Case' })
+    expect(navigation.closest('.conversation-heading .conversation-actions')).toBeTruthy()
+    const bar = within(navigation)
     fireEvent.click(bar.getByRole('button', { name: 'Case 看板' }))
     expect(cases.openBoard).toHaveBeenCalledTimes(1)
     view.rerender(<Conversation {...props} events={[]} workCases={{ ...cases, related: [first, foreign] }} />)

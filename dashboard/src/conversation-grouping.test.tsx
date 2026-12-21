@@ -8,6 +8,68 @@ function event(sequence: number, type: string, data?: Record<string, unknown>, t
 function tool(sequence: number, id = `t${sequence}`, data?: Record<string, unknown>) { return event(sequence, 'tool_call', { toolCallId: id, title: id, status: 'inProgress', ...data }) }
 function groups(events: SessionEvent[]) { return groupTranscript(transcript(events)).filter((item) => item.role === 'tool-group') }
 
+describe('assistant turn headers', () => {
+  const props = { session, eventError: null, busy: false, onAction: vi.fn(), onMachine: vi.fn(), onResume: vi.fn() }
+
+  it('leads with the first call and keeps one header as text, more calls and a late result arrive', () => {
+    const first = { ...tool(1, 'a'), createdAt: '2026-12-21T11:03:27' }
+    const view = render(<Conversation {...props} events={[first]} />)
+    const header = view.container.querySelector('.transcript .message-meta')!
+    expect(header.querySelector('time')?.textContent).toContain('11:03')
+    expect(header.nextElementSibling?.classList.contains('tool-call-card')).toBe(true)
+
+    view.rerender(<Conversation {...props} events={[
+      first, tool(2), tool(3),
+      event(4, 'assistant_delta', undefined, '正在检查'),
+      tool(5), tool(6),
+      { ...event(7, 'tool_result', { toolCallId: 'a', status: 'failed' }), createdAt: '2026-12-21T11:04:39' },
+      event(8, 'assistant_message', undefined, '检查完成'),
+    ]} />)
+    const order = view.container.querySelectorAll('.transcript :is(.message-meta, .tool-call-group, .message-content)')
+    expect(Array.from(order, (node) => node.classList[0])).toEqual([
+      'message-meta', 'tool-call-group', 'message-content', 'tool-call-group', 'message-content',
+    ])
+    expect(order[0]).toBe(header)
+    expect(header.querySelector('time')?.textContent).toContain('11:03')
+    expect(order[1].textContent).toContain('有失败')
+  })
+
+  it('keeps text-first replies together and starts a new header after a turn change or incoming message', () => {
+    const view = render(<Conversation {...props} events={[
+      event(1, 'assistant_message', undefined, '先检查'), tool(2),
+      event(3, 'assistant_message', undefined, '完成'),
+      event(4, 'turn_started'), tool(5),
+      event(6, 'inbox_received', undefined, '协作请求'), tool(7),
+      event(8, 'user_message', undefined, '继续'), event(9, 'assistant_message', undefined, '好的'),
+    ]} />)
+    const headers = view.container.querySelectorAll('.message-assistant .message-meta, .transcript-focus-anchor .message-meta')
+    expect(Array.from(headers, (node) => node.parentElement?.dataset.focusSeq)).toEqual(['1', '5', '7', '9'])
+  })
+
+  it('keeps background calls inserted ahead of streaming text under the new turn header', () => {
+    const view = render(<Conversation {...props} events={[
+      tool(1), event(2, 'turn_start'),
+      event(3, 'assistant_delta', undefined, '正在'),
+      tool(4, 'c70da021-9163-4dfe-8fc7-277fc78700b2:call_1'),
+      event(5, 'assistant_delta', undefined, '检查'),
+    ]} />)
+    const headers = view.container.querySelectorAll('.transcript .message-meta')
+    expect(Array.from(headers, (node) => node.parentElement?.dataset.focusSeq)).toEqual(['1', '4'])
+    expect(view.container.querySelector('.message-assistant .message-content')?.textContent).toBe('正在检查')
+  })
+
+  it('moves the header to earlier history without moving the reader attached to the text', () => {
+    const viewers = [{ key: 'bob', name: 'Bob', role: 'write' as const, lastSeenAt: '', focusSequence: 3 }]
+    const reply = event(3, 'assistant_message', undefined, '完成')
+    const view = render(<Conversation {...props} readOnly viewers={viewers} events={[reply]} />)
+    expect(view.container.querySelector('.message-assistant .message-meta')).toBeTruthy()
+    view.rerender(<Conversation {...props} readOnly viewers={viewers} events={[tool(1), tool(2), reply]} />)
+    expect(view.container.querySelector('.transcript-focus-anchor .message-meta')).toBeTruthy()
+    expect(view.container.querySelector('.message-assistant .message-meta')).toBeNull()
+    expect(screen.getByLabelText('Bob 正在查看此处').closest('[data-focus-seq]')?.getAttribute('data-focus-seq')).toBe('3')
+  })
+})
+
 describe('raw event tool-group boundaries', () => {
   it.each([
     event(3, 'user_message', undefined, '继续'), event(3, 'assistant_delta', undefined, '检查中'), event(3, 'assistant_message', undefined, '检查中'),
