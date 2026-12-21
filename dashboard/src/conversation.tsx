@@ -1777,7 +1777,7 @@ type ConversationProps = {
   api?: PlatformApi
   apiOrigin?: string
   attachmentUrl?: (assetId: string, preview: boolean) => string
-  onUploadAsset?: (file: File) => Promise<MessageAttachment>
+  onUploadAsset?: (file: File, projectId?: string) => Promise<MessageAttachment>
   attachments?: ComposerAttachmentItem[]
   onAttachmentsChange?: Dispatch<SetStateAction<ComposerAttachmentItem[]>>
   onRevokePreviewUrl?: (url: string) => void
@@ -3251,6 +3251,7 @@ function ConversationInner({
             referenceOptions={referenceOptions}
             onLoadReferences={onLoadReferences}
             onSearchWorkspaceFiles={onSearchWorkspaceFiles}
+            attachmentProjectId={session.projectId || undefined}
             onUploadAsset={onUploadAsset}
             attachments={attachments}
             onAttachmentsChange={onAttachmentsChange}

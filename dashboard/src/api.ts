@@ -1439,7 +1439,7 @@ async function uploadFormDataWithProgress(
 export type AccountBoundary = { status: 'ready' | 'checking' | 'changed' | 'signed-out' | 'failed'; message: string }
 export type StartConversationOptions = { signal?: AbortSignal; onCreated?: (session: Session) => void }
 export class ConversationStartError extends ApiError {
-  constructor(message: string, readonly session: Session | undefined, readonly cause: unknown) {
+  constructor(message: string, readonly session: Session | undefined, readonly cause: unknown, readonly phase: 'open' | 'message' = 'open') {
     super(message, cause instanceof ApiError ? cause.status : 0, cause instanceof ApiError ? cause.code : 'START_FAILED')
     this.name = 'ConversationStartError'
   }
@@ -2838,6 +2838,17 @@ export class PlatformApi {
         ...(data.queued === undefined ? {} : { queued: boolean(data.queued, '排队状态') }),
         ...(data.envelopeId === undefined ? {} : { envelopeId: identifier(data.envelopeId, '信箱 ID') }),
       }
+    }).catch((error: unknown) => {
+      if (input.attachments?.length && error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND') {
+        if (error.message === 'The attachment was not found.') {
+          throw new ApiError('附件已不可用，请移除后重新添加。', error.status, error.code)
+        }
+        // The Controller deliberately uses the same 404 for inaccessible resources.
+        if (error.message === 'The requested resource does not exist.') {
+          throw new ApiError('消息未发送。请检查附件和引用的访问权限，或移除附件后在当前对话重新添加。', error.status, error.code)
+        }
+      }
+      throw error
     })
   }
   async listSessionInbox(id: string, signal?: AbortSignal) {
@@ -2884,6 +2895,7 @@ export class PlatformApi {
     const expected = this.revision
     let created: Session | undefined
     let latest: Session | undefined
+    let phase: ConversationStartError['phase'] = 'open'
     try {
       const attachmentFallback = content.attachments?.length ? `附件：${content.attachments[0].name?.trim() || '图片'}` : '新对话'
       const title = input.title?.trim() || (content.text.trim() ? Array.from(content.text.trim().split(/\r?\n/)[0]).slice(0, 64).join('') : attachmentFallback)
@@ -2904,11 +2916,12 @@ export class PlatformApi {
       }
       this.assertIdentity(expected)
       if (current.status !== 'idle' || !current.capabilities.prompt) throw new ApiError(current.error || '会话尚不能发送消息。请检查执行环境后在此会话继续。', 409, 'SESSION_NOT_READY')
+      phase = 'message'
       await this.action(created.id, 'messages', { ...content, ...(content.modelId || !input.modelId ? {} : { modelId: input.modelId }), ...(content.autoApprove === undefined && input.autoApprove !== undefined ? { autoApprove: input.autoApprove } : {}) }, options.signal)
       return current
     } catch (error) {
       if (!created) throw error
-      throw new ConversationStartError(error instanceof Error ? error.message : '首条消息未能提交，草稿已保留。', latest ?? created, error)
+      throw new ConversationStartError(error instanceof Error ? error.message : '首条消息未能提交，草稿已保留。', latest ?? created, error, phase)
     }
   }
   async revoke(id: string): Promise<void> { return this.request(`/machines/${encodeURIComponent(id)}/revoke`, {}, undefined, (value) => { if (object(value, '撤销结果').ok !== true) throw new ApiError('机器撤销未被服务确认。', 0, 'INVALID_RESPONSE') }) }

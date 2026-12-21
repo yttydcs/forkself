@@ -553,6 +553,8 @@ export type MessageAttachment = {
 }
 export type ComposerAttachmentItem = {
   localId: string
+  /** The upload destination, independent of later changes to the draft's project. */
+  projectId?: string
   name: string
   mediaType: string
   size: number

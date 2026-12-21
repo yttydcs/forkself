@@ -116,7 +116,7 @@ type Props = {
   referenceOptions?: readonly ComposerReferenceOption[]
   onLoadReferences?: () => void
   onSearchWorkspaceFiles?: (query: string) => void
-  onUploadAsset?: (file: File) => Promise<MessageAttachment>
+  onUploadAsset?: (file: File, projectId?: string) => Promise<MessageAttachment>
   onRevokePreviewUrl?: (url: string) => void
   injectedReference?: { nonce: number; option: ComposerReferenceOption } | null
   leadingAction?: ReactNode
@@ -960,7 +960,8 @@ export function NewConversationPage({
           referenceOptions={referenceOptions}
           onLoadReferences={onLoadReferences}
           onSearchWorkspaceFiles={onSearchWorkspaceFiles}
-          onUploadAsset={onUploadAsset}
+          attachmentProjectId={projectId || undefined}
+          onUploadAsset={viewerBlocked ? undefined : onUploadAsset}
           attachments={attachments}
           onAttachmentsChange={setAttachments}
           onRevokePreviewUrl={onRevokePreviewUrl}

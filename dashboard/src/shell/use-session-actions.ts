@@ -27,7 +27,7 @@ import {
   workspaceOpenLimit,
 } from '@/workspace-state'
 import type { OpenPlacement, Resource, WorkspaceState } from '@/workspace-state'
-import type { AuthPhase, HandoffTarget, PlatformRefreshFn, SharedOpenStatus } from './types'
+import type { AuthPhase, HandoffTarget, PlatformRefreshFn, SessionStartFailure, SharedOpenStatus } from './types'
 
 type ToastLike = {
   success: (message: string, options?: { id?: string; duration?: number; action?: { label: string; onClick: () => void } }) => void
@@ -105,7 +105,7 @@ export function useSessionActions({
   const [sessionNativeChoices, setSessionNativeChoices] = useState<
     Record<string, NonNullable<NewConversationSnapshot['nativeChoices']>>
   >({})
-  const [sessionStartErrors, setSessionStartErrors] = useState<Record<string, string>>({})
+  const [sessionStartErrors, setSessionStartErrors] = useState<Record<string, SessionStartFailure>>({})
   const [startingSessions, setStartingSessions] = useState<Record<string, boolean>>({})
   const [optimisticSessions, setOptimisticSessions] = useState<Record<string, Session>>({})
   const [optimisticAutoApprove, setOptimisticAutoApprove] = useState<Record<string, boolean>>({})
@@ -405,29 +405,18 @@ export function useSessionActions({
         }
       }
       const buildRecoveredAttachments = (): ComposerAttachmentItem[] => {
-        if (submittedAttachmentSnapshot.length > 0) {
-          if (!message.attachments?.length) return submittedAttachmentSnapshot
-          const byAssetId = new Map(submittedAttachmentSnapshot.map((att) => [att.assetId, att]))
-          return message.attachments.map((att, idx) => byAssetId.get(att.assetId) ?? {
-            localId: `att-recover-${Date.now()}-${idx}`,
-            assetId: att.assetId,
-            name: att.name || '附件',
-            mediaType: att.mediaType || 'application/octet-stream',
-            size: att.size ?? 0,
-            previewable: att.previewable ?? att.mediaType?.startsWith('image/'),
-            status: 'ready' as const,
-          })
-        }
-        if (!message.attachments?.length) return []
-        return message.attachments.map((att, idx) => ({
+        if (!message.attachments?.length) return submittedAttachmentSnapshot
+        const byAssetId = new Map(submittedAttachmentSnapshot.map(att => [att.assetId, att]))
+        return message.attachments.map((att, idx) => byAssetId.get(att.assetId) ?? {
           localId: `att-recover-${Date.now()}-${idx}`,
+          projectId: input.projectId,
           assetId: att.assetId,
           name: att.name || '附件',
           mediaType: att.mediaType || 'application/octet-stream',
           size: att.size ?? 0,
           previewable: att.previewable ?? att.mediaType?.startsWith('image/'),
           status: 'ready' as const,
-        }))
+        })
       }
       const signal = identityAbortRef.current.signal
       const isOriginPane = () =>
@@ -493,7 +482,7 @@ export function useSessionActions({
               current[created.id]?.length ? current : { ...current, [created.id]: recovered }
             ))
           }
-          setSessionStartErrors((current) => ({ ...current, [created.id]: caught.message }))
+          setSessionStartErrors((current) => ({ ...current, [created.id]: { phase: caught.phase, message: caught.message } }))
           if (isOriginPane()) {
             bumpPaneRevision(paneId)
             cleanupRemovedPanes([paneId])
@@ -776,7 +765,7 @@ export function useSessionActions({
           })
           setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
           setSessionDrafts((current) => ({ ...current, [created.id]: current[created.id] || message!.text }))
-          setSessionStartErrors((current) => ({ ...current, [created.id]: caught.message }))
+          setSessionStartErrors((current) => ({ ...current, [created.id]: { phase: caught.phase, message: caught.message } }))
           setHandoffTarget(null)
           if (isPopoutMode) exitPopoutToWorkspaceRef.current(created.id)
           else openRef.current({ kind: 'session', sessionId: created.id })

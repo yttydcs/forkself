@@ -269,7 +269,7 @@ export function useComposerReferences(options: {
     }
   }, [api, authPhase, identityAbortRef])
 
-  const uploadComposerAsset = useCallback(async (file: File): Promise<MessageAttachment> => {
+  const uploadComposerAsset = useCallback(async (file: File, projectId?: string): Promise<MessageAttachment> => {
     const startedIdentity = api.identityKey
     const signal = identityAbortRef.current.signal
     if (signal.aborted || !api.accountVerified || api.hasLegacyCredential || !api.currentUser) {
@@ -279,7 +279,10 @@ export function useComposerReferences(options: {
     if (signal.aborted || api.identityKey !== startedIdentity || !api.accountVerified) {
       throw new ApiError('账户已变化或登录状态已失效，已中止附件上传。', 0, 'AUTH_CONTEXT_CHANGED')
     }
-    const asset = await api.createAsset({ name: file.name, contentBase64 }, signal)
+    const asset = await api.createAsset({ name: file.name, contentBase64, ...(projectId ? { projectId } : {}) }, signal)
+    if (asset.projectId !== projectId) {
+      throw new ApiError('附件与当前对话的归属不一致，请重新上传。', 0, 'ATTACHMENT_SCOPE_MISMATCH')
+    }
     return {
       assetId: asset.id,
       name: asset.name,

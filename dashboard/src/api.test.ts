@@ -39,6 +39,21 @@ describe('optional result sequence compatibility', () => {
 })
 
 describe('Controller boundary', () => {
+  it('distinguishes unavailable attachments from missing sessions and text-only failures', async () => {
+    const missing = (message: string) => response({ error: { code: 'NOT_FOUND', message } }, 404)
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(missing('The attachment was not found.'))
+      .mockResolvedValueOnce(missing('The session was not found.'))
+      .mockResolvedValueOnce(missing('The requested resource does not exist.')))
+    const api = new PlatformApi('https://controller.example', 'token')
+    const input = { text: '', attachments: [{ assetId: 'asset-missing' }] }
+    await expect(api.sendMessage(session.id, input)).rejects.toMatchObject({
+      code: 'NOT_FOUND', status: 404, message: '附件已不可用，请移除后重新添加。',
+    })
+    await expect(api.sendMessage(session.id, input)).rejects.toMatchObject({ message: 'The session was not found.' })
+    await expect(api.sendMessage(session.id, { text: 'hello' })).rejects.toMatchObject({ message: 'The requested resource does not exist.' })
+  })
+
   it('distinguishes a suspended account from the automated wake circuit breaker', () => {
     expect(parseSession(session).accountFailureHold).toBeUndefined()
     expect(parseSession({ ...session, accountFailureHold: true, circuitBroken: false })).toMatchObject({ accountFailureHold: true, circuitBroken: false })

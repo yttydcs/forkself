@@ -1,3 +1,4 @@
+import type { ConversationStartError } from '@/api'
 import type { Case, ComposerAttachmentItem, ResidentAgent, ResidentAgentScope, Session } from '@/types'
 import type { CloudSkillSummary } from '@/cloud-skill-contract'
 import { parseEmailActionTokenFromLocation } from '@/message-contract'
@@ -7,6 +8,7 @@ import type { usePlatform } from '@/use-platform'
 import type { useWorkspaceDnd } from '@/use-workspace-dnd'
 
 export type AuthPhase = 'checking' | 'unauthenticated' | 'authenticated'
+export type SessionStartFailure = Pick<ConversationStartError, 'phase' | 'message'>
 export type ModalView = 'connect' | 'enroll' | 'machine' | 'create-project' | 'accept-invite' | 'avatar' | null
 
 export type PlatformRefreshFn = ReturnType<typeof usePlatform>['refresh']

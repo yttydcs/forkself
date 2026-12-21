@@ -904,6 +904,68 @@ describe('Composer UI interactions', () => {
     }
   })
 
+  it('waits for explicit re-upload if the project changes while a file is uploading', async () => {
+    const file = new File(['idea'], 'draft.txt', { type: 'text/plain' })
+    let finish!: (attachment: MessageAttachment) => void
+    const onUploadAsset = vi.fn()
+      .mockImplementationOnce(() => new Promise<MessageAttachment>(resolve => { finish = resolve }))
+      .mockResolvedValue({ assetId: 'asset-b' })
+    const onSubmit = vi.fn()
+    const composer = (projectId: string) => (
+      <Composer value="看下草稿" onChange={vi.fn()} onSubmit={onSubmit} placeholder="输入消息" canSend
+        onUploadAsset={onUploadAsset} attachmentProjectId={projectId} />
+    )
+    const view = render(composer('project-a'))
+    const input = screen.getByRole('textbox')
+    const send = screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement
+    fireEvent.paste(input, { clipboardData: { files: [file] } })
+    expect(onUploadAsset).toHaveBeenCalledWith(file, 'project-a')
+    view.rerender(composer('project-b'))
+    finish({ assetId: 'asset-a' })
+    await screen.findByText('附件归属不符，请重新上传')
+    expect(send.disabled).toBe(true)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSubmit).not.toHaveBeenCalled()
+    view.rerender(composer('project-a'))
+    expect(send.disabled).toBe(false)
+    view.rerender(composer('project-b'))
+    expect(onUploadAsset).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: '重新上传到当前项目 draft.txt' }))
+    expect(onUploadAsset).toHaveBeenLastCalledWith(file, 'project-b')
+    await waitFor(() => expect(send.disabled).toBe(false))
+    fireEvent.click(send)
+    expect(onSubmit).toHaveBeenCalledWith({
+      text: '看下草稿',
+      attachments: [{ assetId: 'asset-b', name: 'draft.txt', mediaType: 'text/plain', size: 4, previewable: false }],
+    })
+  })
+
+  it('does not silently move restored personal attachments into a project', async () => {
+    const file = new File(['draft'], 'personal.txt', { type: 'text/plain' })
+    const onUploadAsset = vi.fn().mockResolvedValue({ assetId: 'asset-project' })
+    function RestoredComposer() {
+      const [items, setItems] = useState<ComposerAttachmentItem[]>([
+        { localId: 'pending', name: file.name, mediaType: file.type, size: file.size, status: 'uploading', file },
+        { localId: 'saved', name: 'old.txt', mediaType: file.type, size: 8, status: 'ready', assetId: 'asset-personal' },
+      ])
+      return (
+        <Composer value="" onChange={vi.fn()} onSubmit={vi.fn()} placeholder="输入消息" canSend
+          onUploadAsset={onUploadAsset} attachmentProjectId="project-a" attachments={items} onAttachmentsChange={setItems} />
+      )
+    }
+    render(<RestoredComposer />)
+    const retry = await screen.findByRole('button', { name: '重新上传到当前项目 personal.txt' })
+    const send = screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement
+    expect(onUploadAsset).not.toHaveBeenCalled()
+    expect(screen.getByText('请移除后重新添加')).toBeTruthy()
+    fireEvent.click(retry)
+    expect(onUploadAsset).toHaveBeenCalledWith(file, 'project-a')
+    await waitFor(() => expect(screen.queryByText('上传中…')).toBeNull())
+    expect(send.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 old.txt' }))
+    expect(send.disabled).toBe(false)
+  })
+
   it('recovers orphaned uploading attachments after remount by resuming with file or surfacing error when file is absent', async () => {
     const file = new File(['png-data'], 'resumed.png', { type: 'image/png' })
     const onUploadAsset = vi.fn().mockResolvedValue({

@@ -71,7 +71,8 @@ type ComposerProps = {
   onLoadReferences?: () => void
   onSearchWorkspaceFiles?: (query: string) => void
   injectedReference?: { nonce: number; option: ComposerReferenceOption } | null
-  onUploadAsset?: (file: File) => Promise<MessageAttachment>
+  attachmentProjectId?: string
+  onUploadAsset?: (file: File, projectId?: string) => Promise<MessageAttachment>
   attachments?: ComposerAttachmentItem[]
   onAttachmentsChange?: (next: ComposerAttachmentItem[] | ((current: ComposerAttachmentItem[]) => ComposerAttachmentItem[])) => void
   onRevokePreviewUrl?: (url: string) => void
@@ -243,6 +244,7 @@ export function Composer({
   onLoadReferences,
   onSearchWorkspaceFiles,
   injectedReference,
+  attachmentProjectId,
   onUploadAsset,
   attachments: controlledAttachments,
   onAttachmentsChange,
@@ -360,15 +362,18 @@ export function Composer({
     }
   }
 
-  function startAttachmentUpload(localId: string, file: File) {
+  function startAttachmentUpload(localId: string, file: File, projectId?: string) {
     const uploadFn = onUploadAssetRef.current
     if (!uploadFn || activeUploadsRef.current.has(localId)) return
     activeUploadsRef.current.add(localId)
-    void uploadFn(file)
+    const isPending = (item: ComposerAttachmentItem) =>
+      item.localId === localId && item.status === 'uploading' && item.projectId === projectId
+    const upload = projectId ? uploadFn(file, projectId) : uploadFn(file)
+    void upload
       .then((uploaded) => {
         if (!mountedRef.current) return
         updateAttachments((current) => current.map((item) => (
-          item.localId === localId
+          isPending(item)
             ? {
                 ...item,
                 status: 'ready',
@@ -386,7 +391,7 @@ export function Composer({
         if (!mountedRef.current) return
         const message = caught instanceof Error && caught.message.trim() ? caught.message.trim() : '上传失败'
         updateAttachments((current) => current.map((item) => (
-          item.localId === localId
+          isPending(item)
             ? { ...item, status: 'error', error: message }
             : item
         )))
@@ -405,7 +410,7 @@ export function Composer({
     const resumable: Array<{ localId: string; file: File }> = []
     const unresumableIds = new Set<string>()
     for (const item of orphaned) {
-      if (item.file && onUploadAssetRef.current) {
+      if (item.file && onUploadAssetRef.current && item.projectId === attachmentProjectId) {
         resumable.push({ localId: item.localId, file: item.file })
       } else {
         unresumableIds.add(item.localId)
@@ -419,9 +424,9 @@ export function Composer({
       )))
     }
     for (const item of resumable) {
-      startAttachmentUpload(item.localId, item.file)
+      startAttachmentUpload(item.localId, item.file, attachmentProjectId)
     }
-  }, [effectiveAttachments])
+  }, [effectiveAttachments, attachmentProjectId])
 
   function addFiles(files: readonly File[]) {
     if (disabled || !onUploadAssetRef.current || !files.length) return
@@ -466,6 +471,7 @@ export function Composer({
           size: file.size,
           previewUrl,
           status: 'uploading',
+          projectId: attachmentProjectId,
           previewable: isImage,
           file,
         })
@@ -475,17 +481,19 @@ export function Composer({
     attachmentsRef.current = [...attachmentsRef.current, ...added]
     updateAttachments((current) => [...current, ...added])
     for (const item of toUpload) {
-      startAttachmentUpload(item.localId, item.file)
+      startAttachmentUpload(item.localId, item.file, attachmentProjectId)
     }
   }
 
   function retryAttachment(localId: string) {
     const target = attachmentsRef.current.find((item) => item.localId === localId)
-    if (!target?.file || !onUploadAssetRef.current) return
+    if (!target?.file || !onUploadAssetRef.current || activeUploadsRef.current.has(localId)) return
     updateAttachments((current) => current.map((item) => (
-      item.localId === localId ? { ...item, status: 'uploading', error: undefined } : item
+      item.localId === localId
+        ? { ...item, status: 'uploading', projectId: attachmentProjectId, assetId: undefined, error: undefined }
+        : item
     )))
-    startAttachmentUpload(localId, target.file)
+    startAttachmentUpload(localId, target.file, attachmentProjectId)
   }
 
   function removeAttachment(localId: string) {
@@ -571,12 +579,9 @@ export function Composer({
     () => effectiveAttachments.some((item) => item.status === 'uploading'),
     [effectiveAttachments],
   )
-  const hasErrorAttachments = useMemo(
-    () => effectiveAttachments.some((item) => item.status === 'error'),
-    [effectiveAttachments],
-  )
   const hasSubmittableContent = value.trim().length > 0 || readyAttachments.length > 0
-  const attachmentsReadyToSubmit = !hasUploadingAttachments && !hasErrorAttachments
+  const attachmentsReadyToSubmit = readyAttachments.length === effectiveAttachments.length
+    && readyAttachments.every(item => item.projectId === attachmentProjectId)
 
   const backdropRef = useRef<HTMLDivElement>(null)
   const activeReferenceItems = useMemo(() => listActiveReferences(value, trackedReferences), [value, trackedReferences])
@@ -991,10 +996,16 @@ export function Composer({
           <div className="composer-attachment-strip" aria-label="待发送附件">
             {effectiveAttachments.map((item) => {
               const isImage = item.mediaType.startsWith('image/') && Boolean(item.previewUrl)
+              const wrongScope = item.status !== 'uploading' && Boolean(item.file || item.assetId) && item.projectId !== attachmentProjectId
+              const hasError = item.status === 'error' || wrongScope
+              const retryLabel = wrongScope
+                ? attachmentProjectId ? '重新上传到当前项目' : '重新上传到个人文件'
+                : '重试上传'
+              const error = wrongScope ? (item.file ? '附件归属不符，请重新上传' : '请移除后重新添加') : item.error || '上传失败'
               return (
                 <div
                   key={item.localId}
-                  className={`composer-attachment-card${item.status === 'uploading' ? ' is-uploading' : ''}${item.status === 'error' ? ' is-error' : ''}`}
+                  className={`composer-attachment-card${item.status === 'uploading' ? ' is-uploading' : ''}${hasError ? ' is-error' : ''}`}
                 >
                   {isImage ? (
                     <img className="composer-attachment-thumb" src={item.previewUrl} alt={item.name} />
@@ -1013,20 +1024,23 @@ export function Composer({
                           <Loader2 size={11} className="composer-attachment-spin" aria-hidden="true" />
                           <span>上传中…</span>
                         </>
-                      ) : item.status === 'error' ? (
-                        <span className="composer-attachment-error">{item.error || '上传失败'}</span>
+                      ) : hasError ? (
+                        <Tooltip content={error}>
+                          <span className="composer-attachment-error" role="alert">{error}</span>
+                        </Tooltip>
                       ) : (
                         <span>{formatAttachmentSize(item.size)}</span>
                       )}
                     </span>
                   </div>
                   <div className="composer-attachment-actions">
-                    {item.status === 'error' && item.file ? (
-                      <Tooltip content="重试上传">
+                    {hasError && item.file && onUploadAsset ? (
+                      <Tooltip content={retryLabel}>
                         <button
                           type="button"
                           className="composer-attachment-btn"
-                          aria-label={`重试上传 ${item.name}`}
+                          aria-label={`${retryLabel} ${item.name}`}
+                          disabled={disabled}
                           onClick={() => retryAttachment(item.localId)}
                         >
                           <RotateCw size={12} aria-hidden="true" />
@@ -1047,6 +1061,9 @@ export function Composer({
                 </div>
               )
             })}
+            {attachmentProjectId && effectiveAttachments.length > 0 && (
+              <span className="composer-attachment-notice">上传到项目的附件对项目成员可见。</span>
+            )}
             {attachmentNotice ? (
               <span className="composer-attachment-notice" role="status">{attachmentNotice}</span>
             ) : null}
@@ -1185,7 +1202,7 @@ export function Composer({
                 aria-hidden="true"
                 onChange={handleFileInputChange}
               />
-              <Tooltip content="上传图片或文件（支持直接 Ctrl+V 粘贴截图）">
+              <Tooltip content={attachmentProjectId ? '上传到项目文件，项目成员可见' : '上传图片或文件（支持直接 Ctrl+V 粘贴截图）'}>
                 <button
                   type="button"
                   className="button button-quiet icon-button composer-attach-button"

@@ -261,6 +261,7 @@ describe('NewConversationPage', () => {
 
   it('blocks viewer from starting or resuming project sessions and shows sharing warning on project resume', () => {
     const onStart = vi.fn().mockResolvedValue(true)
+    const onUploadAsset = vi.fn()
     const onResumeOnly = vi.fn().mockResolvedValue(true)
     const view = render(
       <NewConversationPage
@@ -272,6 +273,7 @@ describe('NewConversationPage', () => {
         draft="继续任务"
         onDraftChange={vi.fn()}
         initialProjectId="p-viewer"
+        onUploadAsset={onUploadAsset}
         resumeSessionId="native-1"
         resumeTitle="历史对话"
         onLoadProject={vi.fn()}
@@ -286,6 +288,9 @@ describe('NewConversationPage', () => {
       />,
     )
     expect(screen.getByText(/只读权限，不可发起或恢复项目会话/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '上传图片或文件' })).toBeNull()
+    fireEvent.paste(screen.getByLabelText('新对话消息'), { clipboardData: { files: [new File(['test'], 'test.txt')] } })
+    expect(onUploadAsset).not.toHaveBeenCalled()
     expect((screen.getByRole('button', { name: '开始对话' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: '在项目「只读项目」中继续' }) as HTMLButtonElement).disabled).toBe(true)
 

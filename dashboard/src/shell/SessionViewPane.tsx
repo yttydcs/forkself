@@ -37,6 +37,7 @@ import type {
   HandoffTarget,
   MemorySaveTarget,
   PlatformRefreshFn,
+  SessionStartFailure,
   SharedOpenStatus,
 } from './types'
 
@@ -68,8 +69,8 @@ export type SessionViewPaneProps = {
   startingSessions: Record<string, boolean>
   sharedOpenState: Record<string, SharedOpenStatus>
   optimisticShared: Record<string, boolean>
-  sessionStartErrors: Record<string, string>
-  setSessionStartErrors: Dispatch<SetStateAction<Record<string, string>>>
+  sessionStartErrors: Record<string, SessionStartFailure>
+  setSessionStartErrors: Dispatch<SetStateAction<Record<string, SessionStartFailure>>>
   sessionDrafts: Record<string, string>
   setSessionDrafts: Dispatch<SetStateAction<Record<string, string>>>
   sessionAttachments: Record<string, ComposerAttachmentItem[]>
@@ -220,6 +221,7 @@ export const SessionViewPane = memo(function SessionViewPane({
     )
   }
 
+  const startError = sessionStartErrors[session.id]
   const shareReady = !isCollaboratorShare || shareOpenStatus === 'ready'
   const shareViewToken = isCollaboratorShare ? api.getShareViewToken(session.id) : undefined
   const isSessionOwner = !api.hasLegacyCredential && (!session.ownerId || session.ownerId === activeUser?.id)
@@ -359,8 +361,8 @@ export const SessionViewPane = memo(function SessionViewPane({
             onFocusSequenceChange={onFocusSequenceChange}
             onShare={isSessionOwner ? () => setShareSessionId(session.id) : undefined}
             isShared={optimisticShared[session.id] ?? Boolean(session.shared)}
-            startupError={sessionStartErrors[session.id] ?? null}
-            actionError={sessionErrors[session.id] ?? null}
+            startupError={startError?.phase === 'open' ? startError.message : null}
+            actionError={sessionErrors[session.id] ?? (startError?.phase === 'message' ? startError.message : null)}
             draft={sessionDrafts[session.id] ?? ''}
             onDraftChange={(update) => setSessionDrafts((current) => ({
               ...current,

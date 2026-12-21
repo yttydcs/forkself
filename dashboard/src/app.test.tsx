@@ -1403,6 +1403,94 @@ describe('live conversation-first workspace', () => {
     }
   })
 
+  const pastedImage = {
+    id: 'asset_image', name: 'diagram.png', mediaType: 'image/png', size: 5, previewable: true,
+    createdAt: session.createdAt, updatedAt: session.updatedAt, version: 1,
+  }
+
+  async function pasteImage(existing: boolean, projectId?: string) {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:diagram')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const fetcher = setup({ currentSession: { ...session, projectId } })
+    await waitForWorkspace()
+    if (existing) {
+      const machineSessions = within(screen.getByRole('group', { name: `${machine.name} 的会话` }))
+      fireEvent.click(machineSessions.getByRole('button', { name: session.title }))
+    } else if (projectId) {
+      fireEvent.click(screen.getByRole('button', { name: project.name }))
+    }
+    const input = await screen.findByRole('textbox', { name: existing ? '会话消息' : '新对话消息' })
+    const file = new File(['hello'], pastedImage.name, { type: pastedImage.mediaType })
+    fireEvent.paste(input, { clipboardData: { files: [file] } })
+    const send = screen.getByRole('button', { name: existing ? '发送消息' : '开始对话' }) as HTMLButtonElement
+    const messages = () => fetcher.mock.calls.filter(([url]) => url.endsWith('/messages'))
+    return { send, messages, fetcher, input }
+  }
+
+  it.each([
+    { existing: false, projectId: project.id },
+    { existing: true, projectId: project.id },
+    { existing: false, projectId: undefined },
+  ])('scopes a pasted image at upload only (existing=$existing, project=$projectId)', async ({ existing, projectId }) => {
+    const upload = vi.spyOn(PlatformApi.prototype, 'createAsset').mockResolvedValue({ ...pastedImage, projectId })
+    const { send, messages } = await pasteImage(existing, projectId)
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce())
+    const request = upload.mock.calls[0][0]
+    if (projectId) expect(request.projectId).toBe(projectId)
+    else expect(request).not.toHaveProperty('projectId')
+    await waitFor(() => expect(send.disabled).toBe(false))
+    fireEvent.click(send)
+    await waitFor(() => expect(messages()).toHaveLength(1))
+    const payload = JSON.parse(String(messages()[0][1]?.body))
+    expect(payload.attachments).toStrictEqual([{
+      assetId: pastedImage.id, name: pastedImage.name, mediaType: pastedImage.mediaType, size: pastedImage.size, previewable: true,
+    }])
+  })
+
+  it('blocks a pasted image returned under another project and retries the same file before sending', async () => {
+    const upload = vi.spyOn(PlatformApi.prototype, 'createAsset')
+      .mockResolvedValueOnce({ ...pastedImage, id: 'asset_wrong', projectId: 'project-other' })
+      .mockResolvedValue({ ...pastedImage, projectId: project.id })
+    const { send, messages } = await pasteImage(true, project.id)
+    const retry = await screen.findByRole('button', { name: '重试上传 diagram.png' })
+    expect(screen.getByAltText(pastedImage.name)).toBeTruthy()
+    expect(send.disabled).toBe(true)
+    fireEvent.click(send)
+    expect(messages()).toHaveLength(0)
+    fireEvent.click(retry)
+    await waitFor(() => expect(send.disabled).toBe(false))
+    expect(upload.mock.calls[1][0]).toMatchObject({ projectId: project.id, contentBase64: 'aGVsbG8=' })
+    fireEvent.click(send)
+    await waitFor(() => expect(messages()).toHaveLength(1))
+    expect(JSON.parse(String(messages()[0][1]?.body)).attachments[0].assetId).toBe(pastedImage.id)
+  })
+
+  it('keeps the project draft and retries in the created session after the first message gets a resource 404', async () => {
+    const upload = vi.spyOn(PlatformApi.prototype, 'createAsset').mockResolvedValue({ ...pastedImage, projectId: project.id })
+    const { send, messages, fetcher, input } = await pasteImage(false, project.id)
+    const original = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (url, init) => {
+      if (url.endsWith('/messages') && messages().length === 1) {
+        return response({ error: { code: 'NOT_FOUND', message: 'The requested resource does not exist.' } }, 404)
+      }
+      return original(url, init)
+    })
+    fireEvent.change(input, { target: { value: '请看附件' } })
+    await waitFor(() => expect(send.disabled).toBe(false))
+    fireEvent.click(send)
+
+    await screen.findByText(/消息未发送。请检查附件/)
+    expect(screen.queryByText(/检查.*Harness/)).toBeNull()
+    expect((screen.getByLabelText('会话消息') as HTMLTextAreaElement).value).toBe('请看附件')
+    expect((screen.getByAltText(pastedImage.name) as HTMLImageElement).src).toBe('blob:diagram')
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => expect(messages()).toHaveLength(2))
+    expect(messages()[1][0]).toBe(messages()[0][0])
+    expect(JSON.parse(String(messages()[1][1]?.body)).attachments[0].assetId).toBe(pastedImage.id)
+    expect(upload).toHaveBeenCalledOnce()
+    await waitFor(() => expect(screen.queryByText(/消息未发送。请检查附件/)).toBeNull())
+  })
+
   it('preserves attachment draft and preview URL when first-message submission fails with ConversationStartError', async () => {
     const createdSession: Session = { ...session, id: 'session-att-fail', title: '附件：shot.png', status: 'idle' }
     const asset = {
