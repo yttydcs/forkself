@@ -1403,6 +1403,35 @@ describe('live conversation-first workspace', () => {
     }
   })
 
+  it('archives an empty idle session from the sidebar in one guarded request and offers undo', async () => {
+    const currentSession: Session = { ...session, projectId: project.id, hibernated: true }
+    const fetcher = setup({ currentSession })
+    const original = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (url, init) => {
+      if (url.endsWith('/archive')) {
+        currentSession.status = 'closed'
+        currentSession.archivedAt = session.updatedAt
+        return response(currentSession)
+      }
+      if (url.endsWith('/unarchive')) {
+        delete currentSession.archivedAt
+        return response(currentSession)
+      }
+      return original(url, init)
+    })
+    await waitForWorkspace()
+    const group = within(screen.getByRole('group', { name: `${machine.name} 的会话` }))
+    fireEvent.click(group.getByRole('button', { name: `${session.title} 打开方式` }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '结束并归档' }))
+    const undo = await screen.findByRole('button', { name: '撤销' })
+    const requests = fetcher.mock.calls.filter(([url]) => url.endsWith('/archive') || url.endsWith('/close'))
+    expect(requests).toHaveLength(1)
+    expect(requests[0][0]).toContain(`/sessions/${session.id}/archive`)
+    expect(JSON.parse(String(requests[0][1]?.body))).toEqual({ closeIfIdle: true })
+    fireEvent.click(undo)
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith(`/sessions/${session.id}/unarchive`))).toBe(true))
+  })
+
   const pastedImage = {
     id: 'asset_image', name: 'diagram.png', mediaType: 'image/png', size: 5, previewable: true,
     createdAt: session.createdAt, updatedAt: session.updatedAt, version: 1,

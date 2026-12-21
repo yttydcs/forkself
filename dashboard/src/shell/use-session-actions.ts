@@ -13,7 +13,7 @@ import type {
   User,
 } from '@/types'
 import { canCreateProjectSession } from '@/composer-helpers'
-import { latestErrorSequence } from '@/session-state'
+import { latestErrorSequence, sessionArchiveAction } from '@/session-state'
 import type { NewConversationSnapshot } from '@/new-conversation'
 import { errorMessage } from '@/use-platform'
 import {
@@ -601,10 +601,24 @@ export function useSessionActions({
 
   const archiveSession = useCallback(
     async (session: Session) => {
+      if (!canControlSession(session) || session.archivedAt || sessionArchiveAction(session).disabled) return
+      const signal = identityAbortRef.current.signal
+      let archived = false
       const ok = await runSession(session.id, async () => {
-        await api.archiveSession(session.id)
+        try {
+          const result = await api.archiveSession(session.id, signal, { closeIfIdle: session.status === 'idle' })
+          archived = Boolean(result.archivedAt)
+        } catch (caught) {
+          const error = caught instanceof ApiError && caught.code === 'SESSION_ACTIVE'
+            ? new ApiError('当前会话无法归档，请检查是否仍在执行任务或有消息排队。', caught.status, caught.code)
+            : caught
+          if (!signal.aborted) toast.error(errorMessage(error))
+          throw error
+        }
       })
-      if (ok) {
+      if (ok && !archived) {
+        toast.info(`已请求归档「${session.title}」，正在等待机器确认。`)
+      } else if (ok) {
         toast.info(`已归档「${session.title}」`, {
           id: `archive-${session.id}`,
           duration: 6000,
@@ -612,7 +626,7 @@ export function useSessionActions({
         })
       }
     },
-    [api, runSession, toast, unarchiveSession],
+    [api, canControlSession, identityAbortRef, runSession, toast, unarchiveSession],
   )
 
   const closeDeletedSessionViews = useCallback(

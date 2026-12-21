@@ -36,12 +36,16 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 	var s Session
 	var c Command
 	var changes contract.CommittedChanges
+	archiveOnClose := kind == "archive_idle"
+	if archiveOnClose {
+		kind = "close"
+	}
 	err := pgutil.Transact(ctx, r.pool, func(tx pgx.Tx) error {
 		initial, err := r.OwnedTx(ctx, tx, owner, id)
 		if err != nil {
 			return err
 		}
-		if initial.InstanceID == "" && kind == "close" && !initial.Hibernated {
+		if initial.InstanceID == "" && kind == "close" && !initial.Hibernated && !archiveOnClose {
 			s, changes, err = r.CancelClusterOpenTx(ctx, tx, id, now)
 			return err
 		}
@@ -54,6 +58,15 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 		s, err = readSession(ctx, tx, id, true)
 		if err != nil {
 			return err
+		}
+		if archiveOnClose {
+			if instanceErr != nil && !s.Hibernated {
+				return conflict("SESSION_ACTIVE", "The execution instance changed. Refresh the session before archiving.")
+			}
+			if err := checkIdleArchive(ctx, tx, s); err != nil {
+				return err
+			}
+			s.UpdatedAt = now
 		}
 		if err := checkExecution(s, target); err != nil {
 			return err
@@ -72,6 +85,9 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 				return err
 			}
 			s.Status, s.Hibernated = "closed", false
+			if archiveOnClose {
+				s.ArchivedAt = &now
+			}
 			changes = sessionChanges(s)
 			return saveSession(ctx, tx, s, now)
 		}
@@ -106,6 +122,13 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 		case "set_auto_approve":
 			s.AutoApprove = payload["autoApprove"].(bool)
 		case "close":
+			if archiveOnClose {
+				// Keep the intent on the durable command, outside the Node's strict close payload.
+				if _, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET record=record||'{"archiveOnClose":true}'::jsonb WHERE id=$1`, c.ID); err != nil {
+					return err
+				}
+				changes = append(changes, sessionChanges(s)...)
+			}
 			s.Status = "closing"
 			if err := clearDeviceGrants(ctx, tx, id); err != nil {
 				return err
@@ -133,4 +156,25 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 		return Session{}, Command{}, nil, err
 	}
 	return s, c, changes, nil
+}
+
+// The session row is locked against both new messages and inbox delivery.
+func checkIdleArchive(ctx context.Context, tx pgx.Tx, s Session) error {
+	if s.Status != "idle" || s.ArchivedAt != nil || s.InstanceID == "" && !s.Hibernated {
+		return conflict("SESSION_ACTIVE", "Wait for this session to become idle before archiving.")
+	}
+	if s.ResidentID != "" || s.ResidentScope != "" || s.CaseID != "" || s.CaseExecution != nil {
+		return conflict("SESSION_ACTIVE", "End the managed session from its resident or Case before archiving.")
+	}
+	var pending bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_session_inbox WHERE session_id=$1)
+		OR EXISTS(SELECT FROM aib_cp_session_permissions WHERE session_id=$1)
+		OR EXISTS(SELECT FROM aib_cp_commands WHERE session_id=$1 AND NOT retired AND result IS NULL)
+		OR EXISTS(SELECT FROM aib_cp_session_account_switches WHERE session_id=$1 AND status='pending')`, s.ID).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return conflict("SESSION_ACTIVE", "Finish pending actions and process or remove queued messages before archiving.")
+	}
+	return nil
 }

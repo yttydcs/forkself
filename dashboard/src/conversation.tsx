@@ -35,7 +35,7 @@ import {
 import { EnsureToastProvider, useToast } from './toast'
 import { errorMessage } from './use-platform'
 import { Button, DiscardConfirmDialog, Modal, Notice, PresenceDot, Status, statusNames, time, Tooltip, useFloatingPosition } from './ui'
-import { canAutoResumeSession, isBusySession, isCapacityBlockingSession, latestErrorSequence, terminalStatuses } from './session-state'
+import { canAutoResumeSession, isBusySession, isCapacityBlockingSession, latestErrorSequence, sessionArchiveAction, terminalStatuses } from './session-state'
 import { diagnosticCopyText, eventDiagnostic, presentDiagnostic } from './diagnostics'
 import type { Diagnostic } from './diagnostics'
 import { Composer } from './composer'
@@ -2118,6 +2118,7 @@ function ConversationInner({
   const harness = machine?.harnesses.find((item) => item.id === session.harnessId) ?? { id: session.harnessId }
   const harnessProtocol = machine?.harnesses.find((item) => item.id === session.harnessId)?.protocol
   const isTerminal = terminalStatuses.has(session.status)
+  const archiveAction = sessionArchiveAction(session)
   const configNeedsReview = session.configState === 'unknown' && !unknownConfirmed
   const canAutoResume = isTerminal && canAutoResumeSession(session)
   const showRecovery = isTerminal && !canAutoResume
@@ -2710,9 +2711,9 @@ function ConversationInner({
               variant="quiet"
               size="sm"
               className="icon-button conversation-archive-btn"
-              aria-label="归档对话"
-              title={!isTerminal ? '请先结束对话再归档' : '归档对话'}
-              disabled={!isTerminal || effectiveBusy}
+              aria-label={archiveAction.label}
+              title={archiveAction.label}
+              disabled={archiveAction.disabled || effectiveBusy}
               onClick={onArchive}
             >
               <Archive size={14} />

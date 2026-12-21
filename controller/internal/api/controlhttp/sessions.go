@@ -57,7 +57,27 @@ func (h *Handler) registerSessions(r api.Registrar) {
 		if archive {
 			suffix = "archive"
 		}
-		h.account(r, "POST /api/v1/sessions/{id}/"+suffix, SessionOwner, true, func(req *http.Request, a Actor, _ []byte) (int, any, error) {
+		h.account(r, "POST /api/v1/sessions/{id}/"+suffix, SessionOwner, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
+			if archive {
+				var in struct {
+					CloseIfIdle bool `json:"closeIfIdle"`
+				}
+				if err := decode(raw, &in); err != nil {
+					return 0, nil, err
+				}
+				if in.CloseIfIdle {
+					s, cmd, changes, err := repo.RequestCommand(req.Context(), a.Principal.UserID, req.PathValue("id"), "archive_idle", nil, h.now())
+					if err != nil {
+						return 0, nil, err
+					}
+					h.changes(req, changes)
+					status := http.StatusOK
+					if cmd.ID != "" {
+						status = http.StatusAccepted
+					}
+					return status, sessions.View{Session: s, LastSequence: s.LastSeq, EventCount: s.LastSeq, LastResultSequence: s.LastResultSeq}, nil
+				}
+			}
 			changes, err := repo.ChangeArchive(req.Context(), a.Principal.UserID, req.PathValue("id"), archive, h.now())
 			if err != nil {
 				return 0, nil, err

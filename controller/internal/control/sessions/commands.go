@@ -20,9 +20,10 @@ type Command struct {
 	CreatedAt time.Time      `json:"createdAt"`
 
 	// Admission context is controller-local and never part of the Node wire format.
-	envelope     string
-	delegatedBy  string
-	continuation bool
+	envelope       string
+	delegatedBy    string
+	continuation   bool
+	archiveOnClose bool
 }
 
 type CommandResult struct {
@@ -214,9 +215,9 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 		var prior *CommandResult
 		var epoch int64
 		var retired bool
-		err = tx.QueryRow(ctx, `SELECT record->'command',session_epoch,result,retired FROM aib_cp_commands WHERE id=$1
+		err = tx.QueryRow(ctx, `SELECT record->'command',session_epoch,result,retired,record @> '{"archiveOnClose":true}' FROM aib_cp_commands WHERE id=$1
             AND machine_id=$2 AND instance_id=$3 FOR UPDATE`, ack.CommandID, node.MachineID, node.InstanceID).
-			Scan(&value.Command, &epoch, &prior, &retired)
+			Scan(&value.Command, &epoch, &prior, &retired, &value.Command.archiveOnClose)
 		if err != nil {
 			return missingRow(err)
 		}
@@ -300,6 +301,10 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 				s.Hibernated = true
 			}
 		}
+	}
+	// The Node's closed status event can arrive before the close receipt.
+	if c.Type == "close" && c.archiveOnClose && ack.OK && s.Status == "closed" && s.ArchivedAt == nil {
+		s.ArchivedAt = &now
 	}
 	// A failed turn can already have executed tools. Its result records the
 	// failure, so consume the bound envelopes on either outcome.

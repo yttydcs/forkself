@@ -39,6 +39,46 @@ describe('optional result sequence compatibility', () => {
 })
 
 describe('Controller boundary', () => {
+  it('archives a closed session normally and requests an idle close only when explicitly selected', async () => {
+    const archived = { ...session, status: 'closed', archivedAt: session.updatedAt }
+    const fetcher = vi.fn().mockResolvedValueOnce(response(archived)).mockResolvedValueOnce(response(archived))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await api.archiveSession(session.id)
+    await api.archiveSession(session.id, undefined, { closeIfIdle: true })
+    expect(fetcher.mock.calls.map(([url, init]) => [new URL(url).pathname, JSON.parse(init.body)])).toEqual([
+      ['/api/v1/sessions/session-1/archive', {}],
+      ['/api/v1/sessions/session-1/archive', { closeIfIdle: true }],
+    ])
+  })
+
+  it('waits for the archive acknowledgement even if closed arrives first, without sending another command', async () => {
+    const closed = { ...session, status: 'closed' }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ ...session, status: 'closing' }, 202))
+      .mockResolvedValueOnce(response(closed))
+      .mockResolvedValueOnce(response({ ...closed, archivedAt: session.updatedAt }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    const result = await api.archiveSession(session.id, undefined, { closeIfIdle: true })
+    expect(result.archivedAt).toBe(session.updatedAt)
+    expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'GET'])
+  })
+
+  it('keeps an unsuccessful close visible and never falls back to unconditional close', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ error: { code: 'SESSION_ACTIVE', message: 'Busy' } }, 409))
+      .mockResolvedValueOnce(response({ ...session, status: 'closing' }, 202))
+      .mockResolvedValueOnce(response({ ...session, status: 'error', error: 'Close failed' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    const archive = () => api.archiveSession(session.id, undefined, { closeIfIdle: true })
+    await expect(archive()).rejects.toMatchObject({ code: 'SESSION_ACTIVE' })
+    await expect(archive()).rejects.toMatchObject({ message: 'Close failed' })
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/close'))).toBe(false)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
+
   it('distinguishes unavailable attachments from missing sessions and text-only failures', async () => {
     const missing = (message: string) => response({ error: { code: 'NOT_FOUND', message } }, 404)
     vi.stubGlobal('fetch', vi.fn()

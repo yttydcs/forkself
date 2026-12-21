@@ -2761,9 +2761,22 @@ export class PlatformApi {
       { timeoutMs: 70_000 },
     )
   }
-  async archiveSession(id: string, signal?: AbortSignal): Promise<Session> {
-    const result = await this.request(`/sessions/${encodeURIComponent(id)}/archive`, {}, signal, parseSession)
+  async archiveSession(id: string, signal?: AbortSignal, options: { closeIfIdle?: boolean } = {}): Promise<Session> {
+    const expected = this.revision
+    const input = options.closeIfIdle ? { closeIfIdle: true } : {}
+    let result = await this.request(`/sessions/${encodeURIComponent(id)}/archive`, input, signal, parseSession)
     if (result.id !== id) throw new ApiError('返回的会话与请求不一致。', 0, 'INVALID_RESPONSE')
+    if (options.closeIfIdle) {
+      // A closed status event may precede the Node's acknowledgement. Only archivedAt confirms the archive.
+      for (const ms of [200, 400, 800, 1600]) {
+        if (result.archivedAt || (result.status !== 'closing' && result.status !== 'closed')) break
+        await delay(ms, signal)
+        this.assertIdentity(expected)
+        result = await this.session(id, signal)
+      }
+      if (result.status === 'closing' || result.status === 'closed') return result
+    }
+    if (!result.archivedAt) throw new ApiError(result.error || '会话状态已变化，未完成归档。请检查后重试。', 409, 'ARCHIVE_NOT_CONFIRMED')
     return result
   }
   async unarchiveSession(id: string, signal?: AbortSignal): Promise<Session> {

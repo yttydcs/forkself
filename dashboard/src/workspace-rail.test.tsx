@@ -539,7 +539,24 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.getByText('没有匹配的工作区资源')).toBeTruthy()
   })
 
-  it('archives only terminal sessions from the menu, collapses archived items, and searches across archived sessions', () => {
+  it('blocks queued messages from being archived via the rail and hides actions for non-owners', () => {
+    const onArchiveSession = vi.fn()
+    render(
+      <WorkspaceRail {...props()} sessions={[{ ...firstSession, queuedInboxCount: 2 }, secondSession]}
+        canControlSession={item => item.id === firstSession.id} onArchiveSession={onArchiveSession} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: `${firstSession.title} 打开方式` }))
+    const blocked = screen.getByRole('menuitem', { name: '归档对话（有排队消息）' }) as HTMLButtonElement
+    expect(blocked.disabled).toBe(true)
+    fireEvent.click(blocked)
+    expect(onArchiveSession).not.toHaveBeenCalled()
+    fireEvent.keyDown(blocked, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: `${secondSession.title} 打开方式` }))
+    expect(screen.getByRole('menuitem', { name: '在新工作区打开' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: /归档/ })).toBeNull()
+  })
+
+  it('offers to end and archive idle sessions while keeping direct archive for terminal sessions', () => {
     const onArchiveSession = vi.fn()
     const onUnarchiveSession = vi.fn()
     const archivedSession: Session = { ...firstSession, id: 'session-archived', title: '历史归档会话', archivedAt: '2026-11-30T08:00:00Z' }
@@ -563,7 +580,8 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(onArchiveSession).toHaveBeenCalledExactlyOnceWith(ended)
 
     fireEvent.click(screen.getByRole('button', { name: `${firstSession.title} 打开方式` }))
-    expect((screen.getByRole('menuitem', { name: '归档对话（进行中）' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('menuitem', { name: '结束并归档' }))
+    expect(onArchiveSession).toHaveBeenLastCalledWith(firstSession)
 
     // Expanding archived section reveals archived item and unarchive action
     fireEvent.click(archivedToggle)

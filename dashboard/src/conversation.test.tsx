@@ -587,7 +587,7 @@ describe('composer and header experience', () => {
     expect(onReopen).toHaveBeenCalledOnce()
   })
 
-  it('removes manual session-close clutter and exposes archive/unarchive controls cleanly', () => {
+  it('offers a single end-and-archive action for idle sessions and preserves terminal archive controls', () => {
     const onArchive = vi.fn()
     const onUnarchive = vi.fn()
     const view = render(
@@ -608,12 +608,17 @@ describe('composer and header experience', () => {
     fireEvent.click(screen.getByRole('button', { name: '归档对话' }))
     expect(onArchive).toHaveBeenCalledOnce()
 
-    for (const status of ['idle', 'disconnected', 'running'] as const) {
-      view.rerender(
-        <Conversation {...baseProps} session={{ ...session, status }} busy={false} onAction={vi.fn()} onArchive={onArchive} />,
-      )
-      expect((screen.getByRole('button', { name: '归档对话' }) as HTMLButtonElement).disabled).toBe(true)
-    }
+    const idle = { ...baseProps, session, onAction: vi.fn(), onArchive }
+    view.rerender(<Conversation {...idle} busy={false} />)
+    const archive = screen.getByRole('button', { name: '结束并归档' })
+    expect(archive.getAttribute('data-tooltip')).toBe('结束并归档')
+    fireEvent.click(archive)
+    expect(onArchive).toHaveBeenCalledTimes(2)
+    expect(idle.onAction).not.toHaveBeenCalled()
+    view.rerender(<Conversation {...idle} busy />)
+    expect((screen.getByRole('button', { name: '结束并归档' }) as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(<Conversation {...idle} busy={false} readOnly />)
+    expect(screen.queryByRole('button', { name: '结束并归档' })).toBeNull()
 
     view.rerender(
       <Conversation
@@ -627,6 +632,26 @@ describe('composer and header experience', () => {
     expect(screen.getByText(/此对话已归档/)).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: '取消归档' })[0])
     expect(onUnarchive).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [{ status: 'opening' }, '正在连接'],
+    [{ status: 'running' }, '正在运行'],
+    [{ status: 'waiting_permission' }, '等待审批'],
+    [{ status: 'closing' }, '正在结束'],
+    [{ status: 'disconnected' }, '连接中断'],
+    [{ queuedInboxCount: 1 }, '有排队消息'],
+    [{ residentAgentId: 'resident-1' }, '已绑定分身'],
+    [{ caseId: 'case-1' }, '已关联 Case'],
+  ] as const)('explains why a session cannot be archived (%j)', (state, reason) => {
+    const onArchive = vi.fn()
+    render(<Conversation {...baseProps} session={{ ...session, ...state }} busy={false} onAction={vi.fn()} onArchive={onArchive} />)
+    const label = `归档对话（${reason}）`
+    const archive = screen.getByRole('button', { name: label }) as HTMLButtonElement
+    expect(archive.disabled).toBe(true)
+    expect(archive.getAttribute('data-tooltip')).toBe(label)
+    fireEvent.click(archive)
+    expect(onArchive).not.toHaveBeenCalled()
   })
 
   it('handles unknown configState in idle sessions, accurate empty states, friendly harness meta, popout dedup, and waiting_permission copy', () => {
