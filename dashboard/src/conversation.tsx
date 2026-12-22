@@ -27,9 +27,10 @@ import type { ChoiceOption } from './select-control'
 import { FormField, FieldHelpTooltip } from './form-controls'
 import {
   ChatResourceCardGroup,
-  extractAibResourceLinks,
+  extractResourceLinks,
   mergeResourceActivity,
   parseResourceActivityData,
+  previewableFileAttachment,
   resourceActivityKey,
 } from './chat-resource-card'
 import { EnsureToastProvider, useToast } from './toast'
@@ -410,7 +411,7 @@ function detectReplayedResumeIndices(events: readonly SessionEvent[]): Set<numbe
 export function transcript(events: SessionEvent[], sessionError?: string, startupError?: string | null): TranscriptItem[] {
   const result: TranscriptItem[] = []
   const replies = new Map<string, TranscriptItem>()
-  const linkedDeliveries: { source: string; sessionId: string; assetId: string }[] = []
+  const linkedDeliveries: { source: string; sessionId: string; assetId: string; retrieved?: MessageAttachment }[] = []
   const replayedIndices = detectReplayedResumeIndices(events)
   let failures = new Map<string, DiagnosticItem>()
   let tools = new Map<string, ToolTranscriptItem>()
@@ -476,6 +477,13 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       if (!deliveries.length) continue
       const source = event.data?.sourceEventId
       if (typeof source === 'string' && source) {
+        // A user fetching an older file does not start or interrupt an assistant reply.
+        if (event.data?.retrieved === true) {
+          if (!event.data.markdownAssetId) {
+            for (const retrieved of deliveries) linkedDeliveries.push({ source, sessionId: event.sessionId, assetId: retrieved.assetId, retrieved })
+          }
+          continue
+        }
         for (const { assetId } of deliveries) linkedDeliveries.push({ source, sessionId: event.sessionId, assetId })
       }
       groupKey = event.eventId
@@ -649,9 +657,9 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       if (!item.deliveries) replies.set(`${item.event.sessionId}:${item.event.eventId}`, item)
       for (const file of item.deliveries ?? []) delivered.set(`${item.event.sessionId}:${file.assetId}`, file)
     }
-    for (const { source, sessionId, assetId } of linkedDeliveries) {
+    for (const { source, sessionId, assetId, retrieved } of linkedDeliveries) {
       const reply = replies.get(`${sessionId}:${source}`)
-      const attachment = delivered.get(`${sessionId}:${assetId}`)
+      const attachment = retrieved ?? delivered.get(`${sessionId}:${assetId}`)
       if (reply?.role === 'assistant' && reply.event.sessionId === sessionId && attachment) {
         reply.linkedFiles ??= []
         reply.linkedFiles.push(attachment)
@@ -2008,6 +2016,43 @@ function ConversationInner({
     [attachmentUrl, effectiveApiOrigin, session.id],
   )
   const openAttachment = onOpenAttachment ?? setPreviewAttachment
+  const canRetrieve = Boolean(api && !readOnly && !attachmentUrl && !session.sharedAccess && !session.archivedAt &&
+    currentUser?.id && currentUser.id === session.ownerId)
+  // Public links and pop-outs only use deliveries visible in this transcript.
+  const activePreview = useMemo(() => {
+    if (!previewAttachment || previewAttachment.platformAsset || deliveredPreview(previewAttachment) !== 'markdown') return previewAttachment
+    const images: MessageAttachment[] = []
+    let sourceEventId: string | undefined
+    for (const event of events) {
+      if (event.sessionId !== session.id || (event.type !== 'file_delivery' && event.type !== 'file_delivery_link')) continue
+      const data = event.data
+      const files = parseEventAttachments(data?.attachments)
+      if (data?.markdownAssetId === previewAttachment.assetId) images.push(...files)
+      if (canRetrieve && typeof data?.sourceEventId === 'string' &&
+          (data.assetId === previewAttachment.assetId || files.some(file => file.assetId === previewAttachment.assetId))) {
+        sourceEventId = data.sourceEventId
+      }
+    }
+    return { ...previewAttachment, markdown: { sourceEventId, images } }
+  }, [previewAttachment, events, session.id, canRetrieve])
+  const retrievals = useRef<AbortController | null>(null)
+  useEffect(() => {
+    if (!canRetrieve || !api) return
+    const release = api.retainSessionImages(session.id)
+    const controller = new AbortController()
+    retrievals.current = controller
+    return () => {
+      controller.abort()
+      release()
+    }
+  }, [api, canRetrieve, session.id])
+  const retrieve = useCallback(async (source: string, name: string, markdownAssetId?: string) => {
+    const signal = retrievals.current?.signal
+    if (!canRetrieve || !api || !signal || signal.aborted) throw new Error('请在原会话中获取文件。')
+    const file = await api.fetchSessionAttachment(session.id, source, name, markdownAssetId, signal)
+    signal.throwIfAborted()
+    return file
+  }, [api, canRetrieve, session.id])
   const scroll = useRef<HTMLDivElement>(null)
   const transcriptRef = useRef<HTMLDivElement>(null)
   const skillIndex = useMemo(() => buildSkillHighlightIndex(tokens), [tokens])
@@ -2428,8 +2473,27 @@ function ConversationInner({
   const resourceHighlightTimerRef = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(resourceHighlightTimerRef.current), [])
 
+  const assetLookup = useRef<AbortController | null>(null)
+  useEffect(() => () => assetLookup.current?.abort(), [api, readOnly, session.id])
   const handleOpenResourceItem = useCallback((item: ResourceActivityData) => {
     if (readOnly || item.action === 'deleted') return
+    assetLookup.current?.abort()
+    if (item.resourceKind === 'file' && !item.meta?.mediaType && api && !attachmentUrl && !session.sharedAccess) {
+      const request = new AbortController()
+      assetLookup.current = request
+      api.getAsset(item.resourceId, request.signal).then(asset => {
+        if (request.signal.aborted) return
+        const file = { assetId: asset.id, name: asset.name, size: asset.size, mediaType: asset.mediaType, previewable: asset.previewable }
+        if (deliveredPreview(file)) setPreviewAttachment({ ...file, platformAsset: true })
+        else onOpenResource?.({ ...item, title: asset.name })
+      }, error => { if (!request.signal.aborted) toast.error(errorMessage(error)) })
+      return
+    }
+    const file = previewableFileAttachment(item)
+    if (file) {
+      setPreviewAttachment({ ...file, platformAsset: true })
+      return
+    }
     if (onOpenResource) {
       onOpenResource(item)
       return
@@ -2441,7 +2505,7 @@ function ConversationInner({
     if (item.resourceKind === 'table' || item.resourceKind === 'memory' || item.resourceKind === 'drive_file') {
       onOpenReference?.({ kind: item.resourceKind, id: item.resourceId, label: item.title })
     }
-  }, [readOnly, onOpenResource, onOpenReference])
+  }, [readOnly, onOpenResource, onOpenReference, api, attachmentUrl, session.sharedAccess, toast])
 
   const turnActivityKeys = useMemo(() => {
     const map = new Map<string, Set<string>>()
@@ -2475,14 +2539,14 @@ function ConversationInner({
           else byKey.set(key, act.activity)
         }
       } else if (item.role === 'assistant') {
-        for (const attachment of item.deliveries ?? []) {
+        for (const attachment of [...(item.deliveries ?? []), ...(item.linkedFiles ?? [])]) {
           const file: ResourceActivityData = {
             resourceKind: 'file', action: 'sent', resourceId: attachment.assetId,
             title: attachment.name || attachment.assetId,
           }
           byKey.set(resourceActivityKey(file), file)
         }
-        for (const found of extractAibResourceLinks(item.text)) {
+        for (const found of extractResourceLinks(item.text)) {
           const key = resourceActivityKey(found)
           if (!byKey.has(key)) byKey.set(key, found)
         }
@@ -2495,7 +2559,8 @@ function ConversationInner({
     if (item.resourceKind === 'file') {
       for (const { item: entry } of renderedEntries) {
         if (entry.role !== 'assistant') continue
-        const attachment = entry.deliveries?.find(file => file.assetId === item.resourceId)
+        const attachment = entry.deliveries?.find(file => file.assetId === item.resourceId) ??
+          entry.linkedFiles?.find(file => file.assetId === item.resourceId)
         if (attachment && deliveredPreview(attachment)) {
           openAttachment(attachment)
           return
@@ -2525,7 +2590,7 @@ function ConversationInner({
     resolveAssetUrl: resolvePlatformAssetUrl,
     onOpenResource: handleOpenResourceItem,
     onCiteResource: onCiteResource,
-    onPreviewImage: (att: MessageAttachment) => setPreviewAttachment({ ...att, platformAsset: true }),
+    onPreviewFile: (att: MessageAttachment) => setPreviewAttachment({ ...att, platformAsset: true }),
   }), [api, readOnly, resolvePlatformAssetUrl, handleOpenResourceItem, onCiteResource])
 
   const emptyStateHeading = session.status === 'opening' || starting
@@ -3007,7 +3072,7 @@ function ConversationInner({
                     : currentUser)
               : undefined
             const foundAssistantResources = item.role === 'assistant'
-              ? extractAibResourceLinks(item.text).filter((found) => {
+              ? extractResourceLinks(item.text).filter((found) => {
                   const turnSet = item.turnKey ? turnActivityKeys.get(item.turnKey) : undefined
                   return !turnSet?.has(resourceActivityKey(found))
                 })
@@ -3015,6 +3080,8 @@ function ConversationInner({
             const isSessionStreaming = session.status === 'running' || session.status === 'opening'
             const isStreamingAssistant = item.role === 'assistant' && !item.settled && item.event.type === 'assistant_delta' && isSessionStreaming
             const isSettledAssistantReply = item.role === 'assistant' && (Boolean(item.settled) || !isSessionStreaming) && !isStreamingAssistant && Boolean(item.text.trim())
+            const allowDeviceLinks = canRetrieve && isSettledAssistantReply && item.event.sessionId === session.id &&
+              (item.event.type === 'assistant_message' || item.event.type === 'assistant_delta')
             const replyCutoffSequence = item.endSequence ?? item.event.sequence
             const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
             const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
@@ -3072,7 +3139,14 @@ function ConversationInner({
                     ) : item.text.trim() || messageAttachments.length === 0 ? (
                       <MessageMarkdown
                         text={item.text}
-                        delivery={item.linkedFiles && { files: item.linkedFiles, resolveUrl: resolveAttachmentUrl, onPreview: openAttachment }}
+                        delivery={item.linkedFiles || allowDeviceLinks ? {
+                          files: item.linkedFiles ?? [],
+                          resolveUrl: resolveAttachmentUrl,
+                          onPreview: openAttachment,
+                          retrieve: allowDeviceLinks ? name => retrieve(item.event.eventId, name) : undefined,
+                          previewImage: allowDeviceLinks && api
+                            ? (name, signal) => api.previewSessionImage(session.id, item.event.eventId, name, undefined, signal) : undefined,
+                        } : undefined}
                         active={isStreamingAssistant}
                         historyReady={historyReady}
                         readOnly={readOnly}
@@ -3400,11 +3474,13 @@ function ConversationInner({
   return (
     <div className={previewAttachment ? 'attachment-split is-open' : 'attachment-split'}>
       <div className="attachment-split-conversation">{conversation}</div>
-      {previewAttachment ? (
+      {activePreview ? (
         <AttachmentPreview
-          key={previewAttachment.assetId}
-          attachment={previewAttachment}
-          resolveUrl={previewAttachment.platformAsset ? resolvePlatformAssetUrl : resolveAttachmentUrl}
+          key={activePreview.assetId}
+          attachment={activePreview}
+          previewImage={canRetrieve && api && !activePreview.platformAsset
+            ? (source, name, signal) => api.previewSessionImage(session.id, source, name, activePreview.assetId, signal) : undefined}
+          resolveUrl={activePreview.platformAsset ? resolvePlatformAssetUrl : resolveAttachmentUrl}
           close={() => setPreviewAttachment(null)}
         />
       ) : null}

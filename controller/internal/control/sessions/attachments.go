@@ -93,6 +93,7 @@ SELECT (SELECT coalesce(jsonb_agg(candidate), '[]') FROM (
         event_json#>>'{data,sourceEventId}' AS "sourceEventId"
  FROM aib_cp_session_events
  WHERE session_id=$1 AND sequence>boundary.n AND event_json->>'type'='file_delivery'
+ AND event_json#>>'{data,retrieved}' IS DISTINCT FROM 'true'
  AND event_json#>>'{data,attachments,0,name}'=$3 ORDER BY sequence DESC LIMIT 16
 ) candidate)
 FROM boundary WHERE EXISTS (
@@ -120,7 +121,23 @@ func (r *Repository) LinkDeliveryTx(ctx context.Context, tx pgx.Tx, s Session, a
 
 // RecordDeliveryTx appends the attachment to the session locked by DeliverySourceTx.
 func (r *Repository) RecordDeliveryTx(ctx context.Context, tx pgx.Tx, s Session, attachment Attachment, sourceEventID string, now time.Time) (contract.CommittedChanges, error) {
+	return r.recordDeliveryTx(ctx, tx, s, attachment, sourceEventID, nil, now)
+}
+
+// RecordRetrievedFileTx links the requested copy to the original reply without
+// splitting the live turn or changing the assistant result cursor.
+func (r *Repository) RecordRetrievedFileTx(ctx context.Context, tx pgx.Tx, s Session, attachment Attachment, request AttachmentFetch, now time.Time) (contract.CommittedChanges, error) {
+	return r.recordDeliveryTx(ctx, tx, s, attachment, request.SourceEventID, &request, now)
+}
+
+func (r *Repository) recordDeliveryTx(ctx context.Context, tx pgx.Tx, s Session, attachment Attachment, sourceEventID string, retrieved *AttachmentFetch, now time.Time) (contract.CommittedChanges, error) {
 	data := map[string]any{"attachments": []Attachment{attachment}}
+	if retrieved != nil {
+		data["retrieved"] = true
+		if retrieved.MarkdownAssetID != "" {
+			data["markdownAssetId"] = retrieved.MarkdownAssetID
+		}
+	}
 	if sourceEventID != "" {
 		data["sourceEventId"] = sourceEventID
 	}

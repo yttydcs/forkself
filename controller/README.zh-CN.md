@@ -36,7 +36,7 @@
 | 你的真实需求 | ForkSelf 提供的能力 |
 | --- | --- |
 | 把所有 Agent 管到一处 | 内置 7+ 主流 Harness 配置（Codex、Antigravity CLI、Claude ACP、OpenCode、Copilot CLI、Qwen Code、Pi）统一会话 API |
-| 把所有机器管到一处 | 将 Windows、Linux 或 Kubernetes Worker 注册为 Node，在浏览器或 `aib` CLI 中随时发起会话 |
+| 把所有机器管到一处 | 将 Windows、Linux 或 Kubernetes Worker 注册为 Node，在浏览器或 `forkself` CLI 中随时发起会话 |
 | 稳定不被上游更新打断 | **只走官方公开协议**：ACP v1、Codex App Server、Pi RPC，绝不抓屏、不注入桌面应用 |
 | 长任务抗断网、不留孤儿进程 | 持久化 Outbox 保障至少一次投递，显式失败状态、操作系统级进程树清理、草稿可恢复 |
 | 配置一处维护、多机同步 | Skills 与 MCP 按设备/Harness 分发，支持版本校验、预览、备份、回滚与静态 AES-GCM 加密 |

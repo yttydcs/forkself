@@ -46,7 +46,10 @@ RUN set -eu; \
 COPY --from=builder /out/forkself-node /usr/local/bin/forkself-node
 RUN ln -s /usr/local/bin/forkself-node /usr/local/bin/forkself && \
     ln -s /usr/local/bin/forkself-node /usr/local/bin/ai-builder-node && \
-    ln -s /usr/local/bin/forkself-node /usr/local/bin/aib
+    ln -s /usr/local/bin/forkself-node /usr/local/bin/aib && \
+    mkdir -p /usr/local/lib/forkself/aliases && \
+    ln -s /usr/local/bin/forkself-node /usr/local/lib/forkself/aliases/fs
+ENV PATH="${PATH}:/usr/local/lib/forkself/aliases"
 COPY --chmod=0755 scripts/worker-entrypoint.sh /usr/local/bin/forkself-worker-entrypoint.sh
 RUN ln -s /usr/local/bin/forkself-worker-entrypoint.sh /usr/local/bin/ai-builder-worker-entrypoint.sh
 ENV HOME=/home/aibworker

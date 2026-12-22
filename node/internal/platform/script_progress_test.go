@@ -22,9 +22,9 @@ func TestScriptProgressStdoutParsingAndRedaction(t *testing.T) {
 	}
 	redactor := newScriptRedactor(lines.secrets, lines.write)
 	for _, chunk := range []string{
-		"ordinary\r\n::aib:pro", `gress {"step":"fetch","detail":"private-ke`, `y-value"}` + "\r\n",
-		"::aib:progress []\n::aib:progress null\n::aib:progress {Not JSON}\n",
-		"::aib:progress " + strings.Repeat("x", scriptProgressLineLimit) + "\n",
+		"ordinary\r\n::fork", "self:pro", `gress {"step":"fetch","detail":"private-ke`, `y-value"}` + "\r\n",
+		"::forkself:progress []\n::forkself:progress null\n::aib:progress {Not JSON}\n",
+		"::forkself:progress " + strings.Repeat("x", scriptProgressLineLimit) + "\n",
 		`::aib:progress {"detail":"private\u002dkey-value","percent":0}`,
 	} {
 		_, _ = redactor.Write([]byte(chunk))
@@ -38,6 +38,8 @@ func TestScriptProgressStdoutParsingAndRedaction(t *testing.T) {
 		t.Fatal(reports)
 	}
 	if strings.Contains(log.String(), secret) || strings.Contains(log.String(), `private\u002dkey-value`) ||
+		!strings.Contains(log.String(), "::forkself:progress "+reports[0]+"\n") ||
+		!strings.Contains(log.String(), "::aib:progress "+reports[1]+"\n") ||
 		!strings.Contains(log.String(), "ordinary\r\n") || !strings.Contains(log.String(), "::aib:progress {Not JSON}\n") {
 		t.Fatal("stdout logs lost normal text or retained a progress secret")
 	}
@@ -48,10 +50,11 @@ func TestScriptProgressNodeRunOutbox(t *testing.T) {
 		t.Skip("Python fixture interpreter unavailable")
 	}
 	launch := scriptLaunch{Runtime: "python", ExecMode: "inline", Code: `import os, sys
-assert os.environ["AIB_SCRIPT_RUN_ID"] == os.environ["AIB_RUN_ID"]
+assert os.environ["FORKSELF_SCRIPT_RUN_ID"] == os.environ["AIB_RUN_ID"]
+assert "FORKSELF_EVENT_FILE" not in os.environ and "AIB_EVENT_FILE" not in os.environ
 print('::aib:progress {"step":"work","percent":5}', flush=True)
-print('::aib:progress {"step":"stderr"}', file=sys.stderr, flush=True)
-print('::aib:progress {"step":"work","status":"done"}', end='')
+print('::forkself:progress {"step":"stderr"}', file=sys.stderr, flush=True)
+print('::forkself:progress {"step":"work","status":"done"}', end='')
 `}
 	r, c := scriptNodeFixture(t, t.TempDir(), &launch)
 	if err := r.dispatch(c); err != nil {
@@ -109,6 +112,12 @@ func TestAIBScriptMilestonesAndProgressWire(t *testing.T) {
 			t.Setenv("AIB_SESSION_TOKEN", "asrun_fixture")
 			t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
 			t.Setenv("AIB_SCRIPT_RUN_ID", "srun_env")
+			if tc.name == "progress" {
+				t.Setenv("AIB_SCRIPT_RUN_ID", "srun_stale")
+				t.Setenv("FORKSELF_SESSION_TOKEN", "asrun_fixture")
+				t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
+				t.Setenv("FORKSELF_SCRIPT_RUN_ID", "srun_env")
+			}
 			var out bytes.Buffer
 			if err := RunAIB(context.Background(), append([]string{"script"}, tc.args...), strings.NewReader(tc.stdin), &out); err != nil || !strings.Contains(out.String(), `"ok":true`) {
 				t.Fatal(err, out.String())

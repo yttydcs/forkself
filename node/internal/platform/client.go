@@ -99,6 +99,10 @@ func (c *Client) request(ctx context.Context, method, path, token string, body a
 	if len(data) > 1<<20 {
 		return errors.New("controller request exceeds 1 MiB")
 	}
+	return c.requestJSON(ctx, method, path, token, data, out)
+}
+
+func (c *Client) requestJSON(ctx context.Context, method, path, token string, data []byte, out any) error {
 	r, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(data))
 	if err != nil {
 		return err

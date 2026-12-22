@@ -40,6 +40,51 @@ describe('optional result sequence compatibility', () => {
 
 describe('session attachment metadata', () => {
   const attachment = { assetId: 'asset_1', name: '报告.md', mediaType: 'text/markdown', size: 0, previewable: false }
+  it('sends only the reply identity, file name and optional parent and checks returned file names', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ attachment })).mockResolvedValueOnce(response({ attachment }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example')
+    await expect(api.fetchSessionAttachment('child/1', 'source', attachment.name)).resolves.toEqual(attachment)
+    expect(fetcher).toHaveBeenCalledWith('https://controller.example/api/v1/sessions/child%2F1/attachments/fetch',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ sourceEventId: 'source', name: attachment.name }) }))
+    await expect(api.fetchSessionAttachment('child/1', 'source', 'image.png', 'asset_report')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ sourceEventId: 'source', name: 'image.png', markdownAssetId: 'asset_report' })
+  })
+
+  it('only accepts verified raster data or a scoped attachment for an automatic image preview', async () => {
+    const image = { assetId: 'preview_chart', name: 'cover.png', previewable: true, size: 8, mediaType: 'image/png', contentBase64: 'iVBORw0KGgo=' }
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ image }))
+      .mockResolvedValueOnce(response({ image: { ...image, mediaType: 'image/svg+xml' } }))
+      .mockResolvedValueOnce(response({ attachment: { ...image, assetId: 'asset_cover' } }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example')
+    const load = () => api.previewSessionImage('s', 'reply', image.name, undefined, new AbortController().signal)
+    await expect(load()).resolves.toBe('data:image/png;base64,iVBORw0KGgo=')
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ sourceEventId: 'reply', name: image.name, inlinePreview: true })
+    await expect(load()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    await expect(load()).resolves.toBe('https://controller.example/api/v1/sessions/s/attachments/asset_cover?preview=1')
+  })
+
+  it('reuses a private preview across a pane split and releases it after the last viewer leaves', async () => {
+    const image = { assetId: 'preview_chart', name: 'cover.png', previewable: true, size: 8, mediaType: 'image/png', contentBase64: 'iVBORw0KGgo=' }
+    const fetcher = vi.fn().mockImplementation(() => Promise.resolve(response({ image })))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example')
+    const load = () => api.previewSessionImage('s', 'reply', image.name, undefined, new AbortController().signal)
+    const close = api.retainSessionImages('s')
+    await load()
+    close()
+    const closeSplit = api.retainSessionImages('s')
+    await load()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    closeSplit()
+    await Promise.resolve()
+    const closeReopened = api.retainSessionImages('s')
+    await load()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    closeReopened()
+  })
+
   it('restores an attachment by session and asset ID using the inherited share header', async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(response({ ok: true, viewToken: 'view-only' }))

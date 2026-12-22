@@ -50,7 +50,13 @@ The cache of acknowledged, repeatable inspection results is limited to 256 entri
 
 Stop Node before copying the state file and its companion directories for backup. Older binaries cannot read the new format. The migration backup predates any new work. Restoring it after commands have run can lose pending events and replay actions that already took effect.
 
-The CLI is now `forkself`. The `aib` command and `forkself-node aib` remain aliases. Use `$forkself` for the built-in platform skill. Unmodified, managed `ai-builder` skill folders containing only `SKILL.md` are retired on provisioning. Custom files are left alone. Existing CLI credentials stay at `~/.aib/credentials.json`, and new logins use `~/.forkself/credentials.json`. If both files exist, move the unused one aside before using the CLI.
+Use `forkself` in managed sessions and scripts. The short alias `fs` comes after existing commands on PATH. Prefer the full command in automation. The Node also accepts `forkself-node fs`. The `aib` command and `forkself-node aib` remain aliases.
+
+When a managed session opens or resumes, the first input asks the model to prefer `forkself session start` for new delegations. A model or Harness name selects the execution target. Explicit tool choices and existing external threads keep their own tools. Sessions started independently keep their host's delegation behavior.
+
+Sessions and scripts receive `FORKSELF_*` runtime variables and matching legacy `AIB_*` aliases. The CLI keeps credentials and endpoints from each runtime together. Use `forkself://` for new resource links and `::forkself:progress ` followed by JSON for script progress. Existing `aib://` links and `::aib:progress` records remain supported.
+
+Use `$forkself` for the built-in platform skill. Unmodified, managed `ai-builder` skill folders containing only `SKILL.md` are retired on provisioning. Custom files are left alone. Existing CLI credentials stay at `~/.aib/credentials.json`, and new logins use `~/.forkself/credentials.json`. If both files exist, move the unused one aside before using the CLI.
 
 ### Docker
 
@@ -182,7 +188,7 @@ Configure additional ACP profiles with the local `harnesses` array. Discovery ch
 | Native history and permissions | Public APIs and recorded profile, directory, and project bindings guard resume. Features such as ACP list/load, Pi enumeration, and permission prompts follow the negotiated adapter support. |
 | Delivery and recovery | A transient failure retries with the same IDs. A crash mid-command leaves the outcome explicitly unknown. A process restart creates a new Node instance and interrupts old active platform sessions. Permanent Controller rejections stop the Node and retain queued outbox data. |
 | OTA self-update | Binary updates enforce size limits, SHA-256 verification, and a 5-second `--version` self-test in a minimal isolated environment before atomic replacement. Optional offline Ed25519 signature verification runs before download: compile-time `ReleasePublicKeyHex` takes priority over `FORKSELF_OTA_PUBLIC_KEY`; `FORKSELF_REQUIRE_SIGNED_OTA=true` fails closed if no valid key is configured; heartbeats report `signedSelfUpdate: true` only when a valid verification key is actually active. |
-| Subprocess credentials | `state.json` (including `nodeToken`) is restricted to owner-only permissions (`0600` on Unix, owner-only protected DACL on Windows). `nodeToken` and `FORKSELF_*` platform variables are never injected into Harness, hosted script, Git, or self-test subprocesses; only scoped `AIB_SESSION_TOKEN` (`asess_*`/`asrun_*`) is injected where required for the `forkself` CLI, and secrets are redacted from logs and stderr. |
+| Subprocess credentials | `state.json` (including `nodeToken`) is restricted to owner-only permissions (`0600` on Unix, owner-only protected DACL on Windows). Harness, hosted script, Git and self-test processes filter inherited platform variables and never receive `nodeToken`. The Node injects scoped context and `FORKSELF_SESSION_TOKEN` (legacy alias `AIB_SESSION_TOKEN`) into managed sessions and scripts where needed. Diagnostic logs redact secrets. |
 
 <details>
 <summary>Native catalogs, resource sync, and runtime maintenance</summary>

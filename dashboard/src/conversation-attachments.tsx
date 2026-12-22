@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { DeviceInlineImage } from './device-inline-image'
+import { InlineFileImage, linkDeliveredFiles } from './markdown-files'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -6,19 +8,27 @@ import {
   Eye,
   File,
   FileArchive,
+  FileAudio,
   FileCode,
   FileSpreadsheet,
   FileText,
+  FileVideo,
   Image as ImageIcon,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
+import { deliveredPreview, formatPreview, maxTextBytes, mediaTypeOf, readPreviewBytes, validAssetId, type PreviewKind } from './attachment-preview'
 import { resourceActivityKey } from './chat-resource-card'
 import { formatAttachmentSize } from './composer-helpers'
+import { LazyBoundary, lazyRetryable } from './lazy-boundary'
 import type { MessageAttachment } from './types'
 import { Button, Tooltip } from './ui'
 import './conversation-attachments.css'
+
+export { deliveredPreview }
+
+const AttachmentPdfPreview = lazyRetryable(() => import('./attachment-pdf-preview'))
 
 export function parseEventAttachments(value: unknown): MessageAttachment[] {
   if (!Array.isArray(value)) return []
@@ -29,7 +39,7 @@ export function parseEventAttachments(value: unknown): MessageAttachment[] {
     const obj = entry as Record<string, unknown>
     if (typeof obj.assetId !== 'string' || !obj.assetId.trim()) continue
     const assetId = obj.assetId.trim()
-    if (!/^[\w.-]{1,128}$/.test(assetId) || assetId === '.' || assetId === '..' || seen.has(assetId)) continue
+    if (!validAssetId(assetId) || seen.has(assetId)) continue
     seen.add(assetId)
     attachments.push({
       assetId,
@@ -48,28 +58,8 @@ export type AttachmentActions = {
   onPreview: (att: MessageAttachment) => void
 }
 
-const maxPreviewBytes = 1 << 20
 const zipIndexType = 'application/vnd.forkself.zip-index+json'
 const maxZipEntries = 100
-const rasterTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
-
-function mediaTypeOf(att: MessageAttachment) {
-  return att.mediaType?.split(';', 1)[0].trim().toLowerCase() ?? ''
-}
-
-function isReport(att: MessageAttachment) {
-  return /^(?:text\/(?:plain|markdown|x-markdown|csv)|application\/json)$/.test(mediaTypeOf(att))
-}
-
-function isZip(att: MessageAttachment) {
-  return mediaTypeOf(att) === 'application/zip' && /\.zip$/i.test(att.name ?? '')
-}
-
-export function deliveredPreview(att: MessageAttachment) {
-  if (att.previewable && rasterTypes.has(mediaTypeOf(att))) return 'image'
-  if (isReport(att) && att.size !== undefined && att.size <= maxPreviewBytes) return 'report'
-  if (isZip(att)) return 'archive'
-}
 
 function splitFilename(name: string): { stem: string; ext: string } {
   const dot = name.lastIndexOf('.')
@@ -79,26 +69,25 @@ function splitFilename(name: string): { stem: string; ext: string } {
   return { stem: name.slice(0, dot), ext }
 }
 
-function isMarkdown(att: MessageAttachment) {
-  return /^text\/(?:x-)?markdown$/.test(mediaTypeOf(att)) || /\.(md|markdown)$/i.test(att.name ?? '')
-}
-
 function friendlyFileType(att: MessageAttachment): string | null {
   const mime = mediaTypeOf(att)
   const ext = splitFilename(att.name ?? '').ext.slice(1).toLowerCase()
+  const preview = deliveredPreview(att)
 
   if (mime === 'image/png' || ext === 'png') return 'PNG'
   if (mime === 'image/jpeg' || ext === 'jpg' || ext === 'jpeg') return 'JPEG'
   if (mime === 'image/gif' || ext === 'gif') return 'GIF'
   if (mime === 'image/webp' || ext === 'webp') return 'WebP'
   if (mime === 'image/svg+xml' || ext === 'svg') return 'SVG'
-  if (isMarkdown(att)) return 'Markdown'
-  if (mime === 'text/csv' || ext === 'csv') return 'CSV'
-  if (mime === 'application/json' || ext === 'json') return 'JSON'
-  if (mime === 'text/plain' || ext === 'txt' || ext === 'log') return '纯文本'
-  if (isZip(att) || ext === 'zip') return 'ZIP 压缩包'
+  if (preview === 'markdown' || ext === 'md' || ext === 'markdown') return 'Markdown'
+  if (preview === 'csv' || preview === 'tsv' || preview === 'json' || preview === 'jsonl') return preview.toUpperCase()
+  if (preview === 'text' || ext === 'txt' || ext === 'log') return '纯文本'
+  if (ext === 'zip') return 'ZIP 压缩包'
   if (mime === 'application/pdf' || ext === 'pdf') return 'PDF'
-  if (ext && /^[a-z0-9]{1,5}$/.test(ext)) return ext.toUpperCase()
+  if (ext) return ext.toUpperCase()
+  if (preview === 'audio') return '音频'
+  if (preview === 'video') return '视频'
+  if (preview === 'code') return '代码'
   return null
 }
 
@@ -112,22 +101,13 @@ function formatMeta(att: MessageAttachment, includeType = true): string | null {
   return parts.length ? parts.join(' · ') : null
 }
 
-function fileIconFor(att: MessageAttachment, archive: boolean) {
-  if (archive) return FileArchive
-  const mime = mediaTypeOf(att)
-  const ext = splitFilename(att.name ?? '').ext.slice(1).toLowerCase()
-  if (mime === 'text/csv' || ext === 'csv' || ext === 'tsv' || ext === 'xls' || ext === 'xlsx') {
-    return FileSpreadsheet
-  }
-  if (
-    mime === 'application/json' ||
-    /^(?:json|ya?ml|xml|html|css|js|jsx|ts|tsx|py|sql|sh)$/.test(ext)
-  ) {
-    return FileCode
-  }
-  if (isReport(att) || /^(?:md|markdown|txt|log|pdf|doc|docx)$/.test(ext)) {
-    return FileText
-  }
+function fileIconFor(att: MessageAttachment, preview: PreviewKind) {
+  if (preview === 'archive') return FileArchive
+  if (preview === 'audio') return FileAudio
+  if (preview === 'video') return FileVideo
+  if (preview === 'csv' || preview === 'tsv' || /\.xlsx?$/i.test(att.name ?? '')) return FileSpreadsheet
+  if (preview === 'code' || preview === 'json' || preview === 'jsonl') return FileCode
+  if (preview || /\.(?:md|markdown|txt|log|pdf|docx?)$/i.test(att.name ?? '')) return FileText
   return File
 }
 
@@ -158,8 +138,8 @@ function UserAttachmentItem({ attachment, resolveUrl, onPreview }: AttachmentAct
   const { assetId, size } = attachment
   const name = attachment.name || assetId
   const [broken, setBroken] = useState(false)
-  const image = attachment.previewable || mediaTypeOf(attachment).startsWith('image/')
-  if (image && !broken) {
+  const preview = deliveredPreview(attachment)
+  if (preview === 'image' && !broken) {
     return (
       <Tooltip content={`查看大图：${name}`}>
         <button
@@ -180,12 +160,30 @@ function UserAttachmentItem({ attachment, resolveUrl, onPreview }: AttachmentAct
   }
 
   const downloadTip = `下载附件：${name}${size !== undefined ? `（${formatAttachmentSize(size)}）` : ''}`
+  const Icon = fileIconFor(attachment, preview)
+  const info = (
+    <>
+      <Icon size={14} aria-hidden="true" />
+      <span className="message-attachment-file-name">{name}</span>
+      {size !== undefined ? <span className="message-attachment-file-size">{formatAttachmentSize(size)}</span> : null}
+    </>
+  )
+  if (preview && !broken) {
+    return (
+      <span className="message-attachment-file">
+        <button type="button" aria-label={`预览附件 ${name}`} onClick={() => onPreview(attachment)}>{info}</button>
+        <Tooltip content={downloadTip}>
+          <a href={resolveUrl(assetId, false)} download={name} aria-label={`下载附件 ${name}`}>
+            <Download size={14} aria-hidden="true" />
+          </a>
+        </Tooltip>
+      </span>
+    )
+  }
   return (
     <Tooltip content={downloadTip}>
       <a className="message-attachment-file" href={resolveUrl(assetId, false)} download={name}>
-        <FileText size={14} aria-hidden="true" />
-        <span className="message-attachment-file-name">{name}</span>
-        {size !== undefined ? <span className="message-attachment-file-size">{formatAttachmentSize(size)}</span> : null}
+        {info}
         <Download size={12} aria-hidden="true" />
       </a>
     </Tooltip>
@@ -252,9 +250,8 @@ function DeliveredFileRow({ attachment, resolveUrl, onPreview, highlightedKey }:
   const key = resourceActivityKey({ resourceKind: 'file', resourceId: assetId })
   const flash = key === highlightedKey ? ' is-flash' : ''
   const preview = deliveredPreview(attachment)
-  const report = preview === 'report'
   const archive = preview === 'archive'
-  const Icon = fileIconFor(attachment, archive)
+  const Icon = fileIconFor(attachment, preview)
   const meta = formatMeta(attachment, true)
   const downloadTip = `下载文件：${name}${size !== undefined ? `（${formatAttachmentSize(size)}）` : ''}`
 
@@ -270,7 +267,7 @@ function DeliveredFileRow({ attachment, resolveUrl, onPreview, highlightedKey }:
     </>
   )
 
-  if (report || archive) {
+  if (preview && preview !== 'image') {
     const previewAria = archive ? `预览压缩包 ${name}` : `预览文件 ${name}`
     const previewCue = archive ? '目录' : '预览'
     return (
@@ -428,33 +425,10 @@ function parseZipIndex(text: string): ZipIndex {
 }
 
 async function readPreview(url: string, archive: boolean, signal: AbortSignal) {
-  const response = await fetch(url, {
-    method: 'GET', credentials: 'include', redirect: 'error', cache: 'no-store', signal,
-    headers: archive ? { Accept: zipIndexType } : undefined,
-  })
-  if (!response.ok || !response.body) throw new Error('无法读取文件')
-  if (archive && response.headers.get('Content-Type')?.split(';', 1)[0].trim() !== zipIndexType) {
-    await response.body.cancel()
-    throw new Error('不支持压缩包目录预览')
-  }
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder('utf-8', { fatal: true })
-  let bytes = 0
-  let text = ''
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) {
-        text += decoder.decode()
-        return archive ? parseZipIndex(text) : text
-      }
-      bytes += value.byteLength
-      if (bytes > maxPreviewBytes) throw new Error('超出预览大小限制')
-      text += decoder.decode(value, { stream: true })
-    }
-  } finally {
-    await reader.cancel()
-  }
+  const bytes = await readPreviewBytes(url, signal, maxTextBytes, archive ? zipIndexType : undefined)
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  if (text.includes('\0')) throw new Error('不支持二进制文件预览')
+  return archive ? parseZipIndex(text) : text
 }
 
 function usePreviewContents(url: string | undefined, archive: boolean) {
@@ -472,16 +446,37 @@ function usePreviewContents(url: string | undefined, archive: boolean) {
   return result?.url === url ? result?.content : undefined
 }
 
-// Reports are inert. A nested link cannot grant access to a local path,
-// render active HTML or make requests on behalf of a viewer.
+type ReportImages = {
+  resolveUrl: AttachmentUrl
+  files: readonly MessageAttachment[]
+  load?: (name: string, signal: AbortSignal) => Promise<string>
+}
+const ReportContext = createContext<ReportImages | null>(null)
+
+// Only verified attachment URLs can become image sources. Markdown itself
+// cannot request external sites or supply a device path to the API.
 const reportComponents: Components = {
   a: ({ children }) => <span>{children}</span>,
-  img: ({ alt }) => <span className="markdown-image"><ImageIcon size={14} aria-hidden="true" />{alt || '图片'}</span>,
+  img: function ReportImage({ alt, node }) {
+    const ctx = useContext(ReportContext)
+    const index = node?.properties['data-file-index']
+    const name = node?.properties['data-device-file']
+    const image = typeof index === 'number' && ctx?.files[index]
+    if (ctx && image) return <InlineFileImage attachment={image} label={alt} resolveUrl={ctx.resolveUrl} />
+    if (ctx?.load && typeof name === 'string') {
+      return <DeviceInlineImage key={name} name={name} label={alt} load={ctx.load} />
+    }
+    return <span className="markdown-image"><ImageIcon size={14} aria-hidden="true" />{alt || '图片'}</span>
+  },
   table: ({ children }) => <div className="markdown-table-scroll"><table>{children}</table></div>,
 }
 const reportPlugins = [remarkGfm]
 
-function FileContents({ content, formatted }: { content: string | ZipIndex | null | undefined; formatted: boolean }) {
+function FileContents({ content, format, images }: {
+  images: ReportImages
+  content: string | ZipIndex | null | undefined
+  format: ReturnType<typeof formatPreview>
+}) {
   if (content === null) {
     return (
       <div className="attachment-preview-state is-error">
@@ -497,14 +492,37 @@ function FileContents({ content, formatted }: { content: string | ZipIndex | nul
     )
   }
   if (typeof content === 'string') {
-    if (formatted) {
+    if (format?.markdown) {
       return (
         <article className="attachment-preview-report message-markdown" aria-label="报告预览">
-          <Markdown skipHtml remarkPlugins={reportPlugins} components={reportComponents} urlTransform={() => ''}>{content}</Markdown>
+          <ReportContext.Provider value={images}>
+            <Markdown skipHtml remarkPlugins={reportPlugins} components={reportComponents}
+              rehypePlugins={[[linkDeliveredFiles, { files: images.files, imagesOnly: true, allowDevice: !!images.load }]]}
+              urlTransform={() => ''}>{content}</Markdown>
+          </ReportContext.Provider>
         </article>
       )
     }
-    return <pre className="attachment-preview-text">{content || '文件内容为空'}</pre>
+    if (format?.table) {
+      const { rows, truncated } = format.table
+      return (
+        <>
+          {truncated && <div className="attachment-preview-notice">仅显示部分表格，查看原文可读完整内容。</div>}
+          <table className="attachment-preview-table" aria-label="表格预览">
+            <thead><tr>{rows[0].map((cell, i) => <th key={i} scope="col">{cell}</th>)}</tr></thead>
+            <tbody>
+              {rows.slice(1).map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}
+            </tbody>
+          </table>
+        </>
+      )
+    }
+    return (
+      <>
+        {format?.notice && <div className="attachment-preview-notice" role="status">{format.notice}</div>}
+        <pre className="attachment-preview-text">{format?.formatted ?? (content || '文件内容为空')}</pre>
+      </>
+    )
   }
   return (
     <div className="attachment-archive-index">
@@ -552,25 +570,39 @@ export function AttachmentPane({ title, children, actions, leadingAction, close 
   )
 }
 
-export function AttachmentPreview({ attachment, resolveUrl, ...pane }: {
+type AttachmentPreviewProps = {
+  previewImage?: (source: string, name: string, signal: AbortSignal) => Promise<string>
   attachment: MessageAttachment
   resolveUrl: AttachmentUrl
   close?: () => void
   actions?: ReactNode
   leadingAction?: ReactNode
-}) {
+}
+
+export function AttachmentPreview(props: AttachmentPreviewProps) {
+  const previewUrl = props.resolveUrl(props.attachment.assetId, true)
+  return <AttachmentViewer key={previewUrl} {...props} previewUrl={previewUrl} />
+}
+
+function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ...pane }: AttachmentPreviewProps & { previewUrl: string }) {
   const { assetId, name } = attachment
   const [broken, setBroken] = useState(false)
   const [actualSize, setActualSize] = useState(false)
   const [showSource, setShowSource] = useState(false)
   const toggleZoom = () => setActualSize((value) => !value)
   const zoomLabel = actualSize ? '适应窗口' : '查看原始大小'
-  const archive = isZip(attachment)
-  const isDocument = archive || isReport(attachment)
-  const title = name || (isDocument ? '文件预览' : '图片预览')
-  const previewUrl = resolveUrl(assetId, true)
-  const content = usePreviewContents(isDocument ? previewUrl : undefined, archive)
-  const canFormat = isMarkdown(attachment) && typeof content === 'string' && content.length <= 128 * 1024 && !!content.trim()
+  const preview = deliveredPreview(attachment)
+  const source = attachment.markdown?.sourceEventId
+  const images: ReportImages = {
+    resolveUrl, files: attachment.markdown?.images ?? [],
+    load: source && previewImage ? (name, signal) => previewImage(source, name, signal) : undefined,
+  }
+  const image = preview === 'image'
+  const Media = preview === 'audio' || preview === 'video' ? preview : undefined
+  const isDocument = !!preview && !image && !Media
+  const title = name || (image ? '图片预览' : '文件预览')
+  const content = usePreviewContents(isDocument && preview !== 'pdf' ? previewUrl : undefined, preview === 'archive')
+  const format = useMemo(() => typeof content === 'string' ? formatPreview(preview, content) : undefined, [preview, content])
   const meta = formatMeta(attachment, true)
 
   return (
@@ -578,12 +610,19 @@ export function AttachmentPreview({ attachment, resolveUrl, ...pane }: {
       <div
         className={`attachment-preview-stage${isDocument ? ' is-document' : ''}${actualSize ? ' is-actual-size' : ''}`}
       >
-        {isDocument ? (
-          <FileContents content={content} formatted={canFormat && !showSource} />
-        ) : broken ? (
+        {preview === 'pdf' ? (
+          <LazyBoundary label="PDF 预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载 PDF…</div>}>
+            <AttachmentPdfPreview url={previewUrl} />
+          </LazyBoundary>
+        ) : isDocument ? (
+          <FileContents content={content} format={showSource ? undefined : format} images={images} />
+        ) : broken || !preview ? (
           <div className="attachment-preview-state is-error">
-            <span role="alert">无法预览此图片，请尝试下载。</span>
+            <span role="alert">{image ? '无法预览此图片，请尝试下载。' : '无法预览此文件，请尝试下载。'}</span>
           </div>
+        ) : Media ? (
+          <Media className="attachment-preview-media" aria-label={title} src={previewUrl}
+            controls preload="metadata" playsInline onError={() => setBroken(true)} />
         ) : (
           <Tooltip content={zoomLabel}>
             <button
@@ -606,12 +645,12 @@ export function AttachmentPreview({ attachment, resolveUrl, ...pane }: {
       <div className="attachment-preview-actions">
         {meta ? <span className="attachment-preview-meta">{meta}</span> : null}
         <div className="attachment-preview-actions-group">
-          {canFormat ? (
+          {format && !format.notice ? (
             <button type="button" className="button button-quiet button-sm" onClick={() => setShowSource((value) => !value)}>
               {showSource ? '查看排版' : '查看原文'}
             </button>
           ) : null}
-          {!isDocument && !broken ? (
+          {image && !broken ? (
             <button
               type="button"
               className="button button-quiet button-sm"
@@ -629,7 +668,7 @@ export function AttachmentPreview({ attachment, resolveUrl, ...pane }: {
             download={name || assetId}
           >
             <Download size={14} aria-hidden="true" />
-            <span>{isDocument ? '下载文件' : '下载原图'}</span>
+            <span>{image ? '下载原图' : '下载文件'}</span>
           </a>
         </div>
       </div>

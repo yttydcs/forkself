@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -81,10 +80,10 @@ func runAIBCase(ctx context.Context, domain, action string, args []string, in io
 	if domain == "case" {
 		cmd.caseID = cmd.id
 	} else if !safeID.MatchString(cmd.caseID) {
-		return errors.New("provide a valid --case or AIB_CASE_ID")
+		return errors.New("provide a valid --case or FORKSELF_CASE_ID")
 	}
 	if (cmd.project != "" || seen["project"] || op == "case list" || op == "case budget") && !safeID.MatchString(cmd.project) {
-		return errors.New("provide a valid --project or AIB_PROJECT_ID")
+		return errors.New("provide a valid --project or FORKSELF_PROJECT_ID")
 	}
 	if seen["expected-version"] && cmd.version < 1 {
 		return errors.New("--expected-version must be positive")
@@ -117,9 +116,9 @@ func (cmd *caseCommand) registerFlags(f *flag.FlagSet, domain, action string, ne
 	}
 	session := func() { field("session", "sessionId", "target session ID", true, true) }
 	if domain != "case" {
-		f.StringVar(&cmd.caseID, "case", os.Getenv("AIB_CASE_ID"), "case ID from the work notice (or explicit AIB_CASE_ID)")
+		f.StringVar(&cmd.caseID, "case", runtimeEnvValue("CASE_ID"), "case ID from the work notice (or explicit FORKSELF_CASE_ID)")
 	} else if !needsID {
-		f.StringVar(&cmd.project, "project", os.Getenv("AIB_PROJECT_ID"), "project ID (defaults to AIB_PROJECT_ID)")
+		f.StringVar(&cmd.project, "project", runtimeEnvValue("PROJECT_ID"), "project ID (defaults to FORKSELF_PROJECT_ID)")
 	}
 	if op == "case create" || op == "case configure" {
 		field("priority", "priority", "P0, P1, P2 or P3", false, false)
@@ -281,7 +280,7 @@ func (cmd *caseCommand) prepare(domain, op string, seen map[string]bool, in io.R
 			cmd.body["objective"] = string(data)
 		}
 	case "case ask", "case answer", "case escalate":
-		session := os.Getenv("AIB_SESSION_ID")
+		session := runtimeEnvValue("SESSION_ID")
 		if !aibScriptID(session, "session_") {
 			return errors.New("run this command inside a Case session")
 		}

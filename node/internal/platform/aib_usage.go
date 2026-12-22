@@ -7,7 +7,6 @@ import (
 	"flag"
 	"io"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +23,7 @@ func runAIBUsage(ctx context.Context, view string, args []string, out io.Writer)
 	}
 	f := flag.NewFlagSet("forkself usage "+view, flag.ContinueOnError)
 	f.SetOutput(out)
-	project := f.String("project", "current", "project ID or current for AIB_PROJECT_ID")
+	project := f.String("project", "current", "project ID or current for FORKSELF_PROJECT_ID")
 	f.String("case", "", "restrict to one Case ID")
 	f.String("since", "", "inclusive RFC3339 timestamp or days before --until, e.g. 7d (default 7d, maximum 93d)")
 	f.String("until", "", "exclusive RFC3339 timestamp (defaults to now)")
@@ -42,10 +41,10 @@ func runAIBUsage(ctx context.Context, view string, args []string, out io.Writer)
 		return errors.New("unexpected arguments or format. Use --help")
 	}
 	if *project == "current" {
-		*project = os.Getenv("AIB_PROJECT_ID")
+		*project = runtimeEnvValue("PROJECT_ID")
 	}
 	if !safeID.MatchString(*project) {
-		return errors.New("provide a valid --project or AIB_PROJECT_ID")
+		return errors.New("provide a valid --project or FORKSELF_PROJECT_ID")
 	}
 	if *sort != "tokens" && *sort != "duration" || view == "tasks" && *sort != "duration" {
 		return errors.New("--sort must be tokens or duration (tasks support duration only)")

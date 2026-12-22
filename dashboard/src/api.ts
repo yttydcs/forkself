@@ -876,6 +876,17 @@ function identifier(value: unknown, label: string): string {
   if (!result.trim()) throw new ApiError(`Controller 返回的${label}为空。`, 0, 'INVALID_RESPONSE')
   return result
 }
+function parseSessionFile(value: unknown): MessageAttachment {
+  const data = object(value, '附件')
+  return {
+    assetId: identifier(data.assetId, '附件 ID'),
+    name: identifier(data.name, '附件名称'),
+    mediaType: identifier(data.mediaType, '附件类型'),
+    size: number(data.size, '附件大小'),
+    previewable: boolean(data.previewable, '附件预览'),
+  }
+}
+
 function parseUser(value: unknown): User {
   const data = object(value, '账户')
   const avatar = optionalString(data.avatar, '账户头像')
@@ -1473,6 +1484,7 @@ export class PlatformApi {
   private stagedAuth?: AuthResponse
   private readonly boundaryListeners = new Set<() => void>()
   private readonly privateRequests = new Set<AbortController>()
+  private readonly imageViews = new Map<string, { viewers: number; images: Map<string, string>; size: number }>()
   private readonly authTransactions = new Set<string>()
   private readonly authTransactionDeadlines = new Map<string, number>()
   private readonly settledTransactions = new Set<string>()
@@ -1557,6 +1569,7 @@ export class PlatformApi {
   private boundaryError() { return new ApiError('登录状态需要重新确认；本页编辑已保留。', 0, 'AUTH_RECHECK_REQUIRED') }
   private suspendAccount(message: string) {
     this.requestFence++
+    this.imageViews.clear()
     this.actorProbe?.controller.abort()
     this.actorProbe = undefined
     this.backgroundAccountCheck?.controller.abort()
@@ -1741,6 +1754,7 @@ export class PlatformApi {
     this.csrfToken = auth?.csrfToken
     if (!changed) return
     this.pending.clear()
+    this.imageViews.clear()
     this.shareViewTokens.clear()
     this.tableShareViewTokens.clear()
     this.childShareParents.clear()
@@ -2205,6 +2219,13 @@ export class PlatformApi {
     const resolvedSignal = typeof projectIdOrSignal === 'string' || projectIdOrSignal === undefined ? signal : projectIdOrSignal
     const path = resolvedProjectId ? `/assets?projectId=${encodeURIComponent(resolvedProjectId)}` : '/assets'
     return this.request(path, undefined, resolvedSignal, parseAssets)
+  }
+  async getAsset(id: string, signal?: AbortSignal) {
+    return this.request(`/assets/${encodeURIComponent(id)}`, undefined, signal, value => {
+      const asset = parseAssetResponse(value)
+      if (asset.id !== id) throw new ApiError('Controller 返回的资源与请求不匹配。', 0, 'INVALID_RESPONSE')
+      return asset
+    })
   }
   async createAsset(input: { name: string; contentBase64: string; sessionId?: string; projectId?: string }, signal?: AbortSignal) {
     const attempt = this.assetAttempts.get(input) ?? requestId()
@@ -2837,16 +2858,67 @@ export class PlatformApi {
   async getSessionAttachment(sessionId: string, assetId: string, signal?: AbortSignal): Promise<MessageAttachment> {
     const path = `/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(assetId)}?metadata=1`
     return this.request(path, undefined, signal, (value) => {
-      const data = object(object(value, '附件响应').attachment, '附件')
-      if (identifier(data.assetId, '附件 ID') !== assetId) throw new ApiError('Controller 返回的附件与请求不匹配。', 0, 'INVALID_RESPONSE')
-      return {
-        assetId,
-        name: identifier(data.name, '附件名称'),
-        mediaType: identifier(data.mediaType, '附件类型'),
-        size: number(data.size, '附件大小'),
-        previewable: boolean(data.previewable, '附件预览'),
+      const data = object(value, '附件响应')
+      const file = parseSessionFile(data.attachment)
+      if (file.assetId !== assetId) throw new ApiError('Controller 返回的附件与请求不匹配。', 0, 'INVALID_RESPONSE')
+      if (data.markdown) {
+        const info = object(data.markdown, '文档图片')
+        file.markdown = {
+          sourceEventId: optionalString(info.sourceEventId, '来源消息'),
+          images: array(info.images, '文档图片').map(parseSessionFile),
+        }
       }
+      return file
     })
+  }
+  // Splitting a pane re-mounts the conversation in the same commit. Keep a
+  // bounded set of private previews only for the lifetime of its viewers.
+  retainSessionImages(sessionId: string) {
+    const view = this.imageViews.get(sessionId) ?? { viewers: 0, images: new Map<string, string>(), size: 0 }
+    view.viewers++
+    this.imageViews.set(sessionId, view)
+    return () => {
+      view.viewers--
+      queueMicrotask(() => {
+        if (!view.viewers && this.imageViews.get(sessionId) === view) this.imageViews.delete(sessionId)
+      })
+    }
+  }
+  async previewSessionImage(sessionId: string, sourceEventId: string, name: string, markdownAssetId: string | undefined, signal: AbortSignal): Promise<string> {
+    const path = `/sessions/${encodeURIComponent(sessionId)}/attachments/fetch`
+    if (signal.aborted) throw cancelled(signal)
+    if (this.getShareViewToken(sessionId)) throw new ApiError('分享视图无法从设备加载图片。', 403, 'SHARE_READ_ONLY')
+    const view = this.imageViews.get(sessionId)
+    const key = JSON.stringify([sourceEventId, markdownAssetId, name])
+    const saved = view?.images.get(key)
+    if (saved) return saved
+    const url = await this.request(path, { sourceEventId, name, markdownAssetId, inlinePreview: true }, signal, (value) => {
+      const data = object(value, '图片响应')
+      const file = parseSessionFile(data.image ?? data.attachment)
+      if (file.name !== name || !file.previewable || !/^image\/(?:png|jpeg|gif|webp)$/.test(file.mediaType ?? '')) {
+        throw new ApiError('设备返回的图片与请求不匹配。', 0, 'INVALID_RESPONSE')
+      }
+      if (!data.image) return sessionAttachmentUrl(this.origin, sessionId, file.assetId, true)
+      const content = string(object(data.image, '图片').contentBase64, '图片内容')
+      if (!file.size || file.size > 16 << 20 || content.length !== Math.ceil(file.size / 3) * 4 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(content)) {
+        throw new ApiError('设备返回的图片内容无效。', 0, 'INVALID_RESPONSE')
+      }
+      return `data:${file.mediaType};base64,${content}`
+    }, { timeoutMs: 55_000, sensitive: true })
+    if (view?.viewers && view === this.imageViews.get(sessionId) && !view.images.has(key) &&
+        view.images.size < 64 && view.size + url.length <= 24 * 1024 * 1024) {
+      view.images.set(key, url)
+      view.size += url.length
+    }
+    return url
+  }
+  async fetchSessionAttachment(sessionId: string, sourceEventId: string, name: string, markdownAssetId?: string, signal?: AbortSignal): Promise<MessageAttachment> {
+    const path = `/sessions/${encodeURIComponent(sessionId)}/attachments/fetch`
+    return this.request(path, { sourceEventId, name, markdownAssetId }, signal, (value) => {
+      const file = parseSessionFile(object(value, '附件响应').attachment)
+      if (file.name !== name) throw new ApiError('设备返回的文件与请求不匹配。', 0, 'INVALID_RESPONSE')
+      return file
+    }, { timeoutMs: 55_000 })
   }
   async sendMessage(id: string, input: MessageInput, signal?: AbortSignal): Promise<SendMessageResult> {
     return this.request(`/sessions/${encodeURIComponent(id)}/messages`, input, signal, (value) => {

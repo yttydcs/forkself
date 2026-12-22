@@ -352,21 +352,16 @@ func (s *Handler) readPersonalResource(w http.ResponseWriter, r *http.Request, o
 		writeJSON(w, 200, map[string]any{"configuration": resources.DTO(record, &text)})
 		return
 	}
-	disposition, filename := "attachment", record.Name
-	if assets && r.URL.Query().Get("preview") == "1" {
-		if !resources.Previewable(record.MediaType) {
-			writeError(w, problem(415, "PREVIEW_UNSUPPORTED", "Only detected PNG, JPEG, GIF and WebP images support inline preview; download this file instead."))
-			return
+	if assets {
+		mediaType := "application/octet-stream"
+		if r.URL.Query().Get("preview") == "1" {
+			mediaType = record.MediaType
 		}
-		disposition = "inline"
-		w.Header().Set("Content-Type", record.MediaType)
-	} else {
-		w.Header().Set("Content-Type", "application/octet-stream")
+		api.ServeAssetContent(w, r, record.Name, mediaType, content, resources.Previewable(mediaType))
+		return
 	}
-	if !assets {
-		filename = record.Filename
-	}
-	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filename}))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": record.Filename}))
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Content-Length", fmt.Sprint(len(content)))
 	w.WriteHeader(200)

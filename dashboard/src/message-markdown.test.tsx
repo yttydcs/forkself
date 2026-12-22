@@ -27,7 +27,7 @@ describe('message Markdown', () => {
     'safely resolves a delivered image referenced as %s without turning remote images into local actions',
     (destination) => {
       const file = { assetId: 'real', name: '图 表.png', mediaType: 'image/png', previewable: true }
-      const delivery = { files: [file], onPreview: vi.fn(), resolveUrl: vi.fn() }
+      const delivery = { files: [file], onPreview: vi.fn(), resolveUrl: vi.fn(() => '/verified/real') }
       const view = render(<MessageMarkdown delivery={delivery} text={[
         '![图表](' + destination + ')',
         '[查看图表](' + destination + '#section)',
@@ -37,15 +37,37 @@ describe('message Markdown', () => {
         '> [引用](file:///elsewhere/图%20表.png)',
         '`[代码](file:///elsewhere/图%20表.png)`',
       ].join('\n\n')} />)
-      expect(view.container.querySelector('img')).toBeNull()
+      expect(view.container.querySelectorAll('img')).toHaveLength(1)
+      expect(screen.getByRole('img', { name: '图表' }).getAttribute('src')).toBe('/verified/real')
       expect(screen.getByRole('link', { name: '外部' }).getAttribute('href')).toMatch(/^https:\/\/tracker\.invalid\//)
       expect(screen.getAllByText('仅在执行设备上')).toHaveLength(4)
       expect(screen.getByRole('button', { name: '查看图表' })).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: '图表' }))
       expect(delivery.onPreview).toHaveBeenCalledExactlyOnceWith(file)
-      expect(delivery.resolveUrl).not.toHaveBeenCalled()
+      expect(delivery.resolveUrl).toHaveBeenCalledWith('real', true)
     },
   )
+
+  it('rejects ambiguous, quoted and remote targets and retrieves a safe local basename only on click', async () => {
+    const file = { assetId: 'real', name: 'audit.json', mediaType: 'text/plain', size: 42 }
+    const retrieve = vi.fn().mockRejectedValueOnce(new Error('设备暂时离线')).mockResolvedValueOnce(file)
+    const delivery = { files: [], retrieve, onPreview: vi.fn(), resolveUrl: vi.fn() }
+    const text = [
+      '[报告](file:///C:/private/audit.json#L2)', '[脚本](./a/run.mjs) [脚本](./b/run.mjs)',
+      '[穿越](../notes.md)', '[远程](https://example.com/doc.md)', '> [引用](./q.md)', '`[代码](./x.json)`',
+    ].join('\n\n')
+    const view = render(<MessageMarkdown text={text} delivery={delivery} />)
+    expect(view.container.innerHTML).not.toContain('C:/private')
+    expect(screen.getAllByRole('button', { name: /从设备获取/ })).toHaveLength(1)
+    expect(retrieve).not.toHaveBeenCalled()
+    const button = screen.getByRole('button', { name: '从设备获取 audit.json' })
+    expect(button.textContent).toContain('audit.json')
+    fireEvent.click(button)
+    expect((await screen.findByRole('alert')).textContent).toContain('设备暂时离线')
+    fireEvent.click(screen.getByRole('button', { name: '重试获取 audit.json' }))
+    await waitFor(() => expect(delivery.onPreview).toHaveBeenCalledExactlyOnceWith(file))
+    expect(retrieve).toHaveBeenLastCalledWith('audit.json')
+  })
 
   it('keeps pressed delivery links alive while focus moves between workspace panes', () => {
     const file = { assetId: 'chart', name: 'chart.png', mediaType: 'image/png', previewable: true }

@@ -27,11 +27,15 @@ func main() {
 	}
 }
 
+func isCLIName(name string) bool {
+	return name == "forkself" || name == "fs" || name == "aib"
+}
+
 func run() error {
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe")
 	args := os.Args[1:]
-	cli := name == "forkself" || name == "aib"
-	if !cli && len(args) > 0 && (args[0] == "forkself" || args[0] == "aib") {
+	cli := isCLIName(name)
+	if !cli && len(args) > 0 && isCLIName(args[0]) {
 		cli = true
 		args = args[1:]
 	}

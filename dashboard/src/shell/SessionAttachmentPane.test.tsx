@@ -29,6 +29,33 @@ afterEach(() => {
 })
 
 describe('SessionAttachmentPane', () => {
+  it('shows delivered images and automatically previews remaining local images only for the owner', async () => {
+    const { props, metadata, fetcher } = setup()
+    const file = { ...report, assetId: 'asset_md', markdown: { sourceEventId: 'e1', images: [image] } }
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    vi.stubGlobal('IntersectionObserver', class {
+      callback: IntersectionObserverCallback
+      constructor(callback: IntersectionObserverCallback) { this.callback = callback }
+      observe() { this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver) }
+      disconnect() {}
+    })
+    metadata.mockResolvedValue(file)
+    const retrieve = vi.spyOn(props.api, 'previewSessionImage').mockResolvedValue('data:image/png;base64,iVBORw0KGgo=')
+    fetcher.mockResolvedValueOnce(new Response('![已交付](./图表.png)\n\n![待取](images/more.png)\n\n![外链](https://tracker.invalid/private.png)'))
+    const view = render(<SessionAttachmentPane {...props} assetId={file.assetId} />)
+    expect((await screen.findByAltText('已交付')).getAttribute('src')).toBe(url + '?preview=1')
+    expect(view.container.innerHTML).not.toContain('tracker.invalid')
+    expect((await screen.findByAltText('待取')).getAttribute('src')).toContain('data:image/png;base64,')
+    expect(retrieve).toHaveBeenCalledExactlyOnceWith('session_1', 'e1', 'more.png', file.assetId, expect.any(AbortSignal))
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    view.unmount()
+    fetcher.mockResolvedValueOnce(new Response('![可见](./图表.png)\n\n![不可获取](./private.png)'))
+    render(<SessionAttachmentPane {...props} assetId={file.assetId} viewToken="read-share" />)
+    expect((await screen.findByAltText('可见')).getAttribute('src')).toBe(url + '?preview=1&viewToken=read-share')
+    expect(screen.queryByRole('button', { name: /从设备获取/ })).toBeNull()
+    expect(retrieve).toHaveBeenCalledTimes(1)
+  })
+
   it('does not fetch metadata or content for hidden or inaccessible panes', () => {
     const { props, metadata, fetcher } = setup()
     const view = render(<SessionAttachmentPane {...props} active={false} />)

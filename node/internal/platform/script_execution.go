@@ -604,14 +604,18 @@ func (r *Runtime) scriptProcessEnv(in scriptLaunch, eventPath, private string) (
 			env[key] = dir
 		}
 	}
-	env["AIB_RUN_ID"], env["AIB_SCRIPT_RUN_ID"] = in.RunID, in.RunID
-	env["AIB_EVENT_HOP"], env["AIB_PROJECT_ID"] = strconv.Itoa(in.HopCount), in.ProjectID
-	env["AIB_SESSION_TOKEN"], env["AIB_RUNTIME_ENDPOINT"], env["AIB_CLI_PATH"] = in.SessionToken, in.RuntimeEndpoint, r.aibPath
+	setRuntimeEnv(env, "RUN_ID", in.RunID)
+	setRuntimeEnv(env, "SCRIPT_RUN_ID", in.RunID)
+	setRuntimeEnv(env, "EVENT_HOP", strconv.Itoa(in.HopCount))
+	setRuntimeEnv(env, "PROJECT_ID", in.ProjectID)
+	setRuntimeEnv(env, "SESSION_TOKEN", in.SessionToken)
+	setRuntimeEnv(env, "RUNTIME_ENDPOINT", in.RuntimeEndpoint)
+	setRuntimeEnv(env, "CLI_PATH", r.aibPath)
 	if r.aibPath != "" {
-		env["PATH"] = filepath.Dir(r.aibPath) + string(os.PathListSeparator) + env["PATH"]
+		env["PATH"] = managedCLIPath(r.aibPath, env["PATH"])
 	}
 	if eventPath != "" {
-		env["AIB_EVENT_FILE"] = eventPath
+		setRuntimeEnv(env, "EVENT_FILE", eventPath)
 	}
 	result := make([]string, 0, len(env))
 	for key, value := range env {

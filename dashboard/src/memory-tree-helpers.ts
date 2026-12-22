@@ -191,7 +191,7 @@ function resolveWikilinkTarget(
   }
 
   // 2. Match active documents in the current scope (title first, then alias).
-  // Never fall back to explicit cross-project aib:// links (fromWikilink !== true).
+  // Never fall back to explicit cross-project resource links (fromWikilink !== true).
   const itemByTitle = items.find((entry) => entry.title.trim().toLocaleLowerCase() === normalized)
   if (itemByTitle) {
     return { id: itemByTitle.id, defaultLabel: itemByTitle.title }
@@ -204,6 +204,10 @@ function resolveWikilinkTarget(
   }
 
   return null
+}
+
+export function memoryReferenceUri(kind: 'memory' | 'table', id: string): string {
+  return `forkself://${kind}/${encodeURIComponent(id)}`
 }
 
 function replaceWikilinksInPlainText(
@@ -220,7 +224,7 @@ function replaceWikilinksInPlainText(
     const resolved = resolveWikilinkTarget(rawTarget, links, items)
     if (!resolved) return `${slashes}${rawLink}`
     const label = explicitLabel || (rawTarget.startsWith('mem_') ? resolved.defaultLabel : rawTarget)
-    return `${slashes}[${escapeMarkdownLinkLabel(label)}](aib://memory/${encodeURIComponent(resolved.id)})`
+    return `${slashes}[${escapeMarkdownLinkLabel(label)}](${memoryReferenceUri('memory', resolved.id)})`
   })
 }
 

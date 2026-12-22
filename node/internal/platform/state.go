@@ -715,7 +715,7 @@ func (s *Store) Begin(c Command, fingerprint string) (bool, error) {
 		return false, nil
 	}
 	record := CommandRecord{Fingerprint: fingerprint}
-	if c.Type == "workspace_files" || c.Type == "workspace_diff" || c.Type == "workspace_probe" || c.Type == "git_diff" || c.Type == "inspect" || c.Type == "inspect_cancel" || c.Type == "harness_sync" && (stringValue(c.Payload, "action") == "targets" || stringValue(c.Payload, "action") == "preview") {
+	if c.Type == "workspace_files" || c.Type == "fetch_attachment" || c.Type == "workspace_diff" || c.Type == "workspace_probe" || c.Type == "git_diff" || c.Type == "inspect" || c.Type == "inspect_cancel" || c.Type == "harness_sync" && (stringValue(c.Payload, "action") == "targets" || stringValue(c.Payload, "action") == "preview") {
 		record.InspectionAt = time.Now().UnixNano()
 	}
 	s.data.Commands[c.ID] = record

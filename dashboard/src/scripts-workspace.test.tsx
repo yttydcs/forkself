@@ -175,6 +175,7 @@ describe('Phase 3 Scripts module', () => {
         name: '每日汇总',
         runtime: 'python',
         execMode: 'inline',
+        code: expect.stringContaining('sys.stdin'),
       }))
     })
     expect(await screen.findByRole('heading', { level: 1, name: '每日汇总' })).toBeTruthy()
@@ -357,6 +358,10 @@ describe('Phase 3 Scripts module', () => {
 
     // Open Run modal, enter sample JSON input, and start run
     fireEvent.click(screen.getByRole('button', { name: '运行' }))
+    const help = within(screen.getByRole('dialog')).getByRole('button', { name: '查看说明' })
+    fireEvent.focus(help)
+    expect(await screen.findByText(/标准输入.*FORKSELF_EVENT_FILE/)).toBeTruthy()
+    fireEvent.blur(help)
     fireEvent.change(screen.getByLabelText(/传入参数/), { target: { value: '{"dryRun": true}' } })
     fireEvent.click(screen.getByRole('button', { name: '开始运行' }))
 

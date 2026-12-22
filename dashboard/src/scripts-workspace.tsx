@@ -646,7 +646,7 @@ function RunScriptModal({
         <FormField
           label="传入参数（JSON，选填）"
           htmlFor={`${formId}-input`}
-          hint="运行时会通过环境变量 AIB_SCRIPT_INPUT 传给脚本"
+          hint="脚本可从标准输入读取 JSON，也可通过 FORKSELF_EVENT_FILE 获取输入文件路径。"
         >
           <Textarea
             id={`${formId}-input`}

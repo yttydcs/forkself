@@ -16,7 +16,7 @@ func TestCaseRuntimeEnvironment(t *testing.T) {
 	r := &Runtime{}
 	c := Command{SessionID: "session_demo", Payload: map[string]any{"runtimeEndpoint": "http://localhost:24000", "sessionToken": "asess_" + strings.Repeat("a", 32), "caseId": "case_test", "projectId": "project_demo"}}
 	profile, err := r.runtimeProfile(HarnessConfig{}, c)
-	if err != nil || profile.runtimeEnv["AIB_PROJECT_ID"] != "project_demo" || profile.runtimeEnv["AIB_CASE_ID"] != "case_test" {
+	if err != nil || profile.runtimeEnv["AIB_PROJECT_ID"] != "project_demo" || profile.runtimeEnv["AIB_CASE_ID"] != "case_test" || profile.runtimeEnv["FORKSELF_CASE_ID"] != "case_test" {
 		t.Fatal(profile.runtimeEnv["AIB_CASE_ID"], err)
 	}
 	c.Payload["caseId"] = []any{"case_test"}

@@ -1,10 +1,11 @@
 ---
 name: forkself
-description: Use ForkSelf project memory, session inbox, cross-machine delegation, file delivery to chat, workspace file comparisons and platform resources through forkself.
+description: Use for ForkSelf-managed sessions or explicit ForkSelf requests involving memory, delegation, the inbox, files, workspaces or platform resources.
 ---
 
 # ForkSelf
 
+Apply this skill only to work managed by ForkSelf or explicitly requested through ForkSelf. Outside that scope, keep the current host's delegation tools. An installed CLI or skill alone does not make a session managed.
 Use `forkself --help` and each command's `--help` for current parameters.
 On older Nodes without a `forkself` command, use `aib` with the same arguments.
 `forkself` uses the injected session identity; never print or copy its token.
@@ -15,7 +16,7 @@ On older Nodes without a `forkself` command, use `aib` with the same arguments.
 3. Verify remembered details against current source and evidence.
 4. Keep knowledge living on three signals — user corrections/pushback, unstated business/domain rules, or structural module/route/schema changes: update the canonical page in place with `forkself memory save` (`--parent`, `--aliases`, `--source kind:path[|label]`, `--expected-version`, plain human titles, self-contained knowledge rather than a `docs/` link list, overwrite obsolete rules instead of stacking new pages); during heavy work, append a short note to the project's `kb_signals` table if present so it can be distilled later without interrupting the task. For initial KB setup or periodic cleanup, pull `$kb-curator` (`forkself skill pull kb-curator`).
 5. Reread and merge version conflicts (`--expected-version`); archive retired docs with `forkself memory archive <id> --expected-version <n>`.
-The current project defaults from `AIB_PROJECT_ID`; use `--project` to select explicitly.
+The current project defaults from `FORKSELF_PROJECT_ID`; use `--project` to select explicitly.
 Run `forkself memory scopes` to find available IDs and check `canWrite` before saving. Use `--library ID` for a library explicitly shared with this project or role. Project bindings are read-only by default. Keep a role's private notes out of shared project memory.
 Personal memory (`--global`) is unavailable to project and Case sessions. Ordinary personal sessions can read it. Only a personal router explicitly authorized by its owner can maintain it. Never switch credentials to bypass a denied scope.
 Never store passwords, tokens or private keys in memory, prompts or logs.
@@ -41,11 +42,11 @@ Never store passwords, tokens or private keys in memory, prompts or logs.
 - Transfer selected paths explicitly with `forkself files push PATH --machine NAME_OR_ID` or `forkself files pull PATH --machine NAME_OR_ID`. Review skipped files before retrying. Use `--expect-sha256 HASH` only for a single file after deciding to replace the destination whose hash you verified.
 - Use `forkself files send PATH --to SESSION_ID` for a seven-day delivery or `forkself files publish PATH --name NAME` for project assets. The receiver can run `forkself files inbox`, then `forkself files diff PATH --against DELIVERY_ID` and `forkself files pull PATH --against DELIVERY_ID`.
 - Run `forkself file list` to find file IDs or `forkself file upload <path> [--name <name>]` to share a local file.
-- List and upload default to `AIB_PROJECT_ID`. Use `--project <id>` or `--personal` to choose the scope.
+- List and upload default to `FORKSELF_PROJECT_ID`. Use `--project <id>` or `--personal` to choose the scope.
 - Run `forkself file download <id> --out <path>` or `forkself file delete <id> [--expected-version <n>]`. File access follows the session scope and project role.
 
 ## Work with data tables
-- Use `forkself table list` and `forkself table schema <id>` to find tables and columns. Project sessions can access only their own project, subject to project roles and Case permissions. List and create default to `AIB_PROJECT_ID`. Never switch to `--personal` or request account credentials to work around denied access.
+- Use `forkself table list` and `forkself table schema <id>` to find tables and columns. Project sessions can access only their own project, subject to project roles and Case permissions. List and create default to `FORKSELF_PROJECT_ID`. Never switch to `--personal` or request account credentials to work around denied access.
 - Use `forkself table query <id> --limit 50` for compact TSV, or `--format json` for typed cells. Page with `--cursor` and pass a write's `revision` to `--min-revision` when you need to see it in search.
 - Use `forkself table append|upsert|patch <id> --file <path>` with JSON cells keyed by column name or ID. Read the schema before writing. Upsert can select a unique `--key-column`.
 - Use `forkself table claim <id>` and `forkself table release <id> --claim-token <token>` for leased row work.
@@ -55,7 +56,7 @@ Never store passwords, tokens or private keys in memory, prompts or logs.
 - Use `forkself script list` and `forkself script show <id>` to find approved scripts. List and new scripts default to the current project, with `--personal` for personal scripts.
 - Use `forkself script run <id> --wait` to wait for an exit result. Pass a JSON event with `--input-file`. Use `forkself script logs <runId> --follow` to read output.
 - Use `forkself script save --name <name> --runtime <runtime> --code-file <path>` to register source. Use a private `--env-file` for secret inputs and the latest `--expected-version` when editing. Define ordered steps with `--milestones '[{"id":"fetch","label":"Fetch records"}]'` or `--milestones-file <path>`.
-- Inside a script, run `forkself script progress --step fetch --status running --percent 45 --detail "24/48"` (the run ID defaults to `AIB_SCRIPT_RUN_ID`), or print and flush a stdout line such as `::aib:progress {"step":"fetch","status":"done"}`. Keep labels and details free of secrets and private paths.
+- Inside a script, run `forkself script progress --step fetch --status running --percent 45 --detail "24/48"` (the run ID defaults to `FORKSELF_SCRIPT_RUN_ID`), or print and flush a stdout line such as `::forkself:progress {"step":"fetch","status":"done"}`. Keep labels and details free of secrets and private paths.
 
 ## Work with events and channels
 - Use `forkself event sources` to find sources and `forkself event read <id>` to inspect referenced events and their deliveries.
@@ -66,13 +67,15 @@ Never store passwords, tokens or private keys in memory, prompts or logs.
 - For a Feishu app bot, `forkself message send <channelId> --to <target> --text <text>` accepts `oc_...` (group chat), `ou_...` (direct message), `on_...` (union ID), `om_...` or `reply:om_...` (quoted reply), or an email address. Use `payload.ai_builder.replyTo` or `payload.ai_builder.quoteReplyTo` from an inbound Feishu event. Pass a structured message with `--payload-file <path>`, such as `{"msg_type":"post","content":{...}}`.
 
 ## Link resources in replies
-- When you find an existing platform resource for the user, link it in your reply as `[Name](aib://<kind>/<id>)`. Supported kinds: `table`, `memory`, `file`, `drive_file`, `script`, `script_run`, and `session`. Chat renders clickable chips and “found resources” cards.
+- When you find an existing platform resource for the user, link it in your reply as `[Name](forkself://<kind>/<id>)`. Supported kinds: `table`, `memory`, `file`, `drive_file`, `script`, `script_run`, and `session`. Chat renders clickable chips and “found resources” cards.
 
 ## Collaborate only when needed
 Complete ordinary, single-module coding and debugging in the current session.
 Do not split simple tasks into child sessions.
 Delegate only for an explicitly named model, necessary parallel work, isolated worktrees,
 cross-machine verification, heavy log extraction or independent review, when supported by `forkself --help`.
+In a ForkSelf-managed session, default to `forkself session start --harness ID --model MODEL --prompt TEXT` for new work. A named model or Harness selects the worker, not a separate delegation tool.
+Check availability with `forkself session targets --inspect ID` when needed. Respect explicit tool choices and continue existing external threads with their own tools. If no authorized target is available, explain the blocker and ask before switching delegation tools.
 Prefer event-driven collaboration: send useful results with `forkself session send`.
 On an inbox wakeup, use `forkself session read <id> --view result` to verify the actual source result.
 Do not send courtesy replies that needlessly wake another agent.
@@ -93,7 +96,7 @@ Honor live project roles, directory boundaries and device confirmation requireme
 - 分身可以跨多次对话承担同一项职责。指定分身为 Case 负责人后，分身开启新对话时由新会话继续负责。执行和复查任务仍由原会话承担。
 
 - 先用 `forkself case list --limit 25` 分页查看当前项目。用 `forkself case summary CASE_ID` 看进度，`forkself case focus CASE_ID --view mine` 看个人待办，负责人用 `--view ready` 看可分派任务，按 next 传 `--after TASK_ID` 翻页。用 `forkself task show TASK_ID --case CASE_ID` 看当前成果和复查，小型事项可用 `forkself case work CASE_ID` 查看完整历史。用 `forkself case budget` 读取用户和项目并发预算。用户和项目预算只能在 Dashboard 中调整。负责人可用 `forkself case configure CASE_ID --priority P1 --max-sessions 2` 设置单个 Case 的优先级与并发上限。个人全局和项目默认不限并发（0），新 Case 默认最多并发 5 个会话。任一层设置为 0 表示该层不限，其他层的限制仍然生效。
-- 共享会话可先后处理多个 Case。每次收到通知后，从通知中取得 Case ID，读取最新工作视图，再给任务和复查命令显式传入 `--case CASE_ID`。不要假定共享会话设置了 `AIB_CASE_ID`。遇到已暂停、已取消或改派的工作应停止执行。
+- 共享会话可先后处理多个 Case。每次收到通知后，从通知中取得 Case ID，读取最新工作视图，再给任务和复查命令显式传入 `--case CASE_ID`。不要假定共享会话设置了 `FORKSELF_CASE_ID`。遇到已暂停、已取消或改派的工作应停止执行。
 - 业务问题用 `forkself case ask CASE_ID --text "问题"` 提交给 Case 负责人。只有当前接手的会话可以用通知中的交互 ID 执行 `forkself case answer intr_ID --text "答复"`，或在无法决策时用 `forkself case escalate intr_ID --text "原因"` 主动上报。仅在主动上报或当前层级缺席、失效时，问题才按 Case 负责人、项目总控、用户本人的顺序转交。不要定时催办或重复提问。
 - 权限请求必须由用户本人处理，不能代批。用户已绑定飞书时，平台按 3 秒规则提醒本人。
 - 若 `forkself session start` 返回 `queued: true`，表示子会话已排队。阅读 `hint`，结束当前回合以释放并发名额，不要轮询或重复创建。默认开启 watch，`watching: true` 时子会话结束或需要授权会唤醒原会话。若未开启且需要结果，先执行 `forkself session watch CHILD_ID`。

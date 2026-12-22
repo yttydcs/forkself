@@ -278,20 +278,19 @@ export type ScriptRunLogsResponse = {
 
 export const SCRIPT_STARTER_CODE: Record<ScriptRuntime, string> = {
   python: `#!/usr/bin/env python3
-import json
-import os
 import sys
 
 def main():
-    raw_input = os.environ.get("AIB_SCRIPT_INPUT", "{}")
+    raw_input = sys.stdin.buffer.read().decode("utf-8") or "{}"
     print("Hello from Python script!")
     print("Input:", raw_input)
 
 if __name__ == "__main__":
     main()
 `,
-  node: `// Node.js hosted script
-const rawInput = process.env.AIB_SCRIPT_INPUT || '{}';
+  node: `import { readFileSync } from 'node:fs';
+
+const rawInput = readFileSync(0, 'utf8') || '{}';
 console.log('Hello from Node.js script!');
 console.log('Input:', rawInput);
 `,

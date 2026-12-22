@@ -96,6 +96,7 @@ type NodeReport struct {
 	WorkspaceRuntime     bool               `json:"workspaceRuntime"`
 	WorkspaceExchange    bool               `json:"workspaceExchange,omitempty"`
 	GitProxyRuntime      bool               `json:"gitProxyRuntime"`
+	AttachmentFetch      bool               `json:"attachmentFetch,omitempty"`
 	WorkspaceProbe       bool               `json:"workspaceProbe"`
 	WorktreeIfGit        bool               `json:"worktreeIfGit"`
 	ScriptExecution      bool               `json:"scriptExecution"`

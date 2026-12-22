@@ -144,5 +144,6 @@ describe('read-result watermarks', () => {
     const events = ['assistant_delta', 'tool_result', 'user_message', 'notice', 'status'].map((type, index) => ({ eventId: String(index), sessionId: 's', sequence: index + 1, type, createdAt: '' })) satisfies SessionEvent[]
     expect(latestResultSequence(events)).toBe(2)
     expect(latestResultSequence([...events, { ...events[0], sequence: 6, type: 'file_delivery' }])).toBe(6)
+    expect(latestResultSequence([...events, { ...events[0], sequence: 6, type: 'file_delivery', data: { retrieved: true } }])).toBe(2)
   })
 })

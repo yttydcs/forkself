@@ -56,4 +56,15 @@
 .message-markdown td:first-child { min-width: 96px }
 .markdown-image { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; color: var(--muted-foreground); font-size: .92em }
 .markdown-image > svg { flex-shrink: 0 }
+.markdown-device-file { text-align: start; max-width: 100% }
+.markdown-device-file svg { vertical-align: -2px; margin-inline-end: 4px; color: var(--primary) }
+.markdown-device-file:disabled { cursor: progress; opacity: .7 }
+@media (prefers-reduced-motion: no-preference) {
+  .markdown-device-file:disabled svg { animation: markdown-fetch-spin 1s linear infinite }
+}
+@keyframes markdown-fetch-spin { to { transform: rotate(360deg) } }
+.markdown-device-error { color: var(--destructive); font-size: .88em; margin-inline-start: .5em }
+.markdown-image-link { display: block; max-width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in }
+.markdown-preview-image { display: block; max-width: 100%; height: auto; margin-block: 8px; border-radius: 6px }
+.markdown-image-link .markdown-preview-image { max-height: 440px; object-fit: contain }
 .markdown-local-file { color: var(--muted-foreground); font-size: .85em; white-space: nowrap }

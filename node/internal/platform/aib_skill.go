@@ -87,7 +87,7 @@ func runAIBSkill(ctx context.Context, action string, args []string, out io.Write
 func unpackPulledSkill(archive []byte, dest string) (string, []CloudSkillFileMeta, error) {
 	var dir string
 	if dest == "" {
-		base := os.Getenv("AIB_SKILL_CACHE_DIR")
+		base := runtimeEnvValue("SKILL_CACHE_DIR")
 		if base == "" {
 			return "", nil, errors.New("Node private Skill storage is unavailable; specify --dest")
 		}

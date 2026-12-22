@@ -41,7 +41,7 @@ cd forkself
 
 ## 已经在用 AI Builder？
 
-Node 提供 `forkself` 命令和 `$forkself` 技能。原有 `aib` 命令和 `AI_BUILDER_*` 配置仍可用，新配置 `FORKSELF_*` 优先。调整设备配置前请看[已有安装的升级步骤](docs/quickstart.zh-CN.md#已有安装)，切换 Node 更新源前请看[发布说明](docs/ci.md)。
+Node 提供 `forkself` 命令和 `$forkself` 技能。托管会话内可用简写 `fs`，机器上已有同名命令时请用 `forkself`。原有 `aib` 命令和 `AI_BUILDER_*` 配置仍可用，新配置 `FORKSELF_*` 优先。调整设备配置前请看[已有安装的升级步骤](docs/quickstart.zh-CN.md#已有安装)，切换 Node 更新源前请看[发布说明](docs/ci.md)。
 
 保留原来的 `.env`、存储配置和备份。更换目录后，Compose 可能根据新目录名创建项目并挂载空卷。启动前用 `docker compose ls` 查看原项目名，将 `COMPOSE_PROJECT_NAME` 设为原项目的实际名称，并核对新旧配置的存储卷映射。如果已经初始化过的工作台再次要求创建首个管理员，请先停下来检查数据库连接和存储卷。
 

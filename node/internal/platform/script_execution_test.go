@@ -102,6 +102,45 @@ func scriptOutput(events []scriptRunEvent, stream string) string {
 	return output.String()
 }
 
+func TestScriptProcessEnvScopedAliases(t *testing.T) {
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "host-relay")
+	t.Setenv("AIB_SESSION_TOKEN", "host-token")
+	dir := t.TempDir()
+	r := &Runtime{aibPath: filepath.Join(dir, "forkself")}
+	launch := scriptLaunch{
+		RunID: "srun_example", ProjectID: "project_fixture", HopCount: 3,
+		RuntimeEndpoint: "https://example.test", SessionToken: "asrun_srun_example.fixture",
+		Env: map[string]string{
+			"FORKSELF_SESSION_TOKEN": "override", "aib_runtime_relay_key": "override",
+			"FORKSELF_SCRIPT_RUN_ID": "override", "AIB_RUNTIME_ENDPOINT": "override",
+		},
+	}
+	event := filepath.Join(dir, "event.json")
+	env, err := r.scriptProcessEnv(launch, event, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		values[strings.ToUpper(key)] = value
+	}
+	for _, prefix := range []string{"FORKSELF_", "AIB_"} {
+		if _, ok := values[prefix+"RUNTIME_RELAY_KEY"]; ok {
+			t.Fatal("scripts must not inherit relay credentials")
+		}
+		for suffix, want := range map[string]string{
+			"RUN_ID": launch.RunID, "SCRIPT_RUN_ID": launch.RunID, "PROJECT_ID": launch.ProjectID,
+			"SESSION_TOKEN": launch.SessionToken, "RUNTIME_ENDPOINT": launch.RuntimeEndpoint,
+			"EVENT_FILE": event, "EVENT_HOP": "3", "CLI_PATH": r.aibPath,
+		} {
+			if values[prefix+suffix] != want {
+				t.Errorf("%s%s missing or not scoped to this script", prefix, suffix)
+			}
+		}
+	}
+}
+
 func TestScriptNodeInlineRedactionAndInput(t *testing.T) {
 	if _, _, _, err := scriptInterpreter("python"); err != nil {
 		t.Skip("Python fixture interpreter unavailable")
@@ -110,7 +149,7 @@ func TestScriptNodeInlineRedactionAndInput(t *testing.T) {
 	const secret = "fixture-very-private-deploy"
 	launch := scriptLaunch{Runtime: "python", ExecMode: "inline", ProjectID: "project_fixture", Env: map[string]string{"DEPLOY_KEY": secret}, Secrets: []string{secret}, Input: json.RawMessage(`{"order":7}`), Code: `import os, sys, json, time
 value = json.load(sys.stdin)
-with open(os.environ["AIB_EVENT_FILE"], "r", encoding="utf-8") as f:
+with open(os.environ["FORKSELF_EVENT_FILE"], "r", encoding="utf-8") as f:
     assert json.load(f) == value
 assert value["order"] == 7
 assert os.environ["AIB_PROJECT_ID"] == "project_fixture"
@@ -124,7 +163,7 @@ for stream in (sys.stdout, sys.stderr):
     time.sleep(0.22)
     stream.write(secret[8:] + "\n")
     stream.flush()
-print(os.environ["AIB_SESSION_TOKEN"])
+print(os.environ["FORKSELF_SESSION_TOKEN"])
 print("input-ok")
 `}
 	r, c := scriptNodeFixture(t, t.TempDir(), &launch)

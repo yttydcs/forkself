@@ -57,6 +57,7 @@ type Handler struct {
 	Assets                AssetLookup
 	WorkspaceFiles        control.WorkspaceRelay
 	FileAssets            *resources.Store
+	inlineImages          inlineImageRelay
 	FileCipher            cipher.AEAD
 	MessageReferences     ReferencedResources
 	PrefetchReferences    PrefetchReferences

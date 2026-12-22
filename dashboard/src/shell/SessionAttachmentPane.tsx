@@ -47,7 +47,9 @@ function AuthorizedAttachment({ api, assetId, sessionId, viewToken, actions, lea
   if (result && 'file' in result) {
     const { file } = result
     if (deliveredPreview(file)) {
-      return <AttachmentPreview attachment={file} resolveUrl={resolveUrl} actions={actions} leadingAction={leadingAction} />
+      return <AttachmentPreview attachment={file} resolveUrl={resolveUrl} actions={actions} leadingAction={leadingAction}
+        previewImage={!viewToken && file.markdown?.sourceEventId
+          ? (source, name, signal) => api.previewSessionImage(sessionId, source, name, assetId, signal) : undefined} />
     }
     return (
       <AttachmentPane title={file.name || '文件预览'} actions={actions} leadingAction={leadingAction}>

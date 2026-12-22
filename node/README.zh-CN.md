@@ -48,7 +48,13 @@ Node 已内置存储引擎，设备无需另装数据库。首次读到旧版 v1
 
 日常备份请先停止 Node，再复制状态文件及配套目录。旧版程序无法读取新格式。迁移时留下的备份不包含其后的工作记录，已经执行过新命令后直接恢复旧备份可能丢失待发事件或重复执行操作。
 
-新命令是 `forkself`，原 `aib` 与 `forkself-node aib` 仍可用。平台主技能改为 `$forkself`，下发成功后仅清理未修改且只有 `SKILL.md` 的受管旧技能，保留用户自定义内容。原有 CLI 凭据继续使用 `~/.aib/credentials.json`，新登录使用 `~/.forkself/credentials.json`。若两份文件都存在，请先将不用的那份移至其他安全位置。
+Node 在托管会话和脚本里提供 `forkself` 命令。简写 `fs` 排在原有 PATH 之后，同名命令优先。自动化脚本建议使用 `forkself` 全名。还可用 `forkself-node fs`，原 `aib` 与 `forkself-node aib` 仍可用。
+
+ForkSelf 启动或恢复托管会话时，会在首次输入中提示模型优先用 `forkself session start` 委派新任务。指定模型或 Harness 只影响执行选择。用户指定其他委派工具或继续已有外部对话时，沿用指定工具。其他程序独立启动的会话保持各自的委派方式。
+
+会话及脚本使用 `FORKSELF_*` 运行时变量，同步提供旧 `AIB_*` 别名。CLI 优先使用新身份，旧会话的令牌和地址不会与新身份混用。新资源链接使用 `forkself://`，脚本进度行使用 `::forkself:progress ` 加 JSON。仍可打开 `aib://` 链接和读取 `::aib:progress` 进度。
+
+平台主技能改为 `$forkself`，下发成功后仅清理未修改且只有 `SKILL.md` 的受管旧技能，保留用户自定义内容。原有 CLI 凭据继续使用 `~/.aib/credentials.json`，新登录使用 `~/.forkself/credentials.json`。若两份文件都存在，请先将不用的那份移至其他安全位置。
 
 ### Docker（Worker 镜像）
 
@@ -139,7 +145,7 @@ $env:FORKSELF_ENROLLMENT_TOKEN = [System.Net.NetworkCredential]::new('', $enroll
 - **路径边界与符号链接校验**：所有会话与项目 `scopeCwd` 均解析真实规范路径并校验位于配置的 `roots` 之下，拒绝 UNC 与设备路径。
 - **个人资源与 Skills/MCP 安全同步**：参见 [RESOURCE_SYNC.md](RESOURCE_SYNC.md)，支持哈希校验、备份与显式回滚，Skills/MCP 配置同步从不改写本地 CLI 登录凭据（多机号池凭据同步仅在显式启用账号托管时生效）。
 - **OTA 自更新与签名诚实性**：`binary` 模式自更新在替换前强制校验体积、SHA-256 与最小环境 `--version` 自检；支持下载前离线 Ed25519 验签（编译期 `ReleasePublicKeyHex` 优先于 `FORKSELF_OTA_PUBLIC_KEY`，`FORKSELF_REQUIRE_SIGNED_OTA=true` 在未配有效公钥时 fail-closed），且心跳 `signedSelfUpdate` 仅在实际配置有效公钥时上报 `true`。
-- **子进程最小凭据暴露**：`state.json`（含 `nodeToken`）强制仅本用户可读（Unix `0600` / Windows 受保护 DACL）；Harness、托管脚本、Git 与自检子进程剥离 `FORKSELF_*` 且绝不注入 `nodeToken`，仅按需注入作用域受限的 `AIB_SESSION_TOKEN` 供 `forkself` CLI 调用并对输出做密钥脱敏。
+- **子进程最小凭据暴露**：`state.json`（含 `nodeToken`）强制仅本用户可读（Unix `0600` / Windows 受保护 DACL）；Harness、托管脚本、Git 与自检子进程过滤继承的保留变量，不传递 `nodeToken`。Node 按需为会话和脚本注入运行上下文与限定权限的 `FORKSELF_SESSION_TOKEN`（旧名 `AIB_SESSION_TOKEN`），并对诊断日志做密钥脱敏。
 - **内置 `forkself` CLI**：同一二进制兼具 `forkself` 命令行入口，支持项目记忆、会话与平台资源操作。
 
 ## 开发与验证

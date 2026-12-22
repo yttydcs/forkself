@@ -546,6 +546,7 @@ export type SessionEvent = {
 
 export type MessageAttachment = {
   assetId: string
+  markdown?: { sourceEventId?: string; images: MessageAttachment[] }
   name?: string
   mediaType?: string
   size?: number

@@ -71,12 +71,12 @@ func (r *Runtime) configureWorkspaceProfile(profile *HarnessConfig, c Command, c
 		profile.runtimeEnv = map[string]string{}
 	}
 	for key, value := range map[string]string{
-		"AIB_WORKSPACE_ID": w.ID, "AIB_WORKSPACE_PATH": cwd, "AIB_WORKSPACE_KIND": w.Kind,
-		"AIB_WORKSPACE_NAME": w.Name, "AIB_WORKSPACE_BRANCH": w.BranchName,
-		"AIB_WORKSPACE_ORIGIN_WORKSPACE_ID": w.ParentWorkspaceID, "AIB_WORKSPACE_ORIGIN_PATH": w.OriginPath,
-		"AIB_WORKSPACE_META_FILE": file,
+		"WORKSPACE_ID": w.ID, "WORKSPACE_PATH": cwd, "WORKSPACE_KIND": w.Kind,
+		"WORKSPACE_NAME": w.Name, "WORKSPACE_BRANCH": w.BranchName,
+		"WORKSPACE_ORIGIN_WORKSPACE_ID": w.ParentWorkspaceID, "WORKSPACE_ORIGIN_PATH": w.OriginPath,
+		"WORKSPACE_META_FILE": file,
 	} {
-		profile.runtimeEnv[key] = value
+		setRuntimeEnv(profile.runtimeEnv, key, value)
 	}
 	lineage := fmt.Sprintf("ForkSelf workspace %q (%s), path %q.", w.Name, w.Kind, cwd)
 	if w.Kind == "branch" {
@@ -105,7 +105,7 @@ func aibWorkspaceMetadata(ctx context.Context) (json.RawMessage, error) {
 			}
 		}
 	}
-	file := os.Getenv("AIB_WORKSPACE_META_FILE")
+	file := runtimeEnvValue("WORKSPACE_META_FILE")
 	if file == "" {
 		if err != nil {
 			return nil, err
@@ -314,7 +314,7 @@ func runAIBGitCredential(ctx context.Context, args []string, in io.Reader, out i
 		"path":      fields["path"],
 		"operation": "fetch",
 	}
-	if branch := strings.TrimSpace(os.Getenv("AIB_WORKSPACE_BRANCH")); branch != "" {
+	if branch := strings.TrimSpace(runtimeEnvValue("WORKSPACE_BRANCH")); branch != "" {
 		body["branch"] = branch
 	}
 	raw, _, err := client.request(reqCtx, http.MethodPost, "/runtime/git-credential", body)

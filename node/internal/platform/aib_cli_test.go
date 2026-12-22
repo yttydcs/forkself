@@ -302,16 +302,22 @@ func TestAIBWireEnvironmentPeer(t *testing.T) {
 		return
 	}
 	values := map[string]string{}
-	for _, key := range []string{"AIB_CLI_PATH", "AIB_RUNTIME_ENDPOINT", "AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY", "AIB_SESSION_ID", "AIB_PROJECT_ID", "AIB_SKILL_CACHE_DIR", "PATH"} {
-		values[key] = os.Getenv(key)
+	values["PATH"] = os.Getenv("PATH")
+	for _, prefix := range []string{"FORKSELF_", "AIB_"} {
+		for _, suffix := range []string{"CLI_PATH", "RUNTIME_ENDPOINT", "SESSION_TOKEN", "RUNTIME_RELAY_KEY", "SESSION_ID", "PROJECT_ID", "SKILL_CACHE_DIR"} {
+			values[prefix+suffix] = os.Getenv(prefix + suffix)
+		}
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"environment": values})
-	fmt.Fprintln(os.Stderr, os.Getenv("AIB_SESSION_TOKEN"))
+	fmt.Fprintln(os.Stderr, os.Getenv("FORKSELF_SESSION_TOKEN"))
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	os.Exit(0)
 }
 func TestAIBRuntimeEnvironmentInjectionAndSecretMask(t *testing.T) {
 	t.Setenv("AIB_SESSION_TOKEN", "inherited-token-must-be-replaced")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "inherited-new-token-must-be-replaced")
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "host-relay")
+	t.Setenv("AIB_RUNTIME_RELAY_KEY", "old-host-relay")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -331,8 +337,19 @@ func TestAIBRuntimeEnvironmentInjectionAndSecretMask(t *testing.T) {
 	select {
 	case event := <-got:
 		values := event["environment"].(map[string]any)
-		if values["AIB_SESSION_TOKEN"] != token || values["AIB_RUNTIME_ENDPOINT"] != "http://localhost:24000" || values["AIB_SESSION_ID"] != "session_env" || values["AIB_PROJECT_ID"] != "project_env" || values["AIB_CLI_PATH"] != r.aibPath || values["AIB_SKILL_CACHE_DIR"] != cloudSkillStoragePath(r.store.path) || !strings.HasPrefix(values["PATH"].(string), filepath.Dir(r.aibPath)+string(os.PathListSeparator)) {
-			t.Fatal("runtime environment injection failed")
+		for _, prefix := range []string{"FORKSELF_", "AIB_"} {
+			for key, want := range map[string]string{
+				"SESSION_TOKEN": token, "RUNTIME_ENDPOINT": "http://localhost:24000",
+				"SESSION_ID": "session_env", "PROJECT_ID": "project_env", "CLI_PATH": r.aibPath,
+				"SKILL_CACHE_DIR": cloudSkillStoragePath(r.store.path), "RUNTIME_RELAY_KEY": "",
+			} {
+				if values[prefix+key] != want {
+					t.Fatalf("incorrect scoped variable %s%s", prefix, key)
+				}
+			}
+		}
+		if !strings.HasPrefix(values["PATH"].(string), filepath.Dir(r.aibPath)+string(os.PathListSeparator)) {
+			t.Fatal("missing managed CLI directory")
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("environment fixture did not start")

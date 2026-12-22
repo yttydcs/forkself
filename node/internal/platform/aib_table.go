@@ -25,7 +25,7 @@ func runAIBTable(ctx context.Context, action string, args []string, in io.Reader
 
 	switch action {
 	case "list", "create":
-		f.StringVar(&project, "project", "", "project ID (defaults to AIB_PROJECT_ID)")
+		f.StringVar(&project, "project", "", "project ID (defaults to FORKSELF_PROJECT_ID)")
 		f.BoolVar(&personal, "personal", false, "use personal tables")
 	default:
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -108,7 +108,7 @@ func runAIBTable(ctx context.Context, action string, args []string, in io.Reader
 			return errors.New("--project cannot be combined with --personal")
 		}
 		if !personal && project == "" {
-			project = os.Getenv("AIB_PROJECT_ID")
+			project = runtimeEnvValue("PROJECT_ID")
 		}
 		scope := "personal"
 		if project != "" {

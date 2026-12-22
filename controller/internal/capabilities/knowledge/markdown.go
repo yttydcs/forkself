@@ -196,7 +196,7 @@ type ParsedLink struct {
 }
 
 var (
-	memoryLinkPattern = regexp.MustCompile(`\[\[([^\[\]|\r\n\x00]+)(?:\|([^\[\]\r\n\x00]*))?\]\]|\[((?:\\[^\r\n]|[^\\\[\]\r\n])*)\]\(aib://([a-z_]+)/([^()\r\n\x00]*)\)`)
+	memoryLinkPattern = regexp.MustCompile(`\[\[([^\[\]|\r\n\x00]+)(?:\|([^\[\]\r\n\x00]*))?\]\]|\[((?:\\[^\r\n]|[^\\\[\]\r\n])*)\]\((?i:forkself|aib)://([a-z_]+)/([^()\r\n\x00]*)\)`)
 	memoryLabelEscape = regexp.MustCompile(`\\[[:punct:]]`)
 )
 

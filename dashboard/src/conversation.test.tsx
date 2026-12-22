@@ -25,6 +25,38 @@ describe('assistant file deliveries', () => {
   const report = { assetId: 'asset_md', name: '报告.md', size: 97, mediaType: 'text/plain; charset=utf-8', previewable: false }
   const zip = { assetId: 'asset_zip', name: '资料.zip', size: 1024, mediaType: 'application/zip', previewable: false }
 
+  it('fetches a historical reply for its owner and leaves a later streaming reply uninterrupted', async () => {
+    const api = new PlatformApi('https://controller.example')
+    const fetchFile = vi.spyOn(api, 'fetchSessionAttachment').mockResolvedValue(report)
+    const onOpenAttachment = vi.fn()
+    const owner = { id: 'owner', email: 'owner@example.test', name: 'Owner' }
+    const events = [
+      event(1, 'assistant_delta', '[报告](file:///C:/private/报'),
+      event(2, 'assistant_delta', '告.md)'),
+      event(3, 'user_message', '[我的文件](file:///C:/private/other.md)'),
+      event(4, 'assistant_delta', '继续'),
+    ]
+    const options = { ...props, api, currentUser: owner, onOpenAttachment, session: { ...session, ownerId: owner.id }, events }
+    const view = render(<Conversation {...options} readOnly />)
+    expect(screen.queryByRole('button', { name: /从设备获取/ })).toBeNull()
+    view.rerender(<Conversation {...options} currentUser={{ ...owner, id: 'other' }} />)
+    expect(screen.queryByRole('button', { name: /从设备获取/ })).toBeNull()
+    view.rerender(<Conversation {...options} />)
+    expect(screen.getAllByRole('button', { name: /从设备获取/ })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '从设备获取 报告.md' }))
+    await waitFor(() => expect(onOpenAttachment).toHaveBeenCalledExactlyOnceWith(report))
+    expect(fetchFile).toHaveBeenCalledExactlyOnceWith(session.id, 'event-1', report.name, undefined, expect.any(AbortSignal))
+    const updated = [...events,
+      event(5, 'file_delivery', '', { sourceEventId: 'event-1', retrieved: true, attachments: [report] }),
+      event(6, 'assistant_delta', '写作'),
+    ]
+    expect(transcript(updated).map(item => item.text)).toEqual(['[报告](file:///C:/private/报告.md)', events[2].text, '继续写作'])
+    view.rerender(<Conversation {...options} events={updated} />)
+    fireEvent.click(screen.getByRole('button', { name: '报告' }))
+    expect(onOpenAttachment).toHaveBeenCalledTimes(2)
+    expect(fetchFile).toHaveBeenCalledTimes(1)
+  })
+
   it('turns local links from a streamed reply into previews using only the scoped share URL', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response('report contents'))
     vi.stubGlobal('fetch', fetcher)

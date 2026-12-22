@@ -384,7 +384,12 @@ func TestWorkspaceHarnessMetadataAndGrounding(t *testing.T) {
 	if !strings.Contains(grounding, workspaceGuidance) || !strings.Contains(grounding, w.BaseRef) || profile.runtimeEnv["AIB_WORKSPACE_ORIGIN_WORKSPACE_ID"] != wsFixtureParent || profile.runtimeEnv["AIB_WORKSPACE_BRANCH"] != w.BranchName {
 		t.Fatal("workspace lineage is incomplete")
 	}
-	meta, err := os.ReadFile(profile.runtimeEnv["AIB_WORKSPACE_META_FILE"])
+	for _, key := range []string{"ID", "PATH", "KIND", "NAME", "BRANCH", "ORIGIN_WORKSPACE_ID", "ORIGIN_PATH", "META_FILE"} {
+		if val, ok := profile.runtimeEnv["FORKSELF_WORKSPACE_"+key]; !ok || val != profile.runtimeEnv["AIB_WORKSPACE_"+key] {
+			t.Fatalf("workspace variable %s missing or mismatched", key)
+		}
+	}
+	meta, err := os.ReadFile(profile.runtimeEnv["FORKSELF_WORKSPACE_META_FILE"])
 	if err != nil || !bytes.Contains(meta, []byte("session-collaborator")) || !bytes.Contains(meta, []byte(workspaceGuidance)) {
 		t.Fatal("invalid workspace metadata", err)
 	}

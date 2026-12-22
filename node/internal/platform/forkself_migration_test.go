@@ -3,6 +3,7 @@ package platform
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -51,9 +52,13 @@ func TestForkSelfCredentialPaths(t *testing.T) {
 }
 
 func TestForkSelfCLIAliases(t *testing.T) {
+	originalPath := os.Getenv("PATH")
 	path, err := prepareAIB(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("PATH") != originalPath {
+		t.Fatal("CLI setup changed the Node process PATH")
 	}
 	suffix := ""
 	if runtime.GOOS == "windows" {
@@ -65,6 +70,39 @@ func TestForkSelfCLIAliases(t *testing.T) {
 	for _, name := range []string{"forkself", "aib"} {
 		if info, err := os.Stat(filepath.Join(filepath.Dir(path), name+suffix)); err != nil || !info.Mode().IsRegular() {
 			t.Fatal(name, err)
+		}
+	}
+	userDir := t.TempDir()
+	t.Setenv("PATH", managedCLIPath(path, userDir))
+	alias := filepath.Join(filepath.Dir(path), "aliases", "fs"+suffix)
+	if got, err := exec.LookPath("fs"); err != nil || got != alias {
+		t.Fatal("missing managed fs alias", got, err)
+	}
+	userFS := filepath.Join(userDir, "fs"+suffix)
+	if err := os.WriteFile(userFS, []byte("user command"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := exec.LookPath("fs"); err != nil || got != userFS {
+		t.Fatal("managed fs shadows an existing executable", got, err)
+	}
+	if parts := filepath.SplitList(managedCLIPath(path, "")); len(parts) != 2 || parts[0] != filepath.Dir(path) || parts[1] != filepath.Dir(alias) {
+		t.Fatal("empty host PATH must not add a current-directory entry", parts)
+	}
+}
+
+func TestForkSelfCLIRefreshesAliasAfterUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	for _, version := range []string{"old", "new"} {
+		source := filepath.Join(dir, version)
+		if err := os.WriteFile(source, []byte(version), 0700); err != nil {
+			t.Fatal(err)
+		}
+		alias, err := installCLI(dir, source, "fs", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(alias); err != nil || string(got) != version {
+			t.Fatal("incorrect fs version after upgrade", string(got), err)
 		}
 	}
 }

@@ -3,10 +3,12 @@ package controlhttp
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
@@ -96,20 +98,29 @@ func (h *Handler) saveDelivery(w http.ResponseWriter, req *http.Request) (int, a
 				}
 			}
 		}
-		file := resources.IncomingAsset{ID: newID("asset_"), SessionID: source.ID, Name: in.Name, Content: data}
-		records, err := store.SaveIncomingAssets(ctx, tx, source.OwnerID, source.ProjectID, []resources.IncomingAsset{file}, now)
-		if err != nil {
-			return 0, nil, err
-		}
-		att := deliveryAttachment(records[0])
-		changes, err := repo.RecordDeliveryTx(ctx, tx, source, att, in.SourceEventID, now)
-		if err != nil {
-			return 0, nil, err
-		}
-		pgutil.AfterCommit(ctx, func() { h.Control.Publish(changes) })
-		return http.StatusCreated, map[string]any{"attachment": att}, nil
+		return h.publishAttachment(ctx, tx, source, in.SourceEventID, in.Name, data, nil, now)
 	})
 	return out.Status, out.Body, err
+}
+
+func (h *Handler) publishAttachment(ctx context.Context, tx pgx.Tx, source sessions.Session, sourceID, name string, data []byte, retrieved *sessions.AttachmentFetch, now time.Time) (int, any, error) {
+	file := resources.IncomingAsset{ID: newID("asset_"), SessionID: source.ID, Name: name, Content: data}
+	records, err := h.FileAssets.SaveIncomingAssets(ctx, tx, source.OwnerID, source.ProjectID, []resources.IncomingAsset{file}, now)
+	if err != nil {
+		return 0, nil, err
+	}
+	att := deliveryAttachment(records[0])
+	var changes contract.CommittedChanges
+	if retrieved != nil {
+		changes, err = h.Control.Sessions.RecordRetrievedFileTx(ctx, tx, source, att, *retrieved, now)
+	} else {
+		changes, err = h.Control.Sessions.RecordDeliveryTx(ctx, tx, source, att, sourceID, now)
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	pgutil.AfterCommit(ctx, func() { h.Control.Publish(changes) })
+	return http.StatusCreated, map[string]any{"attachment": att}, nil
 }
 
 func deliveryAttachment(record resources.Record) sessions.Attachment {

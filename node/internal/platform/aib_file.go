@@ -51,7 +51,7 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 		subject, args = args[0], args[1:]
 	}
 	if action == "list" || action == "upload" {
-		f.StringVar(&project, "project", "", "project ID (defaults to AIB_PROJECT_ID)")
+		f.StringVar(&project, "project", "", "project ID (defaults to FORKSELF_PROJECT_ID)")
 		f.BoolVar(&personal, "personal", false, "use personal files")
 	}
 	switch action {
@@ -95,7 +95,7 @@ func runAIBFile(ctx context.Context, action string, args []string, out io.Writer
 			return errors.New("--project cannot be combined with --personal")
 		}
 		if !personal && project == "" {
-			project = os.Getenv("AIB_PROJECT_ID")
+			project = runtimeEnvValue("PROJECT_ID")
 		}
 		if project != "" && !safeID.MatchString(project) {
 			return errors.New("project must be a valid project ID")
@@ -229,7 +229,7 @@ func deliverAIBFile(ctx context.Context, source, name, format string, out io.Wri
 		return errors.New("use --name with a safe filename up to 180 bytes, without paths or control characters")
 	}
 	credentials, ok := injectedAIBCredentials()
-	if !ok || os.Getenv("AIB_RUN_ID") != "" || os.Getenv("AIB_SCRIPT_RUN_ID") != "" || os.Getenv("AIB_RUNTIME_RELAY_KEY") == "" && !strings.HasPrefix(credentials.Token, "asess_") {
+	if !ok || runtimeEnvValue("RUN_ID") != "" || runtimeEnvValue("SCRIPT_RUN_ID") != "" || runtimeEnvValue("RUNTIME_RELAY_KEY") == "" && !strings.HasPrefix(credentials.Token, "asess_") {
 		return errors.New("file deliver requires an active ForkSelf session")
 	}
 	client, err := newAIBClient(credentials)

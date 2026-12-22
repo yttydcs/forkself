@@ -200,7 +200,7 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 			continue
 		}
 		s.LastSeq++
-		if isResult(e.Type) {
+		if isResult(e.Type) && !(e.Type == "file_delivery" && e.Data["retrieved"] == true) {
 			s.LastResultSeq = s.LastSeq
 		}
 		event := contract.Event{IncomingEvent: e, Sequence: s.LastSeq, SessionID: s.ID}

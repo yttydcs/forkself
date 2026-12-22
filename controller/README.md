@@ -38,7 +38,7 @@ If you use more than one agent or more than one machine, you probably know this:
 | You need | ForkSelf gives you |
 | --- | --- |
 | All agents in one place | 7+ built-in Harness profiles (Codex, Antigravity CLI, Claude via ACP, OpenCode, Copilot CLI, Qwen Code, Pi) behind one session API |
-| All machines in one place | Enroll Windows, Linux, or Kubernetes workers as Nodes; start sessions on any of them from the browser or `aib` CLI |
+| All machines in one place | Enroll Windows, Linux, or Kubernetes workers as Nodes; start sessions on any of them from the browser or `forkself` CLI |
 | Robust integration | Only **documented native protocols**: ACP v1, Codex App Server, Pi RPC. No TUI scraping, no desktop injection |
 | Sessions that survive reality | Durable outbox, explicit failure states, OS process-tree cleanup, restartable drafts |
 | One config, everywhere | Skills & MCP synced per device/Harness with versioning, preview, backup, and rollback (AES-GCM encrypted at rest) |

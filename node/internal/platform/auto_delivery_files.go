@@ -116,14 +116,21 @@ func autoDeliveryRoot(cwd, harnessID, nativeID, path string) (string, string, bo
 		if !validWorkspaceLeaf(part) || strings.HasPrefix(part, ".") || filepath.Separator == '\\' && strings.Contains(part, "~") {
 			return "", "", false
 		}
-		for _, word := range strings.FieldsFunc(strings.ToLower(part), func(r rune) bool { return !unicode.IsLetter(r) }) {
-			switch word {
-			case "credential", "credentials", "password", "passwords", "secret", "secrets", "token", "tokens", "key", "keys", "keychain", "apikey", "cookie", "cookies":
-				return "", "", false
-			}
+		if sensitiveDeliveryName(part) {
+			return "", "", false
 		}
 	}
 	return cwd, rel, true
+}
+
+func sensitiveDeliveryName(part string) bool {
+	for _, word := range strings.FieldsFunc(strings.ToLower(part), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		switch word {
+		case "credential", "credentials", "password", "passwords", "secret", "secrets", "token", "tokens", "key", "keys", "keychain", "apikey", "cookie", "cookies":
+			return true
+		}
+	}
+	return false
 }
 
 func autoDeliveryType(ext string) string {
@@ -165,11 +172,19 @@ func readAutoDeliveryFile(cwd, harnessID, nativeID, destination string, since, f
 		return "", nil, errAutoDeliveryPath
 	}
 	defer parent.Close()
+	return readDeliveryFile(parent, name, mediaType, limit, &deliveryWindow{since, finished})
+}
+
+type deliveryWindow struct{ since, finished time.Time }
+
+// Only an explicit history fetch may omit the turn window. Both paths pin
+// the parent and verify the file identity and timestamps across the read.
+func readDeliveryFile(parent *os.Root, name, mediaType string, limit int64, turn *deliveryWindow) (string, []byte, error) {
 	before, err := parent.Lstat(name)
 	if err != nil || !before.Mode().IsRegular() || autoDeliveryHidden(before) {
 		return "", nil, errAutoDeliveryRead
 	}
-	if since.IsZero() || before.ModTime().Before(since) || before.ModTime().After(finished) {
+	if turn != nil && (turn.since.IsZero() || before.ModTime().Before(turn.since) || before.ModTime().After(turn.finished)) {
 		return "", nil, errAutoDeliveryStale
 	}
 	if before.Size() < 0 || before.Size() > min(limit, 64<<20) {
@@ -218,8 +233,16 @@ func walkAutoDeliveryParent(base, rel string) (*os.Root, error) {
 	}
 	defer root.Close()
 	dir, err := workspaceDirectory(root, base[len(volume):], false)
-	if err != nil || rel == "." {
-		return dir, err
+	if err != nil {
+		return nil, err
+	}
+	return deliverySubdirectory(dir, rel)
+}
+
+// Takes ownership of dir and returns the pinned parent on success.
+func deliverySubdirectory(dir *os.Root, rel string) (*os.Root, error) {
+	if rel == "." {
+		return dir, nil
 	}
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
 		child, err := workspaceChild(dir, part, false)

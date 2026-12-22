@@ -219,9 +219,9 @@ describe('shared memory contract', () => {
       [],
       [root, child],
     )
-    expect(md).toContain('[子文档](aib://memory/mem_child)')
-    expect(md).toContain('[自定义标签](aib://memory/mem_child)')
-    expect(md).toContain('[根](aib://memory/mem_root)')
+    expect(md).toContain('[子文档](forkself://memory/mem_child)')
+    expect(md).toContain('[自定义标签](forkself://memory/mem_child)')
+    expect(md).toContain('[根](forkself://memory/mem_root)')
     expect(md).toContain('`[[子文档]]`')
     expect(md).toContain('```\n[[子文档]]\n```')
   })
@@ -277,8 +277,8 @@ describe('shared memory contract', () => {
       links,
       [localOps],
     )
-    expect(md).toContain('本地优先：[Ops](aib://memory/mem_local_ops)，显式跨区：[Ops](aib://memory/mem_other_project)，权威双链：[RemoteGuide](aib://memory/mem_offpage_guide)，不误绑显式跨区：[[CrossOnly]]')
-    expect(md).toContain('转义示例：\\[[Ops]] 与反斜杠后有效：\\\\[Ops](aib://memory/mem_local_ops)')
+    expect(md).toContain('本地优先：[Ops](forkself://memory/mem_local_ops)，显式跨区：[Ops](aib://memory/mem_other_project)，权威双链：[RemoteGuide](forkself://memory/mem_offpage_guide)，不误绑显式跨区：[[CrossOnly]]')
+    expect(md).toContain('转义示例：\\[[Ops]] 与反斜杠后有效：\\\\[Ops](forkself://memory/mem_local_ops)')
     expect(md).toContain('~~~markdown\n[[Ops]] 和 [[mem_local_ops]] 不应被改写\n~~~')
     expect(md).toContain('行内代码 ``[[Ops]]`` 不应被改写')
 
@@ -329,14 +329,14 @@ describe('shared memory contract', () => {
       links,
       [localOps],
     )
-    expect(md).toContain('不应误匹配显式链接：[[Secret]]，应匹配权威双链：[RemoteDoc](aib://memory/mem_remote)')
+    expect(md).toContain('不应误匹配显式链接：[[Secret]]，应匹配权威双链：[RemoteDoc](forkself://memory/mem_remote)')
     expect(md).toContain('> ```ts\n> [[Ops]]\n> ```')
     expect(md).toContain('> ~~~\n> [[Ops]]\n> ~~~')
     expect(md).toContain('\n\n    [[Ops]]\n\n')
-    expect(md).toContain('- 列表项\n    [Ops](aib://memory/mem_local_ops)')
+    expect(md).toContain('- 列表项\n    [Ops](forkself://memory/mem_local_ops)')
     expect(md).toContain('\n\n      [[Ops]]\n\n')
     expect(md).toContain('1. 编号列表项\n\n       [[Ops]]\n\n')
-    expect(md).toContain('跨行行内代码 `第一行\n[[Ops]]\n第三行` 之后 [Ops](aib://memory/mem_local_ops)')
+    expect(md).toContain('跨行行内代码 `第一行\n[[Ops]]\n第三行` 之后 [Ops](forkself://memory/mem_local_ops)')
 
     // Paginated tree keeps unloaded-parent children out of roots until remaining pages load
     const rootDoc = parseMemoryItemSummary({ ...summary, id: 'mem_root_p', title: '根文档' })
@@ -373,11 +373,11 @@ describe('shared memory contract', () => {
     }
     // Without local Ops: [[Runbook|Ops]] resolves to mem_runbook, while [[Ops]] stays unresolved (not hijacked by label "Ops").
     expect(preprocessMemoryWikilinks('[[Runbook|Ops]] [[Ops]]', [runbookLink], [])).toBe(
-      '[Ops](aib://memory/mem_runbook) [[Ops]]',
+      '[Ops](forkself://memory/mem_runbook) [[Ops]]',
     )
     // With local Ops: [[Runbook|Ops]] resolves to mem_runbook, while [[Ops]] resolves to mem_local_ops.
     expect(preprocessMemoryWikilinks('[[Runbook|Ops]] [[Ops]]', [runbookLink], [localOps])).toBe(
-      '[Ops](aib://memory/mem_runbook) [Ops](aib://memory/mem_local_ops)',
+      '[Ops](forkself://memory/mem_runbook) [Ops](forkself://memory/mem_local_ops)',
     )
 
     // List marker lines starting an indented code block (5+ spaces or tab expansion >= 5 cols) remain untouched:
@@ -390,7 +390,7 @@ describe('shared memory contract', () => {
       [
         '-     [[mem_local_ops]]',
         '-\t\t[[mem_local_ops]]',
-        '- [Ops](aib://memory/mem_local_ops)',
+        '- [Ops](forkself://memory/mem_local_ops)',
       ].join('\n'),
     )
   })

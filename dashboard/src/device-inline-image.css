@@ -1,0 +1,30 @@
+.device-inline-image {
+  display: block;
+  max-width: 100%;
+}
+.device-inline-image:has(.markdown-image-link[aria-pressed="true"]) {
+  max-height: 72dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.device-image-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 72px;
+  margin-block: 8px;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--muted-foreground);
+  font-size: .9em;
+}
+.device-inline-image .markdown-image-link[aria-pressed="true"] {
+  width: max-content;
+  max-width: none;
+  cursor: zoom-out;
+}
+.device-inline-image .markdown-image-link[aria-pressed="true"] .markdown-preview-image {
+  max-height: none;
+  max-width: none;
+}

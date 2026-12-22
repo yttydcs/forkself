@@ -40,7 +40,7 @@ type ownedSession struct {
 	archiveNoticeMu    sync.Mutex
 	archiveFailure     string
 	archiveMode        string
-	workspaceGrounding string
+	sessionGrounding   string
 	archiveVendor      string
 	allowEmptyPi       bool
 	turnHadProgress    bool
@@ -200,7 +200,7 @@ func (r *Runtime) machinePayload() map[string]any {
 		}
 		hs[i].Capabilities.Inspect = hs[i].Available
 	}
-	return map[string]any{"name": r.cfg.Name, "controllerUrl": r.cfg.ControllerURL, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": BuildVersion, "nodeChannel": BuildChannel, "nodeCommit": BuildCommit, "buildTime": BuildTime, "selfUpdateMode": r.updateMode, "selfUpdate": true, "signedSelfUpdate": signedSelfUpdateEnabled(), "instanceId": r.instance, "caseExecutionVersion": 1, "capacity": settings.Capacity, "settingsVersion": settings.SettingsVersion, "machineSettings": true, "resources": collector.snapshot(), "roots": r.cfg.Roots, "harnesses": hs, "activeSessionIds": ids, "sessionConfig": true, "catalogProbe": true, "resourceSync": true, "accountSync": true, "workspaceProbe": true, "workspaceRuntime": true, "workspaceExchange": true, "gitProxyRuntime": true, "worktreeIfGit": true, "aibRuntime": true, "cloudSkills": true, "scriptExecution": true, "nodeStorage": true, "storage": r.storageReport()}
+	return map[string]any{"name": r.cfg.Name, "controllerUrl": r.cfg.ControllerURL, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": BuildVersion, "nodeChannel": BuildChannel, "nodeCommit": BuildCommit, "buildTime": BuildTime, "selfUpdateMode": r.updateMode, "selfUpdate": true, "signedSelfUpdate": signedSelfUpdateEnabled(), "instanceId": r.instance, "caseExecutionVersion": 1, "capacity": settings.Capacity, "settingsVersion": settings.SettingsVersion, "machineSettings": true, "resources": collector.snapshot(), "roots": r.cfg.Roots, "harnesses": hs, "activeSessionIds": ids, "sessionConfig": true, "catalogProbe": true, "resourceSync": true, "accountSync": true, "workspaceProbe": true, "attachmentFetch": true, "workspaceRuntime": true, "workspaceExchange": true, "gitProxyRuntime": true, "worktreeIfGit": true, "aibRuntime": true, "cloudSkills": true, "scriptExecution": true, "nodeStorage": true, "storage": r.storageReport()}
 }
 func (r *Runtime) refreshProfile(profile HarnessConfig) {
 	found := r.probe([]HarnessConfig{profile})
@@ -417,7 +417,7 @@ func wait(ctx context.Context, d time.Duration) bool {
 func (r *Runtime) dispatch(c Command) error {
 	id, _ := r.store.Credentials()
 	validSession := safeID.MatchString(c.SessionID)
-	if c.Type == "worktree_cleanup" || c.Type == "self_update" || c.Type == "script_start" || c.Type == "script_cancel" || c.Type == "repo_sync" || c.Type == "git_diff" || caseGitCommand(c) || c.Type == "case_merge_back" || c.Type == "workspace_probe" || c.Type == "workspace_files" || c.Type == "inspect" || c.Type == "inspect_cancel" || c.Type == "harness_sync" || c.Type == "machine_settings" || c.Type == "account_sync" || workspaceCommand(c.Type) {
+	if c.Type == "worktree_cleanup" || c.Type == "self_update" || c.Type == "script_start" || c.Type == "script_cancel" || c.Type == "repo_sync" || c.Type == "git_diff" || caseGitCommand(c) || c.Type == "case_merge_back" || c.Type == "workspace_probe" || c.Type == "workspace_files" || c.Type == "fetch_attachment" || c.Type == "inspect" || c.Type == "inspect_cancel" || c.Type == "harness_sync" || c.Type == "machine_settings" || c.Type == "account_sync" || workspaceCommand(c.Type) {
 		validSession = c.SessionID == ""
 	}
 	if c.MachineID != id || !safeID.MatchString(c.ID) || !validSession {
@@ -445,6 +445,8 @@ func (r *Runtime) dispatch(c Command) error {
 		queueKey = "#git-diff"
 	} else if c.Type == "workspace_probe" || c.Type == "workspace_files" {
 		queueKey = "#workspace-probe"
+	} else if c.Type == "fetch_attachment" {
+		queueKey = "#attachment-fetch"
 	} else if c.Type == "inspect" {
 		queueKey = "#inspections"
 	} else if c.Type == "harness_sync" {
@@ -530,14 +532,18 @@ func (r *Runtime) sessionWorker(key string, queue chan Command) {
 				}
 				continue
 			}
-			if c.Type == "workspace_probe" || c.Type == "workspace_files" {
+			if c.Type == "workspace_probe" || c.Type == "workspace_files" || c.Type == "fetch_attachment" {
 				var data any
 				var err error
 				key := "workspaceProbe"
-				if c.Type == "workspace_files" {
+				switch c.Type {
+				case "fetch_attachment":
+					data, err = r.fetchAttachment(c)
+					key = "data"
+				case "workspace_files":
 					data, err = r.workspaceFiles(c)
 					key = "workspaceFiles"
-				} else {
+				default:
 					data, err = r.workspaceProbe(c)
 				}
 				result := map[string]any{"ok": err == nil}
@@ -1101,8 +1107,11 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		return err
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	s := &ownedSession{execution: execution, caseID: stringValue(c.Payload, "caseId"), workspaceGrounding: grounding, archiveMode: archiveMode, catalogOpenID: c.ID, persistArchive: boolValue(c.Payload, "persistArchive"), archiveVendor: accountVendor(profile), autoApprove: boolValue(c.Payload, "autoApprove"), cancel: cancel, ctx: ctx, harnessID: profile.ID, cwd: cwd, projectID: projectID, catalogSnapshot: r.catalogSnapshot(profile)}
-	s.deliveryCredentials = aibCredentials{Endpoint: profile.runtimeEnv["AIB_RUNTIME_ENDPOINT"], Token: profile.runtimeEnv["AIB_SESSION_TOKEN"]}
+	s := &ownedSession{execution: execution, caseID: stringValue(c.Payload, "caseId"), sessionGrounding: grounding, archiveMode: archiveMode, catalogOpenID: c.ID, persistArchive: boolValue(c.Payload, "persistArchive"), archiveVendor: accountVendor(profile), autoApprove: boolValue(c.Payload, "autoApprove"), cancel: cancel, ctx: ctx, harnessID: profile.ID, cwd: cwd, projectID: projectID, catalogSnapshot: r.catalogSnapshot(profile)}
+	s.deliveryCredentials = aibCredentials{Endpoint: profile.runtimeEnv["FORKSELF_RUNTIME_ENDPOINT"], Token: profile.runtimeEnv["FORKSELF_SESSION_TOKEN"]}
+	if profile.runtimeEnv["FORKSELF_SESSION_TOKEN"] != "" {
+		s.sessionGrounding = strings.TrimSpace(delegationGuidance + "\n\n" + grounding)
+	}
 	r.lifecycleMu.Lock()
 	r.mu.Lock()
 	if r.updating {
@@ -1390,6 +1399,10 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		return nil, errors.New("Node is restarting for an update")
 	}
 	var promptInput PromptInput
+	grounding := s.sessionGrounding
+	if s.busy {
+		grounding = ""
+	}
 	prepare := func() error {
 		if enabled, ok := c.Payload["autoApprove"].(bool); ok {
 			if _, _, err := s.setAutoApprove(r.ctx, enabled); err != nil {
@@ -1405,8 +1418,8 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 			return err
 		}
 		promptText := formatCloudSkillsPrompt(text, stagedSkills)
-		if s.workspaceGrounding != "" {
-			promptText = s.workspaceGrounding + "\n\n" + promptText
+		if grounding != "" {
+			promptText = grounding + "\n\n" + promptText
 		}
 		if !boolValue(c.Payload, "controllerMessage") {
 			var data map[string]any
@@ -1545,8 +1558,15 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	} else {
 		future, err = s.adapter.StartPrompt(s.ctx, promptInput.Text)
 	}
+	consumeGrounding := func() {
+		if grounding != "" {
+			r.mu.Lock()
+			s.sessionGrounding = ""
+			r.mu.Unlock()
+		}
+	}
 	if err == nil {
-		s.workspaceGrounding = ""
+		consumeGrounding()
 	}
 	recordFallback := func() bool {
 		if r.reportModelFallback(c.SessionID, s, confirmed) {
@@ -1573,6 +1593,7 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		fallbackUsed = true
 		next, err := adapter.retryDefaultInput(turnCtx, promptInput)
 		if err == nil {
+			consumeGrounding()
 			recordFallback()
 		}
 		return next, err

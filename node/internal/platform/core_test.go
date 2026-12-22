@@ -484,8 +484,8 @@ func TestMachineAndHeartbeatPayloadIncludeControllerURL(t *testing.T) {
 	}
 	defer r.store.Close()
 	for _, payload := range []map[string]any{r.machinePayload(), r.heartbeatPayload()} {
-		if payload["workspaceProbe"] != true || payload["aibRuntime"] != true || payload["worktreeIfGit"] != true {
-			t.Fatal("Node workspace and conditional worktree capabilities were not advertised")
+		if payload["workspaceProbe"] != true || payload["aibRuntime"] != true || payload["worktreeIfGit"] != true || payload["attachmentFetch"] != true {
+			t.Fatal("Node workspace, conditional worktree and attachment fetch capabilities were not advertised")
 		}
 		if payload["controllerUrl"] != cfg.ControllerURL {
 			t.Fatal("machine payload did not report the exact configured Controller URL")

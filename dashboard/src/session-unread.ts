@@ -16,7 +16,9 @@ export function readCheckpointKey(origin: string, userId?: string): string | nul
 
 export function latestResultSequence(events: readonly SessionEvent[]): number {
   for (let index = events.length - 1; index >= 0; index--) {
-    if (resultEventTypes.has(events[index].type)) return events[index].sequence
+    const event = events[index]
+    if (event.type === 'file_delivery' && event.data?.retrieved === true) continue
+    if (resultEventTypes.has(event.type)) return event.sequence
   }
   return 0
 }

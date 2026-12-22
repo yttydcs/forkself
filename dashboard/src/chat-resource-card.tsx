@@ -3,7 +3,6 @@ import {
   BookOpen,
   ChevronRight,
   Download,
-  ExternalLink,
   FileCode2,
   FileText,
   HardDrive,
@@ -15,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react'
 import type { PlatformApi } from './api'
+import { deliveredPreview, validAssetId } from './attachment-preview'
 import { formatAttachmentSize } from './composer-helpers'
 import { FieldHelpTooltip } from './form-controls'
 import {
@@ -58,7 +58,7 @@ const validActivityActions = new Set<ResourceActivityAction>([
   'found',
 ])
 
-const validAibLinkKinds = new Set<ResourceActivityKind>([
+const validResourceLinkKinds = new Set<ResourceActivityKind>([
   'table',
   'memory',
   'file',
@@ -87,7 +87,7 @@ export function parseResourceActivityData(value: unknown): ResourceActivityData 
   const resourceId = asNonEmptyString(value.resourceId)
   if (!rawKind || !validActivityKinds.has(rawKind as ResourceActivityKind)) return null
   if (!rawAction || !validActivityActions.has(rawAction as ResourceActivityAction)) return null
-  if (!resourceId) return null
+  if (!resourceId || (rawKind === 'file' && !validAssetId(resourceId))) return null
   const title = asNonEmptyString(value.title) ?? resourceId
   const scope = asNonEmptyString(value.scope)
   const projectId = asNonEmptyString(value.projectId)
@@ -149,17 +149,17 @@ export function mergeResourceActivity(
   }
 }
 
-export type ParsedAibLink = {
+export type ParsedResourceLink = {
   kind: ResourceActivityKind
   id: string
 }
 
-export function parseAibResourceUri(href?: string): ParsedAibLink | null {
+export function parseResourceUri(href?: string): ParsedResourceLink | null {
   if (!href) return null
-  const match = /^aib:\/\/([a-z_]+)\/(.+)$/i.exec(href.trim())
+  const match = /^(?:forkself|aib):\/\/([a-z_]+)\/(.+)$/i.exec(href.trim())
   if (!match) return null
   const kind = match[1].toLowerCase() as ResourceActivityKind
-  if (!validAibLinkKinds.has(kind)) return null
+  if (!validResourceLinkKinds.has(kind)) return null
   let id = match[2]
   try {
     id = decodeURIComponent(id)
@@ -167,21 +167,21 @@ export function parseAibResourceUri(href?: string): ParsedAibLink | null {
     // Keep raw id when percent-decoding fails.
   }
   id = id.trim()
-  if (!id || id.includes('..') || /[\s<>"]/.test(id)) return null
+  if (!id || id.includes('..') || /[\s<>"]/.test(id) || (kind === 'file' && !validAssetId(id))) return null
   return { kind, id }
 }
 
-export function extractAibResourceLinks(markdown: string): ResourceActivityData[] {
-  if (!markdown || !markdown.includes('aib://')) return []
+export function extractResourceLinks(markdown: string): ResourceActivityData[] {
+  if (!markdown || !/(?:forkself|aib):\/\//i.test(markdown)) return []
   // Ignore fenced code blocks so documentation examples do not spawn phantom cards.
   const stripped = markdown.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]+`/g, '')
-  const regex = /\[([^\]\n]{1,160})\]\((aib:\/\/[a-z_]+\/[^)\s]+)\)/gi
+  const regex = /\[([^\]\n]{1,160})\]\(([a-z]+:\/\/[a-z_]+\/[^)\s]+)\)/gi
   const results: ResourceActivityData[] = []
   const seen = new Set<string>()
   let match: RegExpExecArray | null
   while ((match = regex.exec(stripped)) !== null) {
     const label = match[1].trim()
-    const parsed = parseAibResourceUri(match[2])
+    const parsed = parseResourceUri(match[2])
     if (!parsed) continue
     const key = `${parsed.kind}:${parsed.id}`
     if (seen.has(key)) continue
@@ -308,12 +308,10 @@ function ResourceRowIcon({
   if (item.resourceKind === 'event') return <Zap size={14} aria-hidden="true" />
   if (item.resourceKind === 'drive_file') return <HardDrive size={14} aria-hidden="true" />
   if (item.resourceKind === 'file') {
-    const mediaType = asNonEmptyString(item.meta?.mediaType)
-    const previewable = item.meta?.previewable === true || Boolean(mediaType?.startsWith('image/'))
-    if (previewable && assetPreviewUrl) {
+    if (assetPreviewUrl) {
       return <img className="chat-resource-icon-thumb" src={assetPreviewUrl} alt="" />
     }
-    return previewable ? <ImageIcon size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />
+    return item.meta?.previewable === true ? <ImageIcon size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />
   }
   return <FileText size={14} aria-hidden="true" />
 }
@@ -418,20 +416,29 @@ export function canCiteResourceActivity(item: ResourceActivityData): boolean {
   return item.resourceKind === 'table' || item.resourceKind === 'memory' || item.resourceKind === 'drive_file' || item.resourceKind === 'session'
 }
 
+export function previewableFileAttachment(item: ResourceActivityData): MessageAttachment | undefined {
+  if (item.resourceKind !== 'file' || item.action === 'deleted') return
+  const file = {
+    assetId: item.resourceId,
+    name: item.title,
+    mediaType: asNonEmptyString(item.meta?.mediaType),
+    size: asFiniteNumber(item.meta?.size),
+    previewable: item.meta?.previewable === true,
+  }
+  if (deliveredPreview(file)) return file
+}
+
 export function isPreviewableFileActivity(item: ResourceActivityData): boolean {
-  if (item.resourceKind !== 'file') return false
-  const mediaType = asNonEmptyString(item.meta?.mediaType)
-  return item.meta?.previewable === true || Boolean(mediaType?.startsWith('image/'))
+  return !!previewableFileAttachment(item)
 }
 
 function OpenActionIcon({ item }: { item: ResourceActivityData }) {
-  if (item.resourceKind === 'table' || item.resourceKind === 'memory' || item.resourceKind === 'script_run' || item.resourceKind === 'session') {
+  if (item.resourceKind === 'table' || item.resourceKind === 'memory' || item.resourceKind === 'script_run' ||
+    item.resourceKind === 'session' || isPreviewableFileActivity(item)) {
     return <PanelRightOpen size={13} className="chat-resource-open-icon" aria-hidden="true" />
   }
-  if (isPreviewableFileActivity(item)) {
-    return <ExternalLink size={13} className="chat-resource-open-icon" aria-hidden="true" />
-  }
   if (item.resourceKind === 'file') {
+    if (!item.meta?.mediaType) return <ChevronRight size={13} className="chat-resource-open-icon" aria-hidden="true" />
     return <Download size={13} className="chat-resource-open-icon" aria-hidden="true" />
   }
   return <ChevronRight size={13} className="chat-resource-open-icon" aria-hidden="true" />
@@ -443,8 +450,11 @@ export function resourceActivityActionTip(item: ResourceActivityData): string {
   if (item.resourceKind === 'script_run') return '在右侧分屏查看运行日志'
   if (item.resourceKind === 'script') return '在脚本工作台查看'
   if (item.resourceKind === 'session') return '在右侧分屏打开会话'
-  if (isPreviewableFileActivity(item)) return '预览图片'
-  if (item.resourceKind === 'file') return '下载文件'
+  if (item.resourceKind === 'file') {
+    const file = previewableFileAttachment(item)
+    if (file) return deliveredPreview(file) === 'image' ? '预览图片' : '预览文件'
+    return item.meta?.mediaType ? '下载文件' : '查看文件'
+  }
   if (item.resourceKind === 'drive_file') return '在云盘文件中查看'
   return '查看投递记录'
 }
@@ -455,7 +465,7 @@ export type ChatResourceCardCallbacks = {
   resolveAssetUrl?: (assetId: string, preview: boolean) => string
   onOpenResource?: (item: ResourceActivityData) => void
   onCiteResource?: (item: ResourceActivityData) => void
-  onPreviewImage?: (attachment: MessageAttachment) => void
+  onPreviewFile?: (attachment: MessageAttachment) => void
 }
 
 function ChatResourceRow({
@@ -469,15 +479,16 @@ function ChatResourceRow({
   highlighted?: boolean
   callbacks: ChatResourceCardCallbacks
 }) {
-  const { api, readOnly = false, resolveAssetUrl, onOpenResource, onCiteResource, onPreviewImage } = callbacks
+  const { api, readOnly = false, resolveAssetUrl, onOpenResource, onCiteResource, onPreviewFile } = callbacks
   const deleted = item.action === 'deleted'
   const scriptInfo = item.resourceKind === 'script_run' ? resolveScriptRunDetails(item) : null
   const failed = Boolean(scriptInfo?.failed)
   const clickable = !readOnly && !deleted
   const subtitle = buildRestrainedSubtitle(item)
   const statusLabel = buildStatusLabel(item)
-  const previewableFile = isPreviewableFileActivity(item)
-  const assetPreviewUrl = !readOnly && previewableFile && resolveAssetUrl
+  const file = previewableFileAttachment(item)
+  const actionTip = resourceActivityActionTip(item)
+  const assetPreviewUrl = clickable && file && deliveredPreview(file) === 'image' && resolveAssetUrl
     ? resolveAssetUrl(item.resourceId, true)
     : undefined
   const showCite = clickable && Boolean(onCiteResource) && canCiteResourceActivity(item)
@@ -486,14 +497,8 @@ function ChatResourceRow({
 
   const handleOpen = () => {
     if (!clickable) return
-    if (previewableFile && onPreviewImage) {
-      onPreviewImage({
-        assetId: item.resourceId,
-        name: item.title,
-        mediaType: asNonEmptyString(item.meta?.mediaType),
-        size: asFiniteNumber(item.meta?.size),
-        previewable: true,
-      })
+    if (file && onPreviewFile) {
+      onPreviewFile(file)
       return
     }
     onOpenResource?.(item)
@@ -550,11 +555,11 @@ function ChatResourceRow({
             </Tooltip>
           ) : null}
           {clickable ? (
-            <Tooltip content={resourceActivityActionTip(item)}>
+            <Tooltip content={actionTip}>
               <button
                 type="button"
                 className="chat-resource-status-btn"
-                aria-label={`${item.title}：${resourceActivityActionTip(item)}`}
+                aria-label={`${item.title}：${actionTip}`}
                 onClick={handleOpen}
               >
                 {statusLabel ? <span>{statusLabel}</span> : null}

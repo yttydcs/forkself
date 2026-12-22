@@ -7,7 +7,9 @@ import remarkGfm from 'remark-gfm'
 import type { Element, Root, RootContent, Text } from 'hast'
 import type { MessageAttachment, MessageReference, ResourceActivityData, ResourceActivityKind, Token } from './types'
 import { DeliveredFileLink, type AttachmentActions } from './conversation-attachments'
-import { parseAibResourceUri, resourceActivityActionTip } from './chat-resource-card'
+import { DeviceInlineImage } from './device-inline-image'
+import { DeviceFileLink, InlineFileImage, linkDeliveredFiles, localDestination, supportedFile, type RetrieveFile } from './markdown-files'
+import { parseResourceUri, resourceActivityActionTip } from './chat-resource-card'
 import { segmentReferenceHighlights } from './composer-helpers'
 import { DeviceIcon } from './device-icon'
 import { HarnessIcon } from './harness-icon'
@@ -20,73 +22,20 @@ import './message-markdown.css'
 
 const remarkPlugins = [remarkGfm]
 
-type ReplyDelivery = AttachmentActions & { files: readonly MessageAttachment[] }
-
-function localDestination(value: string) {
-  const raw = value.split('#', 1)[0]
-  if (!raw || raw.includes('?')) return
-  let path: string
-  try {
-    path = decodeURIComponent(raw.replace(/^file:\/\/\//i, '/'))
-  } catch { return }
-  if (path.includes('?') || (/^file:/i.test(raw) && path.includes('\\'))) return
-  path = path.replaceAll('\\', '/')
-  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1)
-  if (/^(?:[a-z]:)?\/\//i.test(path) || path.replace(/^[a-z]:\//i, '').includes(':')) return
-  const parts = path.split('/')
-  if (parts.some((part) => part === '..')) return
-  return { path, name: parts.at(-1) }
-}
-
-// Match only the source reply's parsed links. Two paths with the same basename
-// cannot be disambiguated by an attachment name, so leave both as local text.
-function linkDeliveredFiles({ files }: Pick<ReplyDelivery, 'files'>) {
-  return (tree: Root) => {
-    const matches = new Map<string, { index: number; path?: string; nodes: Element[] }>()
-    files.forEach(({ name, assetId }, index) => {
-      if (!name) return
-      const match = matches.get(name)
-      if (!match) matches.set(name, { index, nodes: [] })
-      else if (files[match.index]?.assetId !== assetId) match.index = -1
-    })
-    function visit(parent: Root | Element) {
-      for (const node of parent.children) {
-        if (node.type !== 'element' || node.tagName === 'blockquote') continue
-        if (node.tagName !== 'a' && node.tagName !== 'img') {
-          visit(node)
-          continue
-        }
-        const key = node.tagName === 'a' ? 'href' : 'src'
-        const value = node.properties[key]
-        if (typeof value !== 'string') continue
-        const destination = localDestination(value)
-        if (!destination?.name) continue
-        const match = matches.get(destination.name)
-        if (!match) continue
-        if (match.path && match.path !== destination.path) match.index = -1
-        match.path = destination.path
-        match.nodes.push(node)
-        node.properties['data-local-file'] = true
-        delete node.properties[key]
-      }
-    }
-    visit(tree)
-    for (const { index, nodes } of matches.values()) {
-      if (index >= 0) for (const node of nodes) node.properties['data-file-index'] = index
-    }
-  }
+type ReplyDelivery = AttachmentActions & {
+  files: readonly MessageAttachment[]
+  retrieve?: RetrieveFile
+  previewImage?: (name: string, signal: AbortSignal) => Promise<string>
 }
 
 function safeUrl(value: string, _key: string, node: Element): string {
   const local = localDestination(value)
   if (/^(?:file:|[a-z]:(?:[\\/]|%5c)(?![\\/]))/i.test(value.trim()) ||
-      (local?.name && /\.(?:png|jpe?g|webp|gif|pdf|zip|docx|xlsx|pptx|md|txt|[ct]sv)$/i.test(local.name))) {
+      (local?.name && supportedFile(local.name))) {
     node.properties['data-local-file'] = true
     return ''
   }
-  if (/^aib:\/\//i.test(value.trim())) {
-    return parseAibResourceUri(value) ? value.trim() : ''
-  }
+  if (parseResourceUri(value)) return value.trim()
   const transformed = defaultUrlTransform(value)
   return /^(?:https?:|mailto:)/i.test(transformed) || !/^[a-z][a-z\d+.-]*:/i.test(transformed) ? transformed : ''
 }
@@ -126,7 +75,7 @@ function MarkdownCodeBlock({ children, node }: ComponentProps<'pre'> & ExtraProp
   )
 }
 
-function AibInlineIcon({ kind }: { kind: ResourceActivityKind }) {
+function ResourceInlineIcon({ kind }: { kind: ResourceActivityKind }) {
   if (kind === 'table') return <Table2 size={12} aria-hidden="true" />
   if (kind === 'memory') return <BookOpen size={12} aria-hidden="true" />
   if (kind === 'script' || kind === 'script_run') return <FileCode2 size={12} aria-hidden="true" />
@@ -155,25 +104,38 @@ function MarkdownLink({ href, node, title, children }: {
     const name = label.trim().split(/[\\/]/).at(-1)
     const index = node.properties['data-file-index']
     const file = typeof index === 'number' ? delivery?.files[index] : undefined
+    const deviceFile = node.properties['data-device-file']
     if (delivery && file) {
+      if (node.tagName === 'img' && file.previewable) {
+        return <InlineFileImage attachment={file} label={name} resolveUrl={delivery.resolveUrl} onPreview={delivery.onPreview} />
+      }
       return <DeliveredFileLink attachment={file} label={name || file.name || '查看文件'} resolveUrl={delivery.resolveUrl} onPreview={delivery.onPreview} />
+    }
+    if (!readOnly && delivery && typeof deviceFile === 'string') {
+      if (node.tagName === 'img' && delivery.previewImage && /\.(png|jpe?g|webp|gif)$/i.test(deviceFile)) {
+        return <DeviceInlineImage key={deviceFile} name={deviceFile} label={name} load={delivery.previewImage} />
+      }
+      if (delivery.retrieve) {
+        return <DeviceFileLink key={deviceFile} name={deviceFile} retrieve={delivery.retrieve} label={name}
+          resolveUrl={delivery.resolveUrl} onPreview={delivery.onPreview} />
+      }
     }
     return <span>{name || '本地文件'} <small className="markdown-local-file">仅在执行设备上</small></span>
   }
   if (!href) return <span>{children}</span>
-  const parsedAib = parseAibResourceUri(href)
-  if (parsedAib) {
-    const labelText = typeof children === 'string' && children.trim() ? children.trim() : parsedAib.id
+  const parsedResource = parseResourceUri(href)
+  if (parsedResource) {
+    const labelText = typeof children === 'string' && children.trim() ? children.trim() : parsedResource.id
     const item: ResourceActivityData = {
-      resourceKind: parsedAib.kind,
+      resourceKind: parsedResource.kind,
       action: 'found',
-      resourceId: parsedAib.id,
+      resourceId: parsedResource.id,
       title: labelText,
     }
     if (readOnly || !onOpenResource) {
       return (
         <span className="message-inline-ref">
-          <AibInlineIcon kind={parsedAib.kind} />
+          <ResourceInlineIcon kind={parsedResource.kind} />
           <span>{children}</span>
         </span>
       )
@@ -185,7 +147,7 @@ function MarkdownLink({ href, node, title, children }: {
           className="message-inline-ref"
           onClick={() => onOpenResource(item)}
         >
-          <AibInlineIcon kind={parsedAib.kind} />
+          <ResourceInlineIcon kind={parsedResource.kind} />
           <span>{children}</span>
         </button>
       </Tooltip>
@@ -221,6 +183,9 @@ const inlineRefHint: Record<MessageReference['kind'], string> = {
 
 // Agent output must not silently request arbitrary remote images or tracking URLs.
 function MarkdownImage({ src, alt, node }: ComponentProps<'img'> & ExtraProps) {
+  if (node?.properties['data-file-index'] !== undefined || node?.properties['data-device-file']) {
+    return <MarkdownLink node={node}>{alt || '查看图片'}</MarkdownLink>
+  }
   return (
     <span className="markdown-image">
       <ImageIcon size={14} aria-hidden="true" />
@@ -343,13 +308,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const ranges = useStreamingRanges(text, active, historyReady)
   const hasRefs = Boolean(references && references.length > 0)
   const files = delivery?.files
+  const allowDevice = Boolean((delivery?.retrieve || delivery?.previewImage) && !readOnly)
   const rehypePlugins = useMemo<Options['rehypePlugins']>(() => {
     const plugins: NonNullable<Options['rehypePlugins']> = []
-    if (files) plugins.push([linkDeliveredFiles, { files }])
+    if (files) plugins.push([linkDeliveredFiles, { files, allowDevice }])
     if (ranges.length) plugins.push([animateAppendedText, { source: text, ranges }])
     if (hasRefs || skills?.size) plugins.push([inlineReferencesPlugin, { references, skills }])
     return plugins
-  }, [text, ranges, hasRefs, references, skills, files])
+  }, [text, ranges, hasRefs, references, skills, files, allowDevice])
 
   const components = useMemo<Components>(() => {
     if (!hasRefs) return baseComponents

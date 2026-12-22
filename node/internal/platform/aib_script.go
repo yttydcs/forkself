@@ -30,10 +30,10 @@ func runAIBScript(ctx context.Context, action string, args []string, in io.Reade
 	var percent int
 	switch action {
 	case "list", "save":
-		fs.StringVar(&project, "project", "", "project ID (defaults to AIB_PROJECT_ID on creation)")
+		fs.StringVar(&project, "project", "", "project ID (defaults to FORKSELF_PROJECT_ID on creation)")
 		fs.BoolVar(&personal, "personal", false, "use personal scripts")
 	case "progress":
-		fs.StringVar(&id, "run", os.Getenv("AIB_SCRIPT_RUN_ID"), "script run ID (defaults to AIB_SCRIPT_RUN_ID)")
+		fs.StringVar(&id, "run", runtimeEnvValue("SCRIPT_RUN_ID"), "script run ID (defaults to FORKSELF_SCRIPT_RUN_ID)")
 	default:
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 			id, args = args[0], args[1:]
@@ -140,7 +140,7 @@ func runAIBScript(ctx context.Context, action string, args []string, in io.Reade
 		}
 		if id == "" {
 			if !personal && project == "" {
-				project = os.Getenv("AIB_PROJECT_ID")
+				project = runtimeEnvValue("PROJECT_ID")
 			}
 			scope := "personal"
 			if project != "" {

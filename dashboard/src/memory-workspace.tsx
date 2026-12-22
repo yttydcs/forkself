@@ -91,6 +91,7 @@ import {
   appendReferenceLink,
   buildParentOptions,
   getMemoryAncestors,
+  memoryReferenceUri,
   mergeRelatedHits,
   parseMemoryAliases,
   partitionMemoryTree,
@@ -3205,7 +3206,7 @@ function InformationWorkspaceInner({
                               key={item.id}
                               type="button"
                               className="memory-insert-ref-option"
-                              onClick={() => handleInsertReference(item.title, `aib://memory/${item.id}`)}
+                              onClick={() => handleInsertReference(item.title, memoryReferenceUri('memory', item.id))}
                             >
                               <FileText size={13} aria-hidden="true" />
                               <span>{item.title}</span>
@@ -3223,7 +3224,7 @@ function InformationWorkspaceInner({
                               key={tbl.id}
                               type="button"
                               className="memory-insert-ref-option"
-                              onClick={() => handleInsertReference(tbl.name, `aib://table/${tbl.id}`)}
+                              onClick={() => handleInsertReference(tbl.name, memoryReferenceUri('table', tbl.id))}
                             >
                               <Table2 size={13} aria-hidden="true" />
                               <span>{tbl.name}</span>

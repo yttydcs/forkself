@@ -41,7 +41,7 @@ The components build separately. [Official skills](https://github.com/yttydcs/fo
 
 ## Upgrading from AI Builder
 
-The Node provides the `forkself` CLI and `$forkself` skill. The old `aib` command and `AI_BUILDER_*` settings still work. New settings use `FORKSELF_*` and take precedence. Follow the [upgrade steps](docs/quickstart.md#existing-installations) before changing a Node's configuration. See [builds and releases](docs/ci.md) before switching the update source.
+The Node provides the `forkself` CLI and `$forkself` skill. In managed sessions you can also use `fs` unless another command already uses that name. The old `aib` command and `AI_BUILDER_*` settings still work. New settings use `FORKSELF_*` and take precedence. Follow the [upgrade steps](docs/quickstart.md#existing-installations) before changing a Node's configuration. See [builds and releases](docs/ci.md) before switching the update source.
 
 Keep your existing `.env`, storage settings and backups. Compose may derive a different project name from the new checkout directory and create empty volumes. Check the original project with `docker compose ls`, set `COMPOSE_PROJECT_NAME` to its actual name and compare the volume mappings with the existing installation before starting. If a previously configured installation asks you to create the first administrator again, stop and check the database connection and volumes.
 

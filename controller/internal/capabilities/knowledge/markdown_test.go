@@ -125,6 +125,16 @@ func TestMemoryMarkdownLinkParsing(t *testing.T) {
 	}
 }
 
+func TestMemoryMarkdownResourceSchemes(t *testing.T) {
+	links := Links("[Current](forkself://memory/mem_root) [Legacy](aib://memory/mem_root) " +
+		"[Table](forkself://table/tbl_example) [Bad](forkself://table/../bad) " +
+		"[Unknown](other://table/tbl_other) `[Hidden](forkself://session/session_hidden)`")
+	if len(links) != 2 || links[0].TargetID != "mem_root" || links[0].Label != "Current" ||
+		links[1].Kind != "table" || links[1].TargetID != "tbl_example" {
+		t.Fatal(links)
+	}
+}
+
 func TestMemoryMarkdownUnescapesPlatformLinkLabels(t *testing.T) {
 	markdown := `[ A \[B\] \\ \! ](aib://memory/mem_example) [literal \q](aib://table/tbl_example)` +
 		" [code `\\[\\]`](aib://script/script_example)" +

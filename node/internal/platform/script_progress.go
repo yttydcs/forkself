@@ -6,8 +6,17 @@ import (
 	"strings"
 )
 
-const scriptProgressPrefix = "::aib:progress "
 const scriptProgressLineLimit = 32 << 10
+
+// A prefix can straddle writes. Preserve the script's original marker in its log.
+func scriptProgressPrefix(line []byte) string {
+	for _, prefix := range []string{"::forkself:progress ", "::aib:progress "} {
+		if bytes.HasPrefix(line, []byte(prefix)) || bytes.HasPrefix([]byte(prefix), line) {
+			return prefix
+		}
+	}
+	return ""
+}
 
 // Consumes already-redacted stdout. A line can span arbitrary pipe writes;
 // ordinary and oversized lines still flow immediately to the log.
@@ -28,8 +37,7 @@ func (p *scriptProgressLines) write(chunk []byte) {
 		}
 		if !p.passthrough && len(p.pending)+len(part) <= scriptProgressLineLimit {
 			p.pending = append(p.pending, part...)
-			prefix := []byte(scriptProgressPrefix)
-			if !bytes.HasPrefix(p.pending, prefix) && !bytes.HasPrefix(prefix, p.pending) {
+			if scriptProgressPrefix(p.pending) == "" {
 				p.log(p.pending)
 				p.pending = p.pending[:0]
 				p.passthrough = true
@@ -56,7 +64,8 @@ func (p *scriptProgressLines) finish() {
 	if len(line) == 0 {
 		return
 	}
-	if raw, ok := bytes.CutPrefix(line, []byte(scriptProgressPrefix)); ok {
+	if prefix := scriptProgressPrefix(line); prefix != "" && len(line) > len(prefix) {
+		raw := line[len(prefix):]
 		var object map[string]any
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
@@ -64,7 +73,7 @@ func (p *scriptProgressLines) finish() {
 			// A JSON escape can hide part of a secret from the pipe redactor.
 			// Redact decoded strings before queuing either the event or its log.
 			clean, _ := json.Marshal(redactScriptProgressJSON(object, p.secrets))
-			p.log([]byte(scriptProgressPrefix + string(clean) + "\n"))
+			p.log([]byte(prefix + string(clean) + "\n"))
 			p.report(clean)
 			return
 		}

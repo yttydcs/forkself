@@ -11,33 +11,52 @@ import (
 	"strings"
 )
 
+// Sent once to the Harness on a managed open or resume. The installed
+// skill is also visible to sessions launched outside ForkSelf.
+const delegationGuidance = "This session is managed by ForkSelf. When delegating new work, default to `forkself session start`. A model or Harness name alone does not select a delegation tool. Respect an explicitly requested tool or an existing external thread. If no authorized ForkSelf target is available, report the blocker and ask before switching tools."
+
 //go:embed forkself_skill.md
 var builtinForkSelfSkill string
 
 func prepareAIB(statePath string) (string, error) {
 	dir := statePath + ".bin"
-	if err := syncCheckPath(dir); err != nil {
+	aliases := filepath.Join(dir, "aliases")
+	if err := syncCheckPath(aliases); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(aliases, 0700); err != nil {
 		return "", err
 	}
 	executable, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	primary, err := installCLI(dir, executable, "forkself")
+	// Windows keeps the running Node locked. Only link its private CLI copy.
+	primary, err := installCLI(dir, executable, "forkself", runtime.GOOS != "windows")
 	if err != nil {
 		return "", err
 	}
 	// Keep installed skills and scripts from previous releases working.
-	if _, err := installCLI(dir, primary, "aib"); err != nil {
+	if _, err := installCLI(dir, primary, "aib", true); err != nil {
+		return "", err
+	}
+	if _, err := installCLI(aliases, primary, "fs", true); err != nil {
 		return "", err
 	}
 	return primary, nil
 }
 
-func installCLI(dir, executable, name string) (string, error) {
+// The short alias is a fallback so it never shadows a user's existing fs.
+func managedCLIPath(cli, inherited string) string {
+	dir := filepath.Dir(cli)
+	path := []string{dir}
+	if inherited != "" {
+		path = append(path, inherited)
+	}
+	return strings.Join(append(path, filepath.Join(dir, "aliases")), string(os.PathListSeparator))
+}
+
+func installCLI(dir, executable, name string, allowLink bool) (string, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -52,9 +71,15 @@ func installCLI(dir, executable, name string) (string, error) {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
-	} else if runtime.GOOS != "windows" || filepath.Dir(executable) == dir {
-		// Windows keeps the running Node locked. Only link its private CLI copy.
-		if err := os.Link(executable, target); err == nil {
+	}
+	if allowLink {
+		// Replace stale aliases on upgrade without copying the binary for each one.
+		tmp := filepath.Join(dir, ".forkself-"+randomID())
+		if err := os.Link(executable, tmp); err == nil {
+			if err := os.Rename(tmp, target); err != nil {
+				os.Remove(tmp)
+				return "", err
+			}
 			return target, nil
 		}
 	}
@@ -94,21 +119,20 @@ func (r *Runtime) runtimeProfile(profile HarnessConfig, c Command) (HarnessConfi
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || u.Scheme != "https" && u.Scheme != "http" || len(token) != 38 || !strings.HasPrefix(token, "asess_") {
 		return profile, errors.New("invalid session runtime endpoint or token")
 	}
-	profile.runtimeEnv = map[string]string{
-		"AIB_RUNTIME_ENDPOINT": strings.TrimRight(endpoint, "/"),
-		"AIB_SESSION_TOKEN":    token,
-		"AIB_CLI_PATH":         r.aibPath,
-		"AIB_SESSION_ID":       c.SessionID,
-		"AIB_PROJECT_ID":       stringValue(c.Payload, "projectId"),
-	}
+	profile.runtimeEnv = make(map[string]string)
+	setRuntimeEnv(profile.runtimeEnv, "RUNTIME_ENDPOINT", strings.TrimRight(endpoint, "/"))
+	setRuntimeEnv(profile.runtimeEnv, "SESSION_TOKEN", token)
+	setRuntimeEnv(profile.runtimeEnv, "CLI_PATH", r.aibPath)
+	setRuntimeEnv(profile.runtimeEnv, "SESSION_ID", c.SessionID)
+	setRuntimeEnv(profile.runtimeEnv, "PROJECT_ID", stringValue(c.Payload, "projectId"))
 	if caseID != "" {
-		profile.runtimeEnv["AIB_CASE_ID"] = caseID
+		setRuntimeEnv(profile.runtimeEnv, "CASE_ID", caseID)
 	}
 	if r.store != nil {
-		profile.runtimeEnv["AIB_SKILL_CACHE_DIR"] = cloudSkillStoragePath(r.store.path)
+		setRuntimeEnv(profile.runtimeEnv, "SKILL_CACHE_DIR", cloudSkillStoragePath(r.store.path))
 	}
 	if r.aibPath != "" {
-		profile.runtimeEnv["PATH"] = filepath.Dir(r.aibPath) + string(os.PathListSeparator) + os.Getenv("PATH")
+		profile.runtimeEnv["PATH"] = managedCLIPath(r.aibPath, os.Getenv("PATH"))
 	}
 	return profile, nil
 }

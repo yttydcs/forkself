@@ -7,7 +7,6 @@ import (
 	"flag"
 	"io"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,7 +25,7 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 	switch domain + " " + action {
 	case "event route":
 	case "event sources", "event create-source", "message channels":
-		fs.StringVar(&project, "project", "", "project ID (defaults to AIB_PROJECT_ID)")
+		fs.StringVar(&project, "project", "", "project ID (defaults to FORKSELF_PROJECT_ID)")
 		fs.BoolVar(&personal, "personal", false, "use personal scope")
 	default:
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -92,7 +91,7 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 			return errors.New("use --project or --personal")
 		}
 		if !personal && project == "" {
-			project = os.Getenv("AIB_PROJECT_ID")
+			project = runtimeEnvValue("PROJECT_ID")
 		}
 		scope := "personal"
 		if project != "" {
@@ -117,7 +116,7 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 			query = nil
 		}
 	case "event route":
-		id, prefix = os.Getenv("AIB_SESSION_ID"), "session_"
+		id, prefix = runtimeEnvValue("SESSION_ID"), "session_"
 		if strings.TrimSpace(routeKey) == "" || strings.TrimSpace(title) == "" || strings.TrimSpace(summary) == "" {
 			return errors.New("--key, --title and --summary are required")
 		}

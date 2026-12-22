@@ -1106,7 +1106,7 @@ describe('conversation save-as-memory dialog', () => {
     )
   }, 20000)
 
-  it('switches to preview mode, resolves aib:// and [[wikilink]] links, renders outline/links/backlinks, and inserts references', async () => {
+  it('switches to preview mode, resolves current, legacy and [[wikilink]] links, renders outline/links/backlinks, and inserts references', async () => {
     const value = api()
     const { items, detail, search } = stubWorkspace(value)
     const onOpenResource = vi.fn()
@@ -1126,7 +1126,7 @@ describe('conversation save-as-memory dialog', () => {
         item: {
           ...detailOf(
             hubDoc,
-            '## 索引\n查看 [[发布流程]]、直接链接 [上线清单](aib://table/tbl_deploy) 和 [云盘文件](aib://drive_file/vol_1:/guide.pdf)。',
+            '## 索引\n查看 [[发布流程]]、直接链接 [上线清单](aib://table/tbl_deploy) 和 [云盘文件](forkself://drive_file/vol_1:/guide.pdf)。',
           ),
           headings: [{ level: 2, text: '索引', slug: 'index', line: 1 }],
           children: [{ id: 'mem_target', scope: 'global', parentId: 'mem_hub', title: '发布流程', summary: '上线步骤' }],
@@ -1150,17 +1150,17 @@ describe('conversation save-as-memory dialog', () => {
     expect(within(relations).getByText('引用了')).toBeTruthy()
     expect(within(relations).getByText('被引用')).toBeTruthy()
 
-    // Insert reference popover appends aib://memory link to content
+    // Insert reference popover appends forkself://memory link to content
     fireEvent.click(screen.getByRole('button', { name: '插入引用' }))
     const refPopover = screen.getByRole('region', { name: '插入平台资源引用' })
     fireEvent.click(within(refPopover).getByRole('button', { name: '发布流程' }))
-    expect(screen.getByRole('textbox', { name: '记忆正文' }).textContent).toContain('[发布流程](aib://memory/mem_target)')
+    expect(screen.getByRole('textbox', { name: '记忆正文' }).textContent).toContain('[发布流程](forkself://memory/mem_target)')
 
     // Discard dirty edit via preview? Switch to preview mode directly to inspect live preview links
     fireEvent.click(screen.getByRole('button', { name: '预览' }))
     const previewArticle = screen.getByRole('article', { name: '记忆阅读预览' })
 
-    // Clicking aib://table/... and aib://drive_file/... invokes onOpenResource
+    // Clicking aib://table/... and forkself://drive_file/... invokes onOpenResource
     fireEvent.click(within(previewArticle).getByRole('button', { name: '上线清单' }))
     expect(onOpenResource).toHaveBeenCalledWith(
       expect.objectContaining({ resourceKind: 'table', resourceId: 'tbl_deploy', title: '上线清单' }),

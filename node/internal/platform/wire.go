@@ -61,7 +61,7 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 	for key, value := range profile.runtimeEnv {
 		managedEnv[key] = value
 	}
-	if aibPath := managedEnv["AIB_CLI_PATH"]; aibPath != "" && managedEnv["AIB_SESSION_TOKEN"] != "" {
+	if aibPath := profile.runtimeEnv["FORKSELF_CLI_PATH"]; aibPath != "" && profile.runtimeEnv["FORKSELF_SESSION_TOKEN"] != "" {
 		quoted := strings.ReplaceAll(strings.ReplaceAll(aibPath, `\`, `/`), `"`, `\"`)
 		_ = gitRewrite(managedEnv, "credential.helper", `!"`+quoted+`" git-credential`, true)
 	}
@@ -88,7 +88,7 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 		}
 	}
 	for key, value := range managedEnv {
-		if key == "AIB_PROJECT_ID" && value == "" {
+		if (key == "FORKSELF_PROJECT_ID" || key == "AIB_PROJECT_ID") && value == "" {
 			continue
 		}
 		cmd.Env = append(cmd.Env, key+"="+value)
@@ -116,7 +116,11 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 	}
 	w := &Wire{cmd: cmd, in: in, pending: map[string]chan wireResponse{}, done: make(chan struct{})}
 	for key, value := range managedEnv {
-		if value != "" && key != "AGY_ADC_AUTH" && key != "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && key != "PATH" && (!strings.HasPrefix(key, "AIB_") || key == "AIB_SESSION_TOKEN") {
+		// Both aliases hold the same token. Mask it once, leaving workspace metadata readable.
+		if _, scoped := profile.runtimeEnv[key]; scoped && key != "FORKSELF_SESSION_TOKEN" {
+			continue
+		}
+		if value != "" && key != "AGY_ADC_AUTH" && key != "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && key != "PATH" {
 			w.secrets = append(w.secrets, value)
 		}
 	}

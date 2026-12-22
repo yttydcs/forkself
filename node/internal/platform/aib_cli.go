@@ -25,7 +25,7 @@ Usage:
   forkself status [--format compact|json]
   forkself usage summary|sessions|cases|tasks|models|days|residents [--project ID|current] [--case CASE_ID]
       [--since 7d|RFC3339] [--until RFC3339] [--sort tokens|duration] [--limit N] [--offset N] [--format compact|json]
-      Defaults to AIB_PROJECT_ID and the last 7 days. Use up to 93 days. Tasks sort by elapsed duration only.
+      Defaults to FORKSELF_PROJECT_ID and the last 7 days. Use up to 93 days. Tasks sort by elapsed duration only.
   forkself workspace info|diff|checkout [--format compact|json]
       checkout initializes an empty workspace using the configured project Git repositories.
   forkself workspace fork --name NAME [--branch BRANCH] [--format compact|json]
@@ -86,8 +86,8 @@ Usage:
   forkself review approve|request-changes REVIEW_ID --case ID --submission ID --assignment-rev N --summary TEXT
       [--findings-file PATH] (request-changes only)
   forkself review reassign REVIEW_ID --case ID --assignment-rev N --session ID --reason TEXT
-  Case project defaults to AIB_PROJECT_ID. Use --case from the work notice for tasks and reviews.
-  AIB_CASE_ID is optional and is not set automatically in shared project sessions.
+  Case project defaults to FORKSELF_PROJECT_ID. Use --case from the work notice for tasks and reviews.
+  FORKSELF_CASE_ID is optional and is not set automatically in shared project sessions.
   Manage and submit read the current version automatically. Task submit generates a
   request key and retries a lost response once without changing the task version.
   forkself automation discover [--project ID | --personal | --system] [--kind KIND] [--cursor CURSOR] [--limit N]
@@ -148,7 +148,7 @@ Usage:
   forkself auth login --endpoint URL [--email EMAIL --password-stdin | --token-stdin]
   forkself auth status
   forkself auth logout
-All data commands accept --format compact|json. Memory, file, table, script, event source and channel scope default to AIB_PROJECT_ID.
+All data commands accept --format compact|json. Memory, file, table, script, event source and channel scope default to FORKSELF_PROJECT_ID.
 Use --help on a command for its flags. New credentials live in ~/.forkself/credentials.json. Existing ~/.aib/credentials.json files remain in use.
 `
 
@@ -236,11 +236,11 @@ func aibCredentialPath() (string, error) {
 	return "", errors.New("both ~/.aib/credentials.json and ~/.forkself/credentials.json exist; move the unused file aside before continuing")
 }
 func injectedAIBCredentials() (aibCredentials, bool) {
-	endpoint := os.Getenv("AIB_RUNTIME_ENDPOINT")
-	if key := os.Getenv("AIB_RUNTIME_RELAY_KEY"); key != "" {
+	endpoint := runtimeEnvValue("RUNTIME_ENDPOINT")
+	if key := runtimeEnvValue("RUNTIME_RELAY_KEY"); key != "" {
 		return aibCredentials{Endpoint: endpoint, Token: key}, true
 	}
-	if token := os.Getenv("AIB_SESSION_TOKEN"); token != "" {
+	if token := runtimeEnvValue("SESSION_TOKEN"); token != "" {
 		return aibCredentials{Endpoint: endpoint, Token: token}, true
 	}
 	return aibCredentials{}, false
@@ -251,7 +251,7 @@ func loadAIBCredentials() (aibCredentials, error) {
 	if injected, ok := injectedAIBCredentials(); ok {
 		return injected, nil
 	}
-	if os.Getenv("AIB_RUN_ID") != "" || os.Getenv("AIB_SCRIPT_RUN_ID") != "" || os.Getenv("AIB_SESSION_ID") != "" {
+	if missingRuntimeCredential() {
 		return c, errors.New("automated runtime is missing its injected ForkSelf credential")
 	}
 	p, err := aibCredentialPath()
@@ -491,11 +491,11 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	from, to = -1, -1
 	if domain == "memory" {
 		if action != "scopes" {
-			f.StringVar(&project, "project", os.Getenv("AIB_PROJECT_ID"), "project ID (defaults to AIB_PROJECT_ID)")
+			f.StringVar(&project, "project", runtimeEnvValue("PROJECT_ID"), "project ID (defaults to FORKSELF_PROJECT_ID)")
 			f.BoolVar(&global, "global", false, "select personal memories (personal sessions only)")
 		}
 		if action == "index" || action == "tree" || action == "search" || action == "save" {
-			f.StringVar(&library, "library", "", "independent memory library ID (overrides AIB_PROJECT_ID)")
+			f.StringVar(&library, "library", "", "independent memory library ID (overrides FORKSELF_PROJECT_ID)")
 		}
 		switch action {
 		case "scopes", "index":
@@ -556,7 +556,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 			return errors.New("unknown auth subcommand; run forkself --help")
 		}
 		if action == "login" {
-			f.StringVar(&endpoint, "endpoint", os.Getenv("AIB_RUNTIME_ENDPOINT"), "Controller HTTP(S) origin")
+			f.StringVar(&endpoint, "endpoint", runtimeEnvValue("RUNTIME_ENDPOINT"), "Controller HTTP(S) origin")
 			f.StringVar(&email, "email", "", "account email")
 			f.BoolVar(&passwordStdin, "password-stdin", false, "read account password from stdin")
 			f.BoolVar(&tokenStdin, "token-stdin", false, "read an existing session token from stdin")

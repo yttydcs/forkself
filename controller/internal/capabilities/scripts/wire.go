@@ -141,7 +141,7 @@ func (s *Store) ScriptPayload(ctx context.Context, rt Runtime, machine, instance
 			env[entry.Name] = *entry.Value
 		}
 	}
-	env["AIB_SCRIPT_RUN_ID"] = r.ID
+	env["FORKSELF_SCRIPT_RUN_ID"], env["AIB_SCRIPT_RUN_ID"] = r.ID, r.ID
 	endpoint := rt.Endpoint(machine)
 	payload := map[string]any{
 		"runId": r.ID, "projectId": r.ProjectID, "runtime": def.Runtime, "execMode": def.ExecMode, "code": def.Code,
