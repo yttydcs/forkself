@@ -46,6 +46,12 @@ func (r *Repository) RuntimeTx(ctx context.Context, tx pgx.Tx, secret string, wr
 	return runtimeSource(ctx, tx, secret, write, false)
 }
 
+// DelegatingSessionTx serializes child creation with updates to the parent's
+// approval mode so a concurrent revocation cannot be missed.
+func (r *Repository) DelegatingSessionTx(ctx context.Context, tx pgx.Tx, secret string) (Session, error) {
+	return runtimeSource(ctx, tx, secret, true, true)
+}
+
 func runtimeSource(ctx context.Context, db pgutil.DB, secret string, write, lockSession bool) (Session, error) {
 	deny := contract.NewProblem(401, "UNAUTHORIZED", "A current runtime session credential is required.")
 	if !strings.HasPrefix(secret, "asess_") || len(secret) > 256 {

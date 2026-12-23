@@ -226,7 +226,12 @@ func (s *Store) CheckQuota(next State, candidate Record) error {
 			return problem(507, "RESOURCE_QUOTA", "The private device, credential or subscription-account profile quota is full.")
 		}
 	}
-	if bytes+candidate.Size > s.limits.MaxAccountBytes || assets > MaximumAssets || configurations > MaximumConfigurations || len(next.Records) >= MaximumResources && next.Records[candidate.ID].ID == "" {
+	// Lowering the limit must not block unrelated configuration writes or replacements.
+	previous := next.Records[candidate.ID]
+	if candidate.Kind == "asset" && (previous.Kind != "asset" || previous.OwnerID != candidate.OwnerID) && assets > s.limits.MaxAssets {
+		return problem(507, "RESOURCE_QUOTA", "Account attachment count limit reached. Remove unused attachments or raise FORKSELF_MAX_ACCOUNT_ASSETS.")
+	}
+	if bytes+candidate.Size > s.limits.MaxAccountBytes || configurations > MaximumConfigurations || len(next.Records) >= MaximumResources && previous.ID == "" {
 		return problem(507, "RESOURCE_QUOTA", "Personal storage quota is full; delete unused files or configurations before retrying.")
 	}
 	return nil

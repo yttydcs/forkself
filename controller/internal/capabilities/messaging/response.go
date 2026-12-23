@@ -66,16 +66,57 @@ func (s *Store) Interactions(ctx context.Context, a Actor, r Request, decorate f
 		}
 		allowed := a.Visible(scope, projectFilter)
 		includePersonal, includeSystem, visibleProjects := projectFilter == "" && allowed.Personal, projectFilter == "" && allowed.System, allowed.Projects
-		const visible = `((scope='personal' AND project_id='' AND owner_id=$1 AND $3) OR (scope='project' AND project_id=ANY($2)) OR ($4 AND scope='system' AND project_id=''))`
-		var openCount int64
-		err := db.QueryRow(ctx, "SELECT count(*) FROM aib_interactions WHERE "+visible+" AND status='open'",
-			a.UserID, visibleProjects, includePersonal, includeSystem).Scan(&openCount)
+		questions, human := r.Query.Get("questionsOnly"), r.Query.Get("humanOnly")
+		sessionID, before := r.Query.Get("sessionId"), r.Query.Get("before")
+		if (questions != "" && questions != "1") || (human != "" && (human != "1" || questions == "")) ||
+			(sessionID != "" && !safeID(sessionID)) || (before != "" && (!safeID(before) || questions == "" || statusFilter != "open")) {
+			return 0, nil, invalid("Invalid question filter, session or pagination cursor.")
+		}
+		visible := `((scope='personal' AND project_id='' AND owner_id=$1 AND $3) OR (scope='project' AND project_id=ANY($2)) OR ($4 AND scope='system' AND project_id=''))
+ AND (owner_id=$1 OR NOT (interaction_kind='agent' AND event_type='agent.question' AND left(request_ref,4)='ask_'))
+ AND (owner_id=$1 OR event_type<>'session.configuration.requested')
+ AND ($5='' OR (subject_kind='session' AND subject_id=$5))`
+		order := "CASE WHEN status='open' THEN 0 ELSE 1 END,updated_at DESC,id DESC"
+		if questions != "" {
+			visible += ` AND owner_id=$1 AND subject_kind='session' AND (
+ (interaction_kind='agent' AND event_type='agent.question' AND (case_owner_reply OR left(request_ref,4)='ask_'))`
+			if r.Query.Get("sessionIndex") == "1" || sessionID != "" {
+				visible += ` OR (interaction_kind='decision' AND event_type='session.configuration.requested' AND left(request_ref,4)='cfg_')`
+			}
+			visible += ")"
+			order = "created_at DESC,id DESC"
+		}
+		if index := r.Query.Get("sessionIndex"); index != "" {
+			if index != "1" || questions == "" || statusFilter != "open" || human != "" || before != "" {
+				return 0, nil, invalid("The session index is only available for open questions.")
+			}
+			rows, err := db.Query(ctx, "SELECT DISTINCT subject_id FROM aib_interactions WHERE "+visible+" AND status='open'",
+				a.UserID, visibleProjects, includePersonal, includeSystem, sessionID)
+			if err != nil {
+				return 0, nil, err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return 0, nil, err
+			}
+			return 200, map[string]any{"sessionIds": ids}, nil
+		}
+		var openCount, humanCount int64
+		err := db.QueryRow(ctx, "SELECT count(*), count(*) FILTER (WHERE case_stage='human') FROM aib_interactions WHERE "+visible+" AND status='open'",
+			a.UserID, visibleProjects, includePersonal, includeSystem, sessionID).Scan(&openCount, &humanCount)
 		if err != nil {
 			return 0, nil, err
 		}
-		rows, err := db.Query(ctx, "SELECT "+InteractionFields+" FROM aib_interactions WHERE "+visible+`
- AND ($5='all' OR status=$5) ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT $6`,
-			a.UserID, visibleProjects, includePersonal, includeSystem, statusFilter, limit)
+		if human != "" {
+			visible += " AND case_stage='human'"
+		}
+		args := []any{a.UserID, visibleProjects, includePersonal, includeSystem, sessionID, statusFilter, limit}
+		if before != "" {
+			visible += " AND (created_at,id)<(SELECT created_at,id FROM aib_interactions WHERE id=$8 AND owner_id=$1)"
+			args = append(args, before)
+		}
+		rows, err := db.Query(ctx, "SELECT "+InteractionFields+" FROM aib_interactions WHERE "+visible+
+			" AND ($6='all' OR status=$6) ORDER BY "+order+" LIMIT $7", args...)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -91,7 +132,11 @@ func (s *Store) Interactions(ctx context.Context, a Actor, r Request, decorate f
 			return 0, nil, err
 		}
 
-		return 200, map[string]any{"interactions": items, "openCount": openCount}, nil
+		result := map[string]any{"interactions": items, "openCount": openCount}
+		if questions != "" {
+			result["humanCount"] = humanCount
+		}
+		return 200, result, nil
 
 	case "POST /api/v1/messages/interactions/{id}/respond":
 		if a.Session != nil || a.PAT || a.Run != nil {
@@ -186,7 +231,7 @@ func (s *Store) Respond(ctx context.Context, a ResponseIdentity, id, optionID, a
 		// A native response is committed to runtime storage before PG. Recover a
 		// committed response if a projection or the original HTTP request failed.
 		for _, pending := range session.Pending {
-			if pending.Kind == "permission_resolved" && pending.RequestID == item.RequestRef {
+			if item.InteractionKind == "permission" && pending.Kind == "permission_resolved" && pending.RequestID == item.RequestRef {
 				if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 					return s.ProjectOutboxItem(ctx, tx, OutboxSnapshot{SessionID: item.SubjectID}, item.Scope, pending)
 				}); err != nil {

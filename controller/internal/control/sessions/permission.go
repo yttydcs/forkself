@@ -103,13 +103,26 @@ func (r *Repository) PermissionFor(ctx context.Context, owner, actor, id, reques
 	return command, changes, err
 }
 
-func (r *Repository) RemoveInbox(ctx context.Context, owner, id, envelope string) error {
-	tag, err := pgutil.Executor(ctx, r.pool).Exec(ctx, `DELETE FROM aib_cp_session_inbox e USING aib_cp_sessions s
+func (r *Repository) RemoveInbox(ctx context.Context, owner, id, envelope string, now time.Time) error {
+	return pgutil.Transact(ctx, r.pool, func(tx pgx.Tx) error {
+		// Lock in dispatch order so removing a pending continuation also
+		// cancels its work intent before it can become a command.
+		session, err := readSession(ctx, tx, id, true)
+		if err != nil {
+			return err
+		}
+		var kind string
+		err = tx.QueryRow(ctx, `DELETE FROM aib_cp_session_inbox e USING aib_cp_sessions s
  WHERE e.session_id=s.id AND s.id=$1 AND e.id=$2 AND s.owner_id=$3 AND e.command_id IS NULL
  AND NOT (s.status='opening' AND coalesce((s.meta->>'hibernated')::boolean,false)
-  AND coalesce(e.record->>'source','')='work_case' AND e.record#>>'{attributes,workCaseId}'=s.work_case_id)`, id, envelope, owner)
-	if err == nil && tag.RowsAffected() == 0 {
-		return missing()
-	}
-	return err
+  AND coalesce(e.record->>'source','')='work_case' AND e.record#>>'{attributes,workCaseId}'=s.work_case_id)
+ RETURNING e.record->>'kind'`, id, envelope, owner).Scan(&kind)
+		if err != nil {
+			return missingRow(err)
+		}
+		if kind == recoveryKind && session.recoveryAttempt {
+			_, err = cancelPendingRecovery(ctx, tx, &session, "", now)
+		}
+		return err
+	})
 }

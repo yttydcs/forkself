@@ -133,7 +133,7 @@ func TestWorkDelegateAwakensAfterCreatorReleasesSingleSlot(t *testing.T) {
 }
 
 func checkDeferredWorkDelegate(t *testing.T, remote bool) {
-	_, owner, node, base, token, project, open := setupWorkProject(t)
+	app, owner, node, base, token, project, open := setupWorkProject(t)
 	target, targetBase, targetToken, machine := node, base, token, ""
 	if remote {
 		target, machine, targetToken = replicaNode(t, owner, "Remote")
@@ -141,6 +141,8 @@ func checkDeferredWorkDelegate(t *testing.T, remote bool) {
 	}
 	owner.account("/api/v1/projects/"+project+"/session-budget", `{"scope":"user","maxSessions":1,"foregroundReserve":0,"maxPerAccount":1}`, 200)
 	dev, devToken := open("Developer")
+	_, err := app.state.Exec(t.Context(), `UPDATE aib_cp_sessions SET meta=jsonb_set(meta,'{session,autoApprove}','true') WHERE id=$1`, dev)
+	require(t, err)
 	msg := owner.account("/api/v1/sessions/"+dev+"/messages", `{"text":"Start the Case"}`, 202)
 	events := base + "/sessions/" + dev + "/events"
 	node.request("POST", events, `{"events":[{"eventId":"begin","type":"status","data":{"status":"running"}}]}`, token, "", 200)
@@ -164,6 +166,9 @@ func checkDeferredWorkDelegate(t *testing.T, remote bool) {
 	cmd := waitNodeCommand(t, target, targetBase, targetToken, "open")
 	if cmd["sessionId"] != child {
 		t.Fatal("deferred opening targeted another session")
+	}
+	if (cmd["payload"].(map[string]any)["autoApprove"] == true) == remote {
+		t.Fatal("deferred approval must only follow the local workspace")
 	}
 	if remote {
 		payload := cmd["payload"].(map[string]any)

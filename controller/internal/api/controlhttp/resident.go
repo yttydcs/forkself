@@ -18,15 +18,16 @@ import (
 
 func residentView(a sessions.Resident) any {
 	return struct {
-		ID              string `json:"id"`
-		Scope           string `json:"scope"`
-		OwnerID         string `json:"ownerId"`
-		ProjectID       string `json:"projectId,omitempty"`
-		MachineID       string `json:"machineId"`
-		Epoch           int64  `json:"epoch"`
-		ActiveSessionID string `json:"activeSessionId,omitempty"`
+		ID                   string `json:"id"`
+		Scope                string `json:"scope"`
+		OwnerID              string `json:"ownerId"`
+		ProjectID            string `json:"projectId,omitempty"`
+		MachineID            string `json:"machineId"`
+		Epoch                int64  `json:"epoch"`
+		ActiveSessionID      string `json:"activeSessionId,omitempty"`
+		RestrictedAutomation bool   `json:"restrictedAutomation,omitempty"`
 		sessions.ResidentDetails
-	}{a.ID, a.Scope, a.OwnerID, a.ProjectID, a.MachineID, a.Epoch, a.ActiveSessionID, a.Details}
+	}{a.ID, a.Scope, a.OwnerID, a.ProjectID, a.MachineID, a.Epoch, a.ActiveSessionID, a.RuntimeWorkspaceID != "", a.Details}
 }
 
 func (h *Handler) registerResident(r api.Registrar) {

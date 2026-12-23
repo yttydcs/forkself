@@ -112,7 +112,7 @@ func projectMessageEvent(ctx context.Context, tx pgx.Tx, s Session, e contract.I
 			return nil
 		}
 		if terminal(status) && !terminal(priorStatus) {
-			if err := queueMessageChange(ctx, tx, s, e.EventID, "session_cancel", nil, now); err != nil {
+			if err := queueMessageChange(ctx, tx, s, e.EventID, "session_cancel", map[string]any{"status": status}, now); err != nil {
 				return err
 			}
 			if status == "error" || status == "interrupted" && e.Data["reason"] == "harness_exited" && priorTurnStarted {
@@ -136,7 +136,14 @@ func projectMessageEvent(ctx context.Context, tx pgx.Tx, s Session, e contract.I
 			return queueMessageChange(ctx, tx, s, e.EventID+"_turn", kind, map[string]any{"title": title, "details": details}, now)
 		}
 		if status == "idle" {
-			return queueTurnOutcome(ctx, tx, s, pendingOutcome{Key: e.EventID, Failed: e.Data["turnFailed"] == true}, now)
+			if e.Data["turnFailed"] == true {
+				return queueTurnOutcome(ctx, tx, s, pendingOutcome{Key: e.EventID, Failed: true}, now)
+			}
+			completed := map[string]any{"title": "Session turn completed"}
+			if priorTurnStarted && s.autoReply && s.ConversationStart > 0 && s.openHarnessQuestion == "" {
+				completed["replyStart"], completed["replyEnd"] = s.ConversationStart, s.LastSeq
+			}
+			return queueTurnOutcome(ctx, tx, s, pendingOutcome{Key: e.EventID, Details: completed}, now)
 		}
 	}
 	return nil
@@ -146,11 +153,13 @@ type MessageOutboxRow struct {
 	Ord                                                     int64
 	SessionID, ProjectID, OwnerID, Title, Scope, ResidentID string
 	Payload                                                 json.RawMessage
+	Watched                                                 bool
 }
 
 func (r *Repository) ProjectMessageOutbox(ctx context.Context, tx pgx.Tx, limit int, project func(MessageOutboxRow) error) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT ord,session_id,project_id,owner_id,title,scope,resident_id,payload FROM aib_cp_session_message_outbox
-		ORDER BY ord LIMIT $1 FOR UPDATE SKIP LOCKED`, limit)
+	rows, err := tx.Query(ctx, `SELECT ord,session_id,project_id,owner_id,title,scope,resident_id,payload,
+		EXISTS(SELECT FROM aib_cp_session_watches w WHERE w.session_id=o.session_id AND (w.record->>'afterOrd')::bigint<o.ord)
+		FROM aib_cp_session_message_outbox o ORDER BY ord LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, limit)
 	if err != nil {
 		return 0, err
 	}

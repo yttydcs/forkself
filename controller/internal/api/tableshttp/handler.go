@@ -15,8 +15,10 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
+type WatchBrowser func(context.Context) (context.Context, context.CancelFunc, error)
+
 type Control struct {
-	Actor        func(*http.Request) (tables.Actor, error)
+	Actor        func(*http.Request) (tables.Actor, WatchBrowser, error)
 	RuntimeActor func(context.Context, string, bool) (tables.Actor, error)
 	Activity     func(context.Context, tables.Actor, tables.TableSummary, string, string, any, error)
 	Attachment   func(http.ResponseWriter, string, bool)

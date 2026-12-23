@@ -34,7 +34,7 @@ type NodeUpdateSettings struct {
 
 func (r *Repository) Settings(ctx context.Context) (SystemSettings, error) {
 	var settings SystemSettings
-	err := r.pool.QueryRow(ctx, `SELECT version,node_update,updated_at FROM aib_cp_system_settings WHERE id=1`).
+	err := pgutil.Executor(ctx, r.pool).QueryRow(ctx, `SELECT version,node_update,updated_at FROM aib_cp_system_settings WHERE id=1`).
 		Scan(&settings.Version, &settings.NodeUpdate, &settings.UpdatedAt)
 	return settings, err
 }
@@ -42,25 +42,39 @@ func (r *Repository) Settings(ctx context.Context) (SystemSettings, error) {
 func (r *Repository) UpdateSettings(ctx context.Context, p Principal, expected int64, settings NodeUpdateSettings, now time.Time) (SystemSettings, error) {
 	var updated SystemSettings
 	err := pgutil.Transact(ctx, r.pool, func(tx pgx.Tx) error {
-		_, admin, _, err := checkModule(ctx, tx, p, "", now, true)
-		if err != nil {
+		if err := r.RequireSiteAdmin(ctx, tx, p, now); err != nil {
 			return err
 		}
-		if !admin {
-			return contract.NewProblem(403, "SITE_ADMIN_REQUIRED", "Only a site administrator can change system settings.")
-		}
-		updated.NodeUpdate = settings
-		err = tx.QueryRow(ctx, `UPDATE aib_cp_system_settings SET version=version+1,node_update=$2,updated_at=$3
-            WHERE id=1 AND version=$1 RETURNING version,updated_at`, expected, settings, now).Scan(&updated.Version, &updated.UpdatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return contract.NewProblem(409, "VERSION_CONFLICT", "System settings changed. Read the latest version.")
-		}
+		var err error
+		updated, err = updateSettingsTx(ctx, tx, expected, settings, now)
 		return err
 	})
 	if err != nil {
 		return SystemSettings{}, err
 	}
 	return updated, nil
+}
+
+// The runtime grant is checked by the caller in this same transaction.
+func (r *Repository) UpdateRuntimeSettingsTx(ctx context.Context, tx pgx.Tx, owner string, expected int64, settings NodeUpdateSettings, now time.Time) (SystemSettings, error) {
+	var admin bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_users WHERE id=$1 AND is_site_admin FOR SHARE)`, owner).Scan(&admin); err != nil {
+		return SystemSettings{}, err
+	}
+	if !admin {
+		return SystemSettings{}, contract.NewProblem(403, "SITE_ADMIN_REQUIRED", "Only a site administrator can change system settings.")
+	}
+	return updateSettingsTx(ctx, tx, expected, settings, now)
+}
+
+func updateSettingsTx(ctx context.Context, tx pgx.Tx, expected int64, settings NodeUpdateSettings, now time.Time) (SystemSettings, error) {
+	updated := SystemSettings{NodeUpdate: settings}
+	err := tx.QueryRow(ctx, `UPDATE aib_cp_system_settings SET version=version+1,node_update=$2,updated_at=$3
+            WHERE id=1 AND version=$1 RETURNING version,updated_at`, expected, settings, now).Scan(&updated.Version, &updated.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SystemSettings{}, contract.NewProblem(409, "VERSION_CONFLICT", "System settings changed. Read the latest version.")
+	}
+	return updated, err
 }
 
 func (r *Repository) RequireSiteAdmin(ctx context.Context, tx pgx.Tx, p Principal, now time.Time) error {

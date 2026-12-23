@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 	"strings"
 )
 
@@ -274,6 +275,8 @@ func (s *Store) replayDelivery(ctx context.Context, a Actor, id string) (int, an
 	}
 	var sub EventSubscription
 	switch {
+	case d.TargetKind == "conversation_reply":
+		return s.replayConversationReply(ctx, a, src, d)
 	case d.RouteTargetID != "":
 		target, route, err := s.LoadRouteTarget(ctx, db, d.RouteTargetID)
 		if err != nil {
@@ -317,6 +320,47 @@ func (s *Store) replayDelivery(ctx context.Context, a Actor, id string) (int, an
 		s.SignalBulk()
 	}
 	return 200, map[string]any{"delivery": d.Wire()}, err
+}
+
+func (s *Store) replayConversationReply(ctx context.Context, a Actor, src EventSource, d EventDelivery) (int, any, error) {
+	if !a.Write || a.UserID == "" || a.PAT || a.Session != nil || a.Run != nil || a.Scopes != nil ||
+		src.Kind != "channel" || src.ChannelID == "" || (src.Scope != "personal" && src.Scope != "project") ||
+		!editable(a.Role(src.Scope, src.OwnerID, src.ProjectID)) {
+		return 0, nil, Forbidden()
+	}
+	err := pgutil.Transact(ctx, s.Pool, func(tx pgx.Tx) error {
+		var owned bool
+		err := tx.QueryRow(ctx, `SELECT true FROM aib_cp_sessions s JOIN aib_channels c ON c.project_id=s.project_id
+ WHERE s.id=$1 AND s.owner_id=$2 AND s.project_id=$3 AND s.archived_at IS NULL
+ AND c.id=$4 AND c.source_id=$5 AND c.scope=$6 AND c.owner_id=$7 AND c.deleted_at IS NULL
+ FOR SHARE OF s,c`, d.TargetID, a.UserID, src.ProjectID, src.ChannelID, src.ID, src.Scope, src.OwnerID).Scan(&owned)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Forbidden()
+		}
+		if err != nil {
+			return err
+		}
+		// Serialize with explicit and automatic send reservations. Even a failed
+		// send may have reached the provider, so only pre-send failures qualify.
+		if err := pgutil.LockTransactionKey(ctx, tx, "message-reply", d.EventID); err != nil {
+			return err
+		}
+		d, err = ScanDelivery(tx.QueryRow(ctx, `UPDATE aib_event_deliveries SET status='pending',attempts=0,
+ next_retry_at=$2,updated_at=$2,last_error=''
+ WHERE id=$1 AND target_kind='conversation_reply' AND event_id=$3 AND target_id=$4 AND source_id=$5
+ AND status='failed' AND updated_at=$6 AND result_ref='' AND reply_start>0 AND reply_end>reply_start
+ AND NOT EXISTS (SELECT FROM aib_channel_sends WHERE reply_to_event_id=$3 AND reply_to_event_id<>'')
+ RETURNING `+DeliveryFields, d.ID, s.now(), d.EventID, d.TargetID, src.ID, d.UpdatedAt))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return conflict("Only failed conversation replies with no previous send attempt can be replayed.")
+		}
+		return err
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	pgutil.AfterCommit(ctx, s.SignalBulk)
+	return 200, map[string]any{"delivery": d.Wire()}, nil
 }
 
 func (s *Store) changeSubscription(ctx context.Context, a Actor, src EventSource, sub EventSubscription, raw []byte, remove bool, target func(context.Context, EventSource, EventSubscription) (string, error)) (int, any, error) {

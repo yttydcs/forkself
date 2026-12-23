@@ -36,6 +36,28 @@ func TestConfigCapabilities(t *testing.T) {
 	}
 }
 
+func TestAccountAssetLimitEnvironment(t *testing.T) {
+	env := map[string]string{"FORKSELF_ADMIN_TOKEN": appAdmin, "FORKSELF_POSTGRES_DSN": "postgres://test@localhost/db"}
+	get := func(key string) string { return env[key] }
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{{"", 0}, {"1", 1}, {"5000", 5000}, {"10000", 10000}} {
+		env["FORKSELF_MAX_ACCOUNT_ASSETS"] = tc.raw
+		c, err := readEnvironment(get)
+		require(t, err)
+		if c.MaxAccountAssets != tc.want {
+			t.Fatalf("asset limit %q produced %d", tc.raw, c.MaxAccountAssets)
+		}
+	}
+	for _, raw := range []string{"0", "-1", "1.5", "none", "10001", "99999999999999999999"} {
+		env["FORKSELF_MAX_ACCOUNT_ASSETS"] = raw
+		if _, err := readEnvironment(get); err == nil {
+			t.Fatalf("accepted invalid account asset count %q", raw)
+		}
+	}
+}
+
 func TestLegacyControllerConfiguration(t *testing.T) {
 	for _, key := range []string{"FORKSELF_POSTGRES_DSN", "FORKSELF_ADMIN_TOKEN", "FORKSELF_STORAGE_DIR"} {
 		t.Setenv(key, "")

@@ -13,7 +13,7 @@ type AuthorizeDeferredOpen func(context.Context, pgx.Tx, Start) error
 
 func deferOpen(err error) bool {
 	var problem *contract.Problem
-	return errors.As(err, &problem) && (problem.Code == "SESSION_BUDGET" || problem.Code == "NO_CAPACITY" || problem.Code == "ACCOUNT_BUSY")
+	return errors.As(err, &problem) && (problem.Code == "SESSION_BUDGET" || problem.Code == "NO_CAPACITY" || problem.Code == "ACCOUNT_BUSY" || problem.Code == "NODE_UPDATING")
 }
 
 func (r *Repository) dispatchDelegatedOpen(ctx context.Context, tx pgx.Tx, previous Session, target Instance, endpoint string, authorize AuthorizeDeferredOpen, now time.Time) (contract.CommittedChanges, error) {
@@ -38,7 +38,7 @@ func (r *Repository) dispatchDelegatedOpen(ctx context.Context, tx pgx.Tx, previ
 
 	// Rebuild only the runtime delegation fields. No credentials or stale
 	// directory grants are copied from the original request.
-	payload := map[string]any{"cwd": s.Cwd, "harnessId": s.HarnessID, "projectId": s.ProjectID, "modelId": s.ModelID, "configOptions": s.ConfigOptions, "worktree": s.Worktree}
+	payload := map[string]any{"cwd": s.Cwd, "harnessId": s.HarnessID, "projectId": s.ProjectID, "modelId": s.ModelID, "configOptions": s.ConfigOptions, "worktree": s.Worktree, "autoApprove": s.AutoApprove}
 	in := Start{ID: s.ID, OwnerID: s.OwnerID, ProjectID: s.ProjectID, MachineID: s.MachineID, WorkspaceID: s.WorkspaceID, HarnessID: s.HarnessID, ParentSessionID: s.ParentSessionID, Details: s.Details, Target: target, OpenPayload: payload}
 	if err := authorize(ctx, tx, in); err != nil {
 		return nil, err

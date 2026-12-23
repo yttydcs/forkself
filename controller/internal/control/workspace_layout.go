@@ -27,12 +27,14 @@ type layoutHeader struct {
 	order    []string
 	active   string
 	bytes    int
+	sidebar  *string
 }
 
-func readLayoutHeader(ctx context.Context, tx pgx.Tx, user string) (layoutHeader, error) {
+func readLayoutHeader(ctx context.Context, tx pgx.Tx, user string, includeSidebar bool) (layoutHeader, error) {
 	var h layoutHeader
-	err := tx.QueryRow(ctx, `SELECT revision,tab_order,active_tab_id,total_bytes FROM aib_cp_workspace_layouts WHERE user_id=$1`, user).
-		Scan(&h.revision, &h.order, &h.active, &h.bytes)
+	err := tx.QueryRow(ctx, `SELECT revision,tab_order,active_tab_id,total_bytes,CASE WHEN $2 THEN sidebar END
+ FROM aib_cp_workspace_layouts WHERE user_id=$1`, user, includeSidebar).
+		Scan(&h.revision, &h.order, &h.active, &h.bytes, &h.sidebar)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return layoutHeader{}, nil
 	}
@@ -41,10 +43,10 @@ func readLayoutHeader(ctx context.Context, tx pgx.Tx, user string) (layoutHeader
 
 // WorkspaceLayout returns a single coherent revision. Deltas always include
 // the full order so the client can remove closed tabs without a deletion log.
-func (s *Service) WorkspaceLayout(ctx context.Context, user string, since int64) (map[string]any, error) {
+func (s *Service) WorkspaceLayout(ctx context.Context, user string, since int64, includeSidebar bool) (map[string]any, error) {
 	out := make(map[string]any)
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		h, err := readLayoutHeader(ctx, tx, user)
+		h, err := readLayoutHeader(ctx, tx, user, includeSidebar)
 		if err != nil {
 			return err
 		}
@@ -71,13 +73,18 @@ func (s *Service) WorkspaceLayout(ctx context.Context, user string, since int64)
 		if err != nil {
 			return err
 		}
+		target := out
 		if full {
 			if len(tabs) != len(h.order) {
 				return errors.New("incomplete workspace layout")
 			}
-			out["layout"] = map[string]any{"tabs": tabs, "activeTabId": h.active}
+			target = map[string]any{"tabs": tabs, "activeTabId": h.active}
+			out["layout"] = target
 		} else {
 			out["tabs"], out["activeTabId"], out["order"] = tabs, h.active, h.order
+		}
+		if h.sidebar != nil {
+			target["sidebar"] = json.RawMessage(*h.sidebar)
 		}
 		return nil
 	})
@@ -94,7 +101,7 @@ func (s *Service) SaveWorkspaceLayout(ctx context.Context, user string, raw []by
 		if err := pgutil.LockTransactionKey(ctx, tx, "workspace-layout", user); err != nil {
 			return err
 		}
-		h, err := readLayoutHeader(ctx, tx, user)
+		h, err := readLayoutHeader(ctx, tx, user, false)
 		if err != nil {
 			return err
 		}
@@ -169,12 +176,14 @@ func (p layoutPatch) apply(ctx context.Context, tx pgx.Tx, user string, h layout
 	}
 	next := h.revision + 1
 	if len(tabIDs) == 0 && len(remove) == 0 && slices.Equal(p.order, h.order) {
-		_, err := tx.Exec(ctx, `UPDATE aib_cp_workspace_layouts SET revision=$2,active_tab_id=$3 WHERE user_id=$1`, user, next, p.active)
+		_, err := tx.Exec(ctx, `UPDATE aib_cp_workspace_layouts SET revision=$2,active_tab_id=$3,
+ sidebar=coalesce($4,sidebar) WHERE user_id=$1`, user, next, p.active, p.sidebar)
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO aib_cp_workspace_layouts(user_id,revision,tab_order,active_tab_id,total_bytes)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id) DO UPDATE SET revision=$2,tab_order=$3,active_tab_id=$4,total_bytes=$5`,
-		user, next, p.order, p.active, h.bytes)
+	_, err := tx.Exec(ctx, `INSERT INTO aib_cp_workspace_layouts(user_id,revision,tab_order,active_tab_id,total_bytes,sidebar)
+ VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id) DO UPDATE SET revision=$2,tab_order=$3,active_tab_id=$4,total_bytes=$5,
+ sidebar=coalesce(excluded.sidebar,aib_cp_workspace_layouts.sidebar)`,
+		user, next, p.order, p.active, h.bytes, p.sidebar)
 	if err != nil || len(tabIDs) == 0 {
 		return err
 	}

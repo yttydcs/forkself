@@ -46,7 +46,7 @@ type Hub struct {
 	closed       bool
 	clients      map[*client]struct{}
 	byUser       map[string]map[*client]struct{}
-	byCredential map[string]map[*client]struct{}
+	byCredential map[string]map[<-chan struct{}]context.CancelFunc
 	bySession    map[string]map[*subscription]struct{}
 	overview     map[*client]struct{}
 	pending      map[changeKey]contract.Change
@@ -60,7 +60,7 @@ type changeKey struct {
 
 func NewHub(reader Reader) *Hub {
 	return &Hub{reader: reader, clients: map[*client]struct{}{}, byUser: map[string]map[*client]struct{}{},
-		byCredential: map[string]map[*client]struct{}{}, bySession: map[string]map[*subscription]struct{}{},
+		byCredential: map[string]map[<-chan struct{}]context.CancelFunc{}, bySession: map[string]map[*subscription]struct{}{},
 		overview: map[*client]struct{}{}, pending: map[changeKey]contract.Change{}}
 }
 
@@ -86,7 +86,7 @@ func (h *Hub) register(c *client) bool {
 	}
 	h.clients[c] = struct{}{}
 	indexClient(h.byUser, c.actor.UserID, c)
-	indexClient(h.byCredential, c.actor.CredentialID, c)
+	h.trackCredentialLocked(c.actor.CredentialID, c.ctx, c.cancel)
 	return true
 }
 
@@ -96,7 +96,7 @@ func (h *Hub) unregister(c *client) {
 	delete(h.clients, c)
 	delete(h.overview, c)
 	removeClient(h.byUser, c.actor.UserID, c)
-	removeClient(h.byCredential, c.actor.CredentialID, c)
+	h.untrackCredentialLocked(c.actor.CredentialID, c.ctx)
 	for _, sub := range c.sessions {
 		h.removeSubscriptionLocked(sub)
 	}
@@ -170,8 +170,8 @@ func (h *Hub) Publish(changes contract.CommittedChanges) {
 			for s := range h.bySession[string(v.ID)] {
 				s.client.stop()
 			}
-		case "workspace_layout":
-			// Private preferences never enter the site-wide overview queue.
+		case "workspace_layout", "question":
+			// Private changes never enter the site-wide overview queue.
 			key := changeKey{v.Kind, v.ID}
 			for c := range h.byUser[string(v.ID)] {
 				if _, subscribed := h.overview[c]; !subscribed || c.overviewPending[key].LastSequence >= v.LastSequence {
@@ -230,8 +230,8 @@ func (h *Hub) RevokeUser(user string) {
 func (h *Hub) RevokeCredential(credential string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for c := range h.byCredential[credential] {
-		c.stop()
+	for _, cancel := range h.byCredential[credential] {
+		cancel()
 	}
 }
 
@@ -243,8 +243,10 @@ func (h *Hub) Close() {
 		h.timer.Stop()
 		h.timer = nil
 	}
-	for c := range h.clients {
-		c.stop()
+	for _, group := range h.byCredential {
+		for _, cancel := range group {
+			cancel()
+		}
 	}
 	clear(h.pending)
 }

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
@@ -22,8 +21,8 @@ func (m *messagePorts) saveMailAssets(channel messaging.MessageChannel, key stri
 	items := make([]resources.IncomingAsset, 0, len(assets))
 	for i, x := range assets {
 		content := sha256.Sum256(x.Content)
-		identity := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%x", channel.ID, key, i, content))
-		items = append(items, resources.IncomingAsset{ID: "asset_" + hex.EncodeToString(identity[:16]), Name: x.Name, Content: x.Content})
+		id := mailAssetID(channel.ID, key, i, hex.EncodeToString(content[:]))
+		items = append(items, resources.IncomingAsset{ID: id, Name: x.Name, Content: x.Content})
 	}
 	a.resources.Lock()
 	defer a.resources.Unlock()

@@ -6,6 +6,11 @@ CREATE TABLE IF NOT EXISTS aib_cp_workspace_layouts (
     total_bytes integer NOT NULL CHECK (total_bytes BETWEEN 1 AND 67108864)
 );
 
+-- NULL is a workspace whose sidebar has never been saved. An explicit {}
+-- resets saved preferences and must still reach other devices.
+ALTER TABLE aib_cp_workspace_layouts ADD COLUMN IF NOT EXISTS sidebar text
+    CHECK (octet_length(sidebar) BETWEEN 2 AND 262144);
+
 CREATE TABLE IF NOT EXISTS aib_cp_workspace_tabs (
     user_id text NOT NULL REFERENCES aib_cp_workspace_layouts(user_id) ON DELETE CASCADE,
     tab_id text NOT NULL,

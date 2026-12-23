@@ -172,6 +172,7 @@ type Attachment struct {
 }
 
 type PlatformEvent struct {
+	Content       []ContentBlock  `json:"content,omitempty"`
 	Severity      string          `json:"severity"`
 	ID            string          `json:"id"`
 	SourceID      string          `json:"sourceId"`
@@ -194,10 +195,10 @@ type PlatformEvent struct {
 	CreatedAt     time.Time       `json:"createdAt"`
 }
 
-const EventFields = "id,source_id,project_id,scope,event_type,summary,sender,payload,attachments,hop_count,root_event_id,circuit_broken,created_at,allowed_scopes,schema_version,subject_kind,subject_id,causation_id,severity"
+const EventFields = "id,source_id,project_id,scope,event_type,summary,sender,payload,attachments,hop_count,root_event_id,circuit_broken,created_at,allowed_scopes,schema_version,subject_kind,subject_id,causation_id,severity,content"
 
 func ScanPlatformEvent(row pgx.Row) (e PlatformEvent, err error) {
-	err = row.Scan(&e.ID, &e.SourceID, &e.ProjectID, &e.Scope, &e.EventType, &e.Summary, &e.Sender, &e.Payload, &e.Attachments, &e.HopCount, &e.RootEventID, &e.CircuitBroken, &e.CreatedAt, &e.AllowedScopes, &e.SchemaVersion, &e.SubjectKind, &e.SubjectID, &e.CausationID, &e.Severity)
+	err = row.Scan(&e.ID, &e.SourceID, &e.ProjectID, &e.Scope, &e.EventType, &e.Summary, &e.Sender, &e.Payload, &e.Attachments, &e.HopCount, &e.RootEventID, &e.CircuitBroken, &e.CreatedAt, &e.AllowedScopes, &e.SchemaVersion, &e.SubjectKind, &e.SubjectID, &e.CausationID, &e.Severity, &e.Content)
 	return
 }
 
@@ -211,26 +212,28 @@ func LoadEvent(ctx context.Context, db pgutil.DB, id string) (PlatformEvent, err
 
 type EventInput struct {
 	runtimeFault                                                bool
+	Content                                                     []ContentBlock `json:"-"`
 	workRecipients                                              map[string]bool
 	threadRouteMatched                                          *bool
 	threadSessionID, threadRouteTargetID, threadCaseID          string
-	Severity                                                    string `json:"severity,omitempty"`
-	RouteResidentRef, RouteHealthRef                            string
+	Severity                                                    string          `json:"severity,omitempty"`
+	RouteResidentRef, RouteHealthRef                            string          `json:"-"`
 	Summary                                                     string          `json:"summary"`
 	Sender                                                      string          `json:"sender"`
 	EventType                                                   string          `json:"eventType"`
 	Payload                                                     json.RawMessage `json:"payload"`
 	DedupKey                                                    string          `json:"dedupKey"`
 	workCaseID, caseStage                                       string
-	SubjectKind, SubjectID, InteractionID, routeID, CausationID string
+	SubjectKind, SubjectID, InteractionID, routeID, CausationID string `json:"-"`
 	routeSourceKind, routeSourceRef, routeScriptRef             string
-	ConversationKeys                                            []string
-	FeishuStreamAuthenticated                                   bool
-	FeishuCode, feishuChatType                                  string
-	FeishuAppID                                                 string
+	ConversationKeys                                            []string `json:"-"`
+	FeishuStreamAuthenticated                                   bool     `json:"-"`
+	FeishuCode                                                  string   `json:"-"`
+	feishuChatType                                              string
+	FeishuAppID                                                 string `json:"-"`
 	threadKey                                                   string
-	Attachments                                                 []Attachment
-	AllowedScopes                                               []string
+	Attachments                                                 []Attachment `json:"-"`
+	AllowedScopes                                               []string     `json:"-"`
 }
 
 type EventFilterConfig struct {
@@ -470,6 +473,14 @@ func (s *Store) EmitEventTx(ctx context.Context, tx pgx.Tx, src EventSource, in 
 	if len(in.Payload) == 0 {
 		in.Payload = json.RawMessage("{}")
 	}
+	if in.Content == nil {
+		in.Content = []ContentBlock{}
+	}
+	for _, block := range in.Content {
+		if block.ContentBase64 != "" {
+			return PlatformEvent{}, false, problem(400, "INLINE_CONTENT", "Event content must reference stored assets.")
+		}
+	}
 	if in.Attachments == nil {
 		in.Attachments = []Attachment{}
 	}
@@ -487,11 +498,11 @@ func (s *Store) EmitEventTx(ctx context.Context, tx pgx.Tx, src EventSource, in 
 			}
 		}
 	}
-	e := PlatformEvent{ID: id, SourceID: src.ID, SourceName: src.Name, ProjectID: src.ProjectID, Scope: src.Scope, EventType: in.EventType, Severity: in.Severity,
+	e := PlatformEvent{Content: in.Content, ID: id, SourceID: src.ID, SourceName: src.Name, ProjectID: src.ProjectID, Scope: src.Scope, EventType: in.EventType, Severity: in.Severity,
 		Summary: in.Summary, Sender: in.Sender, Payload: in.Payload, Attachments: in.Attachments, HopCount: hop, RootEventID: root, CircuitBroken: hop >= maxAutomationHops, SchemaVersion: 1, SubjectKind: in.SubjectKind, SubjectID: in.SubjectID, CausationID: in.CausationID, CreatedAt: now, AllowedScopes: in.AllowedScopes}
-	tag, err := tx.Exec(ctx, `INSERT INTO aib_events (id,source_id,scope,project_id,dedup_key,hop_count,root_event_id,sender,event_type,summary,payload,attachments,circuit_broken,created_at,allowed_scopes,subject_kind,subject_id,causation_id,severity)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(source_id,dedup_key) DO NOTHING`,
-		e.ID, src.ID, e.Scope, e.ProjectID, in.DedupKey, e.HopCount, e.RootEventID, e.Sender, e.EventType, e.Summary, e.Payload, e.Attachments, e.CircuitBroken, now, e.AllowedScopes, e.SubjectKind, e.SubjectID, e.CausationID, e.Severity)
+	tag, err := tx.Exec(ctx, `INSERT INTO aib_events (id,source_id,scope,project_id,dedup_key,hop_count,root_event_id,sender,event_type,summary,payload,attachments,circuit_broken,created_at,allowed_scopes,subject_kind,subject_id,causation_id,severity,content)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT(source_id,dedup_key) DO NOTHING`,
+		e.ID, src.ID, e.Scope, e.ProjectID, in.DedupKey, e.HopCount, e.RootEventID, e.Sender, e.EventType, e.Summary, e.Payload, e.Attachments, e.CircuitBroken, now, e.AllowedScopes, e.SubjectKind, e.SubjectID, e.CausationID, e.Severity, e.Content)
 	if err != nil {
 		return e, false, err
 	}

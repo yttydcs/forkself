@@ -250,7 +250,8 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 	}
 	target := session.Target().MachineID
 	reopening := false
-	if session.WorkerMachineID != "" && (session.Hibernated || session.Status == "closed" || session.Status == "interrupted" || session.Status == "error") {
+	stopped := session.Status == "closed" || session.Status == "interrupted" || session.Status == "error"
+	if session.WorkerMachineID != "" && (session.Hibernated || stopped) {
 		target, reopening = session.MachineID, true
 	}
 	m, err := h.Control.Fleet.Machine(ctx, session.OwnerID, target, h.now())
@@ -266,18 +267,22 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 	if waking && (session.CaseExecution != nil || !session.Capabilities.Resume || session.NativeSessionID == "") {
 		return 0, nil, problem(409, "SESSION_NOT_RESUMABLE", "The hibernated session cannot resume its native history.")
 	}
-	steer := !session.AccountFailureHold && in.Steer && session.Status == "running" && !session.Hibernated
+	updating, err := sessions.NodeUpdatingTx(ctx, tx, m.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	steer := !updating && !session.AccountFailureHold && in.Steer && session.Status == "running" && !session.Hibernated
 	if steer && !m.Online {
 		return 0, nil, problem(409, "MACHINE_OFFLINE", "The selected Node is offline.")
 	}
-	queue := in.QueueIfBusy && session.Status != "idle"
-	if !in.Steer && !waking && !reopening && session.Status == "idle" {
+	queue := session.PendingRecovery() || in.QueueIfBusy && session.Status != "idle"
+	if !queue && !in.Steer && !waking && !reopening && session.Status == "idle" {
 		queue, err = h.Control.Sessions.HasQueuedInstructionTx(ctx, tx, id)
 		if err != nil {
 			return 0, nil, err
 		}
 	}
-	if session.AccountFailureHold || steer || reopening || waking || waitingWorker || queue {
+	if updating || session.AccountFailureHold || steer || reopening || stopped || waking || waitingWorker || queue {
 		receipt := digest([]byte(user + "\n" + r.Header.Get("Idempotency-Key")))
 		inbox := sessions.InboxEntry{Kind: "message", Text: in.Text, SenderUserID: user, SenderShareID: share, SenderName: senderName, Source: "web", Message: raw, ResumeAfterAccountFailure: session.AccountFailureHold}
 		if steer {
@@ -295,6 +300,16 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 		var changes contract.CommittedChanges
 		if reopening {
 			entry, changes, err = h.Control.Sessions.ReopenClusterTx(ctx, tx, session, m.ControllerURL, receipt, inbox, h.now())
+		} else if stopped {
+			if m.Kind == "kubernetes_cluster" || !m.Online || m.InstanceID == "" {
+				return 0, nil, problem(409, "MACHINE_OFFLINE", "Reconnect the session's Node before resuming this conversation.")
+			}
+			endpoint, endpointErr := h.sessionRuntimeEndpoint(m)
+			if endpointErr != nil {
+				return 0, nil, endpointErr
+			}
+			current := sessions.Instance{MachineID: m.ID, InstanceID: m.InstanceID}
+			entry, changes, err = h.Control.Sessions.ReopenStandaloneTx(ctx, tx, session, current, endpoint, receipt, inbox, h.now(), h.Control.AuthorizeDeferredOpenTx)
 		} else {
 			entry, changes, err = h.Control.Sessions.EnqueueMessageTx(ctx, tx, session, receipt, inbox, message.Devices, h.now())
 		}

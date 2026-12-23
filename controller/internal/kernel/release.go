@@ -235,7 +235,7 @@ func (s *Store) Discover(ctx context.Context, a Actor, in DiscoverInput) (Invent
 				}
 				out.Items = append(out.Items, InventoryItem{id, name, ids[id], attrs})
 			}
-		case "machines", "harnesses", "models", "workspaces", "account_pools", "accountPools", "scripts", "skills", "mcp", "knowledge", "tables", "storage", "channels", "projects", "":
+		case "machines", "harnesses", "models", "workspaces", "account_pools", "accountPools", "scripts", "skills", "mcp", "knowledge", "tables", "storage", "channels", "event_sources", "residents", "message_routes", "projects", "":
 			out, e = s.Inventory.DiscoverTx(ctx, tx, a, in)
 		default:
 			return invalid("Unknown discovery kind")

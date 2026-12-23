@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -73,7 +72,8 @@ func (r *Repository) ChangeResident(ctx context.Context, owner, id string, detai
 				return invalid("Delegated specialists cannot acquire new runtime permissions.")
 			}
 			personal := a.Scope == "personal" && a.RuntimeWorkspaceID == ""
-			if a.ActiveSessionID != "" && (personal || !details.Enabled) {
+			clearCopiedGrant := a.Scope == "project" && a.RuntimeWorkspaceID == "" && configOnly(a.Details.AutomationScopes) && details.AutomationScopes == nil
+			if a.ActiveSessionID != "" && (personal || clearCopiedGrant || !details.Enabled) {
 				active, err := readSession(ctx, tx, a.ActiveSessionID, true)
 				if err != nil {
 					return err
@@ -85,6 +85,19 @@ func (r *Repository) ChangeResident(ctx context.Context, owner, id string, detai
 					changes, err = syncPersonalGrants(ctx, tx, active, details.AutomationScopes, now)
 					if err != nil {
 						return err
+					}
+				}
+				if clearCopiedGrant && active.ResidentScope == "project" && active.ParentSessionID == "" &&
+					active.DelegationDepth == 0 && configOnly(active.AutomationScopes) {
+					// Only remove a legacy copy of this role's grant. Keep independent
+					// restrictions and delegated sessions untouched.
+					check := active
+					check.AutomationScopes = nil
+					if !restrictedBinding(check) {
+						changes, err = syncSessionScopes(ctx, tx, active, nil, now)
+						if err != nil {
+							return err
+						}
 					}
 				}
 				if !details.Enabled {
@@ -130,8 +143,11 @@ func syncPersonalGrants(ctx context.Context, tx pgx.Tx, s Session, grants *[]str
 		s.CaseExecution != nil || s.CaseID != "" || s.AutomationTargetScope != "" {
 		return nil, conflict("RESIDENT_SESSION_CHANGED", "Check the role's current conversation before updating permissions.")
 	}
-	if terminal(s.Status) || s.ArchivedAt != nil || s.AutomationScopes == nil && grants == nil ||
-		s.AutomationScopes != nil && grants != nil && slices.Equal(*s.AutomationScopes, *grants) {
+	return syncSessionScopes(ctx, tx, s, grants, now)
+}
+
+func syncSessionScopes(ctx context.Context, tx pgx.Tx, s Session, grants *[]string, now time.Time) (contract.CommittedChanges, error) {
+	if terminal(s.Status) || s.ArchivedAt != nil || sameSessionScopes(s.AutomationScopes, grants) {
 		return nil, nil
 	}
 	meta := map[string]any{}

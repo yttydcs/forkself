@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-const MaximumAssets = 1000
+const DefaultMaxAssets = 1000
 
 const MaximumConfigurations = 1000
 
@@ -119,8 +119,14 @@ func ValidateModelPins(preferences ModelPinPreferences) error {
 	return nil
 }
 
-func ConfigureLimits(maxAsset, maxConfig, maxAccount int64) (Limits, error) {
-	limits := Limits{16 << 20, 256 << 10, 256 << 20, MaximumAssets, MaximumConfigurations}
+func ConfigureLimits(maxAsset, maxConfig, maxAccount int64, maxAssets int) (Limits, error) {
+	limits := Limits{16 << 20, 256 << 10, 256 << 20, DefaultMaxAssets, MaximumConfigurations}
+	if maxAssets < 0 || maxAssets > MaximumResources {
+		return limits, errors.New("account asset count must be positive and within the global resource limit")
+	}
+	if maxAssets != 0 {
+		limits.MaxAssets = maxAssets
+	}
 	if maxAsset != 0 {
 		limits.MaxAssetBytes = maxAsset
 	}

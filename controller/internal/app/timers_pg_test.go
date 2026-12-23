@@ -8,6 +8,7 @@ import (
 
 	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/scripts"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 const timerAPI = "/api/v1/runtime/timers"
@@ -177,6 +178,40 @@ func TestTimerFollowsResidentRollover(t *testing.T) {
 	if cmd["sessionId"] != newSession || !strings.Contains(fmt.Sprint(cmd["payload"]), "continue review") {
 		t.Fatal(cmd)
 	}
+}
+
+func TestTimerProjectResidentConfiguration(t *testing.T) {
+	dsn, es := testkit.PostgresAndElasticsearch(t)
+	cfg := appTestConfig(t, dsn)
+	cfg.ElasticsearchURL, cfg.ElasticsearchUser, cfg.ElasticsearchPassword = es.URL, es.User, es.Password
+	cfg.ElasticsearchIndex = es.Index
+	app, owner, node, _, _, project, open := setupWorkProjectWithConfig(t, cfg)
+	id, token := open("Project maintainer")
+	_, result := node.request("POST", timerAPI, `{"message":"Check notes","after":"1h"}`, token, "1738c07e-6f56-47dc-85a7-085a5109a1aa", 201)
+	timer := result["timer"].(map[string]any)
+	in := fmt.Sprintf(`{"projectId":%q,"name":"Maintainer","bindSessionId":%q,"automationScopes":["automation_config"]}`, project, id)
+	role := owner.account("/api/v1/resident-agents", in, 201)["agent"].(map[string]any)
+	node.request("GET", "/api/v1/runtime/automation/discover?kind=residents", "", token, "", 200)
+	node.request("GET", "/api/v1/tables?scope=project&projectId="+project, "", token, "", 200)
+	node.request("POST", "/api/v1/runtime/work-cases", `{"title":"Review","objective":"Check changes"}`, token, "44511bfd-131c-40c2-9b92-96bd16004de8", 201)
+	node.request("GET", timerAPI, "", token, "", 200)
+	app.cancel()
+	app.workers.Wait()
+	_, err := app.state.Exec(t.Context(), `UPDATE aib_message_timers SET next_fire_at=now()-interval '1 second' WHERE id=$1`, timer["id"])
+	require(t, err)
+	timers := messaging.Timers{Store: app.messageStore, NextCron: scripts.NextCronFire, Authorized: timerAuthorized}
+	require(t, timers.Advance(t.Context()))
+	var status string
+	require(t, app.state.QueryRow(t.Context(), "SELECT status FROM aib_message_timers WHERE id=$1", timer["id"]).Scan(&status))
+	if status != "completed" {
+		t.Fatal("pre-promotion timer stopped", status)
+	}
+	_, err = app.state.Exec(t.Context(), `UPDATE aib_cp_sessions SET meta=jsonb_set(meta,'{automationScopes}','[]') WHERE id=$1`, id)
+	require(t, err)
+	node.request("GET", timerAPI, "", token, "", 403)
+	owner.request("PATCH", "/api/v1/resident-agents/"+role["id"].(string), `{"automationScopes":null}`, "", "234a2657-a41d-4672-b8da-e4906d095f01", 200)
+	node.request("GET", timerAPI, "", token, "", 403)
+	node.request("GET", "/api/v1/runtime/automation/discover?kind=residents", "", token, "", 403)
 }
 
 func TestTimerCanceledBeforeSessionCanRun(t *testing.T) {

@@ -134,6 +134,7 @@ func (a *App) open(ctx context.Context, c Config) error {
 	a.control = control.New(a.state, identity.New(a.state), fleet.New(a.state, a.data, fleetKey), sessions.New(a.state, archiveKey), workspaces.New(a.state), a.remote, c.Now)
 	a.shutdown = append(a.shutdown, a.control.Stream.Close)
 	h := controlhttp.New(controlhttp.Config{Control: a.control, Mutation: api.Mutation{Pool: a.state, Cipher: receipts}, AdminToken: c.AdminToken, KnowledgeDisabled: c.DisableKnowledge, PublicOrigin: c.PublicOrigin, Origins: c.AllowedOrigins, AllowInsecure: c.AllowInsecureHTTP, Now: c.Now})
+	h.RuntimeAdmin = a.requireSessionCapability
 	h.Remote = controlhttp.NewRemote(relayRepo, a.remote)
 	reg := api.Registrar{Mux: http.NewServeMux()}
 	h.SynchronizeRelease = func(ctx context.Context, input fleet.ReleaseSource, settings identity.NodeUpdateSettings, authorize func(context.Context, pgx.Tx) error) (fleet.Release, error) {

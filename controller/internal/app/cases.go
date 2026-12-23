@@ -81,6 +81,8 @@ func (p *casePorts) actor(r *http.Request, h *controlhttp.Handler) (kernel.Actor
 		if e != nil {
 			return e
 		}
+		platformRead := r.Method == http.MethodGet && strings.HasSuffix(r.Pattern, "/automation/discover") &&
+			r.URL.Query().Get("scope") == "system" && s.ResidentScope != "system" && s.AutomationTargetScope != "global"
 		switch {
 		case strings.Contains(r.Pattern, "/my/"):
 			s, e = repo.RuntimeScopeTx(ctx, tx, token, "project_delegate", false)
@@ -89,11 +91,17 @@ func (p *casePorts) actor(r *http.Request, h *controlhttp.Handler) (kernel.Actor
 			}
 			a.ProjectDelegate = true
 			a.Resident = true
-		case strings.Contains(r.Pattern, "/automation/"):
-			s, e = repo.RuntimeScopeTx(ctx, tx, token, "automation_config", false)
-			if e == nil && s.ResidentID != "" {
-				e = residentGrant(ctx, tx, s.ID, s.OwnerID, "automation_config", false)
+		case platformRead:
+			// Machine and workspace inventories are scoped by user rather than system.
+			switch r.URL.Query().Get("kind") {
+			case "profiles", "protocols", "routes", "tables", "scripts", "storage", "channels", "event_sources", "message_routes", "residents":
+			default:
+				return contract.NewProblem(403, "PLATFORM_INVENTORY_KIND_REQUIRED", "Select a system resource with --kind, for example channels, event_sources or profiles.")
 			}
+			e = p.app.requireSessionCapability(ctx, tx, s, "platform.inspect", p.cfg.Now())
+			a.AutomationConfig = true
+		case strings.Contains(r.Pattern, "/automation/"):
+			e = p.app.requireSessionConfiguration(ctx, tx, s, p.cfg.Now())
 			a.AutomationConfig = true
 		case strings.HasSuffix(r.Pattern, "/cases/protocols"):
 		case s.CaseExecution == nil && s.AutomationScopes != nil && !slices.Contains(*s.AutomationScopes, "sessions"):
@@ -115,7 +123,9 @@ func (p *casePorts) actor(r *http.Request, h *controlhttp.Handler) (kernel.Actor
 		} else if s.ResidentScope == "system" && !strings.HasSuffix(r.Pattern, "/cases/protocols") {
 			a.Scope = kernel.ScopeRef{Scope: "system"}
 		}
-		if a.AutomationConfig {
+		if platformRead {
+			a.Scope = kernel.ScopeRef{Scope: "system"}
+		} else if a.AutomationConfig {
 			switch s.AutomationTargetScope {
 			case "global":
 				a.Scope = kernel.ScopeRef{Scope: "system"}

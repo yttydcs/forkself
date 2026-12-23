@@ -17,6 +17,8 @@ type Command struct {
 	Type      string         `json:"type"`
 	Payload   map[string]any `json:"payload"`
 	CreatedAt time.Time      `json:"createdAt"`
+
+	ResumeAfterUpdate bool `json:"resumeAfterUpdate,omitempty"`
 }
 
 func commandFor(node Instance, id, kind string, payload map[string]any, now time.Time) Command {

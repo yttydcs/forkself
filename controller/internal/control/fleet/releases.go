@@ -120,6 +120,13 @@ func (r *Repository) PublishRelease(ctx context.Context, meta Release, inputs ma
 	return r.publishRelease(ctx, meta, inputs, nil)
 }
 
+func (r *Repository) PublishAuthorizedRelease(ctx context.Context, meta Release, inputs map[string]ArtifactInput, authorize func(context.Context, pgx.Tx) error) (Release, contract.CommittedChanges, error) {
+	if authorize == nil {
+		return Release{}, nil, invalid("Release publication requires authorization.")
+	}
+	return r.publishRelease(ctx, meta, inputs, authorize)
+}
+
 func (r *Repository) publishRelease(ctx context.Context, meta Release, inputs map[string]ArtifactInput, authorize func(context.Context, pgx.Tx) error) (Release, contract.CommittedChanges, error) {
 	if !releaseVersion(meta.Version) || len(inputs) == 0 || len(inputs) > len(binaryNames) {
 		return Release{}, nil, invalid("Choose a safe release version and at least one supported binary.")

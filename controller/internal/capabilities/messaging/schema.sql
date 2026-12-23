@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS aib_events (
  causation_id TEXT NOT NULL DEFAULT '',
  severity TEXT NOT NULL DEFAULT ''
 );
+ALTER TABLE aib_events ADD COLUMN IF NOT EXISTS content JSONB NOT NULL DEFAULT '[]';
 CREATE INDEX IF NOT EXISTS aib_events_source ON aib_events (source_id,created_at DESC,id);
 CREATE TABLE IF NOT EXISTS aib_event_subscriptions (
  id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES aib_event_sources(id) ON DELETE CASCADE, scope TEXT NOT NULL,
@@ -74,6 +75,10 @@ CREATE TABLE IF NOT EXISTS aib_event_deliveries (
  interaction_id TEXT NOT NULL DEFAULT '',
  ingress_ws_verified BOOL NOT NULL DEFAULT false
 );
+ALTER TABLE aib_event_deliveries
+ ADD COLUMN IF NOT EXISTS reply_start BIGINT NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS reply_end BIGINT NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS aib_event_conversation_reply ON aib_event_deliveries (event_id,target_id) WHERE target_kind='conversation_reply';
 CREATE INDEX IF NOT EXISTS aib_event_deliveries_queue ON aib_event_deliveries (next_retry_at,id) WHERE status IN ('pending','delivering');
 CREATE INDEX IF NOT EXISTS aib_event_deliveries_session ON aib_event_deliveries (target_id,next_retry_at) WHERE target_kind='session' AND status='pending';
 CREATE INDEX IF NOT EXISTS aib_event_deliveries_source ON aib_event_deliveries (source_id,created_at DESC);
@@ -92,6 +97,12 @@ CREATE TABLE IF NOT EXISTS aib_channel_sends (
  applied_content_version BIGINT NOT NULL DEFAULT 1,
  card_retry_at TIMESTAMPTZ
 );
+ALTER TABLE aib_channel_sends
+ ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS reply_to_event_id TEXT NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS request_hash TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS aib_channel_sends_replies ON aib_channel_sends(reply_to_event_id)
+ WHERE reply_to_event_id<>'';
 CREATE INDEX IF NOT EXISTS aib_channel_sends_echo ON aib_channel_sends (channel_id,message_id) WHERE message_id <> '';
 
 CREATE INDEX IF NOT EXISTS aib_event_deliveries_lane_queue ON aib_event_deliveries (lane, priority DESC, next_retry_at, id) WHERE status IN ('pending','delivering');
@@ -173,6 +184,10 @@ ALTER TABLE aib_interactions ADD COLUMN IF NOT EXISTS case_stage TEXT NOT NULL D
 ALTER TABLE aib_interactions ADD COLUMN IF NOT EXISTS escalation_reason TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS aib_interactions_delegated_open ON aib_interactions (id)
  WHERE status='open' AND case_owner_reply AND case_stage IN ('case_owner','project_coordinator');
+CREATE INDEX IF NOT EXISTS aib_interactions_parent_open ON aib_interactions (id)
+ WHERE status='open' AND case_owner_reply AND case_stage='parent_session';
+CREATE INDEX IF NOT EXISTS aib_interactions_open_questions ON aib_interactions (owner_id, created_at DESC, id DESC)
+ WHERE status='open' AND interaction_kind='agent' AND event_type='agent.question' AND subject_kind='session';
 CREATE INDEX IF NOT EXISTS aib_event_deliveries_interaction ON aib_event_deliveries (interaction_id,target_kind) WHERE interaction_id<>'';
 CREATE INDEX IF NOT EXISTS aib_interactions_scope_status ON aib_interactions (project_id, owner_id, status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS aib_interactions_subject ON aib_interactions (subject_kind, subject_id, status);

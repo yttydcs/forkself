@@ -167,9 +167,11 @@ type authInput struct {
 	Name        string `json:"name"`
 	Password    string `json:"password"`
 	InviteToken string `json:"inviteToken"`
+	RememberMe  bool   `json:"rememberMe"`
 }
 
 func (h *Handler) registerAuth(r api.Registrar) {
+	h.registerBrowserSessions(r)
 	r.HandleHTTP("GET /api/v1/auth/status", func(w http.ResponseWriter, req *http.Request) {
 		id, err := h.Control.Identity.BootstrapUserID(req.Context())
 		respond(w, 200, map[string]any{"setupRequired": id == "", "registration": "invitation", "loginMethods": []string{"password"}}, err)
@@ -279,10 +281,14 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, mode string, ra
 	ids := h.Control.Identity
 	stamp := h.now()
 	expires := stamp.Add(12 * time.Hour)
+	if in.RememberMe {
+		expires = stamp.Add(identity.RememberDuration)
+	}
+	login := identity.BrowserLogin{DeviceName: browserDeviceName(r.UserAgent()), RememberMe: in.RememberMe, CreatedAt: stamp, ExpiresAt: expires}
 	var user identity.User
 	var token string
 	if mode == "login" {
-		user, token, err = ids.Login(r.Context(), in.Email, in.Password, stamp, expires)
+		user, token, err = ids.LoginBrowser(r.Context(), in.Email, in.Password, login)
 	} else {
 		err = pgutil.WithTransaction(r.Context(), h.mutation.Pool, func(ctx context.Context, _ pgx.Tx) error {
 			account := identity.AccountInput{Email: in.Email, Name: in.Name, Password: in.Password}
@@ -294,7 +300,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, mode string, ra
 			if err != nil {
 				return err
 			}
-			token, err = ids.IssueBrowser(ctx, user.ID, expires)
+			token, err = ids.IssueBrowser(ctx, user.ID, login)
 			return err
 		})
 	}

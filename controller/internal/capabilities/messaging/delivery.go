@@ -133,6 +133,12 @@ func (s *Store) SkipEventDelivery(ctx context.Context, d EventDelivery, reason s
 }
 
 func (s *Store) performEventDelivery(ctx context.Context, d EventDelivery) (result string, finished bool, err error) {
+	if d.TargetKind == "conversation_reply" {
+		if s.control.DeliverReply == nil {
+			return "", false, Forbidden()
+		}
+		return s.control.DeliverReply(ctx, d)
+	}
 	s.control.AuthFence.RLock()
 	fenced := true
 	releaseAuthorization := func() {

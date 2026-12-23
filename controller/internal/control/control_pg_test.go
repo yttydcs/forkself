@@ -80,7 +80,7 @@ func TestControlSchemaPG(t *testing.T) {
 			must(t, <-errs)
 		}
 		versions := pgValue[[]int](t, pool, "SELECT array_agg(version ORDER BY version) FROM aib_cp_schema_migrations")
-		if !slices.Equal(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}) {
+		if !slices.Equal(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}) {
 			t.Fatalf("versions %v", versions)
 		}
 		settings, err := identity.New(pool).Settings(t.Context())
@@ -106,9 +106,21 @@ func TestControlSchemaPG(t *testing.T) {
 		raw, err := os.ReadFile("testdata/pg-before-row-migration.sql")
 		must(t, err)
 		exec(t, pool, string(raw))
+		exec(t, pool, `CREATE TABLE aib_interactions AS
+        SELECT 'session' AS subject_kind,'s' AS subject_id,'first' AS owner_id,'p' AS project_id,'project' AS scope,
+          'decision' AS interaction_kind, 'session.configuration.requested' AS event_type,
+          'resolved' AS status, 'cfg_old' AS request_ref,
+          jsonb_build_object('configurationAction','access','requesterResidentId','','requesterEpoch',epoch) AS details,
+          jsonb_build_object('actorUserId','first','via','web','optionId','allow','resolvedAt',now()-age) AS resolution
+        FROM (VALUES (0, interval '15 minutes'), (0, interval '2 hours'), (1, interval '5 minutes')) AS old(epoch,age)`)
 		must(t, schema.Migrate(t.Context(), pool))
 		must(t, schema.Migrate(t.Context(), pool))
 		ctx := t.Context()
+		if !pgValue[bool](t, pool, `SELECT count(*)=1 AND bool_and(subject_id='s' AND subject_kind='session'
+          AND capability='automation_config' AND expires_at BETWEEN now()+interval '43 minutes' AND now()+interval '45 minutes')
+          FROM aib_cp_session_capabilities`) {
+			t.Fatal("upgrade reset an existing grant or included a stale request")
+		}
 		accounts := identity.New(pool)
 		id, err := accounts.BootstrapUserID(ctx)
 		must(t, err)
@@ -117,6 +129,11 @@ func TestControlSchemaPG(t *testing.T) {
 		}
 		cookie, err := accounts.Authenticate(ctx, "cookie-secret-for-old-data", "", now)
 		must(t, err)
+		logins, err := accounts.BrowserSessions(ctx, cookie, now)
+		must(t, err)
+		if len(logins) != 1 || logins[0].RememberMe || !logins[0].Current || logins[0].ID == "" || !logins[0].CreatedAt.Equal(logins[0].LastActiveAt) {
+			t.Fatal("migration changed an existing login or left it without a device record")
+		}
 		pat, err := accounts.Authenticate(ctx, "amem_fixture-secret-for-old-data", "files", now)
 		must(t, err)
 		if id != "first" || cookie.UserID != id || pat.UserID != id {

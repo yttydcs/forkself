@@ -118,7 +118,7 @@ func (s *Store) Trace(ctx context.Context, a Actor, id string, names func(contex
 	visibleItems := make([]MessageInteraction, 0, len(items))
 	interactionIDs := make([]string, 0, len(items))
 	for _, item := range items {
-		if a.Role(item.Scope, item.OwnerID, item.ProjectID) != "" {
+		if (!item.IsHarnessQuestion() || item.OwnerID == a.UserID) && a.Role(item.Scope, item.OwnerID, item.ProjectID) != "" {
 			visibleItems = append(visibleItems, item)
 			interactionIDs = append(interactionIDs, item.ID)
 		}

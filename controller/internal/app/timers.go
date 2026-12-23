@@ -88,6 +88,13 @@ func timerAuthorized(ctx context.Context, tx pgx.Tx, scope messaging.TimerScope)
 	return timerRecipient(ctx, tx, scope, "")
 }
 
+// Mirrors sessions.Resident.sessionScopes. The session's own allowlist is
+// checked independently for both role timers and pre-promotion timers.
+const residentTimerAccess = `(a.record->'automationScopes' IS NULL OR a.record->'automationScopes' ? 'sessions'
+ OR (a.record->>'scope'='project' AND coalesce(a.record->>'runtimeWorkspaceId','')=''
+ AND s.parent_session_id IS NULL AND coalesce((s.meta#>>'{session,delegationDepth}')::int,0)=0
+ AND a.record->'automationScopes'='["automation_config"]'::jsonb))`
+
 func timerRecipient(ctx context.Context, tx pgx.Tx, scope messaging.TimerScope, current string) (bool, error) {
 	if err := lockMessagingScope(ctx, tx, scope.OwnerID, scope.Space(), scope.ProjectID); err != nil {
 		var denied *contract.Problem
@@ -104,7 +111,7 @@ func timerRecipient(ctx context.Context, tx pgx.Tx, scope messaging.TimerScope, 
  JOIN aib_cp_sessions s ON s.id=a.active_session_id AND s.resident_id=a.id AND s.owner_id=a.owner_id AND s.project_id=a.project_id
  WHERE a.id=$1 AND a.owner_id=$2 AND a.project_id=$3 AND a.record->>'scope'=$4 AND a.record->>'enabled'='true'
  AND s.archived_at IS NULL AND s.status NOT IN ('closed','closing','error','interrupted') AND s.meta#>>'{session,caseExecution,caseId}' IS NULL
- AND (((a.record->'automationScopes' IS NULL OR a.record->'automationScopes' ? 'sessions')
+ AND ((`+residentTimerAccess+`
  AND (s.meta->'automationScopes' IS NULL OR s.meta->'automationScopes' ? 'sessions'))
  OR (a.record->>'runtimeWorkspaceId'=s.workspace_id AND s.workspace_id<>'' AND a.record->'automationScopes'='[]'::jsonb AND s.meta->'automationScopes'='[]'::jsonb)
  OR ($4='personal' AND a.record->>'roleKind'='router' AND coalesce(a.record->>'parentAgentId','')=''))`,
@@ -128,7 +135,7 @@ func timerRecipient(ctx context.Context, tx pgx.Tx, scope messaging.TimerScope, 
  AND `+eligibleWorkSession+`
  AND (s.resident_id IS NULL OR EXISTS (SELECT FROM aib_cp_resident_agents a WHERE a.id=s.resident_id AND a.active_session_id=s.id
  AND a.owner_id=s.owner_id AND a.project_id=s.project_id AND a.record->>'scope'=$4 AND a.record->>'enabled'='true'
- AND (a.record->'automationScopes' IS NULL OR a.record->'automationScopes' ? 'sessions')))
+ AND `+residentTimerAccess+`))
  AND (NOT $5::boolean OR (coalesce((s.meta#>>'{session,delegationDepth}')::int,0)<4
  AND coalesce((s.meta#>>'{session,worktree}')::boolean,false)=false
  AND (s.project_id='' OR s.workspace_id<>''))))`, session, scope.OwnerID, scope.ProjectID, scope.Space(), scope.StartsSession()).Scan(&eligible)

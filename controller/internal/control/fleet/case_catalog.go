@@ -61,7 +61,7 @@ func effortOptions(m map[string]json.RawMessage) ([]catalogOption, error) {
 	}
 	out := options[:0]
 	for _, o := range options {
-		if o.Category == "thought_level" || o.Category == "effort" || o.ID == "reasoning_effort" || o.ID == "thinking_level" || o.ID == "effort" {
+		if o.Category == "thought_level" || o.Category == "effort" || o.ID == "reasoning_effort" || o.ID == "thought_level" || o.ID == "thinking_level" || o.ID == "effort" {
 			out = append(out, o)
 		}
 	}

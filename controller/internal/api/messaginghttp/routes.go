@@ -26,6 +26,7 @@ func Register(r api.Registrar, store func() *messaging.Store, execute Execute) {
 		"PATCH /api/v1/messages/routes/{id}", "DELETE /api/v1/messages/routes/{id}",
 		"GET /api/v1/messages/topology",
 		"GET /api/v1/messages/events/{id}/trace",
+		"POST /api/v1/runtime/messages/reply", "GET /api/v1/runtime/messages/capabilities",
 		"GET /api/v1/messages/runs", "POST /api/v1/messages/runs", "GET /api/v1/messages/runs/{id}",
 		"POST /api/v1/messages/runs/{id}/pause", "POST /api/v1/messages/runs/{id}/resume", "POST /api/v1/messages/runs/{id}/cancel",
 		"POST /api/v1/messages/runs/{id}/retry-failed",
@@ -40,7 +41,11 @@ func Register(r api.Registrar, store func() *messaging.Store, execute Execute) {
 				api.WriteError(w, unconfigured())
 				return
 			}
-			raw, err := api.ReadJSON(w, req, api.AutomationJSON)
+			policy := api.AutomationJSON
+			if pattern == "POST /api/v1/runtime/messages/reply" {
+				policy.Limit, policy.RequireJSON, policy.LimitMessage = 12<<20, true, "Reply exceeds 12 MiB."
+			}
+			raw, err := api.ReadJSON(w, req, policy)
 			if err != nil {
 				api.WriteError(w, err)
 				return

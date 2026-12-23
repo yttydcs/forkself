@@ -52,7 +52,7 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 		target := initial.Target()
 		instanceErr := lockInstance(ctx, tx, target)
 		var problem *contract.Problem
-		if instanceErr != nil && (kind != "close" || !errors.As(instanceErr, &problem) || problem.Code != "INSTANCE_CHANGED") {
+		if instanceErr != nil && (kind != "close" && kind != "interrupt" || !errors.As(instanceErr, &problem) || problem.Code != "INSTANCE_CHANGED") {
 			return instanceErr
 		}
 		s, err = readSession(ctx, tx, id, true)
@@ -71,6 +71,13 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 		if err := checkExecution(s, target); err != nil {
 			return err
 		}
+		if kind == "interrupt" && s.ArchivedAt == nil && s.PendingRecovery() {
+			changes, err = cancelPendingRecovery(ctx, tx, &s, sourceSessionID, now)
+			return err
+		}
+		if instanceErr != nil && kind != "close" {
+			return instanceErr
+		}
 		localClose := kind == "close" && (instanceErr != nil || s.Hibernated)
 		retryClose := kind == "close" && s.Status == "error" && s.closeFailed
 		if s.ArchivedAt != nil || terminal(s.Status) && !retryClose || s.Status == "closing" && !localClose {
@@ -85,6 +92,9 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 				return err
 			}
 			s.Status, s.Hibernated = "closed", false
+			if err := queueWatchStop(ctx, tx, s, newID("evt_"), now); err != nil {
+				return err
+			}
 			if archiveOnClose {
 				s.ArchivedAt = &now
 			}
@@ -95,7 +105,7 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 			if s.Hibernated {
 				return conflict("SESSION_CHANGED", "The session hibernated during submission. Retry to wake it.")
 			}
-			if s.Status != "idle" {
+			if s.Status != "idle" || s.PendingRecovery() {
 				return conflict("SESSION_BUSY", "The session is processing a message.")
 			}
 			if s.WorkerMachineID != "" {
@@ -114,6 +124,7 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 		}
 		switch kind {
 		case "interrupt":
+			s.WorkIntent = intentStop
 			// Keep authenticated identity off the Node wire. An internal interrupt
 			// such as a steer fallback has no interruptPrincipal in its record.
 			if _, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET record=record||jsonb_build_object('interruptPrincipal',$2::text) WHERE id=$1`, c.ID, sourceSessionID); err != nil {
@@ -137,8 +148,7 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 				return err
 			}
 		case "message":
-			s.Status = "running"
-			s.turnStarted = false
+			s.beginInstruction(false)
 			text, _ := payload["text"].(string)
 			if message == nil {
 				message = &PreparedMessage{Text: text, EventData: map[string]any{"attachments": payload["attachments"]}}

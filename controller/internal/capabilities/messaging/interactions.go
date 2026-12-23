@@ -24,31 +24,33 @@ type InteractionResolution struct {
 }
 
 type MessageInteraction struct {
-	CaseStage        string                      `json:"caseStage,omitempty"`
-	EscalationReason string                      `json:"escalationReason,omitempty"`
-	WorkCaseID       string                      `json:"workCaseId,omitempty"`
-	CaseOwnerReply   bool                        `json:"caseOwnerReply,omitempty"`
-	ID               string                      `json:"id"`
-	Scope            string                      `json:"scope"`
-	ProjectID        string                      `json:"projectId,omitempty"`
-	OwnerID          string                      `json:"ownerId"`
-	SubjectKind      string                      `json:"subjectKind"`
-	SubjectID        string                      `json:"subjectId"`
-	SubjectName      string                      `json:"subjectName,omitempty"`
-	RequestRef       string                      `json:"requestRef"`
-	Title            string                      `json:"title"`
-	Summary          string                      `json:"summary"`
-	Details          map[string]any              `json:"details,omitempty"`
-	Options          []contract.PermissionOption `json:"options"`
-	Status           string                      `json:"status"` // open | resolved | expired | canceled | superseded
-	Resolution       *InteractionResolution      `json:"resolution,omitempty"`
-	Version          int64                       `json:"version"`
-	CanRespond       bool                        `json:"canRespond"`
-	ExpiresAt        *time.Time                  `json:"expiresAt,omitempty"`
-	CreatedAt        time.Time                   `json:"createdAt"`
-	InteractionKind  string                      `json:"-"`
-	EventType        string                      `json:"-"`
-	UpdatedAt        time.Time                   `json:"updatedAt"`
+	HarnessQuestion      bool                        `json:"harnessQuestion,omitempty"`
+	ConfigurationRequest bool                        `json:"configurationRequest,omitempty"`
+	CaseStage            string                      `json:"caseStage,omitempty"`
+	EscalationReason     string                      `json:"escalationReason,omitempty"`
+	WorkCaseID           string                      `json:"workCaseId,omitempty"`
+	CaseOwnerReply       bool                        `json:"caseOwnerReply,omitempty"`
+	ID                   string                      `json:"id"`
+	Scope                string                      `json:"scope"`
+	ProjectID            string                      `json:"projectId,omitempty"`
+	OwnerID              string                      `json:"ownerId"`
+	SubjectKind          string                      `json:"subjectKind"`
+	SubjectID            string                      `json:"subjectId"`
+	SubjectName          string                      `json:"subjectName,omitempty"`
+	RequestRef           string                      `json:"requestRef"`
+	Title                string                      `json:"title"`
+	Summary              string                      `json:"summary"`
+	Details              map[string]any              `json:"details,omitempty"`
+	Options              []contract.PermissionOption `json:"options"`
+	Status               string                      `json:"status"` // open | resolved | expired | canceled | superseded
+	Resolution           *InteractionResolution      `json:"resolution,omitempty"`
+	Version              int64                       `json:"version"`
+	CanRespond           bool                        `json:"canRespond"`
+	ExpiresAt            *time.Time                  `json:"expiresAt,omitempty"`
+	CreatedAt            time.Time                   `json:"createdAt"`
+	InteractionKind      string                      `json:"-"`
+	EventType            string                      `json:"-"`
+	UpdatedAt            time.Time                   `json:"updatedAt"`
 }
 
 func PermissionOptionExternalAllowed(requestID, optionID, kind string) bool {
@@ -127,6 +129,9 @@ func ScanMessageInteraction(row pgx.Row) (MessageInteraction, error) {
 	if err != nil {
 		return item, err
 	}
+	item.HarnessQuestion = item.IsHarnessQuestion()
+	item.ConfigurationRequest = item.SubjectKind == "session" && item.InteractionKind == "decision" &&
+		item.EventType == "session.configuration.requested" && strings.HasPrefix(item.RequestRef, "cfg_")
 	if len(detailsRaw) > 0 && string(detailsRaw) != "{}" {
 		_ = json.Unmarshal(detailsRaw, &item.Details)
 	}

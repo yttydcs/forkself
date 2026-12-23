@@ -36,7 +36,7 @@ type resourceSkills interface {
 }
 
 func (a *App) openResources(key cipher.AEAD, c Config) (*resources.Store, error) {
-	limits, err := resources.ConfigureLimits(c.MaxAssetBytes, c.MaxConfigurationBytes, c.MaxAccountResourceBytes)
+	limits, err := resources.ConfigureLimits(c.MaxAssetBytes, c.MaxConfigurationBytes, c.MaxAccountResourceBytes, c.MaxAccountAssets)
 	if err != nil {
 		return nil, err
 	}

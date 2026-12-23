@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,6 +58,38 @@ type ResidentDetails struct {
 	Cwd          string `json:"cwd"`
 	ModelID      string `json:"modelId,omitempty"`
 	Enabled      bool   `json:"enabled"`
+}
+
+func configOnly(scopes *[]string) bool {
+	return scopes != nil && slices.Equal(*scopes, []string{"automation_config"})
+}
+
+func sameSessionScopes(left, right *[]string) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return slices.Equal(*left, *right)
+}
+
+// Project configuration is checked against the current resident record. Copying
+// it to the session allowlist would disable unrelated tools, including Cases.
+func (a Resident) sessionScopes(parent string, depth int, previous *[]string) *[]string {
+	grants := a.Details.AutomationScopes
+	if a.Scope != "project" || a.RuntimeWorkspaceID != "" {
+		return grants
+	}
+	if previous != nil && len(*previous) == 0 {
+		// Removing the role grant must not erase a separate session denial.
+		return previous
+	}
+	if parent == "" && depth == 0 && configOnly(grants) {
+		if configOnly(previous) {
+			// Older versions copied this single grant when opening a project role.
+			return nil
+		}
+		return previous
+	}
+	return grants
 }
 
 type ResidentChange struct {
@@ -149,9 +182,10 @@ func (r *Repository) RolloverTx(ctx context.Context, tx pgx.Tx, in Rollover, now
 	}
 	var oldMachine, parent string
 	var depth int
+	var previousScopes *[]string
 	err := tx.QueryRow(ctx, `SELECT coalesce(s.worker_machine_id,s.machine_id,''), coalesce(s.parent_session_id,''),
-		coalesce((s.meta#>>'{session,delegationDepth}')::int,0) FROM aib_cp_resident_agents a
-        LEFT JOIN aib_cp_sessions s ON s.id=a.active_session_id WHERE a.id=$1 AND a.owner_id=$2`, in.AgentID, in.OwnerID).Scan(&oldMachine, &parent, &depth)
+		coalesce((s.meta#>>'{session,delegationDepth}')::int,0),s.meta->'automationScopes' FROM aib_cp_resident_agents a
+        LEFT JOIN aib_cp_sessions s ON s.id=a.active_session_id WHERE a.id=$1 AND a.owner_id=$2`, in.AgentID, in.OwnerID).Scan(&oldMachine, &parent, &depth, &previousScopes)
 	if err != nil {
 		return Rolled{}, missingRow(err)
 	}
@@ -198,7 +232,7 @@ func (r *Repository) RolloverTx(ctx context.Context, tx pgx.Tx, in Rollover, now
 	s, err := insertSession(ctx, tx, Start{ID: in.SessionID, OwnerID: a.OwnerID, ProjectID: a.ProjectID, MachineID: a.MachineID, ParentSessionID: parent,
 		HarnessID: a.Details.HarnessID, WorkspaceID: in.WorkspaceID, ResidentID: a.ID, ResidentEpoch: a.Epoch, Target: in.Target, ExpectedWorktreePath: in.ExpectedWorktreePath, Details: Details{
 			DelegationDepth:  depth,
-			AutomationScopes: a.Details.AutomationScopes, Title: a.Details.Name, Cwd: a.Details.Cwd, ModelID: a.Details.ModelID, ResidentScope: a.Scope, HandoffFromSessionID: before, ConfigOptions: a.Details.ConfigOptions, Worktree: in.ExpectedWorktreePath != "",
+			AutomationScopes: a.sessionScopes(parent, depth, previousScopes), Title: a.Details.Name, Cwd: a.Details.Cwd, ModelID: a.Details.ModelID, ResidentScope: a.Scope, HandoffFromSessionID: before, ConfigOptions: a.Details.ConfigOptions, Worktree: in.ExpectedWorktreePath != "",
 		}}, now)
 	if err != nil {
 		return Rolled{}, err
@@ -220,7 +254,7 @@ func (r *Repository) RolloverTx(ctx context.Context, tx pgx.Tx, in Rollover, now
 			return Rolled{}, err
 		}
 		if old.ResidentID != a.ID || old.ResidentEpoch != in.ExpectedEpoch || old.OwnerID != a.OwnerID || old.ProjectID != a.ProjectID ||
-			old.ParentSessionID != parent || old.DelegationDepth != depth {
+			old.ParentSessionID != parent || old.DelegationDepth != depth || !sameSessionScopes(old.AutomationScopes, previousScopes) {
 			return Rolled{}, conflict("RESIDENT_SESSION_CHANGED", "Refresh the role and check its current conversation.")
 		}
 		if !terminal(old.Status) && old.ArchivedAt == nil {

@@ -106,7 +106,7 @@ func (r *Repository) RenewCookie(ctx context.Context, p Principal, now, expires 
 	if !expires.After(now) {
 		return contract.NewProblem(400, "INVALID_REQUEST", "Cookie expiry must be in the future.")
 	}
-	tag, err := pgutil.Executor(ctx, r.pool).Exec(ctx, `UPDATE aib_cp_account_sessions SET expires_at=greatest(expires_at,$4),updated_at=$3
+	tag, err := pgutil.Executor(ctx, r.pool).Exec(ctx, `UPDATE aib_cp_account_sessions SET expires_at=greatest(expires_at,$4),updated_at=greatest(updated_at,$3)
         WHERE token_hash=$1 AND user_id=$2 AND expires_at>$3`, p.hash, p.UserID, now, expires)
 	if err == nil && tag.RowsAffected() == 0 {
 		return unauthorized()

@@ -50,6 +50,7 @@ type Handler struct {
 	ResourceSnapshot      LoadResourceSnapshot
 	ConfigurationResource func(context.Context, string, string, bool) (resources.Record, error)
 	RuntimeDevices        RuntimeDevices
+	RuntimeAdmin          func(context.Context, pgx.Tx, sessions.Session, string, time.Time) error
 	ReportAccountQuota    AccountQuotaReport
 	AccountBindingMeta    AccountBindingMeta
 	GitCredential         GitCredential
@@ -144,7 +145,11 @@ func (h *Handler) accountWithLock(r api.Registrar, pattern string, scope Scope, 
 	if write {
 		policy = controlJSON
 	}
-	r.Handle(pattern, policy, func(w http.ResponseWriter, req *http.Request, raw []byte) {
+	r.Handle(pattern, policy, h.accountHandler(scope, write, lock, endpoint))
+}
+
+func (h *Handler) accountHandler(scope Scope, write bool, lock func() func(), endpoint Endpoint) api.Endpoint {
+	return func(w http.ResponseWriter, req *http.Request, raw []byte) {
 		actor, err := h.Actor(req, "")
 		if err != nil {
 			api.WriteError(w, err)
@@ -180,7 +185,7 @@ func (h *Handler) accountWithLock(r api.Registrar, pattern string, scope Scope, 
 			}
 		}
 		respond(w, response.Status, response.Body, err)
-	})
+	}
 }
 
 func (h *Handler) requireScope(ctx context.Context, tx pgx.Tx, req *http.Request, actor Actor, scope Scope, raw []byte) error {

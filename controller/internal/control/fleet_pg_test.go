@@ -186,6 +186,50 @@ func TestFleetPGOwnerProjectCatalogScope(t *testing.T) {
 	check("/workspace/main", "", "PROJECT_DIRECTORY_DENIED")
 }
 
+func TestFleetPGOwnerProjectNativeInspectionScope(t *testing.T) {
+	pool := fresh(t)
+	r := fleetFor(t, pool)
+	ctx := t.Context()
+	n := enroll(t, r, "owner", "native", fleetReport("native-1"))
+	exec(t, pool, `INSERT INTO aib_cp_projects(id,owner_id,record,created_at) VALUES ('p','owner','{}',now());
+        INSERT INTO aib_cp_project_members VALUES ('p','owner','owner',now())`)
+	exec(t, pool, `INSERT INTO aib_cp_workspaces(id,project_id,owner_id,machine_id,status,path,record)
+        VALUES ('main','p','owner',$1,'ready','/workspace/main','{}'),
+               ('stale','p','owner',$1,'failed','/workspace/stale','{}')`, n.MachineID)
+	exec(t, pool, `INSERT INTO aib_cp_locations(id,project_id,machine_id,record)
+        VALUES ('attached','p',$1,'{"cwd":"/workspace/attached"}')`, n.MachineID)
+	for _, kind := range []string{"native_sessions", "native_session"} {
+		req := fleet.InspectionRequest{MachineID: n.MachineID, HarnessID: "codex", Kind: kind,
+			Cwd: "/workspace", ExpiresAt: now.Add(time.Minute)}
+		if kind == "native_session" {
+			req.NativeSessionID = "native-1"
+		}
+		_, cmd, _, err := r.QueueInspection(ctx, "owner", req, now)
+		must(t, err)
+		if cmd.Payload["projectId"] != nil || cmd.Payload["scopeCwd"] != nil {
+			t.Fatalf("%s without project got a scope %#v", kind, cmd.Payload)
+		}
+		req.ProjectID = "p"
+		for _, cwd := range []string{"/workspace/main", "/workspace/attached"} {
+			req.Cwd = cwd
+			_, cmd, _, err = r.QueueInspection(ctx, "owner", req, now)
+			must(t, err)
+			if cmd.Payload["scopeCwd"] != cwd || cmd.Payload["cwd"] != cwd || cmd.Payload["projectId"] != "p" || cmd.Payload["kind"] != kind {
+				t.Fatalf("unexpected native inspection scope %#v", cmd.Payload)
+			}
+		}
+		for _, cwd := range []string{"", "/workspace/main/sub", "/workspace/stale", "/workspace/unknown"} {
+			req.Cwd = cwd
+			_, _, _, err = r.QueueInspection(ctx, "owner", req, now)
+			status(t, err, "PROJECT_DIRECTORY_DENIED")
+		}
+	}
+	exec(t, pool, "DELETE FROM aib_cp_project_members WHERE user_id='owner'")
+	_, _, _, err := r.QueueInspection(ctx, "owner", fleet.InspectionRequest{MachineID: n.MachineID, HarnessID: "codex",
+		Kind: "native_sessions", ProjectID: "p", Cwd: "/workspace/main", ExpiresAt: now.Add(time.Minute)}, now)
+	status(t, err, "PROJECT_DIRECTORY_DENIED")
+}
+
 func TestFleetPGWindowsProjectCatalogScope(t *testing.T) {
 	pool := fresh(t)
 	r := fleetFor(t, pool)
@@ -202,22 +246,24 @@ func TestFleetPGWindowsProjectCatalogScope(t *testing.T) {
 	if cmd.Payload["scopeCwd"] != req.Cwd {
 		t.Fatalf("managed Windows scope %#v", cmd.Payload)
 	}
-	req.Kind = "native_sessions"
-	_, cmd, _, err = r.QueueInspection(ctx, "owner", req, now)
-	must(t, err)
-	if cmd.Payload["scopeCwd"] == req.Cwd {
-		t.Fatal("catalog probing also granted native history access")
+	for _, kind := range []string{"native_sessions", "native_session"} {
+		req.Kind = kind
+		_, _, _, err = r.QueueInspection(ctx, "owner", req, now)
+		status(t, err, "PROJECT_DIRECTORY_DENIED")
 	}
 	const attached = `C:\Projects\Main`
 	exec(t, pool, `INSERT INTO aib_cp_workspaces(id,project_id,owner_id,machine_id,status,path,record)
         VALUES ('main','p','owner',$1,'ready',$2,'{}')`, n.MachineID, attached)
-	req.Kind, req.Cwd = "catalog", "c:/projects/main"
-	_, cmd, _, err = r.QueueInspection(ctx, "owner", req, now)
-	must(t, err)
-	if cmd.Payload["scopeCwd"] != attached {
-		t.Fatalf("attached Windows scope %#v", cmd.Payload)
+	req.Cwd = "c:/projects/main"
+	for _, kind := range []string{"native_sessions", "native_session", "catalog"} {
+		req.Kind = kind
+		_, cmd, _, err = r.QueueInspection(ctx, "owner", req, now)
+		must(t, err)
+		if cmd.Payload["scopeCwd"] != attached {
+			t.Fatalf("attached Windows scope %#v", cmd.Payload)
+		}
 	}
-	req.Cwd = `C:\Projects\case-worktree`
+	req.Kind, req.Cwd = "catalog", `C:\Projects\case-worktree`
 	_, _, _, err = r.QueueInspection(ctx, "owner", req, now)
 	status(t, err, "PROJECT_DIRECTORY_DENIED")
 	tx, err := pool.Begin(ctx)

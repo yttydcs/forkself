@@ -19,6 +19,9 @@ type Command struct {
 	Payload   map[string]any `json:"payload"`
 	CreatedAt time.Time      `json:"createdAt"`
 
+	RequireModel      bool `json:"requireModel,omitempty"`
+	ResumeAfterUpdate bool `json:"resumeAfterUpdate,omitempty"`
+
 	// Admission context is controller-local and never part of the Node wire format.
 	envelope       string
 	delegatedBy    string
@@ -105,6 +108,15 @@ func (r *Repository) QueueTx(ctx context.Context, tx pgx.Tx, target Instance, c 
 }
 
 func insertCommand(ctx context.Context, tx pgx.Tx, target Instance, c Command, epoch int64, now time.Time) error {
+	if c.Type == "open" || c.Type == "message" || c.Type == "steer" {
+		updating, err := NodeUpdatingTx(ctx, tx, target.MachineID)
+		if err != nil {
+			return err
+		}
+		if updating {
+			return nodeUpdatingError()
+		}
+	}
 	if c.Type == "open" {
 		if err := admitOpen(ctx, tx, target, &c); err != nil {
 			return err
@@ -152,7 +164,10 @@ func (r *Repository) Pending(ctx context.Context, node Node, limit int, now time
               AND (c.depends_on IS NULL OR d.result->>'ok'='true')
               AND (i.id IS NULL OR i.domain='native' OR i.status='pending' AND i.expires_at>$4)
               AND (o.id IS NULL OR o.status='pending' AND coalesce(o.expires_at>$4,true))
-            ORDER BY c.ord LIMIT $3`, node.MachineID, node.InstanceID, limit, now)
+            -- A long-running prompt stays unacknowledged until the turn ends.
+            -- Keep confirmed prompts from filling every poll ahead of an
+            -- update or interrupt, without reordering new work on a session.
+            ORDER BY (c.kind='message' AND s.meta @> '{"turnStarted":true}'),c.ord LIMIT $3`, node.MachineID, node.InstanceID, limit, now)
 		if err != nil {
 			return err
 		}
@@ -302,6 +317,9 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 		case "open":
 			if ack.OK && s.Status == "opening" {
 				s.Status = "idle"
+				if !s.recoveryAttempt {
+					s.WorkIntent = intentWait
+				}
 			}
 			if !ack.OK && s.Status == "opening" {
 				s.Status, s.Error = "error", ack.Error
@@ -316,6 +334,12 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 		case "reclaim":
 			if ack.OK && s.Status == "idle" {
 				s.Hibernated = true
+			}
+		}
+		// Open failures and close receipts need not have a Node status event.
+		if terminal(s.Status) {
+			if err := queueWatchStop(ctx, tx, *s, c.ID, now); err != nil {
+				return nil, err
 			}
 		}
 	}

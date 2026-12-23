@@ -2,9 +2,11 @@ package messaging
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5"
 	"slices"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
 func (s *Store) Routes(ctx context.Context, a Actor, r Request, hooks RouteHooks) (int, any, error) {
@@ -400,7 +402,7 @@ func (s *Store) topology(ctx context.Context, a Actor, scopeParam, projectID str
 	}, nil
 }
 
-func (s *Store) routeSource(ctx context.Context, a Actor, route MessageRoute, in RouteSourceInput, hooks RouteHooks) (RouteSourceBinding, error) {
+func (s *Store) routeSource(ctx context.Context, db pgutil.DB, a Actor, route MessageRoute, in RouteSourceInput, hooks RouteHooks) (RouteSourceBinding, error) {
 	if !ValidRouteSourceKind(in.SourceKind) || !ValidEmitterMode(in.EmitterMode) {
 		return RouteSourceBinding{}, invalid("Unsupported route sourceKind or emitterMode.")
 	}
@@ -419,7 +421,7 @@ func (s *Store) routeSource(ctx context.Context, a Actor, route MessageRoute, in
 		if !safeID(ref) {
 			return RouteSourceBinding{}, invalid("event_source binding requires a valid sourceRef.")
 		}
-		src, err := LoadSource(ctx, s.Pool, ref)
+		src, err := LoadSource(ctx, db, ref)
 		if err != nil {
 			return RouteSourceBinding{}, err
 		}
@@ -606,6 +608,10 @@ func (s *Store) routeTarget(ctx context.Context, a Actor, route MessageRoute, in
 	}, nil
 }
 
+func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in MessageRouteInput, hooks RouteHooks) ([]RouteSourceBinding, []RouteTargetBinding, error) {
+	return s.routeBindingsDB(ctx, s.Pool, a, rt, in, hooks)
+}
+
 func runtimeFaultSource(src RouteSourceBinding) bool {
 	switch src.SourceKind {
 	case "personal_health", "project_health", "system_health", "event_source":
@@ -614,7 +620,7 @@ func runtimeFaultSource(src RouteSourceBinding) bool {
 	return false
 }
 
-func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in MessageRouteInput, hooks RouteHooks) ([]RouteSourceBinding, []RouteTargetBinding, error) {
+func (s *Store) routeBindingsDB(ctx context.Context, db pgutil.DB, a Actor, rt MessageRoute, in MessageRouteInput, hooks RouteHooks) ([]RouteSourceBinding, []RouteTargetBinding, error) {
 	var sources []RouteSourceBinding
 	var targets []RouteTargetBinding
 	if rt.DeliveryClass != "interaction" {
@@ -632,7 +638,7 @@ func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in 
 	if in.Sources != nil {
 		sources = make([]RouteSourceBinding, 0, len(*in.Sources))
 		for _, input := range *in.Sources {
-			binding, err := s.routeSource(ctx, a, rt, input, hooks)
+			binding, err := s.routeSource(ctx, db, a, rt, input, hooks)
 			if err != nil {
 				return nil, nil, err
 			}

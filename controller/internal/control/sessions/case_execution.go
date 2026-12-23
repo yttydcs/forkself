@@ -37,11 +37,12 @@ func staleCase() error { return conflict("CASE_LEASE_STALE", "Case execution is 
 func admitOpen(ctx context.Context, tx pgx.Tx, target Instance, c *Command) error {
 	id := c.SessionID
 	var harness, mount string
-	if err := tx.QueryRow(ctx, `SELECT s.harness_id,coalesce(cluster.record#>>'{machine,roots,0}','')
+	var delegated bool
+	if err := tx.QueryRow(ctx, `SELECT s.harness_id,coalesce(cluster.record#>>'{machine,roots,0}',''),s.parent_session_id IS NOT NULL
  FROM aib_cp_machines m JOIN aib_cp_sessions s ON coalesce(s.worker_machine_id,s.machine_id)=m.id
  LEFT JOIN aib_cp_machines cluster ON cluster.id=m.cluster_id AND cluster.kind='kubernetes_cluster'
     AND cluster.record#>>'{machine,clusterConfig,workspaceStorage}'='pvc'
- WHERE m.id=$1 AND m.instance_id=$2 AND s.id=$3 AND NOT m.revoked FOR UPDATE OF m`, target.MachineID, target.InstanceID, id).Scan(&harness, &mount); err != nil {
+ WHERE m.id=$1 AND m.instance_id=$2 AND s.id=$3 AND NOT m.revoked FOR UPDATE OF m`, target.MachineID, target.InstanceID, id).Scan(&harness, &mount, &delegated); err != nil {
 		return missingRow(err)
 	}
 
@@ -58,6 +59,10 @@ func admitOpen(ctx context.Context, tx pgx.Tx, target Instance, c *Command) erro
 	if !free {
 		return conflict("NO_CAPACITY", "No free Node execution slot.")
 	}
+	// Deferred opens, cluster dispatch and resumes no longer have the original
+	// delegation request. Use the stored relationship for every open.
+	model, _ := c.Payload["modelId"].(string)
+	c.RequireModel = delegated && model != ""
 	// Every open, including account failover, must use the current worker's
 	// backing store. An old open payload may carry a previous archive policy.
 	configureSessionArchive(c.Payload, mount)

@@ -50,6 +50,8 @@ func (a *App) messaging(c Config, h *controlhttp.Handler, r api.Registrar, sc *s
 		return err
 	}
 	m.store, a.messageStore = db, db
+	m.registerSessionConfiguration(r)
+	m.registerSessionGrants(h, r)
 	h.InitializeProjectMessages = m.initializeProjectMessages
 	if err := m.initializeProjectMessages(context.Background(), ""); err != nil {
 		return err
@@ -72,6 +74,27 @@ type messagePorts struct {
 
 func (m *messagePorts) request(h *controlhttp.Handler, req *http.Request, pattern string, body []byte) (int, any, error) {
 	ctx := req.Context()
+	if strings.Contains(pattern, "/runtime/messages/") {
+		secret, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if !ok || len(req.Header.Values("Authorization")) != 1 || !strings.HasPrefix(secret, "asess_") || strings.ContainsAny(secret, " ,\t") {
+			return 0, nil, contract.NewProblem(401, "UNAUTHENTICATED", "A session credential is required.")
+		}
+		if pattern == "POST /api/v1/runtime/messages/reply" {
+			return m.runtimeMessageReply(req, secret, body)
+		}
+		return m.runtimeMessageCapabilities(req, secret)
+	}
+	if secret, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok && strings.HasPrefix(secret, "asess_") {
+		switch pattern {
+		case "POST /api/v1/channels/{id}/send":
+			return m.sessionMessageSend(req, secret, body)
+		case "GET /api/v1/channels", "GET /api/v1/event-sources", "GET /api/v1/event-deliveries":
+			if pattern == "GET /api/v1/event-deliveries" && req.URL.Query().Has("replyable") {
+				return m.sessionReplyable(req, secret)
+			}
+			return m.sessionMessageDiagnostics(req, pattern, secret)
+		}
+	}
 	actor, t, err := modulePAT(req, h, "messages")
 	var source sessions.Session
 	var runtimeSecret string
@@ -206,7 +229,7 @@ func (m *messagePorts) request(h *controlhttp.Handler, req *http.Request, patter
 	case strings.Contains(pattern, "/messages/interactions"):
 		return m.store.Interactions(ctx, a, input, func(_ context.Context, items []messaging.MessageInteraction) ([]messaging.MessageInteraction, error) {
 			for i := range items {
-				items[i].CanRespond = write && items[i].OwnerID == user
+				items[i].CanRespond = write && items[i].OwnerID == user && (!isConfigurationRequest(items[i]) || !actor.PAT)
 			}
 			return items, nil
 		})
@@ -341,6 +364,9 @@ func (m *messagePorts) ports(h *controlhttp.Handler, seal, unseal func([]byte) (
 			if err != nil {
 				return 0, nil, err
 			}
+			if item.IsHarnessQuestion() && item.OwnerID != id.UserID {
+				return 0, nil, messagingDenied()
+			}
 			if id.CaseOwnerSessionID != "" {
 				if err := authorizeCaseAnswer(ctx, a.state, id, item); err != nil {
 					return 0, nil, err
@@ -357,6 +383,7 @@ func (m *messagePorts) ports(h *controlhttp.Handler, seal, unseal func([]byte) (
 		},
 		Seal: seal, Unseal: unseal, SigningKey: c.AdminToken, PublicOrigin: c.PublicOrigin, Decode: api.DecodeJSON, StrictDecode: api.DecodeJSON, ValidUUID: api.ValidUUIDKey, AuthFence: &sync.RWMutex{},
 		DeliverSession: m.deliver,
+		DeliverReply:   m.deliverConversationReply,
 		DeliverCase:    m.deliverCase, DeliverProtocol: m.deliverProtocol,
 		DeliverTable: m.deliverTable,
 		TargetAsset:  m.asset,
@@ -371,13 +398,16 @@ func (m *messagePorts) ports(h *controlhttp.Handler, seal, unseal func([]byte) (
 			}
 			return nil
 		},
-		ChannelContext:        m.channelContext,
-		ReleaseInboxReceipt:   func(messaging.EventDelivery, string) {},
-		FlushResidentChanges:  m.flushResidents,
-		ReconcileCaseRequests: m.reconcileCaseRequests,
-		FlushInboxes:          m.flushSessionOutbox,
-		OutboxSnapshot:        func() []messaging.OutboxSnapshot { return nil },
-		AcknowledgeOutbox:     func(map[string]map[string]bool) error { return nil },
+		ChannelContext:           m.channelContext,
+		ReleaseInboxReceipt:      func(messaging.EventDelivery, string) {},
+		FlushResidentChanges:     m.flushResidents,
+		ReconcileCaseRequests:    m.reconcileCaseRequests,
+		HandleParentQuestion:     m.handleParentQuestion,
+		HandleQuestionSuperseded: m.handleQuestionSuperseded,
+		QuestionChanged:          func(owner string) { m.app.control.Publish(questionChange(owner)) },
+		FlushInboxes:             m.flushSessionOutbox,
+		OutboxSnapshot:           func() []messaging.OutboxSnapshot { return nil },
+		AcknowledgeOutbox:        func(map[string]map[string]bool) error { return nil },
 		ChannelProofAllowed: func(id string, c messaging.MessageChannel) bool {
 			return c.OwnerID == id || c.Scope == "system" && isAdmin(id)
 		},
@@ -416,10 +446,13 @@ func (m *messagePorts) ports(h *controlhttp.Handler, seal, unseal func([]byte) (
 }
 
 func (m *messagePorts) interactionAccess(ctx context.Context, user string, item messaging.MessageInteraction) (bool, bool, error) {
+	if isConfigurationRequest(item) && item.OwnerID != user {
+		return false, false, nil
+	}
 	if user != "" && (item.SubjectKind == "case" || item.SubjectKind == "draft") {
 		return m.decisionAccess(ctx, user, item)
 	}
-	if user == "" || item.SubjectKind != "session" {
+	if user == "" || item.SubjectKind != "session" || item.IsHarnessQuestion() && user != item.OwnerID {
 		return false, false, nil
 	}
 	if err := m.app.scopeAccess(ctx, user, item.ProjectID, true); err != nil {
@@ -460,7 +493,7 @@ func (m *messagePorts) interactionAccess(ctx context.Context, user string, item 
 		err := m.app.state.QueryRow(ctx, "SELECT EXISTS("+activeQuestionCase+")", item.WorkCaseID, item.ProjectID, item.SubjectID, item.OwnerID).Scan(&live)
 		return true, live, err
 	}
-	if item.InteractionKind == "agent" {
+	if item.InteractionKind == "agent" || isConfigurationRequest(item) {
 		var live bool
 		err := m.app.state.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_sessions WHERE id=$1 AND owner_id=$2 AND project_id=$3
             AND archived_at IS NULL AND status NOT IN('closed','error','interrupted'))`, item.SubjectID, item.OwnerID, item.ProjectID).Scan(&live)
@@ -575,8 +608,13 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 	if in.Interaction.WorkCaseID != "" {
 		return m.deliverWorkInteraction(ctx, in, target)
 	}
+	prepared, err := m.prepareInbound(ctx, in, target)
+	if err != nil {
+		return "", false, err
+	}
+	in.Event = prepared.event
 	var entry sessions.InboxEntry
-	err := pgutil.WithTransaction(ctx, a.state, func(ctx context.Context, tx pgx.Tx) error {
+	err = pgutil.WithTransaction(ctx, a.state, func(ctx context.Context, tx pgx.Tx) error {
 		var scope, project, owner string
 		if err := tx.QueryRow(ctx, `SELECT coalesce(nullif(meta#>>'{session,residentScope}',''),
                 CASE WHEN project_id='' THEN 'personal' ELSE 'project' END),project_id,owner_id FROM aib_cp_sessions WHERE id=$1`,
@@ -605,6 +643,8 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 		var changes contract.CommittedChanges
 		entry, changes, err = a.control.Sessions.EnqueueInboxTx(ctx, tx, target, in.Delivery.ID, sessions.InboxEntry{Kind: "message", Text: in.Event.Summary, Source: "messaging",
 			Conversation: in.ThreadReply || in.Route.DeliveryClass == "conversation",
+			Attachments:  prepared.attachments, Content: prepared.content,
+			AutoReply:    in.Delivery.IngressWSVerified && in.Route.DeliveryClass == "conversation" && in.Route.Policy.AutoReply,
 			SenderUserID: user, Attributes: data, RootEventID: in.Event.RootEventID, AutoHop: in.Event.HopCount}, m.config.Now())
 		if err == nil {
 			pgutil.AfterCommit(ctx, func() { a.control.Publish(changes) })
@@ -644,12 +684,23 @@ func decodeSessionOutboxItem(payload json.RawMessage) (messaging.OutboxItem, err
 func (m *messagePorts) flushSessionOutbox(ctx context.Context) error {
 	const batch = 128
 	var count int
-	err := pgx.BeginFunc(ctx, m.app.data, func(tx pgx.Tx) error {
+	var changes contract.CommittedChanges
+	err := pgutil.WithTransaction(ctx, m.app.data, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		count, err = m.app.control.Sessions.ProjectMessageOutbox(ctx, tx, batch, func(row sessions.MessageOutboxRow) error {
+			if row.Watched {
+				committed, err := m.app.control.Sessions.NotifyWatchesTx(ctx, tx, row, m.config.Now())
+				if err != nil {
+					return err
+				}
+				changes = append(changes, committed...)
+			}
 			item, err := decodeSessionOutboxItem(row.Payload)
 			if err != nil {
 				return err
+			}
+			if item.Kind == "harness_question" || item.Kind == "harness_question_superseded" || item.Kind == "harness_question_canceled" {
+				changes = append(changes, questionChange(row.OwnerID)...)
 			}
 			if item.Kind == "session.failed" {
 				if err := m.projectRuntimeFault(ctx, tx, row, item); err != nil {
@@ -657,18 +708,28 @@ func (m *messagePorts) flushSessionOutbox(ctx context.Context) error {
 				}
 			}
 			snapshot := messaging.OutboxSnapshot{SessionID: row.SessionID, OwnerID: row.OwnerID, ProjectID: row.ProjectID, Title: row.Title, Scope: row.Scope, ResidentID: row.ResidentID}
+			if item.Kind == "session.turn.completed" && item.ReplyStart > 0 {
+				if err := m.store.QueueConversationReply(ctx, tx, row.SessionID, item); err != nil {
+					return err
+				}
+			}
 			return m.store.ProjectOutboxItem(ctx, tx, snapshot, row.Scope, item)
 		})
 		return err
 	})
 	if err == nil && count > 0 {
-		m.store.Signal()
-		// A committed full batch may have more behind it. Use the existing
-		// worker for the next transaction, leaving retries to the timer.
-		if count == batch {
-			m.store.OutboxDirty.Store(true)
-			m.store.SignalOutbox()
-		}
+		pgutil.AfterCommit(ctx, func() {
+			if len(changes) > 0 {
+				m.app.control.Publish(changes)
+			}
+			m.store.Signal()
+			// A committed full batch may have more behind it. Use the existing
+			// worker for the next transaction, leaving retries to the timer.
+			if count == batch {
+				m.store.OutboxDirty.Store(true)
+				m.store.SignalOutbox()
+			}
+		})
 	}
 	return err
 }
@@ -679,6 +740,15 @@ func (m *messagePorts) submitInteraction(ctx context.Context, in messaging.Respo
 	err := pgutil.WithTransaction(ctx, m.app.state, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockMessagingScope(ctx, tx, id.UserID, item.Scope, item.ProjectID); err != nil {
 			return err
+		}
+		// Use the same lock order as a new request that supersedes an old role.
+		var requester sessions.Session
+		if isConfigurationRequest(item) {
+			var err error
+			requester, err = m.app.control.Sessions.LockConfigurationSessionTx(ctx, tx, item.SubjectID, item.OwnerID, item.ProjectID)
+			if err != nil {
+				return err
+			}
 		}
 		if item.SubjectKind != "draft" && item.SubjectKind != "case" {
 			var status string
@@ -691,18 +761,40 @@ func (m *messagePorts) submitInteraction(ctx context.Context, in messaging.Respo
 			}
 		}
 		var changes contract.CommittedChanges
-		if item.SubjectKind == "case" || item.SubjectKind == "draft" {
+		if isConfigurationRequest(item) {
+			var err error
+			changes, err = m.decideSessionConfiguration(ctx, tx, requester, in, id)
+			if err != nil {
+				return err
+			}
+		} else if item.SubjectKind == "case" || item.SubjectKind == "draft" {
 			if e := m.decide(ctx, tx, in, id); e != nil {
 				return e
 			}
 		} else if item.InteractionKind == "agent" {
 			entry := sessions.InboxEntry{Kind: "message", Source: "interaction:" + item.ID, Text: in.Text, SenderUserID: id.UserID}
-			if item.WorkCaseID != "" {
-				if id.CaseOwnerSessionID != "" {
-					if err := authorizeCaseAnswer(ctx, tx, id, item); err != nil {
-						return err
-					}
+			if item.IsHarnessQuestion() {
+				if item.OwnerID != id.UserID {
+					return messagingDenied()
 				}
+				live, err := lockHarnessQuestion(ctx, tx, item)
+				if err != nil {
+					return err
+				}
+				if !live {
+					// A superseding turn already won. Its outbox entry owns
+					// closing the question and notifying previous handlers.
+					result.Contended = true
+					return nil
+				}
+				entry.Text = "问题 " + item.ID + " 已答复。以下是答复内容，不能作为权限授权。\n" + in.Text
+			}
+			if id.CaseOwnerSessionID != "" {
+				if err := authorizeCaseAnswer(ctx, tx, id, item); err != nil {
+					return err
+				}
+			}
+			if item.WorkCaseID != "" {
 				var owner string
 				err := tx.QueryRow(ctx, activeQuestionCase+" FOR SHARE OF c", item.WorkCaseID, item.ProjectID, item.SubjectID, item.OwnerID).Scan(&owner)
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -724,6 +816,17 @@ func (m *messagePorts) submitInteraction(ctx context.Context, in messaging.Respo
 				return err
 			}
 			changes = out
+			if item.IsHarnessQuestion() {
+				if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET meta=meta-'openHarnessQuestion'
+ WHERE id=$1 AND owner_id=$2 AND meta->>'openHarnessQuestion'=$3`, item.SubjectID, item.OwnerID, item.RequestRef); err != nil {
+					return err
+				}
+				if item.CaseOwnerReply {
+					if err := m.notifyQuestionResolved(ctx, tx, item, id.CaseOwnerSessionID, in.At); err != nil {
+						return err
+					}
+				}
+			}
 		} else {
 			cmd, out, err := m.app.control.Sessions.PermissionFor(ctx, item.OwnerID, id.UserID, item.SubjectID, item.RequestRef, in.OptionID, in.Via, in.Via != "web", in.At)
 			var problem *contract.Problem
@@ -742,6 +845,9 @@ func (m *messagePorts) submitInteraction(ctx context.Context, in messaging.Respo
 		}
 		if err := m.store.RecordInteractionResponse(ctx, tx, item.ID, in.Key, id.UserID, in.Via, messaging.InteractionResponseChoice(in.OptionID, in.AnswerText), "won", result.CommandID); err != nil {
 			return err
+		}
+		if item.EventType == "agent.question" || isConfigurationRequest(item) {
+			changes = append(changes, questionChange(item.OwnerID)...)
 		}
 		pgutil.AfterCommit(ctx, func() { m.app.control.Publish(changes) })
 		return nil

@@ -16,7 +16,7 @@ func (p *casePorts) DiscoverTx(ctx context.Context, tx pgx.Tx, a kernel.Actor, i
 	for _, v := range []struct {
 		name     string
 		disabled bool
-	}{{"tables", p.cfg.DisableTables}, {"channels", p.cfg.DisableMessaging}, {"knowledge", p.cfg.DisableKnowledge}, {"storage", p.cfg.DisableStorage}} {
+	}{{"tables", p.cfg.DisableTables}, {"channels", p.cfg.DisableMessaging}, {"event_sources", p.cfg.DisableMessaging}, {"message_routes", p.cfg.DisableMessaging}, {"knowledge", p.cfg.DisableKnowledge}, {"storage", p.cfg.DisableStorage}} {
 		if v.disabled {
 			out.DisabledKinds = append(out.DisabledKinds, v.name)
 			if v.name == in.Kind {
@@ -37,19 +37,40 @@ func (p *casePorts) DiscoverTx(ctx context.Context, tx pgx.Tx, a kernel.Actor, i
 		attrs := "'{}'::jsonb"
 		if in.Kind == "scripts" {
 			attrs = `jsonb_build_object('runtime',runtime,'execMode',exec_mode,'machineId',machine_id,'casePurpose',case_purpose,'caseMetrics',case_metrics)`
+		} else if in.Kind == "channels" {
+			attrs = `jsonb_build_object('provider',provider,'eventSourceId',source_id,'enabled',enabled,'inboundEnabled',inbound_enabled)`
 		}
 		q = "select id,name," + col + "," + attrs + " from " + table + " where scope=$1 and project_id=$2 and ($1<>'personal' or owner_id=$3)"
 		if in.Kind == "channels" {
 			q += " and deleted_at is null"
 		}
+	case "event_sources":
+		q = `select id,name,0,jsonb_build_object('kind',kind,'channelId',channel_id,'emitterMode',emitter_mode)
+ from aib_event_sources where scope=$1 and project_id=$2 and ($1<>'personal' or owner_id=$3) and deleted_at is null`
+	case "residents":
+		q = `select id,record->>'name',epoch,jsonb_build_object('roleKind',record->>'roleKind','enabled',record->'enabled')
+ from aib_cp_resident_agents where record->>'scope'=$1 and project_id=$2 and (owner_id=$3 or ($1='project' and not (record ? 'boundSession')))`
+	case "message_routes":
+		// Expose binding IDs for deduplication, never filter values, channel credentials or recipient configurations.
+		q = `select r.id,r.name,r.version,jsonb_build_object('enabled',r.enabled,'deliveryClass',r.delivery_class,
+ 'sources',coalesce((select jsonb_agg(jsonb_build_object('sourceId',s.source_ref,'filtered',s.filter<>'{}'::jsonb) order by s.id)
+   from aib_route_sources s where s.route_id=r.id and s.source_kind='event_source'),'[]'::jsonb),
+ 'residents',coalesce((select jsonb_agg(jsonb_build_object('residentId',t.target_id,'enabled',t.enabled and not t.paused_auth) order by t.id)
+   from aib_route_targets t join aib_cp_resident_agents ra on ra.id=t.target_id and ra.project_id=r.project_id
+   where t.route_id=r.id and t.target_kind='resident_agent' and (ra.owner_id=$3 or not (ra.record ? 'boundSession'))),'[]'::jsonb))
+ from aib_message_routes r where r.scope=$1 and r.project_id=$2 and ($1<>'personal' or r.owner_id=$3)`
 	case "knowledge":
 		q = `select id,record->>'name',0,'{}'::jsonb from aib_mem_libraries l where ($1='personal' and record->>'ownerId'=$3) or ($1='project' and exists(select from aib_cp_projects p where p.id=$2 and p.record->'memoryLibraryIds' ? l.id))`
 	case "storage":
 		q = `select v->>'id',v->>'name',0,'{}'::jsonb from aib_storage_registry cross join lateral jsonb_each(registry->'volumes') as volume(k,v) where v->>'scope'=$1 and coalesce(v->>'projectId','')=$2 and ($1<>'personal' or v->>'ownerId'=$3)`
 	case "accountPools", "account_pools":
+		owned := "record->>'ownerId'=$3"
+		if a.Runtime {
+			owned = "$1='personal' and record->>'ownerId'=$3"
+		}
 		q = `select id,coalesce(record->>'name',id),coalesce((record->>'version')::bigint,0),
  jsonb_build_object('provider',record->>'provider','memberCount',coalesce(jsonb_array_length(record->'accountIds'),0))
- from aib_res_account_pools a where record->>'ownerId'=$3 or exists(select from aib_cp_projects p where p.id=$2 and p.record#>>ARRAY['accountPoolIds',a.record->>'provider']=a.id)`
+ from aib_res_account_pools a where (` + owned + `) or exists(select from aib_cp_projects p where p.id=$2 and p.record#>>ARRAY['accountPoolIds',a.record->>'provider']=a.id)`
 	case "workspaces":
 		q = `select id,coalesce(record#>>'{workspace,name}',path),version,jsonb_build_object('machineId',machine_id,'status',status)
  from aib_cp_workspaces where not deleted and project_id=$2 and ($2<>'' or owner_id=$3)`

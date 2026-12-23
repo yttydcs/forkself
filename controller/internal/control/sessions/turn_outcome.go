@@ -83,7 +83,7 @@ func settlePendingOutcome(ctx context.Context, tx pgx.Tx, s *Session, pending pe
 	if ack.OK {
 		accepted := *s
 		accepted.ActiveWorkCaseID = pending.CaseID
-		return nil, queueAcceptedTurn(ctx, tx, accepted, pending.Key, now)
+		return nil, queueAcceptedTurn(ctx, tx, accepted, pending.Key, pending.Details, now)
 	}
 	if s.Status != "idle" || s.ArchivedAt != nil || uncertainOrCanceled(ack.Error) {
 		return nil, nil
@@ -116,9 +116,10 @@ func failedIdleEvent(hibernated bool) contract.IncomingEvent {
 }
 
 type pendingOutcome struct {
-	CaseID string
-	Key    string
-	Failed bool
+	CaseID  string
+	Key     string
+	Failed  bool
+	Details map[string]any
 }
 
 // Both plain and failed idle can precede the final diagnostic and ACK.
@@ -146,12 +147,12 @@ func queueTurnOutcome(ctx context.Context, tx pgx.Tx, s Session, pending pending
 	if result != nil && !result.OK {
 		return nil
 	}
-	return queueAcceptedTurn(ctx, tx, s, pending.Key, now)
+	return queueAcceptedTurn(ctx, tx, s, pending.Key, pending.Details, now)
 }
 
 // A successful transport receipt alone does not turn a final failed tool
 // into an assignment delivery. Match only the original, uninterrupted turn.
-func queueAcceptedTurn(ctx context.Context, tx pgx.Tx, s Session, key string, now time.Time) error {
+func queueAcceptedTurn(ctx context.Context, tx pgx.Tx, s Session, key string, details map[string]any, now time.Time) error {
 	if s.ActiveWorkCaseID != "" && s.LastResultSeq > 0 {
 		var toolFailed bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_session_events result
@@ -174,7 +175,7 @@ func queueAcceptedTurn(ctx context.Context, tx pgx.Tx, s Session, key string, no
 			return queueFailedTurn(ctx, tx, s, key, "", now)
 		}
 	}
-	return queueMessageChange(ctx, tx, s, key, "session.turn.completed", map[string]any{"title": "Session turn completed"}, now)
+	return queueMessageChange(ctx, tx, s, key, "session.turn.completed", details, now)
 }
 
 func queueFailedTurn(ctx context.Context, tx pgx.Tx, s Session, key, commandID string, now time.Time) error {

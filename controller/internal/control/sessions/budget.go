@@ -218,8 +218,8 @@ func (r *Repository) ClearWorkInboxTx(ctx context.Context, tx pgx.Tx, caseID str
 	// Dispatch locks the session before binding inbox rows, so cleanup must
 	// take the same order even when a session has several queued Cases.
 	if _, err := tx.Exec(ctx, `SELECT s.id FROM aib_cp_sessions s
- WHERE s.work_case_id=$1 AND s.status='opening' AND s.parent_session_id IS NOT NULL
- AND (s.meta->>'hibernated')::boolean AND EXISTS (
+ WHERE s.work_case_id=$1 AND (s.meta @> '{"recoveryAttempt":true}' OR
+   (s.status='opening' AND s.parent_session_id IS NOT NULL AND (s.meta->>'hibernated')::boolean)) AND EXISTS (
  SELECT FROM aib_cp_session_inbox i WHERE i.session_id=s.id AND i.command_id IS NULL
  AND i.record->>'source'='work_case' AND i.record#>>'{attributes,workCaseId}'=$1
  ) ORDER BY s.id FOR UPDATE`, caseID); err != nil {
@@ -227,11 +227,15 @@ func (r *Repository) ClearWorkInboxTx(ctx context.Context, tx pgx.Tx, caseID str
 	}
 	_, err := tx.Exec(ctx, `WITH retired AS (
  DELETE FROM aib_cp_session_inbox WHERE command_id IS NULL
- AND record->>'source'='work_case' AND record#>>'{attributes,workCaseId}'=$1 RETURNING session_id
+ AND record->>'source'='work_case' AND record#>>'{attributes,workCaseId}'=$1 RETURNING session_id,record->>'kind' AS kind
  )
- UPDATE aib_cp_sessions SET status='closed',version=version+1,updated_at=now(),
- meta=jsonb_set(meta,'{hibernated}','false') WHERE work_case_id=$1 AND status='opening'
- AND parent_session_id IS NOT NULL AND (meta->>'hibernated')::boolean AND id IN (SELECT session_id FROM retired)`, caseID)
+ UPDATE aib_cp_sessions SET version=version+1,updated_at=now(),
+ status=CASE WHEN status='opening' AND (meta->>'hibernated')::boolean THEN 'closed' ELSE status END,
+ meta=meta || '{"workIntent":"stop","recoveryAttempt":false}'::jsonb
+    || CASE WHEN status='opening' THEN '{"hibernated":false}'::jsonb ELSE '{}'::jsonb END
+ WHERE work_case_id=$1 AND (
+    (status='opening' AND parent_session_id IS NOT NULL AND (meta->>'hibernated')::boolean AND id IN (SELECT session_id FROM retired))
+    OR (meta @> '{"recoveryAttempt":true}' AND id IN (SELECT session_id FROM retired WHERE kind='node_recovery')))`, caseID)
 	return err
 }
 
@@ -281,8 +285,8 @@ func admitTurn(ctx context.Context, tx pgx.Tx, c Command) error {
 		work, background = "", c.Type == "open" && automated
 		if c.envelope != "" || c.Type == "open" {
 			// A wake must charge the very same Case as the pending inbox turn.
-			err = tx.QueryRow(ctx, `SELECT work_id,background FROM aib_cp_inbox_schedule
-    WHERE session_id=$1 AND ($2='' OR id=$2) ORDER BY (reason<>''),priority,ord LIMIT 1`, c.SessionID, c.envelope).Scan(&work, &background)
+			err = tx.QueryRow(ctx, `SELECT q.work_id,q.background FROM aib_cp_inbox_schedule q JOIN aib_cp_session_inbox i USING(session_id,id)
+    WHERE q.session_id=$1 AND ($2='' OR q.id=$2) ORDER BY (i.record->>'kind' IS DISTINCT FROM 'node_recovery'),(q.reason<>''),q.priority,q.ord LIMIT 1`, c.SessionID, c.envelope).Scan(&work, &background)
 			if err != nil && (!errors.Is(err, pgx.ErrNoRows) || c.envelope != "") {
 				return missingRow(err)
 			}

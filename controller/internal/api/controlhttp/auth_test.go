@@ -28,3 +28,16 @@ func TestBrowserOriginAndTransport(t *testing.T) {
 		t.Fatal("allowed remote relay over cleartext beyond loopback")
 	}
 }
+
+func TestBrowserDeviceLabels(t *testing.T) {
+	for agent, label := range map[string]string{
+		"Windows NT 10.0 Chrome/136 Safari/1 Edg/136": "Edge · Windows",
+		"Linux Android 15 Chrome/132 Safari/1":        "Chrome · Android",
+		"iPhone like Mac OS X Version/17 Safari/605":  "Safari · iPhone",
+		"private detail": "未知设备",
+	} {
+		if got := browserDeviceName(agent); got != label {
+			t.Errorf("expected %q, got %q", label, got)
+		}
+	}
+}

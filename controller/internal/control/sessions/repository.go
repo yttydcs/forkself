@@ -55,6 +55,8 @@ type ContextUsage struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
+const maxTitleBytes = 256
+
 type Details struct {
 	AccountFailureHold    bool   `json:"accountFailureHold,omitempty"`
 	AutomationTargetScope string `json:"automationTargetScope,omitempty"`
@@ -126,10 +128,20 @@ type Session struct {
 	Hibernated           bool   `json:"-"`
 	closeFailed          bool
 	turnStarted          bool
+	ConversationStart    int64 `json:"-"`
+	autoReply            bool
+	pendingQuestion      *harnessQuestion
+	openHarnessQuestion  string
+	WorkIntent           string `json:"workIntent,omitempty"`
+	recoveryAttempt      bool
 	AllowNativeIDReset   bool   `json:"-"`
 	ExpectedWorktreePath string `json:"-"`
 	NeedsArchiveRestore  bool   `json:"-"`
 	PortableThrough      int64  `json:"-"`
+}
+
+func (s Session) AutoRepliesTo(sequence int64) bool {
+	return s.autoReply && sequence > 0 && s.ConversationStart == sequence && (s.Status == "running" || s.Status == "waiting_permission")
 }
 
 func (s Session) execution() Instance {
@@ -141,15 +153,22 @@ func (s Session) execution() Instance {
 }
 
 type sessionMeta struct {
+	WorkIntent           string    `json:"workIntent"`
+	RecoveryAttempt      bool      `json:"recoveryAttempt"`
 	CloseFailed          bool      `json:"closeFailed,omitempty"`
 	AutomationScopes     *[]string `json:"automationScopes,omitempty"`
 	Session              Details   `json:"session"`
 	Hibernated           bool      `json:"hibernated"`
 	TurnStarted          bool      `json:"turnStarted"`
+	ConversationStart    int64     `json:"conversationStart,omitempty"`
+	AutoReply            bool      `json:"autoReply,omitempty"`
 	AllowNativeIDReset   bool      `json:"allowNativeIdReset"`
 	ExpectedWorktreePath string    `json:"expectedWorktreePath,omitempty"`
 	NeedsArchiveRestore  bool      `json:"needsArchiveRestore"`
 	PortableThrough      int64     `json:"portableThrough,omitempty"`
+
+	PendingQuestion     *harnessQuestion `json:"pendingHarnessQuestion,omitempty"`
+	OpenHarnessQuestion string           `json:"openHarnessQuestion,omitempty"`
 }
 
 const sessionColumns = `id,owner_id,project_id,machine_id,harness_id,workspace_id,coalesce(parent_session_id,''),coalesce(resident_id,''),
@@ -165,6 +184,15 @@ func scanSession(row pgx.Row) (Session, error) {
 	s.Details, s.Hibernated, s.AllowNativeIDReset, s.NeedsArchiveRestore = meta.Session, meta.Hibernated, meta.AllowNativeIDReset, meta.NeedsArchiveRestore
 	s.closeFailed = meta.CloseFailed
 	s.turnStarted = meta.TurnStarted
+	s.ConversationStart, s.autoReply = meta.ConversationStart, meta.AutoReply
+	s.pendingQuestion, s.openHarnessQuestion = meta.PendingQuestion, meta.OpenHarnessQuestion
+	s.WorkIntent, s.recoveryAttempt = meta.WorkIntent, meta.RecoveryAttempt
+	if s.WorkIntent == "" {
+		s.WorkIntent = intentWait
+	}
+	if terminal(s.Status) || s.Status == "closing" || s.ArchivedAt != nil {
+		s.WorkIntent = intentStop
+	}
 	s.PlatformArchived = s.ArchiveUpdatedAt != nil
 	s.ExpectedWorktreePath, s.PortableThrough = meta.ExpectedWorktreePath, meta.PortableThrough
 	s.AutomationScopes = meta.AutomationScopes
@@ -183,14 +211,40 @@ func readSession(ctx context.Context, db pgutil.DB, id string, lock bool) (Sessi
 
 func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error {
 	meta := sessionMeta{AutomationScopes: s.Details.AutomationScopes, Session: s.Details, Hibernated: s.Hibernated, AllowNativeIDReset: s.AllowNativeIDReset, NeedsArchiveRestore: s.NeedsArchiveRestore, PortableThrough: s.PortableThrough, ExpectedWorktreePath: s.ExpectedWorktreePath}
+	meta.WorkIntent, meta.RecoveryAttempt = s.WorkIntent, s.recoveryAttempt
+	if terminal(s.Status) || s.Status == "closing" || s.ArchivedAt != nil {
+		meta.WorkIntent, meta.RecoveryAttempt = intentStop, false
+		if s.recoveryAttempt {
+			if err := removePendingRecovery(ctx, tx, s.ID); err != nil {
+				return err
+			}
+		}
+	}
 	meta.CloseFailed = s.closeFailed
+	if s.Status == "running" || s.Status == "waiting_permission" {
+		meta.ConversationStart, meta.AutoReply = s.ConversationStart, s.autoReply
+	}
 	meta.TurnStarted = s.turnStarted && (s.Status == "running" || s.Status == "waiting_permission")
+	if meta.TurnStarted && s.Status == "running" {
+		meta.PendingQuestion = s.pendingQuestion
+	}
+	if !terminal(s.Status) && s.ArchivedAt == nil {
+		meta.OpenHarnessQuestion = s.openHarnessQuestion
+	} else if s.openHarnessQuestion != "" {
+		// Some exits (including failed command recovery) have no Node
+		// status event. Close only the request from this execution.
+		if err := queueMessageChange(ctx, tx, s, "cancel_"+s.openHarnessQuestion, "harness_question_canceled",
+			map[string]any{"requestId": s.openHarnessQuestion}, now); err != nil {
+			return err
+		}
+	}
 	if s.ArchivedAt != nil || terminal(s.Status) || s.Hibernated {
 		if err := clearDeviceGrants(ctx, tx, s.ID); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET status=$2,last_seq=$3,last_result_seq=$4,meta=meta || $5::jsonb
+	_, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET status=$2,last_seq=$3,last_result_seq=$4,
+        meta=(CASE WHEN harness_id='antigravity' THEN meta - 'pendingHarnessQuestion' - 'openHarnessQuestion' ELSE meta END) || $5::jsonb
         || jsonb_build_object('session',$5::jsonb->'session' || jsonb_build_object('archiveUpdatedAt',$6::timestamptz)),
         archive_updated_at=$6,archived_at=$7,version=version+1,updated_at=$8,execution_epoch=$9,
         runtime_token_hash=CASE WHEN $2 IN ('closed','error','interrupted') THEN NULL ELSE runtime_token_hash END WHERE id=$1`,
@@ -220,7 +274,7 @@ func (r *Repository) StartTx(ctx context.Context, tx pgx.Tx, in Start, now time.
 	}
 	if !contract.EntityID(in.ID).Valid() || !contract.EntityID(in.OwnerID).Valid() ||
 		!contract.EntityID(in.HarnessID).Valid() || !contract.EntityID(in.MachineID).Valid() ||
-		len(in.Details.Title) > 256 || len(in.Details.Cwd) > 4096 ||
+		len(in.Details.Title) > maxTitleBytes || len(in.Details.Cwd) > 4096 ||
 		in.Details.Worktree && in.ExpectedWorktreePath == "" {
 		return Session{}, nil, invalid("Invalid session identity, title or directory.")
 	}
@@ -304,7 +358,7 @@ func insertSession(ctx context.Context, tx pgx.Tx, in Start, now time.Time) (Ses
 	if in.Target.MachineID != in.MachineID {
 		worker = in.Target.MachineID
 	}
-	meta := sessionMeta{AutomationScopes: in.Details.AutomationScopes, Session: in.Details, ExpectedWorktreePath: in.ExpectedWorktreePath}
+	meta := sessionMeta{WorkIntent: intentWait, AutomationScopes: in.Details.AutomationScopes, Session: in.Details, ExpectedWorktreePath: in.ExpectedWorktreePath}
 	return scanSession(tx.QueryRow(ctx, `INSERT INTO aib_cp_sessions(id,owner_id,project_id,machine_id,harness_id,workspace_id,parent_session_id,
         resident_id,resident_epoch,status,instance_id,worker_machine_id,meta,updated_at,handoff_from_session_id)
         VALUES($1,$2,$3,$4,$5,$6,nullif($7,''),nullif($8,''),$9,'opening',$10,nullif($11,''),$12,$13,nullif($14,''))

@@ -210,7 +210,12 @@ func (s *Store) AdvanceScripts(ctx context.Context, rt Runtime) error {
 		dispatched := false
 		err := pgx.BeginFunc(ctx, d.pg, func(tx pgx.Tx) error {
 			var capacity int
-			err := tx.QueryRow(ctx, `SELECT (record#>>'{machine,capacity}')::integer FROM aib_cp_machines WHERE id=$1 AND instance_id=$2 AND NOT revoked FOR UPDATE`, worker.ID, worker.Instance).Scan(&capacity)
+			// Case bindings bypass Pick, and an update can start after selection.
+			// Serialize dispatch with the same machine lock as update admission.
+			err := tx.QueryRow(ctx, `SELECT (record#>>'{machine,capacity}')::integer FROM aib_cp_machines
+				WHERE id=$1 AND instance_id=$2 AND NOT revoked
+				AND coalesce(record#>>'{machine,updateStatus}','') NOT IN ('pending','downloading','restarting')
+				FOR UPDATE`, worker.ID, worker.Instance).Scan(&capacity)
 			if err == pgx.ErrNoRows {
 				return nil
 			}

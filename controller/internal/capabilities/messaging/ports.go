@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 	"sync"
+	"time"
 )
 
 type Control struct {
@@ -23,6 +24,7 @@ type Control struct {
 	StrictDecode        func([]byte, any) error
 	ValidUUID           func(string) bool
 	AuthFence           *sync.RWMutex
+	DeliverReply        func(context.Context, EventDelivery) (string, bool, error)
 	DeliverSession      func(context.Context, DeliveryInput, func()) (string, bool, error)
 	DeliverProtocol     func(context.Context, DeliveryInput) (string, bool, error)
 	DeliverCase         func(context.Context, EventDelivery, PlatformEvent, EventSource) (string, bool, error)
@@ -32,21 +34,24 @@ type Control struct {
 	ChannelContext      func(string, MessageInteraction) ChannelContext
 	ReleaseInboxReceipt func(EventDelivery, string)
 
-	ReconcileCaseRequests func(context.Context) error
-	FlushResidentChanges  func(context.Context) error
-	FlushInboxes          func(context.Context) error
-	OutboxSnapshot        func() []OutboxSnapshot
-	AcknowledgeOutbox     func(map[string]map[string]bool) error
-	ChannelProofAllowed   func(string, MessageChannel) bool
-	SiteAdmin             func(string) bool
-	SiteAdmins            func() []string
-	WriteBack             func(context.Context, MessageBatchRun, MessageWorkItem) error
-	Script                func(context.Context, pgutil.DB, string, bool) (Script, error)
-	ScriptAuthorized      func(string, Script) bool
-	CancelScripts         func(context.Context, pgx.Tx, []string) error
-	WakeScripts           func()
-	ScriptOutcome         func(context.Context, string) (string, string, error)
-	ScriptStdout          func(context.Context, string, int, int) (string, error)
+	ReconcileCaseRequests    func(context.Context) error
+	HandleParentQuestion     func(context.Context, pgx.Tx, MessageInteraction) (bool, error)
+	HandleQuestionSuperseded func(context.Context, pgx.Tx, MessageInteraction, time.Time) error
+	QuestionChanged          func(string)
+	FlushResidentChanges     func(context.Context) error
+	FlushInboxes             func(context.Context) error
+	OutboxSnapshot           func() []OutboxSnapshot
+	AcknowledgeOutbox        func(map[string]map[string]bool) error
+	ChannelProofAllowed      func(string, MessageChannel) bool
+	SiteAdmin                func(string) bool
+	SiteAdmins               func() []string
+	WriteBack                func(context.Context, MessageBatchRun, MessageWorkItem) error
+	Script                   func(context.Context, pgutil.DB, string, bool) (Script, error)
+	ScriptAuthorized         func(string, Script) bool
+	CancelScripts            func(context.Context, pgx.Tx, []string) error
+	WakeScripts              func()
+	ScriptOutcome            func(context.Context, string) (string, string, error)
+	ScriptStdout             func(context.Context, string, int, int) (string, error)
 }
 
 type Script struct {

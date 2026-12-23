@@ -97,6 +97,11 @@ func (r *Repository) FinishAccountSwitchTx(ctx context.Context, tx pgx.Tx, opera
 		return nil, err
 	}
 	if status != "succeeded" {
+		if status == "failed" && terminal(s.Status) {
+			if err := queueWatchStop(ctx, tx, s, newID("evt_"), now); err != nil {
+				return nil, err
+			}
+		}
 		return sessionChanges(s), nil
 	}
 	s.Status, s.Hibernated, s.Error = "opening", false, ""

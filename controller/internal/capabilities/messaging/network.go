@@ -91,19 +91,26 @@ func channelProviderError() error {
 }
 
 func (s *Store) SendChannel(ctx context.Context, c MessageChannel, in ChannelMessage, delivery string) (string, error) {
+	return s.sendChannel(ctx, c, in, delivery, "", nil)
+}
+
+func (s *Store) sendChannel(ctx context.Context, c MessageChannel, in ChannelMessage, delivery, id string, parts []replyPart) (string, error) {
 	if !c.Enabled || !c.OutboundEnabled {
 		return "", Forbidden()
 	}
-	if strings.TrimSpace(in.Text) == "" && len(in.Payload) == 0 {
+	if strings.TrimSpace(in.Text) == "" && len(in.Payload) == 0 && len(parts) == 0 {
 		return "", invalid("Provide message text or a JSON payload.")
 	}
 	cfg, err := s.ChannelConfiguration(c)
 	if err != nil {
 		return "", err
 	}
-	id, err := newID("send_")
-	if err != nil {
-		return "", err
+	reserved := id != ""
+	if id == "" {
+		id, err = newID("send_")
+		if err != nil {
+			return "", err
+		}
 	}
 	db := s.Pool
 	if delivery != "" {
@@ -131,7 +138,13 @@ func (s *Store) SendChannel(ctx context.Context, c MessageChannel, in ChannelMes
 			return "", err
 		}
 	}
-	messageID, sendErr := s.channelSendProvider(ctx, c, cfg, in, id)
+	var messageID string
+	var sendErr error
+	if len(parts) > 0 {
+		messageID, sendErr = s.sendFeishuReply(ctx, cfg, in, id, parts)
+	} else {
+		messageID, sendErr = s.channelSendProvider(ctx, c, cfg, in, id)
+	}
 	now := s.now()
 	if sendErr != nil {
 		messageID = ""
@@ -148,6 +161,13 @@ func (s *Store) SendChannel(ctx context.Context, c MessageChannel, in ChannelMes
 	patch := map[string]any{"lastSentAt": now, "lastError": ""}
 	if sendErr != nil {
 		status, errorText = "failed", sendErr.Error()
+		var api *apiError
+		if reserved && c.Provider == "feishu" && errors.As(sendErr, &api) && api.Code == "FEISHU_SEND_FAILED" {
+			// The provider may have accepted the request before the connection
+			// failed. Keep this reservation until its outcome is known.
+			status, errorText = "unknown", "No confirmation was received from Feishu."
+			sendErr = problem(502, "CHANNEL_SEND_UNCONFIRMED", errorText)
+		}
 		patch = map[string]any{"lastError": errorText}
 	}
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -232,6 +252,10 @@ func (s *Store) channelSendProvider(ctx context.Context, c MessageChannel, cfg C
 }
 
 func (s *Store) SendFeishu(ctx context.Context, cfg ChannelConfig, in ChannelMessage, id string) (string, error) {
+	return s.sendFeishu(ctx, cfg, in, id, "")
+}
+
+func (s *Store) sendFeishu(ctx context.Context, cfg ChannelConfig, in ChannelMessage, id, token string) (string, error) {
 	d := s
 	const origin = "https://open.feishu.cn"
 	var payload map[string]json.RawMessage
@@ -301,9 +325,12 @@ func (s *Store) SendFeishu(ctx context.Context, cfg ChannelConfig, in ChannelMes
 		body["content"] = value
 	}
 
-	token, err := s.FeishuTenantToken(ctx, cfg)
-	if err != nil {
-		return "", err
+	if token == "" {
+		var err error
+		token, err = s.FeishuTenantToken(ctx, cfg)
+		if err != nil {
+			return "", err
+		}
 	}
 	raw, err := d.PostChannelJSON(ctx, endpoint, map[string]string{"Authorization": "Bearer " + token}, body)
 	var result struct {

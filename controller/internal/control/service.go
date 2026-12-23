@@ -84,6 +84,13 @@ func (s *Service) RevokeMachine(ctx context.Context, owner, machine string, now 
 
 // RecoverInstances may also be called by startup with an empty machine filter.
 func (s *Service) RecoverInstances(ctx context.Context, machine string, now time.Time) error {
+	if machine == "" {
+		changes, err := s.Fleet.ExpireNodeUpdates(ctx, now)
+		if err != nil {
+			return err
+		}
+		s.publishAfter(ctx, changes)
+	}
 	rows, err := s.pool.Query(ctx, `SELECT machine_id,instance_id FROM aib_cp_instance_recovery
         WHERE recovered_at IS NULL AND ($1='' OR machine_id=$1) ORDER BY retired_at,machine_id,instance_id`, machine)
 	if err != nil {
@@ -244,6 +251,15 @@ func (s *Service) RevokeBrowser(ctx context.Context, p identity.Principal) error
 		return err
 	}
 	pgutil.AfterCommit(ctx, func() { s.Stream.RevokeCredential(p.CredentialID()) })
+	return nil
+}
+
+func (s *Service) RevokeOtherBrowser(ctx context.Context, p identity.Principal, id string, now time.Time) error {
+	key, err := s.Identity.RevokeOtherBrowser(ctx, p, id, now)
+	if err != nil {
+		return err
+	}
+	pgutil.AfterCommit(ctx, func() { s.Stream.RevokeCredential(key) })
 	return nil
 }
 

@@ -213,11 +213,11 @@ func (h *Handler) registerProjects(r api.Registrar) {
 		project, err := ids.Project(req.Context(), a.Principal, id, h.now())
 		return 200, map[string]any{"ok": true, "project": project}, err
 	})
-	h.account(r, "GET /api/v1/system-settings", Account, false, func(req *http.Request, _ Actor, _ []byte) (int, any, error) {
+	h.platformAccount(r, "GET /api/v1/system-settings", Account, false, settingsCapability, func(req *http.Request, _ runtimeActor, _ []byte) (int, any, error) {
 		settings, err := ids.Settings(req.Context())
 		return 200, map[string]any{"settings": settings}, err
 	})
-	h.account(r, "PUT /api/v1/system-settings", SiteAdmin, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
+	h.platformAccount(r, "PUT /api/v1/system-settings", SiteAdmin, true, settingsCapability, func(req *http.Request, a runtimeActor, raw []byte) (int, any, error) {
 		var in struct {
 			ExpectedVersion int64           `json:"expectedVersion"`
 			NodeUpdate      json.RawMessage `json:"nodeUpdate"`
@@ -232,7 +232,13 @@ func (h *Handler) registerProjects(r api.Registrar) {
 		if err = decode(in.NodeUpdate, &current.NodeUpdate); err != nil {
 			return 0, nil, err
 		}
-		settings, err := ids.UpdateSettings(req.Context(), a.Principal, in.ExpectedVersion, current.NodeUpdate, h.now())
+		var settings identity.SystemSettings
+		if a.secret != "" {
+			tx := pgutil.CurrentTransaction(req.Context(), h.mutation.Pool)
+			settings, err = ids.UpdateRuntimeSettingsTx(req.Context(), tx, a.source.OwnerID, in.ExpectedVersion, current.NodeUpdate, h.now())
+		} else {
+			settings, err = ids.UpdateSettings(req.Context(), a.account.Principal, in.ExpectedVersion, current.NodeUpdate, h.now())
+		}
 		return 200, map[string]any{"settings": settings}, err
 	})
 }

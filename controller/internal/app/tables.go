@@ -6,6 +6,7 @@ import (
 
 	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
+	"github.com/yttydcs/forkself/controller/internal/api/stream"
 	"github.com/yttydcs/forkself/controller/internal/api/tableshttp"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
 	"github.com/yttydcs/forkself/controller/internal/contract"
@@ -84,17 +85,25 @@ func (a *App) tables(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Han
 	}
 	table := tableshttp.NewHandler(db, tableshttp.Control{
 		RuntimeActor: a.runtimeTableActor,
-		Actor: func(r *http.Request) (tables.Actor, error) {
+		Actor: func(r *http.Request) (tables.Actor, tableshttp.WatchBrowser, error) {
 			actor, token, err := modulePAT(r, h, "tables")
 			if err != nil {
-				return tables.Actor{}, err
+				return tables.Actor{}, nil, err
 			}
 			roles, err := a.roles(r.Context(), actor.Principal.UserID)
 			out := tables.Actor{UserID: actor.Principal.UserID, Roles: roles, SystemAccess: actor.SiteAdmin}
 			if actor.PAT {
 				out.Token = &tables.TokenScope{Mode: token.Mode, AllScopes: token.AllScopes, IncludeGlobal: token.IncludeGlobal, AllowDelete: token.AllowDelete, ProjectIDs: token.ProjectIDs}
+				return out, nil, err
 			}
-			return out, err
+			watch := func(ctx context.Context) (context.Context, context.CancelFunc, error) {
+				viewer := stream.Actor{UserID: out.UserID, CredentialID: actor.Principal.CredentialID()}
+				return a.control.Stream.WatchCredential(ctx, viewer, func(ctx context.Context) (stream.Actor, error) {
+					login, err := a.control.Identity.Browser(ctx, actor.Token, c.Now())
+					return stream.Actor{UserID: login.UserID, CredentialID: login.Key, ExpiresAt: login.ExpiresAt}, err
+				})
+			}
+			return out, watch, err
 		},
 		Browser: func(r *http.Request) error { return h.BrowserRequest(r, false, false) },
 		Origin:  func(r *http.Request) bool { return h.AllowsOrigin(r, r.Header.Get("Origin")) },

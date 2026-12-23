@@ -64,31 +64,7 @@ func (h *Handler) registerRuntime(r api.Registrar) {
 		projects, err := h.Control.Identity.Projects(req.Context(), a.account.Principal.UserID)
 		respond(w, 200, map[string]any{"projects": projects, "memoryScopes": []string{"global"}}, err)
 	})
-	r.HandleHTTP("GET /api/v1/runtime/sessions/{id}/read", func(w http.ResponseWriter, req *http.Request) {
-		a, err := h.runtimeActor(req)
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id := req.PathValue("id")
-		verify := h.runtimeViewer(a, id, req.Header.Get("X-Share-View-Token"))
-		if view := req.URL.Query().Get("view"); view != "" && view != "events" {
-			api.WriteError(w, invalid("Use the events view for a paginated runtime read."))
-			return
-		}
-		value, err := h.Control.Sessions.View(req.Context(), verify, id, h.now())
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		after, err := queryInt(req, "after", 0)
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		page, err := h.Control.Sessions.Events(req.Context(), verify, id, after, 200, h.now())
-		respond(w, 200, map[string]any{"session": value, "view": "events", "events": page.Events, "nextSequence": page.NextSequence}, err)
-	})
+	r.HandleHTTP("GET /api/v1/runtime/sessions/{id}/read", h.runtimeRead)
 	r.Handle("POST /api/v1/runtime/sessions/{id}/wait", controlJSON, h.runtimeWait)
 	for _, action := range []string{"send", "answer", "cancel", "watch"} {
 		r.Handle("POST /api/v1/runtime/sessions/{id}/"+action, controlJSON, h.runtimeAction(action))
@@ -97,7 +73,7 @@ func (h *Handler) registerRuntime(r api.Registrar) {
 	r.Handle("PUT /api/v1/sessions/{id}/inbox/order", controlJSON, h.inboxHTTP)
 	r.Handle("POST /api/v1/sessions/{id}/inbox/{envelopeId}/steer", controlJSON, h.inboxHTTP)
 	h.account(r, "DELETE /api/v1/sessions/{id}/inbox/{envelopeId}", SessionOwner, true, func(req *http.Request, a Actor, _ []byte) (int, any, error) {
-		err := h.Control.Sessions.RemoveInbox(req.Context(), a.Principal.UserID, req.PathValue("id"), req.PathValue("envelopeId"))
+		err := h.Control.Sessions.RemoveInbox(req.Context(), a.Principal.UserID, req.PathValue("id"), req.PathValue("envelopeId"), h.now())
 		if err == nil {
 			h.changed(req, "session", req.PathValue("id"))
 		}
@@ -198,7 +174,8 @@ func (h *Handler) runtimeAction(action string) func(http.ResponseWriter, *http.R
 				if _, err := repo.OwnedTx(ctx, tr, user, in.NotifySessionID); err != nil {
 					return 0, nil, err
 				}
-				return 200, map[string]bool{"ok": true}, repo.PutWatchTx(ctx, tr, id, sessions.Watch{WatcherSessionID: in.NotifySessionID, CreatedAt: h.now()})
+				state, err := repo.RegisterWatchTx(ctx, tr, id, sessions.Watch{WatcherSessionID: in.NotifySessionID, CreatedAt: h.now()})
+				return 200, map[string]any{"ok": true, "state": state, "watching": state == "watching" || state == "already_waiting_permission"}, err
 			case "send":
 				var in struct {
 					Message string `json:"message"`

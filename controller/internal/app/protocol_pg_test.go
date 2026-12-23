@@ -143,6 +143,9 @@ func TestAppPostgresNodeArtifactsAndRemoteRelay(t *testing.T) {
 			_, wire := node.request("GET", base+"/commands", "", p, "", 200)
 			cmd := wire["commands"].([]any)[0].(map[string]any)
 			payload := cmd["payload"].(map[string]any)
+			if payload["requireIdle"] != true || payload["force"] != false || cmd["resumeAfterUpdate"] != nil {
+				t.Fatal("version-only updates must retain configured idle protection")
+			}
 			value, hasSignature := payload["signature"]
 			if cmd["id"] != job || cmd["type"] != "self_update" || cmd["sessionId"] != "" || payload["sha256"] != checksum || hasSignature != signed || signed && value != signature {
 				t.Fatal(cmd)
@@ -162,6 +165,16 @@ func TestAppPostgresNodeArtifactsAndRemoteRelay(t *testing.T) {
 				if machine["id"] == m {
 					if machine["updateStatus"] != want {
 						t.Fatal(machine)
+					}
+					if !signed {
+						override := account.account(base+"/update", `{"version":"dev-fixture","requireIdle":false}`, 202)["commandId"].(string)
+						_, next := node.request("GET", base+"/commands", "", p, "", 200)
+						update := next["commands"].([]any)[0].(map[string]any)
+						if update["id"] != override || update["resumeAfterUpdate"] != true ||
+							update["payload"].(map[string]any)["requireIdle"] != true {
+							t.Fatal("recoverable update must retain the legacy idle guard")
+						}
+						node.request("POST", base+"/commands/"+override+"/result", ack, p, "", 200)
 					}
 					return
 				}

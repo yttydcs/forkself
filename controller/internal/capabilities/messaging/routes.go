@@ -128,6 +128,7 @@ func (idx MessageConsumerIndex) has(key messageConsumerKey) bool {
 }
 
 type RoutePolicy struct {
+	AutoReply            bool   `json:"autoReply,omitempty"`
 	CooldownSeconds      int    `json:"cooldownSeconds,omitempty"`
 	ConsumeMode          string `json:"consumeMode,omitempty"` // any (default) | all
 	DelaySessionSeconds  int    `json:"delaySessionSeconds,omitempty"`
@@ -538,7 +539,7 @@ func enqueueRouteCandidatesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 		if linked {
 			targetKind, targetID = "session", in.threadSessionID
 			appID = in.FeishuAppID
-		} else if in.FeishuStreamAuthenticated && (c.deliveryClass == "conversation" && c.targetKind == "resident_agent" ||
+		} else if in.FeishuStreamAuthenticated && (c.deliveryClass == "conversation" && (c.targetKind == "resident_agent" || c.targetKind == "session") ||
 			c.targetKind == "session" && c.targetID == in.threadSessionID) {
 			appID = in.FeishuAppID
 		}

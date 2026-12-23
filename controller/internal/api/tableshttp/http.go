@@ -36,7 +36,8 @@ func writeTableResult(w http.ResponseWriter, status int, result any, err error) 
 func (s *Handler) tableActor(r *http.Request, action string) (tables.Actor, error) {
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !bearer || !strings.HasPrefix(token, "asess_") {
-		return s.control.Actor(r)
+		actor, _, err := s.control.Actor(r)
+		return actor, err
 	}
 	if len(r.Header.Values("Authorization")) != 1 || s.control.RuntimeActor == nil {
 		return tables.Actor{}, problem(401, "UNAUTHORIZED", "A single current session credential is required.")

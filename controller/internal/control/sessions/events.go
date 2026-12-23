@@ -173,6 +173,12 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 			return AppendResult{}, conflict("SEQUENCE_CONFLICT", "The session event sequence changed.")
 		}
 		e := candidate.value
+		if s.deferRestartReport(e) {
+			if err := recordEventReceipt(ctx, tx, s.ID, candidate); err != nil {
+				return AppendResult{}, err
+			}
+			continue
+		}
 		if e.CreatedAt == "" {
 			e.CreatedAt = now.UTC().Format(time.RFC3339Nano)
 		}
@@ -232,6 +238,11 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 		if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_session_events(session_id,sequence,event_id,payload_hash,event_json)
             VALUES($1,$2,$3,$4,$5)`, s.ID, s.LastSeq, e.EventID, candidate.hash, pgutil.SanitizeJSONB(raw)); err != nil {
 			return AppendResult{}, err
+		}
+		if s.HarnessID == "antigravity" {
+			if err := projectHarnessQuestion(ctx, tx, s, e, priorStatus, priorTurnStarted, now); err != nil {
+				return AppendResult{}, err
+			}
 		}
 		if err := projectMessageEvent(ctx, tx, *s, e, priorStatus, priorTurnStarted, now); err != nil {
 			return AppendResult{}, err
@@ -308,6 +319,19 @@ func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingE
 			}
 		}
 		if status == "idle" || terminal(status) {
+			// The initial idle of a resumed native thread precedes delivery
+			// of its recovery notice and must not complete that instruction.
+			stopped := terminal(status) || e.Data["turnInterrupted"] == true || e.Data["turnFailed"] == true
+			if stopped || s.turnStarted || !s.recoveryAttempt {
+				if stopped {
+					s.WorkIntent = intentStop
+				} else {
+					s.WorkIntent = intentWait
+				}
+				if !terminal(status) {
+					s.recoveryAttempt = false
+				}
+			}
 			s.turnStarted = false
 		}
 		if terminal(status) {
@@ -446,6 +470,16 @@ func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingE
 		}
 		s.Worktree = false
 		return true, nil
+	case "notice":
+		// Older Nodes confirm an automatic model substitution in a notice.
+		// Ignore unrelated notices and late reports for a different selection.
+		if live && !s.Hibernated && e.Data["kind"] == "model_fallback" && s.ModelID != "" && e.Data["requestedModelId"] == s.ModelID {
+			model, _ := e.Data["modelId"].(string)
+			if model != s.ModelID && len(model) <= 256 && strings.TrimSpace(model) != "" && strings.IndexFunc(model, unicode.IsControl) < 0 {
+				s.ModelID = model
+				return true, nil
+			}
+		}
 	case "error":
 		if live && s.Error != e.Text {
 			s.Error = e.Text

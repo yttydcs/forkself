@@ -178,7 +178,23 @@ func (h *Handler) runtimeTargets(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	respond(w, 200, map[string]any{"targets": targets, "projectId": project, "logicalWorkspaces": logical}, nil)
+	result := map[string]any{"targets": targets, "projectId": project, "logicalWorkspaces": logical}
+	if inspect != "" {
+		ids := make([]string, 0, len(targets))
+		for _, target := range targets {
+			// Workspaces on a machine are emitted together.
+			if len(ids) == 0 || ids[len(ids)-1] != target.MachineID {
+				ids = append(ids, target.MachineID)
+			}
+		}
+		catalogs, err := h.Control.Fleet.DelegationCatalogs(ctx, ids, inspect)
+		if err != nil {
+			api.WriteError(w, err)
+			return
+		}
+		result["catalogs"] = catalogs
+	}
+	respond(w, 200, result, nil)
 }
 
 func (h *Handler) authorizeRuntimeWorkspace(secret, project, owner string) workspaces.Authorize {

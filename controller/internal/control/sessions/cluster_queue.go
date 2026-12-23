@@ -161,6 +161,9 @@ func (r *Repository) CancelClusterOpenTx(ctx context.Context, tx pgx.Tx, id stri
 		return s, nil, conflict("SESSION_CHANGED", "The session has been assigned. Retry the close request.")
 	}
 	s.Status = "closed"
+	if err := queueWatchStop(ctx, tx, s, newID("evt_"), now); err != nil {
+		return s, nil, err
+	}
 	err = saveSession(ctx, tx, s, now)
 	return s, sessionChanges(s), err
 }

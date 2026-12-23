@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
 )
 
 type Config struct {
@@ -38,6 +40,7 @@ type Config struct {
 	MaxAssetBytes                int64
 	MaxConfigurationBytes        int64
 	MaxAccountResourceBytes      int64
+	MaxAccountAssets             int
 	AntigravityOAuthClientID     string
 	AntigravityOAuthClientSecret string
 	quotaHTTP                    *http.Client
@@ -101,6 +104,13 @@ func readEnvironment(get func(string) string) (Config, error) {
 			}
 			*target = value
 		}
+	}
+	if raw := get("FORKSELF_MAX_ACCOUNT_ASSETS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > resources.MaximumResources {
+			return Config{}, fmt.Errorf("FORKSELF_MAX_ACCOUNT_ASSETS must be an integer between 1 and %d", resources.MaximumResources)
+		}
+		c.MaxAccountAssets = n
 	}
 	if raw := strings.TrimSpace(get("FORKSELF_TABLE_OUTBOX_CONCURRENCY")); raw != "" {
 		n, err := strconv.Atoi(raw)

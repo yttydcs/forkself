@@ -14,6 +14,18 @@ type feishuMention struct {
 	} `json:"id"`
 }
 
+type feishuMessage struct {
+	ID       string `json:"message_id"`
+	ParentID string `json:"parent_id"`
+	RootID   string `json:"root_id"`
+	ThreadID string `json:"thread_id"`
+	ChatID   string `json:"chat_id"`
+	ChatType string `json:"chat_type"`
+	Type     string `json:"message_type"`
+	Content  string
+	Mentions []feishuMention
+}
+
 func decodeFeishuEvent(raw []byte, botUserID string) (EventInput, string, error) {
 	var in EventInput
 	var payload map[string]json.RawMessage
@@ -35,17 +47,7 @@ func decodeFeishuEvent(raw []byte, botUserID string) (EventInput, string, error)
 				OpenID string `json:"open_id"`
 			} `json:"sender_id"`
 		}
-		Message struct {
-			ID       string `json:"message_id"`
-			ParentID string `json:"parent_id"`
-			RootID   string `json:"root_id"`
-			ThreadID string `json:"thread_id"`
-			ChatID   string `json:"chat_id"`
-			ChatType string `json:"chat_type"`
-			Type     string `json:"message_type"`
-			Content  string
-			Mentions []feishuMention
-		}
+		Message feishuMessage
 	}
 	if json.Unmarshal(payload["event"], &event) != nil {
 		return in, "", invalid("Invalid Feishu message event.")
@@ -68,6 +70,7 @@ func decodeFeishuEvent(raw []byte, botUserID string) (EventInput, string, error)
 		return in, "", invalid("Bot events require a provider message ID or sender.")
 	}
 	in.Summary = feishuMessageSummary(message.Type, message.Content, message.Mentions, botUserID)
+	in.Content, _ = feishuMessageContent(message, botUserID, in.Summary)
 	if message.Type == "text" || message.Type == "" {
 		in.FeishuCode = feishuIdentityCode.FindString(in.Summary)
 		in.feishuChatType = message.ChatType
@@ -131,6 +134,17 @@ func feishuMessageSummary(msgType, raw string, mentions []feishuMention, botUser
 	case "interactive":
 		return "[飞书卡片]"
 	}
+	summary = cleanFeishuMentions(summary, mentions, botUserID)
+	if summary = strings.TrimSpace(summary); summary == "" {
+		if msgType == "post" {
+			return "[飞书富文本]"
+		}
+		return "[feishu message]"
+	}
+	return summary
+}
+
+func cleanFeishuMentions(summary string, mentions []feishuMention, botUserID string) string {
 	if len(mentions) > 0 {
 		byKey := make(map[string]feishuMention, len(mentions))
 		for _, mention := range mentions {
@@ -160,34 +174,32 @@ func feishuMessageSummary(msgType, raw string, mentions []feishuMention, botUser
 		cleaned.WriteString(summary[last:])
 		summary = cleaned.String()
 	}
-	if summary = strings.TrimSpace(summary); summary == "" {
-		if msgType == "post" {
-			return "[飞书富文本]"
-		}
-		return "[feishu message]"
-	}
 	return summary
 }
 
 type feishuPost struct {
 	Title   string
-	Content [][]struct {
-		Tag      string
-		Text     string
-		UserID   string `json:"user_id"`
-		UserName string `json:"user_name"`
-	}
+	Content [][]feishuPostNode
 }
 
-func feishuPostSummary(raw string, mentions []feishuMention, botUserID string) string {
+type feishuPostNode struct {
+	Tag, Text, Href string
+	UserID          string `json:"user_id"`
+	UserName        string `json:"user_name"`
+	ImageKey        string `json:"image_key"`
+	FileKey         string `json:"file_key"`
+	FileName        string `json:"file_name"`
+}
+
+func parseFeishuPost(raw string) feishuPost {
 	var post feishuPost
 	if json.Unmarshal([]byte(raw), &post) != nil {
-		return ""
+		return feishuPost{}
 	}
 	if post.Title == "" && post.Content == nil {
 		var localized map[string]json.RawMessage
 		if json.Unmarshal([]byte(raw), &localized) != nil {
-			return ""
+			return feishuPost{}
 		}
 		_ = json.Unmarshal(localized["zh_cn"], &post)
 		if post.Title == "" && post.Content == nil {
@@ -202,6 +214,11 @@ func feishuPostSummary(raw string, mentions []feishuMention, botUserID string) s
 			}
 		}
 	}
+	return post
+}
+
+func feishuPostSummary(raw string, mentions []feishuMention, botUserID string) string {
+	post := parseFeishuPost(raw)
 	lines := []string{post.Title}
 	for _, paragraph := range post.Content {
 		var line strings.Builder

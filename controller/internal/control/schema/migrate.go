@@ -61,10 +61,16 @@ var sessionArchiveScope string
 //go:embed 017_session_usage.sql
 var sessionUsage string
 
+//go:embed 018_browser_sessions.sql
+var browserSessions string
+
+//go:embed 019_session_capabilities.sql
+var sessionCapabilities string
+
 //go:embed case_001_execution.sql
 var caseExecution string
 
-var migrations = [...]string{base, rows, fleet, sessions, catalogObservations, deviceApprovals, sessionMessageOutbox, accountFailover, clusterSessionQueue, sessionDeviceGrants, bootstrapSiteAdmin, sessionBudget, projectCaseRoute, logicalWorkspaces, workspaceFiles, sessionArchiveScope, sessionUsage}
+var migrations = [...]string{base, rows, fleet, sessions, catalogObservations, deviceApprovals, sessionMessageOutbox, accountFailover, clusterSessionQueue, sessionDeviceGrants, bootstrapSiteAdmin, sessionBudget, projectCaseRoute, logicalWorkspaces, workspaceFiles, sessionArchiveScope, sessionUsage, browserSessions, sessionCapabilities}
 
 // Migrate runs before the new control plane starts, with the previous writer stopped.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, extensions ...func(context.Context, pgx.Tx) error) error {

@@ -80,13 +80,12 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.Hub.unregister(c)
-	if !actor.ExpiresAt.IsZero() {
-		timer := time.AfterFunc(time.Until(actor.ExpiresAt), c.stop)
-		defer timer.Stop()
-	}
 	c.enqueue(outbound{body: map[string]any{"type": "ready", "protocolVersion": 1}})
 	writeDone := make(chan struct{})
-	go func() { defer close(writeDone); c.write() }()
+	go func() {
+		defer close(writeDone)
+		c.write(func(ctx context.Context) (Actor, error) { return h.Authenticate(r.WithContext(ctx)) })
+	}()
 	go c.runOverview()
 	c.read()
 	c.stop()
@@ -127,14 +126,26 @@ func (c *client) permits(v outbound) bool {
 	return true
 }
 
-func (c *client) write() {
+func (c *client) write(recheck func(context.Context) (Actor, error)) {
 	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	defer c.stop()
+	// Activity can extend this exact cookie while the stream is open. Check
+	// only at the previous deadline. A socket ping must never renew a login.
+	var deadline <-chan time.Time
+	actor := c.actor
+	if !actor.ExpiresAt.IsZero() {
+		deadline = time.After(time.Until(actor.ExpiresAt))
+	}
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
+		case <-deadline:
+			if !actor.renewed(c.ctx, recheck) {
+				return
+			}
+			deadline = time.After(time.Until(actor.ExpiresAt))
 		case frame := <-c.send:
 			if !c.permits(frame) || c.ctx.Err() != nil {
 				continue

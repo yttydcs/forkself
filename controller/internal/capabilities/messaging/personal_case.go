@@ -42,7 +42,7 @@ func (s *Store) personalCaseDelivery(ctx context.Context, db pgutil.DB, r Messag
 // Forward the original event. No future recipient is enqueued until this
 // transition commits, and each route target remains unique for that event.
 func (s *Store) ForwardCaseTx(ctx context.Context, tx pgx.Tx, item MessageInteraction) error {
-	if item.CaseStage != "project_coordinator" && item.CaseStage != "human" {
+	if item.CaseStage != "project_coordinator" && item.CaseStage != "human" && !(item.IsHarnessQuestion() && item.CaseStage == "case_owner") {
 		return invalid("Unsupported Case handoff stage.")
 	}
 	e, err := interactionEvent(ctx, tx, item)

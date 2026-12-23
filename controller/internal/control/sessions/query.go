@@ -3,7 +3,9 @@ package sessions
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/contract"
@@ -80,6 +82,36 @@ func (r *Repository) OwnedTx(ctx context.Context, tx pgx.Tx, owner, id string) (
 }
 
 func (s Session) Target() Instance { return s.execution() }
+
+func (r *Repository) Rename(ctx context.Context, owner, id, title string, now time.Time) (contract.CommittedChanges, error) {
+	title = strings.TrimSpace(title)
+	if title == "" || len(title) > maxTitleBytes || strings.ContainsFunc(title, unicode.IsControl) || strings.ContainsAny(title, "\u2028\u2029") {
+		return nil, invalid("Session title must contain 1–256 bytes without line breaks or control characters.")
+	}
+	var changes contract.CommittedChanges
+	err := pgutil.Transact(ctx, r.pool, func(tx pgx.Tx) error {
+		s, err := readSession(ctx, tx, id, true)
+		if err != nil {
+			return err
+		}
+		if s.OwnerID != owner {
+			return missing()
+		}
+		if s.Title == title {
+			return nil
+		}
+		s.Title = title
+		if err := saveSession(ctx, tx, s, now); err != nil {
+			return err
+		}
+		changes = sessionChanges(s)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return changes, nil
+}
 
 func (r *Repository) ChangeArchive(ctx context.Context, owner, id string, archive bool, now time.Time) (contract.CommittedChanges, error) {
 	var changed Session

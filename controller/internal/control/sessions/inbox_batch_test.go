@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 func TestInboxBatchBoundaries(t *testing.T) {
@@ -72,6 +74,61 @@ func TestInboxBatchAttribution(t *testing.T) {
 	}
 }
 
+func TestInboxAutoReplyPreservesMessage(t *testing.T) {
+	e := InboxEntry{
+		ID: "inbox_1", Source: "messaging", Kind: "message", Conversation: true, AutoReply: true,
+		Text: "检查附件中的服务状态", Content: json.RawMessage(`[{"type":"text","text":"检查附件中的服务状态"}]`),
+		Attachments: []Attachment{{AssetID: "asset_1", Name: "report.txt"}},
+		Attributes:  json.RawMessage(`{"sender":"private-sender"}`),
+	}
+	msg, err := e.notification(Session{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Payload["text"] != e.Text {
+		t.Fatal("expected the original message without added instructions or sender metadata")
+	}
+	content, _ := msg.EventData["content"].(json.RawMessage)
+	if msg.Text != e.Text || string(content) != string(e.Content) || msg.Payload["controllerMessage"] != true ||
+		msg.EventData["envelopeId"] != e.ID || msg.EventData["notification"] != nil {
+		t.Fatal("auto-reply changed the original conversation event")
+	}
+	for _, data := range []map[string]any{msg.Payload, msg.EventData} {
+		attachments, _ := data["attachments"].([]Attachment)
+		if !slices.Equal(attachments, e.Attachments) {
+			t.Fatal("auto-reply changed the attachments")
+		}
+	}
+}
+
+func TestInboxNotificationPreservesText(t *testing.T) {
+	for _, e := range []InboxEntry{
+		{Source: "messaging", Kind: "message", Conversation: true, AutoReply: true},
+		{Source: "messaging", Kind: "message", Conversation: true},
+		{Source: "messaging", Kind: "message", AutoReply: true},
+		{Source: "messaging", Kind: "connector", Conversation: true, AutoReply: true},
+		{Source: "resident", Kind: "message", Conversation: true, AutoReply: true},
+	} {
+		e.Text = "只回复 OK"
+		msg, err := e.notification(Session{})
+		if err != nil || msg.Payload["text"] != e.Text || msg.Text != e.Text {
+			t.Errorf("unexpected change for %+v: %+v, %v", e, msg, err)
+		}
+	}
+}
+
+func TestInboxAutoReplyPreservesMaxLengthText(t *testing.T) {
+	e := InboxEntry{Source: "messaging", Kind: "message", Conversation: true, AutoReply: true, Text: strings.Repeat("查", 100000)}
+	msg, err := e.notification(Session{})
+	if err != nil || msg.Text != e.Text || msg.Payload["text"] != e.Text {
+		t.Fatalf("expected complete history and prompt at the event character limit: %v", err)
+	}
+	event := contract.IncomingEvent{EventID: "event_1", Type: "user_message", Text: msg.Text, Data: msg.EventData}
+	if _, err := prepareEvents(Ingest{Events: []contract.IncomingEvent{event}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInboxExternalSourceNames(t *testing.T) {
 	s := Session{ResidentID: "role"}
 	for _, source := range []string{"resident", "timer"} {
@@ -118,6 +175,69 @@ func TestInboxResidentIntroOrderAndCleanupPG(t *testing.T) {
 	entries, err = r.Inbox(ctx, "a", 3)
 	if err != nil || len(entries) != 2 || entries[0].ID != "first" || entries[1].ID != "external" {
 		t.Fatal("only the introduction should be discarded", entries, err)
+	}
+}
+
+func TestInboxResidentReplyInstructionsPG(t *testing.T) {
+	ctx, r, now := t.Context(), budgetFixture(t), time.Now().UTC()
+	for _, tc := range []struct {
+		id, instructions string
+		autoReply        bool
+	}{
+		{"a", "Use a numbered list.", true},
+		{"b", "Use a different format.", false},
+		{"c", "", true},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			s, err := readSession(ctx, r.pool, tc.id, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := Resident{ID: "agt_" + s.ID, Scope: "project", OwnerID: s.OwnerID, ProjectID: s.ProjectID, MachineID: s.MachineID,
+				Details: ResidentDetails{Enabled: true, Name: "Worker", Instructions: "Old format."}}
+			in := InboxEntry{Kind: "message", Source: "messaging", Conversation: true, AutoReply: tc.autoReply,
+				Text: "List the items.", Attributes: json.RawMessage(`{"sender":"private-sender"}`)}
+			var entry InboxEntry
+			if err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+				if _, _, err := r.CreateResidentTx(ctx, tx, a, now); err != nil {
+					return err
+				}
+				a.ActiveSessionID, a.Epoch = s.ID, 1
+				if err := activateResident(ctx, tx, a, "", now); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET resident_id=$2, resident_epoch=1,
+					meta='{"session":{"residentScope":"project"}}' WHERE id=$1`, s.ID, a.ID); err != nil {
+					return err
+				}
+				var err error
+				entry, _, err = r.EnqueueInboxTx(ctx, tx, s.ID, "incoming", in, now)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			a.Details.Instructions = tc.instructions
+			if _, _, err = r.ChangeResident(ctx, a.OwnerID, a.ID, &a.Details, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = r.DeliverInbox(ctx, s.ID, []string{entry.ID}, now, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			var prompt, history string
+			err = r.pool.QueryRow(ctx, `SELECT c.record#>>'{command,payload,text}', e.event_json->>'text'
+				FROM aib_cp_commands c JOIN aib_cp_session_events e USING(session_id)
+				WHERE c.session_id=$1 AND c.kind='message' AND e.event_json#>>'{data,envelopeId}'=$2`, s.ID, entry.ID).Scan(&prompt, &history)
+			if err != nil || history != in.Text || !strings.HasSuffix(prompt, in.Text) || strings.Contains(prompt, "private-sender") || strings.Contains(prompt, "Old format.") {
+				t.Fatalf("unexpected command or stored message: %q, %q, %v", prompt, history, err)
+			}
+			if tc.autoReply && tc.instructions != "" {
+				if strings.Count(prompt, tc.instructions) != 1 {
+					t.Fatalf("current instructions missing or repeated: %q", prompt)
+				}
+			} else if prompt != in.Text {
+				t.Fatalf("unexpected instructions: %q", prompt)
+			}
+		})
 	}
 }
 

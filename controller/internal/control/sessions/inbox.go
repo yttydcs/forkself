@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,7 +13,10 @@ import (
 type InboxEntry struct {
 	ResumeAfterAccountFailure bool `json:"resumeAfterAccountFailure,omitempty"`
 
+	AutoReply       bool            `json:"autoReply,omitempty"`
 	Conversation    bool            `json:"conversation,omitempty"`
+	Content         json.RawMessage `json:"content,omitempty"`
+	Attachments     []Attachment    `json:"attachments,omitempty"`
 	ExpiresAt       *time.Time      `json:"expiresAt,omitempty"`
 	Message         json.RawMessage `json:"message,omitempty"`
 	ID              string          `json:"id"`
@@ -38,7 +40,7 @@ func (e InboxEntry) fromRuntimeSession() bool {
 // Scheduled messages require dispatch-time checks or platform attribution.
 // Neither automatic nor manual steering may short-circuit that path.
 func scheduledOnly(source, kind string, hasAttrs, expires bool) bool {
-	return expires || source == "work_case" || kind == "project_request" ||
+	return expires || source == "work_case" || kind == "project_request" || kind == "session_watch" || kind == recoveryKind ||
 		kind == "message" && (source == "resident" || source == "timer") || source == "messaging" && hasAttrs
 }
 
@@ -72,6 +74,10 @@ func (e InboxEntry) checkReceiptHash(current, stored string) error {
 }
 
 func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt string, in InboxEntry, now time.Time) (InboxEntry, contract.CommittedChanges, error) {
+	return r.enqueueInboxTx(ctx, tx, id, receipt, in, now, nil)
+}
+
+func (r *Repository) enqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt string, in InboxEntry, now time.Time, reopening *Session) (InboxEntry, contract.CommittedChanges, error) {
 	if in.ExpiresAt != nil {
 		expires := in.ExpiresAt.UTC()
 		if expires.Year() < 1 || expires.Year() > 9999 {
@@ -85,6 +91,12 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 	}
 	if in.SenderSessionID != "" && (!in.fromRuntimeSession() || !contract.EntityID(in.SenderSessionID).Valid() || len(in.Message) != 0) {
 		return InboxEntry{}, nil, invalid("A session sender requires a valid runtime session ID and plain text.")
+	}
+	if len(in.Content) > 0 || len(in.Attachments) > 0 {
+		if in.Source != "messaging" || in.Kind != "message" || len(in.Attributes) == 0 || len(in.Message) > 0 ||
+			len(in.Content) > 256<<10 || !json.Valid(in.Content) || len(in.Attachments) > 16 {
+			return InboxEntry{}, nil, invalid("Invalid inbound message content or attachments.")
+		}
 	}
 	if in.Source == "work_case" {
 		var attr struct {
@@ -120,7 +132,13 @@ func (r *Repository) EnqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return InboxEntry{}, nil, err
 	}
-	if terminal(s.Status) || s.Status == "closing" || s.ArchivedAt != nil {
+	// Only the owner-message resume transaction can queue against a stopped
+	// execution. Notifications and ordinary sends cannot revive it.
+	if reopening != nil {
+		if s.Version != reopening.Version || s.ExecutionEpoch != reopening.ExecutionEpoch || !terminal(s.Status) || s.ArchivedAt != nil {
+			return InboxEntry{}, nil, conflict("SESSION_CHANGED", "The session changed before it could be resumed.")
+		}
+	} else if terminal(s.Status) || s.Status == "closing" || s.ArchivedAt != nil {
 		return InboxEntry{}, nil, conflict("SESSION_TERMINAL", "The session has ended.")
 	}
 	if in.Source == "web" && s.WorkerMachineID == "" && s.Hibernated && s.Status == "running" {
@@ -205,22 +223,6 @@ type Watch struct {
 	RootEventID      string    `json:"rootEventId,omitempty"`
 	AutoHop          int       `json:"autoHop,omitempty"`
 	AutomationScopes *[]string `json:"automationScopes,omitempty"`
-}
-
-func (r *Repository) PutWatchTx(ctx context.Context, tx pgx.Tx, id string, w Watch) error {
-	if id == w.WatcherSessionID || !contract.EntityID(id).Valid() || !contract.EntityID(w.WatcherSessionID).Valid() || w.AutoHop < 0 || w.AutoHop > 15 {
-		return invalid("Invalid session watch.")
-	}
-	pair := []string{id, w.WatcherSessionID}
-	sort.Strings(pair)
-	for _, sid := range pair {
-		if _, err := readSession(ctx, tx, sid, true); err != nil {
-			return err
-		}
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO aib_cp_session_watches(session_id,watcher_session_id,record) VALUES($1,$2,$3)
-        ON CONFLICT(session_id,watcher_session_id) DO UPDATE SET record=excluded.record`, id, w.WatcherSessionID, w)
-	return err
 }
 
 func (r *Repository) Watches(ctx context.Context, id string) ([]Watch, error) {

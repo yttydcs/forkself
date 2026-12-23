@@ -223,6 +223,10 @@ func (s scriptNode) runtime() scripts.Runtime {
 				return nil, nil
 			}
 			for _, m := range machines {
+				switch m.UpdateStatus {
+				case "pending", "downloading", "restarting":
+					continue
+				}
 				if m.Online && m.OwnerID == run.TriggeredByUser && (run.RequestedMachine == "" || run.RequestedMachine == m.ID) && m.ScriptExecution && (d.MachineID == "" || m.ID == d.MachineID) {
 					e := &scripts.Executor{ID: m.ID, Name: m.Name, Instance: m.InstanceID}
 					return e, e

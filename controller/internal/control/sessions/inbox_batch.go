@@ -38,7 +38,7 @@ func (e InboxEntry) batchContext() (inboxContext, error) {
 }
 
 func (e InboxEntry) Batchable() bool {
-	if e.ResumeAfterAccountFailure || e.Conversation || len(e.Message) > 0 || e.Kind == "project_request" {
+	if e.ResumeAfterAccountFailure || e.Conversation || len(e.Message) > 0 || len(e.Attachments) > 0 || e.Kind == "project_request" {
 		return false
 	}
 	switch e.Source {
@@ -49,6 +49,8 @@ func (e InboxEntry) Batchable() bool {
 		return err == nil && (ref.NoticeKind != "" || ref.Reminder != "") && ref.NoticeKind != "task_assigned"
 	case "messaging":
 		return true
+	case "session_watch":
+		return e.Kind == "session_watch"
 	case "runtime":
 		return e.fromRuntimeSession()
 	default:
@@ -77,6 +79,15 @@ func (e InboxEntry) notification(s Session) (PreparedMessage, error) {
 	}
 	data := map[string]any{"source": e.Source, "envelopeId": e.ID}
 	switch {
+	case e.Kind == recoveryKind:
+		data["notification"], data["senderName"] = true, "平台通知"
+		if e.Source == "work_case" {
+			ref, err := e.batchContext()
+			if err != nil {
+				return PreparedMessage{}, err
+			}
+			data["workCaseId"] = ref.CaseID
+		}
 	case e.Source == "work_case":
 		ref, err := e.batchContext()
 		if err != nil {
@@ -90,8 +101,12 @@ func (e InboxEntry) notification(s Session) (PreparedMessage, error) {
 		data["senderName"] = e.SenderName
 	case e.Kind == "message" && e.Source == "resident":
 		data["residentAgentId"] = s.ResidentID
+	case s.HarnessID == "antigravity" && strings.HasPrefix(e.Source, "interaction:"):
+		// Preserve the reply's origin. The Node's plain echo would look like
+		// a new human turn and could dismiss a more recent question.
+		data["notification"], data["senderName"] = true, "平台通知"
 	default:
-		if !e.Batchable() && !e.Conversation {
+		if !e.Batchable() && !e.Conversation && len(e.Attachments) == 0 {
 			return msg, nil
 		}
 		name := e.SenderName
@@ -109,6 +124,15 @@ func (e InboxEntry) notification(s Session) (PreparedMessage, error) {
 			}
 		}
 		data["senderName"] = name
+	}
+	if e.Source == "messaging" {
+		if len(e.Content) > 0 {
+			data["content"] = e.Content
+		}
+		if len(e.Attachments) > 0 {
+			data["attachments"] = e.Attachments
+			msg.Payload["attachments"] = e.Attachments
+		}
 	}
 	msg.EventData = data
 	msg.Payload["controllerMessage"] = true

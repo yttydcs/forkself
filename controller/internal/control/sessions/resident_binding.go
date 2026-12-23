@@ -115,7 +115,7 @@ func (r *Repository) BindResidentTx(ctx context.Context, tx pgx.Tx, a Resident, 
 	a.ActiveSessionID, a.Epoch = s.ID, 1
 	s.ResidentID, s.ResidentEpoch, s.ResidentScope = a.ID, a.Epoch, a.Scope
 	s.ResidentManagement = false
-	s.AutomationScopes = a.Details.AutomationScopes
+	s.AutomationScopes = a.sessionScopes(s.ParentSessionID, s.DelegationDepth, s.AutomationScopes)
 	s.ResidentManagementRestricted = restrictedBinding(s)
 	if _, err = tx.Exec(ctx, `UPDATE aib_cp_sessions SET resident_id=$2,resident_epoch=$3 WHERE id=$1`, s.ID, a.ID, a.Epoch); err != nil {
 		return Rolled{}, err

@@ -99,14 +99,14 @@ func TestWorkspaceLayoutHTTP(t *testing.T) {
 	}
 }
 
-func TestWorkspaceLayoutTabLockAcrossDevices(t *testing.T) {
+func TestWorkspaceLayoutTabAliasAcrossDevices(t *testing.T) {
 	_, first := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	const email = "layout-tabs@example.test"
 	first.signIn("bootstrap", email, "")
 	first.account(layoutURL, firstLayout(), 200)
 	second := &client{testing: t, url: first.url, key: 100}
 	second.signIn("login", email, "")
-	_, initial := second.request("GET", layoutURL, "", "", "", 200)
+	_, initial := second.request("GET", layoutURL+"?sidebar=1", "", "", "", 200)
 	layout := initial["layout"].(map[string]any)
 	tab := layout["tabs"].([]any)[0].(map[string]any)
 	patch := func(revision int) string {
@@ -114,22 +114,102 @@ func TestWorkspaceLayoutTabLockAcrossDevices(t *testing.T) {
 		require(t, err)
 		return string(data)
 	}
-	tab["locked"] = true
+	tab["alias"] = "SIT / UAT 🧪"
 	first.account(layoutURL, patch(1), 200)
 	second.account(layoutURL, patch(1), 409)
-	_, delta := second.request("GET", layoutURL+"?since=1", "", "", "", 200)
+	_, delta := second.request("GET", layoutURL+"?since=1&sidebar=1", "", "", "", 200)
 	if delta["revision"] != 2.0 || !reflect.DeepEqual(delta["tabs"], []any{tab}) {
-		t.Fatal("locking must update just the selected tab", delta)
+		t.Fatal("rename must update just the named tab", delta)
 	}
-	_, snapshot := second.request("GET", layoutURL, "", "", "", 200)
+	_, snapshot := second.request("GET", layoutURL+"?sidebar=1", "", "", "", 200)
 	if !reflect.DeepEqual(snapshot["layout"], layout) {
-		t.Fatal("full layout did not preserve the tab lock and original resources", snapshot)
+		t.Fatal("full layout did not preserve the tab name and original resources", snapshot)
+	}
+	tab["locked"] = true
+	second.account(layoutURL, patch(2), 200)
+	_, locked := first.request("GET", layoutURL+"?since=2&sidebar=1", "", "", "", 200)
+	if locked["revision"] != 3.0 || !reflect.DeepEqual(locked["tabs"], []any{tab}) {
+		t.Fatal("locking the tab must preserve the alias and resources", locked)
+	}
+	delete(tab, "alias")
+	first.account(layoutURL, patch(3), 200)
+	_, restored := second.request("GET", layoutURL+"?sidebar=1", "", "", "", 200)
+	if restored["revision"] != 4.0 || !reflect.DeepEqual(restored["layout"], layout) {
+		t.Fatal("a restored layout must preserve the tab lock after clearing the alias", restored)
 	}
 	delete(tab, "locked")
-	second.account(layoutURL, patch(2), 200)
-	_, cleared := first.request("GET", layoutURL+"?since=2", "", "", "", 200)
-	if cleared["revision"] != 3.0 || !reflect.DeepEqual(cleared["tabs"], []any{tab}) {
+	second.account(layoutURL, patch(4), 200)
+	_, cleared := first.request("GET", layoutURL+"?since=4&sidebar=1", "", "", "", 200)
+	if cleared["revision"] != 5.0 || !reflect.DeepEqual(cleared["tabs"], []any{tab}) {
 		t.Fatal("unlocking did not restore the original tab", cleared)
+	}
+}
+
+func TestWorkspaceLayoutSidebar(t *testing.T) {
+	cfg := appTestConfig(t, testkit.Postgres(t))
+	a, c := serveApp(t, cfg)
+	const email = "layout-sidebar@example.test"
+	c.signIn("bootstrap", email, "")
+	get := func(suffix string) map[string]any {
+		t.Helper()
+		_, out := c.request("GET", layoutURL+suffix, "", "", "", 200)
+		return out
+	}
+	for _, q := range []string{"?sidebar=0", "?sidebar=true", "?sidebar", "?sidebar=1&sidebar=1", "?sidebar=1&since=-1", "?sidebar=1&userId=other"} {
+		c.request("GET", layoutURL+q, "", "", "", 400)
+	}
+	c.account(layoutURL, `{"revision":0,"sidebar":{}}`, 400)
+	c.account(layoutURL, firstLayout(), 200)
+	before := get("?sidebar=1")["layout"].(map[string]any)
+	if _, found := before["sidebar"]; found {
+		t.Fatal("invented sidebar for an older layout")
+	}
+	// Simulate the previous schema in this test's isolated database.
+	_, err := a.state.Exec(t.Context(), "ALTER TABLE aib_cp_workspace_layouts DROP COLUMN sidebar")
+	require(t, err)
+	a.Close()
+	a, c = serveApp(t, cfg)
+	c.signIn("login", email, "")
+	c.key = 100
+	if !reflect.DeepEqual(get("?sidebar=1")["layout"], before) {
+		t.Fatal("migrating a previous workspace changed its layout")
+	}
+	const sidebar = `{"width":311,"foldedProjects":["proj"],"expandedClusters":[],"collapsedActiveParents":[["p:s",""]]}`
+	var want map[string]any
+	require(t, json.Unmarshal([]byte(sidebar), &want))
+	c.account(layoutURL, `{"revision":1,"sidebar":`+sidebar+`}`, 200)
+	c.account(layoutURL, `{"revision":1,"sidebar":{}}`, 409)
+	c.account(layoutURL, `{"revision":2,"sidebar":{"draft":"private"}}`, 400)
+	if d := get("?since=1&sidebar=1"); d["revision"] != 2.0 || !reflect.DeepEqual(d["sidebar"], want) ||
+		!reflect.DeepEqual(d["tabs"], []any{}) || len(d["order"].([]any)) != 2 || d["activeTabId"] != before["activeTabId"] {
+		t.Fatal("unexpected sidebar delta", d)
+	}
+	if d := get("?sidebar=1&since=2"); len(d) != 1 || d["revision"] != 2.0 {
+		t.Fatal("unchanged layout sent redundant data", d)
+	}
+	if _, found := get("")["layout"].(map[string]any)["sidebar"]; found {
+		t.Fatal("legacy snapshot returned sidebar")
+	}
+	if _, found := get("?since=1")["sidebar"]; found {
+		t.Fatal("legacy delta returned sidebar")
+	}
+	c.account(layoutURL, fmt.Sprintf(`{"revision":2,"activeTabId":"%032x"}`, 2), 200)
+	c.account(layoutURL, fmt.Sprintf(`{"revision":3,"tabs":[%s]}`, layoutFixtureTab(2, 5)), 200)
+	if d := get("?sidebar=1&since=1"); d["revision"] != 4.0 || !reflect.DeepEqual(d["sidebar"], want) || len(d["tabs"].([]any)) != 1 {
+		t.Fatal("legacy writes did not preserve the sidebar", d)
+	}
+	a.Close()
+	_, c = serveApp(t, cfg)
+	c.signIn("login", email, "")
+	c.key = 200
+	for _, q := range []string{"?sidebar=1", "?since=99&sidebar=1"} {
+		if d := get(q); d["revision"] != 4.0 || !reflect.DeepEqual(d["layout"].(map[string]any)["sidebar"], want) {
+			t.Fatal("full snapshot lost sidebar after restart", d)
+		}
+	}
+	c.account(layoutURL, `{"revision":4,"sidebar":{}}`, 200)
+	if d := get("?since=4&sidebar=1"); !reflect.DeepEqual(d["sidebar"], map[string]any{}) {
+		t.Fatal("empty replacement did not clear preferences", d)
 	}
 }
 
@@ -192,11 +272,16 @@ func TestWorkspaceLayoutStreamIsolation(t *testing.T) {
 	reader, viewer := subscribe(owner), subscribe(other)
 	check := func(c *client, socket *websocket.Conn) {
 		t.Helper()
-		res, blank := c.request("GET", layoutURL, "", "", "", 200)
+		res, blank := c.request("GET", layoutURL+"?sidebar=1", "", "", "", 200)
 		if blank["layout"] != nil || blank["revision"] != 0.0 {
 			t.Fatal("another user's layout was visible")
 		}
-		c.account(layoutURL, firstLayout(), 200)
+		c.account(layoutURL, strings.TrimSuffix(firstLayout(), "}")+`,"sidebar":{"collapsed":true}}`, 200)
+		_, snapshot := c.request("GET", layoutURL+"?sidebar=1", "", "", "", 200)
+		if snapshot["layout"].(map[string]any)["sidebar"].(map[string]any)["collapsed"] != true {
+			t.Fatal("initial layout lost sidebar", snapshot)
+		}
+		seq := 1.0
 		for {
 			var frame struct {
 				Hints []map[string]any `json:"hints"`
@@ -206,10 +291,15 @@ func TestWorkspaceLayoutStreamIsolation(t *testing.T) {
 				if hint["kind"] != "workspace_layout" {
 					continue
 				}
-				if len(hint) != 3 || hint["seq"] != 1.0 || hint["id"] != res.Header.Get("X-AIBuilder-Actor-Id") {
+				if len(hint) != 3 || hint["seq"] != seq || hint["id"] != res.Header.Get("X-AIBuilder-Actor-Id") {
 					t.Fatal("unexpected layout hint", hint)
 				}
-				return
+				if seq == 2 {
+					return
+				}
+				seq++
+				c.account(layoutURL, `{"revision":1,"sidebar":{"collapsed":false}}`, 200)
+				break
 			}
 		}
 	}
@@ -247,7 +337,7 @@ func TestWorkspaceLayoutLargeIncrementalSave(t *testing.T) {
 		}
 		c.account(layoutURL, string(body), 200)
 	}
-	data, err := a.control.WorkspaceLayout(t.Context(), user, -1)
+	data, err := a.control.WorkspaceLayout(t.Context(), user, -1, false)
 	require(t, err)
 	if data["revision"] != int64(50) || len(data["layout"].(map[string]any)["tabs"].([]json.RawMessage)) != 1000 {
 		t.Fatal("missing tabs in large layout")

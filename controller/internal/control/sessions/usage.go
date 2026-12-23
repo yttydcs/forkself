@@ -48,6 +48,12 @@ func toolFailure(data map[string]any) bool {
 	return false
 }
 
+func finishRunUsage(ctx context.Context, tx pgx.Tx, id string, at time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE aib_cp_session_usage SET finished_at=greatest(observed_at,$2::timestamptz)
+          WHERE session_id=$1 AND kind='run' AND finished_at IS NULL`, id, at)
+	return err
+}
+
 // The existing event receipt prevents transport retries from duplicating any
 // metric. Native response IDs also cover replays with a different event ID.
 func projectUsage(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingEvent, prior string, started bool, now time.Time) error {
@@ -92,8 +98,7 @@ func projectUsage(ctx context.Context, tx pgx.Tx, s *Session, e contract.Incomin
 		at = now
 	}
 	if prior == "running" && started && (s.Status != "running" || !s.turnStarted) {
-		if _, err = tx.Exec(ctx, `UPDATE aib_cp_session_usage SET finished_at=greatest(observed_at,$2::timestamptz)
-          WHERE session_id=$1 AND kind='run' AND finished_at IS NULL`, s.ID, at); err != nil {
+		if err := finishRunUsage(ctx, tx, s.ID, at); err != nil {
 			return err
 		}
 	}

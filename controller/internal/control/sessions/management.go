@@ -8,6 +8,19 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
+// A response may arrive after the originating runtime credential has rotated.
+// Bind it to the same live conversation, never to a successor of its role.
+func (r *Repository) LockConfigurationSessionTx(ctx context.Context, tx pgx.Tx, id, owner, project string) (Session, error) {
+	s, err := readSession(ctx, tx, id, true)
+	if err != nil {
+		return Session{}, err
+	}
+	if s.OwnerID != owner || s.ProjectID != project || s.ArchivedAt != nil || terminal(s.Status) || s.Status == "closing" {
+		return Session{}, conflict("SESSION_CHANGED", "This conversation is no longer available for configuration.")
+	}
+	return s, nil
+}
+
 // Management belongs to exactly one interactive conversation. It is neither an
 // automation credential nor a property of the role that survives a rollover.
 func (r *Repository) SetResidentManagementTx(ctx context.Context, tx pgx.Tx, s Session, enabled bool, now time.Time) (Session, contract.CommittedChanges, error) {

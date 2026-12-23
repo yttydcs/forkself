@@ -87,6 +87,11 @@ func (s *Store) EmitAgentMessage(ctx context.Context, a Actor, r Request, resolv
 				return err
 			}
 			item.SubjectName = snap.Title
+			if item.CaseOwnerReply {
+				if err := RecordQuestionHandoff(ctx, tx, item, now); err != nil {
+					return err
+				}
+			}
 			item.CanRespond = (len(options) != 0 || item.AllowsFreeText()) && a.Session == nil
 			result["interaction"] = item
 		}
@@ -103,6 +108,9 @@ func (s *Store) EmitAgentMessage(ctx context.Context, a Actor, r Request, resolv
 		return nil
 	})
 	if err == nil && observed {
+		if item.CaseOwnerReply && s.control.QuestionChanged != nil {
+			s.control.QuestionChanged(item.OwnerID)
+		}
 		s.Signal()
 		s.SignalBulk()
 	}

@@ -150,8 +150,8 @@ func ownerCatalogScope(ctx context.Context, tx pgx.Tx, m Machine, req Inspection
 			return grant, nil
 		}
 	}
-	// Before a first binding exists, the composer can probe the managed project root.
-	if len(grants) == 0 && len(m.Roots) > 0 {
+	// Only catalog probes may use the managed project root before a binding exists.
+	if req.Kind == "catalog" && len(grants) == 0 && len(m.Roots) > 0 {
 		defaultPath := strings.TrimRight(m.Roots[0], `/\`) + "/.aib-workspaces/projects/" + req.ProjectID
 		if path, ok := contract.MachinePath(defaultPath, windows); ok && path == cwd {
 			var member bool
@@ -229,7 +229,7 @@ func (r *Repository) queueInspection(ctx context.Context, outer pgx.Tx, owner st
 			req.ScopeCwd = grants[root]
 		} else if req.Cwd != "" && !slices.ContainsFunc(m.Roots, func(root string) bool { return contract.MachinePathWithin(req.Cwd, root, m.OS == "windows") }) {
 			return contract.NewProblem(403, "ROOT_DENIED", "Choose a directory within the Node roots.")
-		} else if outer == nil && req.Kind == "catalog" && req.ProjectID != "" {
+		} else if outer == nil && req.ProjectID != "" && (req.Kind == "catalog" || req.Kind == "native_sessions" || req.Kind == "native_session") {
 			req.ScopeCwd, err = ownerCatalogScope(ctx, tx, m, req)
 			if err != nil {
 				return err

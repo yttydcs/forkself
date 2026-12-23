@@ -21,7 +21,7 @@ import (
 type ReleaseSync func(context.Context, fleet.ReleaseSource, identity.NodeUpdateSettings, func(context.Context, pgx.Tx) error) (fleet.Release, error)
 
 func (h *Handler) registerReleases(r api.Registrar) {
-	h.account(r, "GET /api/v1/node-releases", SiteAdmin, false, func(req *http.Request, _ Actor, _ []byte) (int, any, error) {
+	h.platformAccount(r, "GET /api/v1/node-releases", SiteAdmin, false, devicesCapability, func(req *http.Request, _ runtimeActor, _ []byte) (int, any, error) {
 		releases, err := h.Control.Fleet.Releases(req.Context())
 		if err != nil {
 			return 0, nil, err
@@ -32,26 +32,28 @@ func (h *Handler) registerReleases(r api.Registrar) {
 	r.HandleHTTP("POST /api/v1/node-releases/upload", h.uploadRelease)
 	r.Handle("POST /api/v1/node-releases/sync", controlJSON, h.syncReleaseHTTP)
 	r.HandleHTTP("GET /api/v1/machines/{id}/node-releases/{version}/binary/{os}/{arch}", h.downloadRelease)
-	h.account(r, "DELETE /api/v1/node-releases/{version}", SiteAdmin, true, func(req *http.Request, _ Actor, _ []byte) (int, any, error) {
+	h.platformAccount(r, "DELETE /api/v1/node-releases/{version}", SiteAdmin, true, devicesCapability, func(req *http.Request, _ runtimeActor, _ []byte) (int, any, error) {
 		changes, err := h.Control.Fleet.DeleteRelease(req.Context(), req.PathValue("version"))
 		if err == nil {
 			h.changes(req, changes)
 		}
 		return 200, map[string]bool{"ok": true}, err
 	})
-	h.account(r, "POST /api/v1/machines/update-batch", SiteAdmin, true, h.updateNodeBatch)
+	h.platformAccount(r, "POST /api/v1/machines/update-batch", SiteAdmin, true, devicesCapability, h.updateNodeBatch)
 	h.account(r, "POST /api/v1/machines/{id}/update", MachineOwner, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
-		var in fleet.NodeUpdateRequest
+		settings, err := h.Control.Identity.Settings(req.Context())
+		if err != nil {
+			return 0, nil, err
+		}
+		// A version-only request from the workspace must keep the configured
+		// idle guard. Decode explicit overrides over the default, as for batches.
+		in := fleet.NodeUpdateRequest{RequireIdle: settings.NodeUpdate.RequireIdle}
 		if err := decode(raw, &in); err != nil {
 			return 0, nil, err
 		}
 		in.MachineID = req.PathValue("id")
 		if in.Version == "" {
-			settings, err := h.Control.Identity.Settings(req.Context())
-			if err != nil {
-				return 0, nil, err
-			}
-			in.Version, in.RequireIdle = settings.NodeUpdate.TargetVersion, settings.NodeUpdate.RequireIdle
+			in.Version = settings.NodeUpdate.TargetVersion
 		}
 		cmd, changes, err := h.Control.Fleet.QueueNodeUpdate(req.Context(), a.Principal.UserID, in, h.now())
 		if err == nil {
@@ -62,10 +64,7 @@ func (h *Handler) registerReleases(r api.Registrar) {
 }
 
 func (h *Handler) uploadRelease(w http.ResponseWriter, r *http.Request) {
-	a, err := h.Actor(r, "")
-	if err == nil && !a.SiteAdmin {
-		err = adminRequired()
-	}
+	authorize, err := h.authorizeRelease(r)
 	if err != nil {
 		api.WriteError(w, err)
 		return
@@ -97,9 +96,9 @@ func (h *Handler) uploadRelease(w http.ResponseWriter, r *http.Request) {
 		channel = "dev"
 	}
 	platform := r.FormValue("os") + "/" + r.FormValue("arch")
-	value, changes, err := h.Control.Fleet.PublishRelease(r.Context(), fleet.Release{Version: version, Channel: channel, Source: "upload"}, map[string]fleet.ArtifactInput{
+	value, changes, err := h.Control.Fleet.PublishAuthorizedRelease(r.Context(), fleet.Release{Version: version, Channel: channel, Source: "upload"}, map[string]fleet.ArtifactInput{
 		platform: {Body: file, SHA256: r.FormValue("sha256"), Signature: strings.ToLower(strings.TrimSpace(r.FormValue("signature")))},
-	})
+	}, authorize)
 	if err == nil {
 		h.changes(r, changes)
 	}
@@ -152,10 +151,7 @@ func (h *Handler) downloadRelease(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) syncReleaseHTTP(w http.ResponseWriter, r *http.Request, raw []byte) {
-	actor, err := h.Actor(r, "")
-	if err == nil && !actor.SiteAdmin {
-		err = adminRequired()
-	}
+	authorize, err := h.authorizeRelease(r)
 	if err != nil {
 		api.WriteError(w, err)
 		return
@@ -177,13 +173,11 @@ func (h *Handler) syncReleaseHTTP(w http.ResponseWriter, r *http.Request, raw []
 		in.URL = settings.NodeUpdate.ReleaseSourceURL
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10*time.Minute + 5*time.Second))
-	result, err := h.SynchronizeRelease(r.Context(), in, settings.NodeUpdate, func(ctx context.Context, tx pgx.Tx) error {
-		return h.Control.Identity.RequireSiteAdmin(ctx, tx, actor.Principal, h.now())
-	})
+	result, err := h.SynchronizeRelease(r.Context(), in, settings.NodeUpdate, authorize)
 	respond(w, 200, map[string]any{"release": result}, err)
 }
 
-func (h *Handler) updateNodeBatch(req *http.Request, _ Actor, raw []byte) (int, any, error) {
+func (h *Handler) updateNodeBatch(req *http.Request, _ runtimeActor, raw []byte) (int, any, error) {
 	var in struct {
 		Version     string   `json:"version"`
 		MachineIDs  []string `json:"machineIds"`
@@ -252,7 +246,7 @@ func (h *Handler) updateNodeBatch(req *http.Request, _ Actor, raw []byte) (int, 
 			if !errors.As(err, &issue) {
 				return 0, nil, err
 			}
-			if issue.Code == "NODE_UPDATE_PENDING" {
+			if issue.Code == "NODE_UPDATE_PENDING" || issue.Code == "NODE_UPDATE_DEFERRED" {
 				out[id] = item{MachineID: id, Status: "skipped", Reason: issue.Message}
 			} else {
 				out[id] = item{MachineID: id, Status: "failed", Error: issue.Message}

@@ -11,6 +11,8 @@ import (
 )
 
 type OutboxItem struct {
+	ReplyStart     int64                       `json:"replyStart,omitempty"`
+	ReplyEnd       int64                       `json:"replyEnd,omitempty"`
 	CaseStage      string                      `json:"-"`
 	WorkCaseID     string                      `json:"workCaseId,omitempty"`
 	Severity       string                      `json:"severity,omitempty"`
@@ -96,6 +98,32 @@ func (s *Store) ProjectOutboxItem(ctx context.Context, db pgx.Tx, snap OutboxSna
 		item.CreatedAt = now
 	}
 	switch item.Kind {
+	case "harness_question":
+		return s.projectHarnessQuestion(ctx, db, snap, scope, item)
+	case "harness_question_superseded", "harness_question_canceled":
+		// A terminal Node event may already have canceled this interaction in
+		// bulk. Its handlers still need the same one-time closing notice.
+		status := "superseded"
+		if item.Kind == "harness_question_canceled" {
+			status = "canceled"
+		}
+		question, err := ScanMessageInteraction(db.QueryRow(ctx, "SELECT "+InteractionFields+` FROM aib_interactions WHERE subject_kind='session' AND subject_id=$1 AND request_ref=$2
+ AND interaction_kind='agent' AND event_type='agent.question' AND (status='open' OR status='canceled' AND $3='canceled') FOR UPDATE`, snap.SessionID, item.RequestID, status))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if s.control.HandleQuestionSuperseded != nil {
+			if err := s.control.HandleQuestionSuperseded(ctx, db, question, now); err != nil {
+				return err
+			}
+		}
+		if question.Status != "open" {
+			return nil
+		}
+		return UpdateMessageInteraction(ctx, db, question.ID, status, InteractionResolution{Via: "system", ResolvedAt: now})
 	case "permission_open":
 		id, err := newID("intr_")
 		if err != nil {
@@ -106,13 +134,19 @@ func (s *Store) ProjectOutboxItem(ctx context.Context, db pgx.Tx, snap OutboxSna
 			summary = snap.Title + " · " + item.Title
 		}
 		var interactionID string
+		// Harness request IDs share a namespace with questions and owner-only
+		// decisions. A replay may only update another permission projection.
 		err = db.QueryRow(ctx, `INSERT INTO aib_interactions
  (id,scope,project_id,owner_id,subject_kind,subject_id,request_ref,title,summary,details,options,status,resolution,version,created_at,updated_at,work_case_id)
  VALUES($1,$2,$3,$4,'session',$5,$6,$7,$8,$9,$10,'open','{}',1,$11,$11,$12)
  ON CONFLICT (subject_kind,subject_id,request_ref) DO UPDATE
  SET title=EXCLUDED.title,summary=EXCLUDED.summary,details=EXCLUDED.details,options=EXCLUDED.options,updated_at=GREATEST(aib_interactions.updated_at,EXCLUDED.updated_at)
+ WHERE aib_interactions.interaction_kind='permission'
  RETURNING id`,
 			id, scope, snap.ProjectID, snap.OwnerID, snap.SessionID, item.RequestID, item.Title, summary, JsonRawOrEmpty(item.Details), item.Options, now, item.WorkCaseID).Scan(&interactionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -156,7 +190,7 @@ func (s *Store) ProjectOutboxItem(ctx context.Context, db pgx.Tx, snap OutboxSna
 			ResolvedAt:  now,
 		}
 		var id string
-		err := db.QueryRow(ctx, `SELECT id FROM aib_interactions WHERE subject_kind='session' AND subject_id=$1 AND request_ref=$2`,
+		err := db.QueryRow(ctx, `SELECT id FROM aib_interactions WHERE subject_kind='session' AND subject_id=$1 AND request_ref=$2 AND interaction_kind='permission'`,
 			snap.SessionID, item.RequestID).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

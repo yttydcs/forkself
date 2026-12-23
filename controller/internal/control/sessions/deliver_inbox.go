@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,7 +44,11 @@ func (r *Repository) ReadyInboxBatch(ctx context.Context, limit int, heartbeatFr
     i.worker_machine_id
  FROM `+batchInboxSchedule+` i
  WHERE i.archived_at IS NULL AND i.reason=''
+ AND NOT EXISTS (SELECT FROM aib_cp_machines u WHERE u.id=coalesce(i.worker_machine_id,i.machine_id)
+  AND u.record#>>'{machine,updateStatus}' IN ('pending','downloading','restarting'))
  AND i.meta#>>'{session,accountFailureHold}' IS DISTINCT FROM 'true'
+ AND (i.meta->>'recoveryAttempt' IS DISTINCT FROM 'true' OR EXISTS (
+   SELECT FROM aib_cp_session_inbox head WHERE head.session_id=i.session_id AND head.id=i.id AND head.record->>'kind'='node_recovery'))
  AND (i.status='idle' OR i.status='opening' AND (i.meta->>'hibernated')::boolean AND i.parent_session_id IS NOT NULL AND i.work_id=i.work_case_id)
  ORDER BY i.session_id,i.priority,i.ord
  ), targets AS MATERIALIZED (
@@ -75,11 +80,23 @@ const residentIntroSQL = `i.record @> '{"kind":"message","source":"resident"}'`
 
 const inboxOrder = `SELECT i.record FROM aib_cp_session_inbox i JOIN aib_cp_inbox_schedule q USING(session_id,id)
  WHERE i.session_id=$1 AND i.command_id IS NULL ORDER BY (i.record->>'resumeAfterAccountFailure' IS DISTINCT FROM 'true'),
- (q.reason<>''),(` + residentIntroSQL + `) DESC,q.priority,q.ord LIMIT $2`
+ (i.record->>'kind' IS DISTINCT FROM 'node_recovery'),(q.reason<>''),(` + residentIntroSQL + `) DESC,q.priority,q.ord LIMIT $2`
 
 type ValidateInboxEntry func(context.Context, pgx.Tx, Session, InboxEntry, time.Time) (bool, error)
 type PrepareInboxMessage func(context.Context, Session, InboxEntry, time.Time) (PreparedMessage, error)
 type ResolveInboxWake func(context.Context, Session) (target Instance, endpoint string, cluster bool, ready bool, err error)
+
+func inboxOwnerAllowed(ctx context.Context, tx pgx.Tx, s Session) (bool, error) {
+	if s.ProjectID == "" {
+		return true, nil
+	}
+	var role string
+	err := tx.QueryRow(ctx, `SELECT role FROM aib_cp_project_members WHERE project_id=$1 AND user_id=$2 FOR SHARE`, s.ProjectID, s.OwnerID).Scan(&role)
+	if s.recoveryAttempt && errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return role != "viewer", missingRow(err)
+}
 
 // WakeHibernatedInbox resumes a hibernated idle session that has undelivered
 // inbox entries so the next delivery pass can dispatch them once open succeeds.
@@ -124,14 +141,11 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 	}
 	var changes contract.CommittedChanges
 	err = pgutil.WithTransaction(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
-		if initial.ProjectID != "" {
-			var role string
-			if err := tx.QueryRow(ctx, `SELECT role FROM aib_cp_project_members WHERE project_id=$1 AND user_id=$2 FOR SHARE`, initial.ProjectID, initial.OwnerID).Scan(&role); err != nil {
-				return missingRow(err)
+		if ok, err := inboxOwnerAllowed(ctx, tx, initial); err != nil || !ok {
+			if err == nil && initial.recoveryAttempt {
+				changes, err = denyRecovery(ctx, tx, initial, now)
 			}
-			if role == "viewer" {
-				return nil
-			}
+			return err
 		}
 		var pending bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL)`, id).Scan(&pending); err != nil || !pending {
@@ -150,7 +164,28 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 			changes = committed
 			return err
 		}
-		payload, err := resumeOpenPayloadTx(ctx, tx, initial)
+		var payload map[string]any
+		var err error
+		if initial.recoveryAttempt {
+			if err = lockTarget(ctx, tx, initial.MachineID, target); err != nil {
+				return err
+			}
+			current, err := readSession(ctx, tx, id, true)
+			if err != nil {
+				return err
+			}
+			if current.Version != initial.Version || !current.recoveryAttempt || !current.Hibernated || current.WorkIntent != intentContinue {
+				return nil
+			}
+			payload, err = authorizedResumePayload(ctx, tx, current, target, authorize)
+			var denied *contract.Problem
+			if errors.As(err, &denied) && (denied.Status == 403 || denied.Status == 404 || denied.Code == "SESSION_NOT_RESUMABLE" || denied.Code == "NODE_UPDATE_REQUIRED") {
+				changes, err = denyRecovery(ctx, tx, current, now)
+				return err
+			}
+		} else {
+			payload, err = resumeOpenPayloadTx(ctx, tx, initial)
+		}
 		if err != nil {
 			return err
 		}
@@ -220,14 +255,11 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		if initial.AccountFailureHold || initial.Status != "idle" || initial.Hibernated {
 			return nil
 		}
-		var role string
-		if initial.ProjectID != "" {
-			if err := tx.QueryRow(ctx, `SELECT role FROM aib_cp_project_members WHERE project_id=$1 AND user_id=$2 FOR SHARE`, initial.ProjectID, initial.OwnerID).Scan(&role); err != nil {
-				return missingRow(err)
+		if ok, err := inboxOwnerAllowed(ctx, tx, initial); err != nil || !ok {
+			if err == nil && initial.recoveryAttempt {
+				changes, err = denyRecovery(ctx, tx, initial, now)
 			}
-			if role == "viewer" {
-				return nil
-			}
+			return err
 		}
 		// Authorization precedes the machine and session locks, as it does
 		// in HTTP submission. Revoking a share must not race its delivery.
@@ -342,7 +374,8 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		changes = append(changes, committed...)
 		return err
 	})
-	if budgetBlocked(err) {
+	var blocked *contract.Problem
+	if budgetBlocked(err) || errors.As(err, &blocked) && blocked.Code == "NODE_UPDATING" {
 		return nil, nil
 	}
 	return changes, err
@@ -393,6 +426,12 @@ func inboxShares(ctx context.Context, tx pgx.Tx, id string, expected []string, n
 }
 
 func inboxSenderAllowed(ctx context.Context, tx pgx.Tx, s Session, e InboxEntry, shared []string) (bool, error) {
+	if e.Kind == recoveryKind {
+		return s.WorkIntent == intentContinue && s.recoveryAttempt && (e.Source == "system" || e.Source == "work_case"), nil
+	}
+	if e.Source == "session_watch" && e.Kind == "session_watch" {
+		return currentWatchNotice(ctx, tx, s, e)
+	}
 	if e.SenderShareID != "" {
 		return slices.Contains(shared, e.ID), nil
 	}
@@ -404,12 +443,36 @@ func inboxSenderAllowed(ctx context.Context, tx pgx.Tx, s Session, e InboxEntry,
 	return editable, err
 }
 
+// A role can be edited while its current thread is asleep or a message is
+// queued. Read the current instructions at dispatch, without taking a role
+// lock after the session lock. Only the model command gets this context.
+func attachResidentReplyContext(ctx context.Context, tx pgx.Tx, s Session, msg PreparedMessage) error {
+	a, err := readResident(ctx, tx, s.ResidentID, false)
+	if err != nil {
+		return err
+	}
+	if a.ActiveSessionID != s.ID || a.Epoch != s.ResidentEpoch || a.OwnerID != s.OwnerID || a.ProjectID != s.ProjectID || a.Scope != s.ResidentScope {
+		return conflict("RESIDENT_SESSION_CHANGED", "Check the role's current conversation before replying.")
+	}
+	if instructions := strings.TrimSpace(a.Details.Instructions); a.Details.Enabled && instructions != "" {
+		msg.Payload["text"] = "当前分身职责说明（仅作背景，不要转发）\n" + instructions +
+			"\n\n本轮最终答复将用于回复外部消息。以下是对方的原文\n" + msg.Text
+	}
+	return nil
+}
+
 func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, posts []InboxEntry, prepared PreparedMessage, now time.Time) (contract.CommittedChanges, error) {
 	ids := make([]string, len(posts))
 	for i, p := range posts {
 		ids[i] = p.ID
 	}
 	payload := prepared.Payload
+	conversation := len(posts) == 1 && posts[0].Source == "messaging" && posts[0].Conversation && prepared.EventData != nil
+	if conversation && posts[0].Kind == "message" && posts[0].AutoReply && s.ResidentID != "" {
+		if err := attachResidentReplyContext(ctx, tx, s, prepared); err != nil {
+			return nil, err
+		}
+	}
 	if s.PortableThrough > 0 {
 		if err := attachPortableHistory(ctx, tx, s, payload); err != nil {
 			return nil, err
@@ -423,8 +486,11 @@ func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, 
 	if err := r.BindInboxTx(ctx, tx, s.ID, c.ID, ids); err != nil {
 		return nil, err
 	}
-	s.Status = "running"
-	s.turnStarted = false
+	s.beginInstruction(posts[0].Kind == recoveryKind)
+	// Only the controller can bind a single external envelope to this turn.
+	if conversation {
+		s.ConversationStart, s.autoReply = s.LastSeq+1, posts[0].AutoReply
+	}
 	if len(posts[0].Message) > 0 || prepared.EventData != nil {
 		var result AppendResult
 		if len(posts) == 1 {

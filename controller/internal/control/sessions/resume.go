@@ -74,3 +74,72 @@ func (r *Repository) ResumeTx(ctx context.Context, tx pgx.Tx, in Resume, now tim
 	}
 	return s, append(sessionChanges(s), commandChange(cmd)...), nil
 }
+
+// ReopenStandaloneTx accepts a new owner instruction and opens the original
+// native thread atomically. Inbox delivery waits until the session is ready.
+func (r *Repository) ReopenStandaloneTx(ctx context.Context, tx pgx.Tx, previous Session, target Instance, endpoint, receipt string, in InboxEntry, now time.Time, authorize AuthorizeDeferredOpen) (InboxEntry, contract.CommittedChanges, error) {
+	if in.Source != "web" || in.Kind != "message" || len(in.Message) == 0 || in.SenderShareID != "" || in.SenderUserID != previous.OwnerID {
+		return InboxEntry{}, nil, contract.NewProblem(403, "SESSION_OWNER_REQUIRED", "Only the owner can resume a stopped conversation.")
+	}
+	if authorize == nil || previous.MachineID != target.MachineID || previous.WorkerMachineID != "" || !terminal(previous.Status) ||
+		previous.ArchivedAt != nil || previous.CaseExecution != nil || previous.closeFailed || previous.WorktreeCleaned ||
+		previous.NativeSessionID == "" || !previous.Capabilities.Resume || !previous.Capabilities.Prompt || previous.ConfigState == "unknown" {
+		return InboxEntry{}, nil, conflict("SESSION_NOT_RESUMABLE", "This execution cannot resume its native history.")
+	}
+	if err := lockTarget(ctx, tx, previous.MachineID, target); err != nil {
+		return InboxEntry{}, nil, err
+	}
+	payload, err := authorizedResumePayload(ctx, tx, previous, target, authorize)
+	if err != nil {
+		return InboxEntry{}, nil, err
+	}
+	entry, queued, err := r.enqueueInboxTx(ctx, tx, previous.ID, receipt, in, now, &previous)
+	if err != nil || len(queued) == 0 {
+		return entry, nil, err
+	}
+	var closing bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM aib_cp_commands WHERE session_id=$1 AND kind='close' AND NOT retired AND result IS NULL)`, previous.ID).Scan(&closing); err != nil {
+		return InboxEntry{}, nil, err
+	}
+	if closing {
+		return InboxEntry{}, nil, conflict("SESSION_BUSY", "Wait for the close command to complete before resuming.")
+	}
+	_, changes, err := r.ResumeTx(ctx, tx, Resume{SessionID: previous.ID, OwnerID: previous.OwnerID,
+		ExpectedEpoch: previous.ExecutionEpoch, Target: target, OpenPayload: payload, RuntimeEndpoint: endpoint}, now)
+	return entry, changes, err
+}
+
+func authorizedResumePayload(ctx context.Context, tx pgx.Tx, previous Session, target Instance, authorize AuthorizeDeferredOpen) (map[string]any, error) {
+	if authorize == nil {
+		return nil, conflict("SESSION_NOT_RESUMABLE", "No authorization check is available for this restart.")
+	}
+	if previous.ResidentID != "" {
+		a, err := readResident(ctx, tx, previous.ResidentID, true)
+		if err != nil {
+			return nil, err
+		}
+		if a.ActiveSessionID != previous.ID || a.Epoch != previous.ResidentEpoch || !a.Details.Enabled || a.OwnerID != previous.OwnerID {
+			return nil, conflict("SESSION_NOT_RESUMABLE", "The resident no longer uses this conversation.")
+		}
+	}
+	payload, err := resumeOpenPayloadTx(ctx, tx, previous)
+	if err != nil {
+		return nil, err
+	}
+	start := Start{ID: previous.ID, OwnerID: previous.OwnerID, ProjectID: previous.ProjectID, WorkspaceID: previous.WorkspaceID,
+		MachineID: previous.MachineID, ParentSessionID: previous.ParentSessionID, HarnessID: previous.HarnessID, Target: target, Details: previous.Details, OpenPayload: payload}
+	if previous.Worktree {
+		if previous.WorktreeSourceCwd == "" || previous.WorktreeBranch == "" || previous.Cwd != previous.ExpectedWorktreePath {
+			return nil, conflict("SESSION_NOT_RESUMABLE", "The original worktree is unavailable.")
+		}
+		start.Details.Cwd = previous.WorktreeSourceCwd
+	}
+	if err := authorize(ctx, tx, start); err != nil {
+		return nil, err
+	}
+	if previous.Worktree && payload["projectId"] != nil {
+		// Authorize the source workspace, then reopen its verified worktree in place.
+		payload["scopeCwd"] = previous.Cwd
+	}
+	return payload, nil
+}

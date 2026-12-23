@@ -59,7 +59,7 @@ func (h *Handler) node(r api.Registrar, pattern string, policy api.BodyPolicy, f
 }
 
 func (h *Handler) registerFleet(r api.Registrar) {
-	h.account(r, "PATCH /api/v1/machines/{id}/case-labels", SiteAdmin, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
+	h.platformAccount(r, "PATCH /api/v1/machines/{id}/case-labels", SiteAdmin, true, devicesCapability, func(req *http.Request, a runtimeActor, raw []byte) (int, any, error) {
 		var in struct {
 			ExpectedVersion int64    `json:"expectedVersion"`
 			CaseLabels      []string `json:"caseLabels"`
@@ -70,9 +70,16 @@ func (h *Handler) registerFleet(r api.Registrar) {
 		if in.CaseLabels == nil {
 			return 0, nil, invalid("caseLabels is required")
 		}
-		m, changes, err := h.Control.Fleet.SetCaseLabels(req.Context(), a.Principal.UserID, req.PathValue("id"), in.ExpectedVersion, in.CaseLabels, h.now())
+		user := a.account.Principal.UserID
+		if a.secret != "" {
+			user = a.source.OwnerID
+		}
+		m, changes, err := h.Control.Fleet.SetCaseLabels(req.Context(), user, req.PathValue("id"), in.ExpectedVersion, in.CaseLabels, h.now())
 		if err == nil {
 			h.changes(req, changes)
+		}
+		if a.secret != "" {
+			return 200, map[string]any{"machine": map[string]any{"id": m.ID, "metadataVersion": m.MetadataVersion, "caseLabels": m.CaseLabels}}, err
 		}
 		return 200, map[string]any{"machine": m}, err
 	})

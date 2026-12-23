@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/contract"
+	"github.com/yttydcs/forkself/controller/internal/control/fleet"
 	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
 )
@@ -27,6 +29,21 @@ type delegatedStart struct {
 	Worktree         bool              `json:"worktree"`
 	TaskKey          string            `json:"taskKey"`
 	UncommittedPatch string            `json:"uncommittedPatch"`
+}
+
+// Approval follows a normal delegation only within one concrete execution
+// scope. A logical replica, a fresh worktree or a virtual cluster is not one.
+func inheritDelegatedApproval(parent sessions.Session, child sessions.Start) bool {
+	return parent.AutoApprove && parent.ID != "" && child.ParentSessionID == parent.ID &&
+		parent.OwnerID != "" && child.OwnerID == parent.OwnerID &&
+		parent.ProjectID != "" && child.ProjectID == parent.ProjectID &&
+		parent.MachineID != "" && child.MachineID == parent.MachineID &&
+		parent.InstanceID != "" && child.Target.InstanceID == parent.InstanceID &&
+		parent.WorkerMachineID == "" && !child.DeferredCluster &&
+		parent.WorkspaceID != "" && child.WorkspaceID == parent.WorkspaceID &&
+		parent.Cwd != "" && child.Details.Cwd == parent.Cwd && !parent.Worktree && !child.Details.Worktree &&
+		parent.AutomationScopes == nil && parent.AutomationTargetScope == "" && parent.CaseExecution == nil &&
+		child.ResidentID == "" && child.Details.CaseExecution == nil && !child.Scheduled
 }
 
 func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byte) {
@@ -59,7 +76,7 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 		if actor.secret == "" {
 			return h.requireScope(ctx, tr, r, actor.account, Account, raw)
 		}
-		source, err := repo.RuntimeTx(ctx, tr, actor.secret, true)
+		source, err := repo.DelegatingSessionTx(ctx, tr, actor.secret)
 		if err != nil {
 			return err
 		}
@@ -104,6 +121,16 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 		if err := machine.CheckOpenHarness(input.HarnessID); err != nil {
 			return 0, nil, err
 		}
+		if source.ID != "" && input.ModelID != "" && !cluster {
+			catalogs, err := h.Control.Fleet.DelegationCatalogs(ctx, []string{machine.ID}, input.HarnessID)
+			if err != nil {
+				return 0, nil, err
+			}
+			catalog := catalogs[machine.ID]
+			if catalog.State == "cached" && catalog.ModelSelection && !slices.ContainsFunc(catalog.Models, func(m fleet.DelegationModel) bool { return m.ID == input.ModelID }) {
+				return 0, nil, problem(409, "MODEL_UNAVAILABLE", "Model missing from this machine's catalog. Check forkself session targets --inspect "+input.HarnessID+" --format json or refresh the catalog. Specify effort separately with --option KEY=VALUE.")
+			}
+		}
 		if input.ProjectID == "" {
 			if input.WorkspaceID != "" {
 				return 0, nil, invalid("Only project sessions can select a workspace by ID.")
@@ -147,6 +174,10 @@ func (h *Handler) runtimeStart(w http.ResponseWriter, r *http.Request, raw []byt
 		var value sessions.Session
 		if actor.secret != "" {
 			start.Details.DelegationDepth = source.DelegationDepth + 1
+			if inheritDelegatedApproval(source, start) {
+				start.Details.AutoApprove = true
+				start.OpenPayload["autoApprove"] = true
+			}
 			value, err = h.Control.StartAutomation(ctx, start, h.now())
 		} else {
 			value, err = h.Control.StartSession(ctx, actor.account.Principal, start, h.now())

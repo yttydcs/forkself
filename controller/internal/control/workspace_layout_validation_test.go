@@ -1,11 +1,107 @@
 package control
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
+
+func TestWorkspaceLayoutSidebarValidation(t *testing.T) {
+	patch := func(sidebar string) (layoutPatch, error) {
+		return parseLayoutPatch([]byte(`{"revision":3,"sidebar":` + sidebar + `}`))
+	}
+	for _, valid := range []string{
+		`{}`, `{"width":220}`, `{"width":420,"collapsed":true}`,
+		`{"filters":{"projects":true,"machines":false,"archived":true},"unresolvedExpanded":false,"archivedExpanded":true}`,
+		`{"foldedMachines":["machine"],"foldedProjects":["p"],"foldedResidentGroups":["r"],"foldedAgents":["a"],"foldedDevices":["dev"],"expandedClusters":["k"]}`,
+		`{"expandedIdleParents":["project:p:session"],"collapsedActiveParents":[["project:p:foo",""],["machine:m:bar","selected"]]}`,
+		`{"foldedMachines":["` + strings.Repeat("机", 341) + `x"]}`,
+	} {
+		if p, err := patch(valid); err != nil || p.sidebar == nil {
+			t.Errorf("rejected sidebar %.80s: %v", valid, err)
+		}
+	}
+	const empty = `{"collapsedActiveParents":[],"expandedIdleParents":[]}`
+	if p, err := patch(empty); err != nil || p.sidebar == nil || *p.sidebar != empty {
+		t.Fatalf("lost empty lists: %v, %v", p.sidebar, err)
+	}
+	for _, invalid := range []string{
+		`null`, `[]`, `"string"`, `{"width":219}`, `{"width":421}`, `{"width":250.1}`, `{"width":"250"}`,
+		`{"collapsed":null}`, `{"collapsed":true,"collapsed":false}`, `{"archivedExpanded":1}`,
+		`{"draft":"private"}`, `{"viewToken":"private"}`, `{"filters":null}`,
+		`{"filters":{"projects":true,"archived":false}}`, `{"filters":{"projects":0,"machines":true,"archived":false}}`,
+		`{"filters":{"projects":true,"machines":true,"archived":false,"token":"private"}}`,
+		`{"foldedMachines":null}`, `{"expandedClusters":true}`, `{"foldedProjects":["a","a"]}`,
+		`{"foldedDevices":[""]}`, `{"expandedIdleParents":["a b"]}`, `{"foldedAgents":["a\t"]}`,
+		`{"foldedAgents":["a\u009f"]}`, `{"foldedAgents":["a\u3000"]}`, `{"foldedAgents":["a\ufeff"]}`,
+		`{"foldedAgents":["` + strings.Repeat("机", 341) + `xx"]}`,
+		`{"collapsedActiveParents":[["",""]]}`, `{"collapsedActiveParents":[["a","b"],["a","c"]]}`,
+		`{"collapsedActiveParents":[["a","b","c"]]}`, `{"collapsedActiveParents":[["a"]]}`,
+		`{"collapsedActiveParents":[["a",null]]}`, `{"collapsedActiveParents":[["a","b c"]]}`,
+	} {
+		if _, err := patch(invalid); err == nil {
+			t.Errorf("accepted sidebar %.80s", invalid)
+		}
+	}
+	var ids []string
+	for i := range 4096 {
+		ids = append(ids, fmt.Sprintf(`"%032x"`, i))
+	}
+	list := strings.Join(ids, ",")
+	if _, err := patch(`{"foldedProjects":[` + list + `]}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := patch(`{"foldedProjects":[` + list + `,"more"]}`); err == nil {
+		t.Fatal("accepted more than 4096 sidebar items")
+	}
+	if _, err := parseLayoutPatch([]byte(`{"revision":1,"order":[` + list + `]}`)); err == nil {
+		t.Fatal("sidebar allowance also raised the tab limit")
+	}
+	for i := range ids {
+		ids[i] = fmt.Sprintf(`"%064d"`, i)
+	}
+	_, err := patch(`{"foldedProjects":[` + strings.Join(ids, ",") + `]}`)
+	var problem *contract.Problem
+	if !errors.As(err, &problem) || problem.Status != 413 {
+		t.Fatalf("oversize sidebar: %v", err)
+	}
+}
+
+func TestWorkspaceLayoutTabPreferences(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	patch := func(fields string) (layoutPatch, error) {
+		return parseLayoutPatch(fmt.Appendf(nil, `{"revision":1,"tabs":[{"id":%q,"root":null,"focusedPaneId":null%s}]}`, id, fields))
+	}
+	for _, fields := range []string{
+		`,"locked":true`, `,"locked":false`,
+		``, `,"alias":"对照 SIT / UAT"`, `,"alias":"` + strings.Repeat("🧪", 100) + `"`,
+	} {
+		p, err := patch(fields)
+		if err != nil || p.tabs[id] == nil || !strings.Contains(p.tabs[id].content, strings.TrimPrefix(fields, ",")) {
+			t.Errorf("failed to preserve %.80s: %v", fields, err)
+		}
+	}
+	p, err := patch(`,"alias":"开发","locked":true`)
+	if err != nil || p.tabs[id] == nil || !strings.Contains(p.tabs[id].content, `"alias":"开发"`) || !strings.Contains(p.tabs[id].content, `"locked":true`) {
+		t.Errorf("failed to preserve alias and lock together: %v", err)
+	}
+	for _, fields := range []string{
+		`,"locked":null`, `,"locked":"true"`, `,"locked":1`, `,"locked":{}`, `,"locked":[]`,
+		`,"locked":true,"locked":false`, `,"Locked":true`, `,"locked":false,"draft":"private"`,
+		`,"alias":null`, `,"alias":false`, `,"alias":12`, `,"alias":{}`, `,"alias":[]`, `,"alias":""`,
+		`,"alias":" "`, `,"alias":"\u3000"`, `,"alias":" space"`, `,"alias":"space "`, `,"alias":"\ufeffname"`,
+		`,"alias":"x\tname"`, `,"alias":"x\nname"`, `,"alias":"x\u0000name"`, `,"alias":"x\u009fname"`,
+		`,"alias":"x\u2028name"`, `,"alias":"x\u2029name"`, `,"alias":"` + strings.Repeat("🧪", 101) + `"`,
+		`,"alias":"first","alias":"second"`, `,"Alias":"x"`, `,"alias":"x","draft":"private"`,
+	} {
+		if _, err := patch(fields); err == nil {
+			t.Errorf("accepted invalid tab fields %.80s", fields)
+		}
+	}
+}
 
 func TestWorkspaceLayoutResources(t *testing.T) {
 	wrap := func(resource string) []byte {
@@ -51,34 +147,6 @@ func TestWorkspaceLayoutResources(t *testing.T) {
 	} {
 		if _, err := parseLayoutPatch(wrap(resource)); err == nil {
 			t.Errorf("accepted invalid resource %.80s", resource)
-		}
-	}
-}
-
-func TestWorkspaceLayoutTabLock(t *testing.T) {
-	id := strings.Repeat("a", 32)
-	patch := func(fields string) (layoutPatch, error) {
-		return parseLayoutPatch(fmt.Appendf(nil, `{"revision":1,"tabs":[{"id":%q,"root":null,"focusedPaneId":null%s}]}`, id, fields))
-	}
-	for fields, want := range map[string]any{``: nil, `,"locked":true`: true, `,"locked":false`: false} {
-		p, err := patch(fields)
-		if err != nil || p.tabs[id] == nil {
-			t.Fatalf("failed to parse %s: %v", fields, err)
-		}
-		var tab map[string]any
-		if err := json.Unmarshal([]byte(p.tabs[id].content), &tab); err != nil {
-			t.Fatal(err)
-		}
-		if got, present := tab["locked"]; present != (want != nil) || got != want {
-			t.Errorf("failed to preserve %s in %s", fields, p.tabs[id].content)
-		}
-	}
-	for _, fields := range []string{
-		`,"locked":null`, `,"locked":"true"`, `,"locked":1`, `,"locked":{}`, `,"locked":[]`,
-		`,"locked":true,"locked":false`, `,"Locked":true`, `,"locked":false,"draft":"private"`,
-	} {
-		if _, err := patch(fields); err == nil {
-			t.Errorf("accepted invalid lock %s", fields)
 		}
 	}
 }

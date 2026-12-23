@@ -39,12 +39,12 @@ func (s *Handler) Collaboration(w http.ResponseWriter, r *http.Request) {
 		writeError(w, missing())
 		return
 	}
-	a, err := s.control.Actor(r)
+	a, watch, err := s.control.Actor(r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if a.Token != nil {
+	if a.Token != nil || watch == nil {
 		writeError(w, problem(403, "FORBIDDEN", "Realtime browser streams require an interactive session."))
 		return
 	}
@@ -98,8 +98,14 @@ func (s *Handler) Collaboration(w http.ResponseWriter, r *http.Request) {
 	}
 	viewerName := s.control.ViewerName(a.UserID)
 
+	ctx, stop, err := watch(s.tables.Ctx)
+	if err != nil {
+		_ = conn.Close(websocket.StatusPolicyViolation, "Browser session unavailable")
+		return
+	}
+	defer stop()
 	now := s.now()
-	peer := tables.NewTableCollabPeer(s.tables.Ctx, conn)
+	peer := tables.NewTableCollabPeer(ctx, conn)
 	peer.RoomID = t.ID
 	peer.TableID = t.ID
 	peer.ActorID = a.UserID
@@ -135,7 +141,7 @@ func (s *Handler) Collaboration(w http.ResponseWriter, r *http.Request) {
 		"viewers":       viewers,
 	})
 	s.tables.BroadcastRoomPresence(peer.RoomID, t.ID)
-	s.ServeCollabLoop(r.Context(), peer, false)
+	s.ServeCollabLoop(peer.Ctx, peer, false)
 }
 
 func (s *Handler) PublicCollaboration(w http.ResponseWriter, r *http.Request) {

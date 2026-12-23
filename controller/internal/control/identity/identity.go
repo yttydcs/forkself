@@ -145,6 +145,10 @@ func (r *Repository) User(ctx context.Context, id string) (User, error) {
 }
 
 func (r *Repository) Login(ctx context.Context, email, password string, now, expires time.Time) (User, string, error) {
+	return r.LoginBrowser(ctx, email, password, BrowserLogin{CreatedAt: now, ExpiresAt: expires})
+}
+
+func (r *Repository) LoginBrowser(ctx context.Context, email, password string, login BrowserLogin) (User, string, error) {
 	email, err := normalizedEmail(email)
 	if err != nil {
 		return User{}, "", err
@@ -163,15 +167,7 @@ func (r *Repository) Login(ctx context.Context, email, password string, now, exp
 	if !verifyPassword(hash, password) {
 		return User{}, "", contract.NewProblem(401, "INVALID_CREDENTIALS", "Email or password is incorrect.")
 	}
-	if !expires.After(now) {
-		return User{}, "", contract.NewProblem(400, "INVALID_REQUEST", "Cookie expiry must be in the future.")
-	}
-	secret := "account_" + randomHex(32)
-	result, err := r.pool.Exec(ctx, `INSERT INTO aib_cp_account_sessions(token_hash,user_id,expires_at)
-        SELECT $1,id,$3 FROM aib_cp_users WHERE id=$2 AND password_hash=$4`, tokenHash(secret), user.ID, expires, hash)
-	if err == nil && result.RowsAffected() == 0 {
-		err = unauthorized()
-	}
+	secret, err := r.issueBrowser(ctx, user.ID, login, &hash)
 	if err != nil {
 		return User{}, "", err
 	}

@@ -37,6 +37,20 @@ func (h *Handler) registerSessions(r api.Registrar) {
 		h.account(r, "GET /api/v1/sessions/{id}"+suffix, Account, false, h.readSession)
 	}
 	h.account(r, "GET /api/v1/sessions/{id}/events", Account, false, h.sessionEvents)
+	h.account(r, "POST /api/v1/sessions/{id}/rename", SessionOwner, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
+		var in struct {
+			Title string `json:"title"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return 0, nil, err
+		}
+		changes, err := repo.Rename(req.Context(), a.Principal.UserID, req.PathValue("id"), in.Title, h.now())
+		if err != nil {
+			return 0, nil, err
+		}
+		h.changes(req, changes)
+		return h.readSession(req, a, nil)
+	})
 	h.node(r, "POST /api/v1/machines/{id}/sessions/{sessionId}/events", nodeJSON, func(req *http.Request, n fleet.Node, raw []byte) (int, any, error) {
 		var b sessions.Ingest
 		if err := decode(raw, &b); err != nil {
@@ -255,6 +269,18 @@ func (h *Handler) startSession(r *http.Request, a Actor, raw []byte) (int, any, 
 			payload["locationMode"] = "managed"
 		}
 	}
+	endpoint, err := h.sessionRuntimeEndpoint(m)
+	if err != nil {
+		return 0, nil, err
+	}
+	result, err := h.Control.StartSession(r.Context(), a.Principal, sessions.Start{ID: id, DeferredCluster: cluster, OwnerID: a.Principal.UserID, ProjectID: in.ProjectID, MachineID: in.MachineID, HarnessID: in.HarnessID, WorkspaceID: in.WorkspaceID, Target: sessions.Instance{MachineID: m.ID, InstanceID: m.InstanceID}, Details: sessions.Details{
+		AutoApprove: in.AutoApprove, AutomationScopes: scopes, AutomationTargetScope: in.AutomationTargetScope, Worktree: in.Worktree, WorktreeSourceCwd: source, Cwd: in.Cwd, Title: in.Title, ModelID: in.ModelID, ConfigOptions: in.ConfigOptions,
+		HandoffFromSessionID: in.HandoffFromSessionID, HandoffUpToSequence: in.HandoffUpToSequence, HandoffMode: in.HandoffMode,
+	}, OpenPayload: payload, RuntimeEndpoint: endpoint, ExpectedWorktreePath: expectedPath}, h.now())
+	return 201, result, err
+}
+
+func (h *Handler) sessionRuntimeEndpoint(m fleet.Machine) (string, error) {
 	endpoint := ""
 	if m.AIBRuntime {
 		endpoint = m.ControllerURL
@@ -262,14 +288,10 @@ func (h *Handler) startSession(r *http.Request, a Actor, raw []byte) (int, any, 
 			endpoint = h.security.publicOrigin
 		}
 		if endpoint == "" {
-			return 0, nil, invalid("The Node must report controllerUrl before using the session runtime.")
+			return "", invalid("The Node must report controllerUrl before using the session runtime.")
 		}
 	}
-	result, err := h.Control.StartSession(r.Context(), a.Principal, sessions.Start{ID: id, DeferredCluster: cluster, OwnerID: a.Principal.UserID, ProjectID: in.ProjectID, MachineID: in.MachineID, HarnessID: in.HarnessID, WorkspaceID: in.WorkspaceID, Target: sessions.Instance{MachineID: m.ID, InstanceID: m.InstanceID}, Details: sessions.Details{
-		AutoApprove: in.AutoApprove, AutomationScopes: scopes, AutomationTargetScope: in.AutomationTargetScope, Worktree: in.Worktree, WorktreeSourceCwd: source, Cwd: in.Cwd, Title: in.Title, ModelID: in.ModelID, ConfigOptions: in.ConfigOptions,
-		HandoffFromSessionID: in.HandoffFromSessionID, HandoffUpToSequence: in.HandoffUpToSequence, HandoffMode: in.HandoffMode,
-	}, OpenPayload: payload, RuntimeEndpoint: endpoint, ExpectedWorktreePath: expectedPath}, h.now())
-	return 201, result, err
+	return endpoint, nil
 }
 
 func (h *Handler) readSession(r *http.Request, a Actor, _ []byte) (int, any, error) {

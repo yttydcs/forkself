@@ -36,7 +36,10 @@ const missingCaseResponder = ` FROM aib_interactions i
  OR (i.case_stage='project_coordinator' AND s.id=(` + coordinatorSessionSQL + `))))))`
 
 func (m *messagePorts) reconcileCaseRequests(ctx context.Context) error {
-	rows, err := m.app.state.Query(ctx, `SELECT i.id,i.case_stage`+missingCaseResponder+` ORDER BY i.updated_at,i.id LIMIT 48`, m.config.Now())
+	rows, err := m.app.state.Query(ctx, `SELECT id,case_stage FROM (
+ SELECT i.id,i.case_stage,i.updated_at`+missingCaseResponder+`
+ UNION ALL SELECT i.id,i.case_stage,i.updated_at`+missingParentResponder+`
+ ) pending ORDER BY updated_at,id LIMIT 48`, m.config.Now())
 	if err != nil {
 		return err
 	}
@@ -104,7 +107,11 @@ func (m *messagePorts) advanceCase(ctx context.Context, id, missingStage string,
 				return nil
 			}
 			var stillMissing bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+missingCaseResponder+" AND i.id=$2)", now, id).Scan(&stillMissing); err != nil || !stillMissing {
+			missing := missingCaseResponder
+			if item.CaseStage == "parent_session" {
+				missing = missingParentResponder
+			}
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+missing+" AND i.id=$2)", now, id).Scan(&stillMissing); err != nil || !stillMissing {
 				return err
 			}
 		} else {
@@ -115,19 +122,70 @@ func (m *messagePorts) advanceCase(ctx context.Context, id, missingStage string,
 				return err
 			}
 		}
-		var owner string
-		err = tx.QueryRow(ctx, activeQuestionCase+" FOR SHARE OF c", item.WorkCaseID, item.ProjectID, item.SubjectID, item.OwnerID).Scan(&owner)
-		if errors.Is(err, pgx.ErrNoRows) {
-			if automatic {
-				return messaging.UpdateMessageInteraction(ctx, tx, item.ID, "expired", messaging.InteractionResolution{Via: "system", ResolvedAt: now})
+		publishChange := func() {
+			if item.EventType == "agent.question" {
+				pgutil.AfterCommit(ctx, func() { m.app.control.Publish(questionChange(item.OwnerID)) })
 			}
-			return contract.NewProblem(409, "INTERACTION_CLOSED", "The originating Case is no longer active.")
 		}
-		if err != nil {
-			return err
+		expire := func() error {
+			if err := m.handleQuestionSuperseded(ctx, tx, item, now); err != nil {
+				return err
+			}
+			publishChange()
+			return messaging.UpdateMessageInteraction(ctx, tx, item.ID, "expired", messaging.InteractionResolution{Via: "system", ResolvedAt: now})
+		}
+		if item.IsHarnessQuestion() {
+			live, err := lockHarnessQuestion(ctx, tx, item)
+			if err != nil {
+				return err
+			}
+			if !live {
+				if automatic {
+					return expire()
+				}
+				return contract.NewProblem(409, "INTERACTION_CLOSED", "The originating session has moved on.")
+			}
+		}
+		var owner string
+		if item.WorkCaseID != "" {
+			err = tx.QueryRow(ctx, activeQuestionCase+" FOR SHARE OF c", item.WorkCaseID, item.ProjectID, item.SubjectID, item.OwnerID).Scan(&owner)
+			if errors.Is(err, pgx.ErrNoRows) {
+				if automatic {
+					return expire()
+				}
+				return contract.NewProblem(409, "INTERACTION_CLOSED", "The originating Case is no longer active.")
+			}
+			if err != nil {
+				return err
+			}
+		} else if !item.IsHarnessQuestion() {
+			return messagingDenied()
 		}
 		old := item.CaseStage
+		via := "case_escalate"
+		if automatic {
+			via = "case_unavailable"
+			reason = item.EscalationReason
+		}
+		item.EscalationReason = reason
 		switch old {
+		case "parent_session":
+			if !item.IsHarnessQuestion() {
+				return messagingDenied()
+			}
+			sent, err := m.enqueueQuestionParent(ctx, tx, item, false)
+			if err != nil {
+				return err
+			}
+			if !sent {
+				item.CaseStage = "human"
+				if item.WorkCaseID != "" {
+					item.CaseStage = "case_owner"
+					if owner == "" || owner == item.SubjectID || handledByParent(item, owner) {
+						item.CaseStage = "project_coordinator"
+					}
+				}
+			}
 		case "case_owner":
 			item.CaseStage = "project_coordinator"
 		case "project_coordinator":
@@ -135,24 +193,33 @@ func (m *messagePorts) advanceCase(ctx context.Context, id, missingStage string,
 		default:
 			return messagingDenied()
 		}
-		via := "case_escalate"
-		if automatic {
-			via = "case_unavailable"
-			reason = item.EscalationReason
+		if item.IsHarnessQuestion() && item.CaseStage == "project_coordinator" {
+			coordinator, err := projectCoordinator(ctx, tx, item.ProjectID)
+			if err != nil {
+				return err
+			}
+			if coordinator == "" || coordinator == item.SubjectID || handledByParent(item, coordinator) || old == "case_owner" && coordinator == owner {
+				item.CaseStage = "human"
+			}
 		}
 		if err := m.store.RecordInteractionResponse(ctx, tx, id, key, actor.OwnerID, via, old, "escalated", reason); err != nil {
 			return err
 		}
-		item.EscalationReason = reason
 		item.UpdatedAt = now
 		item.Version++
 		if _, err := tx.Exec(ctx, `UPDATE aib_interactions SET case_stage=$2,escalation_reason=$3,version=version+1,updated_at=$4 WHERE id=$1`, id, item.CaseStage, reason, now); err != nil {
 			return err
 		}
-		if err := m.store.ForwardCaseTx(ctx, tx, item); err != nil {
+		if err := messaging.RecordQuestionHandoff(ctx, tx, item, now); err != nil {
 			return err
 		}
+		if item.WorkCaseID != "" && item.CaseStage != "parent_session" {
+			if err := m.store.ForwardCaseTx(ctx, tx, item); err != nil {
+				return err
+			}
+		}
 		pgutil.AfterCommit(ctx, m.store.Signal)
+		publishChange()
 		result = map[string]any{"interaction": item, "outcome": "escalated"}
 		return nil
 	})
