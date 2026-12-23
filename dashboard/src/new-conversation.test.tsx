@@ -57,6 +57,34 @@ const inspectCatalog: InspectResult = {
 }
 
 describe('NewConversationPage', () => {
+  it('submits the ready local preview separately even while the parent snapshot still says uploading', async () => {
+    const onStart = vi.fn().mockResolvedValue(false)
+    const file = new File(['png'], 'shot.png', { type: 'image/png' })
+    const uploaded = { assetId: 'asset_shot', name: file.name, mediaType: file.type, size: file.size, previewable: true }
+    const pending = {
+      localId: 'att-1', name: file.name, mediaType: file.type, size: file.size,
+      file, status: 'uploading' as const, previewUrl: 'blob:shot',
+    }
+    render(<NewConversationPage
+      machines={[ownedMachine]} sessions={[]} projects={[]} projectDetails={{}} currentUserId="u-1"
+      draft="" onDraftChange={vi.fn()} inspectCache={{}} onLoadProject={vi.fn()} onEnsureCatalog={vi.fn()}
+      onStart={onStart} onUploadAsset={vi.fn().mockResolvedValue(uploaded)}
+      onCreateProject={vi.fn()} onOpenProject={vi.fn()} onOpenMachines={vi.fn()} onOpenHarnesses={vi.fn()}
+      snapshot={{
+        projectId: '', machineId: ownedMachine.id, harnessId: 'codex', cwd: ownedMachine.roots[0],
+        modelId: '', modelReviewed: true, attachments: [pending],
+      }}
+    />)
+    const send = screen.getByRole<HTMLButtonElement>('button', { name: '开始对话' })
+    await waitFor(() => expect(send.disabled).toBe(false))
+    fireEvent.click(send)
+    expect(onStart).toHaveBeenCalledOnce()
+    const [, message, local] = onStart.mock.calls[0]
+    expect(message.attachments).toStrictEqual([uploaded])
+    expect(local).toMatchObject([{ assetId: uploaded.assetId, status: 'ready', previewUrl: 'blob:shot' }])
+    expect(pending.status).toBe('uploading')
+  })
+
   it('waits for project locations before probing a default managed directory', async () => {
     const onEnsureCatalog = vi.fn()
     const props = {

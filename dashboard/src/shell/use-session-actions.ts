@@ -373,7 +373,7 @@ export function useSessionActions({
   )
 
   const startFromPane = useCallback(
-    async (paneId: string, originResource: Resource, input: StartConversationInput, message: MessageInput): Promise<boolean> => {
+    async (paneId: string, originResource: Resource, input: StartConversationInput, message: MessageInput, localAttachments: ComposerAttachmentItem[] = []): Promise<boolean> => {
       if (submittingPaneLocksRef.current.has(paneId)) return false
       submittingPaneLocksRef.current.add(paneId)
       setSubmittingPanes((current) => ({ ...current, [paneId]: true }))
@@ -381,7 +381,7 @@ export function useSessionActions({
       const expectedIdentity = api.identityKey
       const expectedRevision = paneRevisionRef.current.get(paneId) ?? 0
       const submittedDraftSnapshot = newDraftsRef.current[paneId] ?? message.text
-      const submittedAttachmentSnapshot = (newComposeRef.current[paneId]?.attachments ?? []).filter(
+      const submittedAttachmentSnapshot = localAttachments.filter(
         (att) => att.status === 'ready' && Boolean(att.assetId),
       )
       const retainedBlobUrls: string[] = []

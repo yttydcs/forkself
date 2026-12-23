@@ -107,7 +107,7 @@ type Props = {
   onProbeMachine?: (machineId: string, cwd?: string, signal?: AbortSignal) => Promise<WorkspaceProbeResponse>
   inspectCache: Record<string, CatalogCacheEntry>
   onEnsureCatalog: EnsureCatalogFn
-  onStart: (input: StartConversationInput, message: MessageInput) => Promise<boolean>
+  onStart: (input: StartConversationInput, message: MessageInput, localAttachments?: ComposerAttachmentItem[]) => Promise<boolean>
   onResumeOnly?: (input: OpenSession) => Promise<boolean>
   onCreateProject: () => void
   onOpenMachines: () => void
@@ -657,6 +657,8 @@ export function NewConversationPage({
         autoApprove: effectiveAutoApprove,
       }
       const nextMessage: MessageInput = effectiveAutoApprove ? { ...message, autoApprove: true } : message
+      // The pane snapshot can lag the upload. Keep local preview URLs separate from the API payload.
+      if (attachments.length) return await onStart(startInput, nextMessage, attachments)
       return await onStart(startInput, nextMessage)
     } catch (caught) {
       if (mountedRef.current) setError(caught instanceof Error ? caught.message : '启动对话失败，请重试。')

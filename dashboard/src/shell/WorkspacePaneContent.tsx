@@ -139,7 +139,7 @@ export type WorkspacePaneContextProps = {
   popoutRemote: (resource: RemoteResource) => void
   newRemoteTerminal: (session: ExternalSession) => Promise<void>
   reconnectRemoteTerminal: (paneId: string, session: ExternalSession) => Promise<void>
-  startFromPane: (paneId: string, originResource: Resource, input: StartConversationInput, message: MessageInput) => Promise<boolean>
+  startFromPane: (paneId: string, originResource: Resource, input: StartConversationInput, message: MessageInput, localAttachments?: NewConversationSnapshot['attachments']) => Promise<boolean>
   resumeOnlyFromPane: (paneId: string, originResource: Resource, input: OpenSession) => Promise<boolean>
   handleOpenResidentAgent: (agent: ResidentAgent, placement?: ShellOpenPlacement) => Promise<void>
   handleOpenCreateResidentAgent: (params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }) => void
@@ -424,7 +424,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
         onProbeMachine={(machineId, cwd, signal) => api.probeMachineWorkspace(machineId, cwd ? { cwd } : {}, signal)}
         inspectCache={catalogCache}
         onEnsureCatalog={ensureCatalog}
-        onStart={(input, message) => startFromPane(pane.id, resource, input, message)}
+        onStart={(input, message, localAttachments) => startFromPane(pane.id, resource, input, message, localAttachments)}
         onResumeOnly={(input) => resumeOnlyFromPane(pane.id, resource, input)}
         onCreateProject={() => setView('create-project')}
         onOpenMachines={() => open({ kind: 'machines' })}
