@@ -437,6 +437,69 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(mock.sessions).toHaveBeenCalledTimes(3)
   })
 
+  it('publishes interleaved live deltas together on a fixed deadline without delaying initial history', async () => {
+    const mock = mockApi()
+    const { result } = renderHook(() => usePlatform(mock.api, 'a', ['a', 'b']))
+    await act(async () => {})
+    const socket = MockSocket.instances[0]
+    const receive = (sessionId: string, sequence: number, hasMore = false) => socket.receive({
+      type: 'session_events', sessionId, events: [makeEvent(sessionId, sequence)], hasMore,
+    })
+    act(() => {
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+      receive('a', 1, true)
+      receive('b', 1)
+    })
+    expect(result.current.eventHistoryReady).toEqual({ a: false, b: true })
+    act(() => receive('a', 2))
+    const previous = result.current
+    expect(previous.eventHistoryReady.a).toBe(true)
+    expect(previous.events).toHaveLength(2)
+    act(() => receive('a', 3))
+    act(() => vi.advanceTimersByTime(20))
+    act(() => receive('b', 2))
+    act(() => receive('a', 4))
+    expect(result.current).toBe(previous)
+    act(() => vi.advanceTimersByTime(12))
+    expect(result.current.events.map(event => event.sequence)).toEqual([1, 2, 3, 4])
+    expect(result.current.eventsBySession.b.map(event => event.sequence)).toEqual([1, 2])
+    expect(result.current.eventHistoryReady).toBe(previous.eventHistoryReady)
+    expect(result.current.eventErrors).toBe(previous.eventErrors)
+    // A stalled timer (such as a throttled background tab) must not grow the queue indefinitely.
+    act(() => socket.receive({
+      type: 'session_events', sessionId: 'b',
+      events: Array.from({ length: 256 }, (_, i) => makeEvent('b', i + 3)),
+    }))
+    expect(result.current.eventsBySession.b).toHaveLength(258)
+  })
+
+  it('delivers queued deltas before urgent events and drains accepted output when paused', async () => {
+    const mock = mockApi()
+    const { result, rerender } = renderHook(paused => usePlatform(mock.api, 'a', ['a'], paused), { initialProps: false })
+    await act(async () => {})
+    const socket = MockSocket.instances[0]
+    const receive = (event: SessionEvent) => socket.receive({ type: 'session_events', sessionId: 'a', events: [event] })
+    act(() => {
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+      receive(makeEvent('a', 1))
+    })
+    act(() => receive(makeEvent('a', 2)))
+    act(() => receive({ ...makeEvent('a', 3), type: 'permission_request' }))
+    expect(result.current.events.map(event => event.sequence)).toEqual([1, 2, 3])
+    act(() => receive(makeEvent('a', 4)))
+    await act(async () => receive({ ...makeEvent('a', 5), type: 'status', data: { status: 'idle' } }))
+    expect(result.current.events.map(event => event.sequence)).toEqual([1, 2, 3, 4, 5])
+    expect(mock.sessions).toHaveBeenCalledTimes(2)
+    act(() => receive(makeEvent('a', 6)))
+    rerender(true)
+    expect(result.current.events.at(-1)?.sequence).toBe(6)
+    const paused = result.current
+    act(() => vi.advanceTimersByTime(100))
+    expect(result.current).toBe(paused)
+  })
+
   it('falls back to HTTP polling from the latest WS cursor on disconnect and hydrates if WS is slow (>300ms)', async () => {
     const mock = mockApi()
     const { result } = renderHook(() => usePlatform(mock.api, 'a', ['a']))
@@ -474,13 +537,15 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(mock.events).toHaveBeenCalledTimes(callsBeforeWs)
     expect(result.current.events.map((e) => e.sequence)).toEqual([1, 2, 3])
 
-    // WS drops -> HTTP polling immediately resumes from cursor 3
+    // WS drops during a batch. HTTP resumes from the received cursor, preserving the unpublished event.
+    act(() => socket.receive({ type: 'session_events', sessionId: 'a', events: [makeEvent('a', 4)] }))
+    expect(result.current.events).toHaveLength(3)
     await act(async () => {
       socket.drop()
     })
     expect(mock.api.checkAccountInBackground).toHaveBeenCalledOnce()
-    expect(mock.events.mock.calls.at(-1)?.slice(0, 2)).toEqual(['a', 3])
-    expect(result.current.events.map((e) => e.sequence)).toEqual([1, 2, 3, 4])
+    expect(mock.events.mock.calls.at(-1)?.slice(0, 2)).toEqual(['a', 4])
+    expect(result.current.events.map((e) => e.sequence)).toEqual([1, 2, 3, 4, 5])
   })
 
   it('polls only the failed session, retries with backoff and stops polling after WS recovery', async () => {
@@ -515,7 +580,7 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     const ids = Array.from({ length: 33 }, (_, i) => 's' + i)
     const mock = mockApi()
     mock.sessions.mockResolvedValue(ids.map((id, i) => ({ id, updatedAt: new Date(i * 1000).toISOString() })))
-    const { rerender } = renderHook(selected => usePlatform(mock.api, selected, ids, false, ['s1']), { initialProps: 's0' })
+    const { result, rerender } = renderHook(selected => usePlatform(mock.api, selected, ids, false, ['s1']), { initialProps: 's0' })
     await act(async () => {})
     const socket = MockSocket.instances[0]
     await act(async () => {
@@ -527,9 +592,13 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(sessions).toMatchObject({ s0: 0, s1: 0, s32: 0 })
     await act(async () => { await vi.advanceTimersByTimeAsync(300) })
     expect(mock.events).toHaveBeenCalledExactlyOnceWith('s2', 0, expect.any(AbortSignal))
+    act(() => socket.receive({ type: 'session_events', sessionId: 's0', events: [makeEvent('s0', 1)] }))
+    act(() => socket.receive({ type: 'session_events', sessionId: 's0', events: [makeEvent('s0', 2)] }))
+    expect(result.current.events).toHaveLength(1)
     await act(async () => rerender('s2'))
     expect(JSON.parse(socket.sent.at(-1)!).sessions).toMatchObject({ s2: 1 })
-    expect(mock.events).toHaveBeenLastCalledWith('s0', 0, expect.any(AbortSignal))
+    expect(mock.events).toHaveBeenLastCalledWith('s0', 2, expect.any(AbortSignal))
+    expect(result.current.eventsBySession.s0.map(event => event.sequence)).toEqual([1, 2, 3])
   })
 
   it('triggers onShareExpired on 403/404 session_error for a shared session and skips WS for legacy credentials', async () => {
@@ -561,6 +630,9 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(result.current.events).toHaveLength(1)
     expect(JSON.parse(socket.sent[0]).shareViewTokens).toEqual({ shared_1: 'view-ticket' })
 
+    // An already queued delta must never re-create a revoked transcript.
+    act(() => socket.receive({ type: 'session_events', sessionId: 'shared_1', events: [makeEvent('shared_1', 2)] }))
+    expect(result.current.events).toHaveLength(1)
     await act(async () => {
       socket.receive({
         type: 'session_error',

@@ -1,10 +1,11 @@
-import { createContext, memo, useCallback, useContext, useMemo } from 'react'
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
 import type {
   ComposerAttachmentItem,
   Machine,
+  MessageAttachment,
   MessageInput,
   MessageReference,
   Project,
@@ -52,6 +53,7 @@ export type SessionViewPaneProps = {
   isPopoutMode: boolean
   session: Session
   paneId?: string
+  hidden?: boolean
   actions?: ReactNode
   dragHandle?: ReactNode
   allowPopout?: boolean
@@ -132,18 +134,38 @@ function PaneDragHandle() {
 const paneActions = <PaneActions />
 const paneDragHandle = <PaneDragHandle />
 
-type SessionBodyProps = Omit<SessionViewPaneProps, 'eventsBySession' | 'sessionDrafts' | 'sessionModels'> & {
+type SessionBodyProps = Omit<SessionViewPaneProps, 'eventsBySession' | 'sessionDrafts' | 'sessionModels' | 'hidden'> & {
   events: SessionEvent[]
   draft: string
   model?: SessionModelChoice
 }
 
+// Recently visited tabs stay mounted to preserve drafts and scroll position.
+// Defer only appended text. Repaired history, access changes and controls must
+// reach the pane even while hidden.
+function usePresentedEvents(events: SessionEvent[], hidden: boolean) {
+  const saved = useRef<{ received: SessionEvent[]; shown: SessionEvent[] } | null>(null)
+  const shown = useMemo(() => {
+    const last = saved.current
+    if (!hidden || !last || last.received.length > events.length) return events
+    if (last.received === events) return last.shown
+    for (let i = last.received.length; i < events.length; i++) {
+      if (events[i].type !== 'assistant_delta') return events
+    }
+    return last.received.every((event, i) => events[i] === event) ? last.shown : events
+  }, [hidden, events])
+  useLayoutEffect(() => { saved.current = { received: events, shown } }, [events, shown])
+  return shown
+}
+
 // Keep freshly created layout controls and other sessions' streams outside
 // the memoized body. They can still update their own consumers independently.
 export function SessionViewPane({
-  actions, dragHandle, eventsBySession, sessionDrafts, sessionModels, ...props
+  actions, dragHandle, eventsBySession, sessionDrafts, sessionModels, hidden = false, ...props
 }: SessionViewPaneProps) {
   const { id } = props.session
+  const events = usePresentedEvents(eventsBySession[id] ?? emptyEvents,
+    hidden && Boolean(props.eventHistoryReady[id]) && !props.eventErrors[id] && props.session.status === 'running')
   return (
     <SessionEventsContext.Provider value={eventsBySession}>
       <PaneControls.Provider value={{ actions, dragHandle }}>
@@ -151,7 +173,7 @@ export function SessionViewPane({
           {...props}
           actions={actions ? paneActions : undefined}
           dragHandle={dragHandle ? paneDragHandle : undefined}
-          events={eventsBySession[id] ?? emptyEvents}
+          events={events}
           draft={sessionDrafts[id] ?? ''}
           model={sessionModels[id]}
         />
@@ -249,13 +271,29 @@ const SessionBody = memo(function SessionBody({
   const project = session.projectId ? projects.find((item) => item.id === session.projectId) : undefined
   const isCollaboratorShare = Boolean(!api.hasLegacyCredential && session.ownerId && activeUser?.id && session.ownerId !== activeUser.id)
   const shareOpenStatus = isCollaboratorShare ? sharedOpenState[session.id] : 'ready'
+  const openCaseResource = useCallback((resource: Resource, placement?: OpenPlacement) => {
+    if (isPopoutMode) exitPopoutToWorkspace()
+    open(resource, placement)
+  }, [isPopoutMode, exitPopoutToWorkspace, open])
+  const openSession = useCallback((targetSessionId: string, placement: 'right' | 'focused' | 'tab' = 'right') => {
+    if (isPopoutMode) exitPopoutToWorkspace(targetSessionId)
+    else open({ kind: 'session', sessionId: targetSessionId }, placement)
+  }, [isPopoutMode, exitPopoutToWorkspace, open])
+  const openAttachment = useCallback(({ assetId }: MessageAttachment) => {
+    open({ kind: 'attachment', sessionId: session.id, assetId }, 'right', paneId)
+  }, [open, session.id, paneId])
+  const citeResource = useCallback((item: ResourceActivityData) => {
+    if (item.resourceKind !== 'table' && item.resourceKind !== 'memory' && item.resourceKind !== 'drive_file' && item.resourceKind !== 'session') return
+    injectComposerReference(`pane:${paneId}`, {
+      kind: item.resourceKind,
+      id: item.resourceId,
+      label: item.title,
+    })
+  }, [paneId, injectComposerReference])
   const workCases = useSessionWorkCases(api,
     !api.hasLegacyCredential && !accountLocked && authPhase === 'authenticated' && shareOpenStatus === 'ready' &&
       session.sharedAccess?.contentMode !== 'snapshot' ? project?.id : undefined,
-    session, activeUser?.id, (resource, placement) => {
-      if (isPopoutMode) exitPopoutToWorkspace()
-      open(resource, placement)
-    })
+    session, activeUser?.id, openCaseResource)
 
   const catKey = catalogCacheKey(session.machineId, session.harnessId, session.cwd, session.projectId, session.id)
   const catalog = catalogCache[catKey]
@@ -340,13 +378,7 @@ const SessionBody = memo(function SessionBody({
             machines={machines}
             answeredBySession={answered}
             onLoadChildEvents={(childSessionId, signal) => loadChildEvents(childSessionId, signal, session.id)}
-            onOpenSession={(targetSessionId, placement = 'right') => {
-              if (isPopoutMode) {
-                exitPopoutToWorkspace(targetSessionId)
-                return
-              }
-              open({ kind: 'session', sessionId: targetSessionId }, placement)
-            }}
+            onOpenSession={openSession}
             onAnswerChildPermission={(childSessionId, requestId, optionId) =>
               runSession(childSessionId, async () => {
                 await api.action(childSessionId, 'permissions', { requestId, optionId })
@@ -490,9 +522,7 @@ const SessionBody = memo(function SessionBody({
               })
             }
             apiOrigin={api.origin}
-            onOpenAttachment={paneId && !isPopoutMode
-              ? ({ assetId }) => open({ kind: 'attachment', sessionId: session.id, assetId }, 'right', paneId)
-              : undefined}
+            onOpenAttachment={paneId && !isPopoutMode ? openAttachment : undefined}
             attachmentUrl={shareViewToken ? (assetId, preview) => sessionAttachmentUrl(api.origin, session.id, assetId, preview, shareViewToken) : undefined}
             onUploadAsset={!readOnly && !api.hasLegacyCredential && Boolean(api.currentUser) ? uploadComposerAsset : undefined}
             attachments={sessionAttachments[session.id] ?? EMPTY_SESSION_ATTACHMENTS}
@@ -523,14 +553,7 @@ const SessionBody = memo(function SessionBody({
             injectedReference={paneId && injectedComposerRef?.targetKey === `pane:${paneId}` ? { nonce: injectedComposerRef.nonce, option: injectedComposerRef.option } : null}
             onOpenReference={onOpenReference}
             onOpenResource={onOpenResource}
-            onCiteResource={paneId ? (item) => {
-              if (item.resourceKind !== 'table' && item.resourceKind !== 'memory' && item.resourceKind !== 'drive_file' && item.resourceKind !== 'session') return
-              injectComposerReference(`pane:${paneId}`, {
-                kind: item.resourceKind,
-                id: item.resourceId,
-                label: item.title,
-              })
-            } : undefined}
+            onCiteResource={paneId ? citeResource : undefined}
             onMachine={(modelId) => {
               if (isPopoutMode) exitPopoutToWorkspace(session.id)
               open({

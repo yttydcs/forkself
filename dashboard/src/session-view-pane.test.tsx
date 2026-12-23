@@ -25,6 +25,7 @@ vi.mock('./conversation', () => ({
     return <>
       {props.leadingAction}{props.workspaceActions}
       <span>draft {props.draft}</span>
+      <span>last event {props.events.at(-1)?.text}</span>
       <span>model {props.selectedModelId}</span>
       <button onClick={props.onReopen}>reopen</button>
       {props.session.id === 'parent' && <ChildActivity />}
@@ -44,6 +45,30 @@ function fixture() {
 }
 
 describe('split conversation panes', () => {
+  it('defers hidden text updates until the tab is shown, without hiding a permission or history correction', () => {
+    const base = fixture()
+    const props = { ...base, session: { ...base.session, status: 'running' as const }, eventHistoryReady: { parent: true } }
+    const initial = { sessionId: 'parent', eventId: 'e1', sequence: 1, type: 'user_message', text: 'start', createdAt: '' }
+    const first = { ...initial, eventId: 'e2', sequence: 2, type: 'assistant_delta', text: 'first' }
+    const second = { ...first, eventId: 'e3', sequence: 3, text: 'second' }
+    const all = [initial, first, second]
+    const pane = (parent: typeof all, hidden = true) => <SessionViewPane {...props} eventsBySession={{ parent }} hidden={hidden} />
+    const { rerender } = render(pane([initial], false))
+    renders.mockClear()
+    rerender(pane([initial, first]))
+    rerender(pane(all))
+    expect(renders).not.toHaveBeenCalled()
+    expect(screen.getByText('last event start')).toBeTruthy()
+    rerender(pane(all, false))
+    expect(screen.getByText('last event second')).toBeTruthy()
+    rerender(pane([initial, first, { ...second, text: 'corrected' }]))
+    expect(screen.getByText('last event corrected')).toBeTruthy()
+    rerender(pane([...all, { ...initial, eventId: 'e4', sequence: 4, type: 'permission_request', text: 'authorize' }]))
+    expect(screen.getByText('last event authorize')).toBeTruthy()
+    rerender(pane([]))
+    expect(screen.queryByText('last event authorize')).toBeNull()
+  })
+
   it('keeps unrelated transcripts stable while child events, drafts and layout controls update', () => {
     const props = fixture()
     const child = { ...props.session, id: 'child' }

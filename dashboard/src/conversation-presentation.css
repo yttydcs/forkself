@@ -1,3 +1,15 @@
+/* Let the browser skip distant history without removing text search, focus
+   anchors or local controls. Keep the active end at its real height. */
+.transcript > div:nth-last-child(n+6) > :is(.message-user, .message-assistant) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 5em;
+  overflow-clip-margin: 8px;
+}
+
+.transcript > div:nth-last-child(n+6) > .message-assistant {
+  contain-intrinsic-block-size: auto 12em;
+}
+
 .transcript .message-user {
   display: flex;
   flex-direction: column;

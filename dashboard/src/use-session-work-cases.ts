@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { PlatformApi } from './api'
 import type { BoardCase } from './case-board-contract'
 import type { ConversationWorkCases } from './conversation'
@@ -76,15 +76,17 @@ export function useSessionWorkCases(
     if (!projectId || !userId) return
     return watchProject(api, projectId, userId, cases => setIndex({ api, projectId, userId, cases }))
   }, [api, projectId, userId])
-  if (!projectId || !userId) return
-  const cases = index?.api === api && index.projectId === projectId && index.userId === userId ? index.cases : []
-  return {
-    cases,
-    related: cases.filter(c => c.ownerSessionId === session.id || c.sourceSessionId === session.id || c.sessionIds.includes(session.id)),
-    openBoard: () => open({ kind: 'new', projectId }),
-    openCase: caseId => {
-      const item = cases.find(c => c.id === caseId && c.projectId === projectId)
-      if (item) open({ kind: 'case', projectId, caseId, title: item.title })
-    },
-  }
+  return useMemo(() => {
+    if (!projectId || !userId) return
+    const cases = index?.api === api && index.projectId === projectId && index.userId === userId ? index.cases : []
+    return {
+      cases,
+      related: cases.filter(c => c.ownerSessionId === session.id || c.sourceSessionId === session.id || c.sessionIds.includes(session.id)),
+      openBoard: () => open({ kind: 'new', projectId }),
+      openCase: (caseId: string) => {
+        const item = cases.find(c => c.id === caseId && c.projectId === projectId)
+        if (item) open({ kind: 'case', projectId, caseId, title: item.title })
+      },
+    }
+  }, [api, index, open, projectId, session.id, userId])
 }

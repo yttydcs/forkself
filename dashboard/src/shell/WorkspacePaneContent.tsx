@@ -623,10 +623,11 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
   return (
     <SessionViewPane
       {...sessionViewSharedProps}
+      hidden={!tabActive || section !== 'workspace'}
       session={session}
       paneId={pane.id}
       onReadThrough={
-        section === 'workspace' && pane.id === activeFocusedPaneId && !view && !mobileRail && !hasMemorySaveTarget
+        tabActive && section === 'workspace' && pane.id === activeFocusedPaneId && !view && !mobileRail && !hasMemorySaveTarget
           ? markReadThrough
           : undefined
       }

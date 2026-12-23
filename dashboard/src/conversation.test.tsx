@@ -20,6 +20,34 @@ beforeAll(() => {
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
 })
 
+describe('streaming conversation history', () => {
+  it('skips unchanged rows while typing and streaming but refreshes their actions and access', () => {
+    const sender = vi.fn(() => '读者')
+    const initial = [
+      event(1, 'user_message', '历史', { get senderName() { return sender() } }),
+      event(2, 'assistant_message', '已交付'),
+      event(3, 'user_message', '继续'),
+      event(4, 'assistant_delta', '正在'),
+    ]
+    const props = { ...baseProps, session: { ...session, status: 'running' as const }, busy: false, onAction: vi.fn(), onHandoff: vi.fn() }
+    const view = render(<Conversation {...props} events={initial} />)
+    expect(screen.getByText('读者')).toBeTruthy()
+    sender.mockClear()
+    view.rerender(<Conversation {...props} events={initial} draft="草稿" />)
+    const updated = [...initial, event(5, 'assistant_delta', '回复')]
+    view.rerender(<Conversation {...props} events={updated} draft="草稿" />)
+    expect(view.container.querySelectorAll('.message-assistant .message-markdown')[1]?.textContent).toBe('正在回复')
+    expect(sender).not.toHaveBeenCalled()
+    const next = vi.fn()
+    view.rerender(<Conversation {...props} events={updated} onHandoff={next} />)
+    fireEvent.click(screen.getByRole('button', { name: '从此处交接' }))
+    expect(next).toHaveBeenCalledWith({ upToSequence: 2 })
+    expect(props.onHandoff).not.toHaveBeenCalled()
+    view.rerender(<Conversation {...props} events={updated} readOnly />)
+    expect(screen.queryByRole('button', { name: '从此处交接' })).toBeNull()
+  })
+})
+
 describe('assistant file deliveries', () => {
   const props = { ...baseProps, session, apiOrigin: 'https://controller.example', busy: false, onAction: vi.fn() }
   const image = { assetId: 'asset_chart', name: '图表.png', size: 80, mediaType: 'image/png', previewable: true }

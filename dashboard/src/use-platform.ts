@@ -16,6 +16,8 @@ const OVERVIEW_POLL_HTTP_MS = 3000
 const OVERVIEW_POLL_WS_MS = 60_000
 const OVERVIEW_WS_DEBOUNCE_MS = 150
 const WS_INITIAL_HYDRATION_GRACE_MS = 300
+const WS_DELTA_BATCH_MS = 32
+const WS_DELTA_BATCH_LIMIT = 256
 const EMPTY_MACHINES: Machine[] = []
 const EMPTY_SESSIONS: Session[] = []
 const EMPTY_EVENTS: SessionEvent[] = []
@@ -73,7 +75,11 @@ function rejectEventPage(current: EventState, id: string, message: string, acces
 
 type ActionState = Scope & { busy: Record<string, boolean>; errors: Record<string, string | null> }
 type EventWorker = { controller: AbortController; timer?: number; wake?: (submitted?: boolean) => void; status?: SessionStatus; statusOverviewRequest?: number }
-type EventRuntime = Scope & { workers: Map<string, EventWorker>; cursors: Map<string, number> }
+type EventRuntime = Scope & {
+  workers: Map<string, EventWorker>
+  cursors: Map<string, number>
+  flushDeltas?: (sessionId?: string) => void
+}
 type OverviewConnection = Scope & {
   controller: AbortController
   issuedMachines: number
@@ -408,6 +414,28 @@ export function usePlatform(
       ? api.websocketUrl('/api/v1/stream')
       : buildPlatformStreamWsUrl(api.origin)
 
+    // Advance cursors on receipt, but publish interleaved token streams together.
+    // A fixed window from the first delta prevents continuous output starving paint.
+    const streamRuntime = eventRuntime.current
+    let pending = new Map<string, SessionEvent[]>()
+    let pendingCount = 0
+    let deltaTimer: number | undefined
+    const flushDeltas = (sessionId?: string) => {
+      if (!pendingCount || (sessionId !== undefined && !pending.has(sessionId))) return
+      clearTimeout(deltaTimer)
+      deltaTimer = undefined
+      const batch = pending
+      pending = new Map()
+      pendingCount = 0
+      setEventState((current) => {
+        if (current.api !== api || current.epoch !== epoch) return current
+        let next = current
+        for (const [id, events] of batch) next = acceptEventPage(next, id, events, true)
+        return next
+      })
+    }
+    streamRuntime.flushDeltas = flushDeltas
+
     const client = new PlatformStreamClient(wsUrl, {
       onDegradedChange: setDegradedIds,
       onConnectionChange(connected) {
@@ -421,6 +449,7 @@ export function usePlatform(
           }
           hadConnectedOnceRef.current = true
         } else {
+          flushDeltas()
           // Remote sign-out closes the actor's stream. Verify without renewing the cookie.
           void api.checkAccountInBackground()
         }
@@ -446,6 +475,17 @@ export function usePlatform(
           if (event.sequence > maxSequence) maxSequence = event.sequence
         }
         runtime.cursors.set(sessionId, maxSequence)
+        if (!hasMore && polling.current.ready[sessionId] && !runtime.workers.has(sessionId) &&
+            events.length && events.every(event => event.type === 'assistant_delta')) {
+          const queued = pending.get(sessionId) ?? []
+          for (const event of events) queued.push(event)
+          pending.set(sessionId, queued)
+          pendingCount += events.length
+          if (pendingCount >= WS_DELTA_BATCH_LIMIT) flushDeltas()
+          else if (deltaTimer === undefined) deltaTimer = window.setTimeout(flushDeltas, WS_DELTA_BATCH_MS)
+          return
+        }
+        flushDeltas()
         setEventState((current) => {
           if (current.api !== api || current.epoch !== epoch) return current
           return acceptEventPage(current, sessionId, events, !hasMore)
@@ -475,6 +515,7 @@ export function usePlatform(
         const isShared = sharedSessionIdsRef.current.has(sessionId)
         const shareExpired = status === 410 || code === 'SHARE_EXPIRED' || (isShared && [403, 404].includes(status))
         const accessLost = shareExpired || [401, 403, 404].includes(status)
+        flushDeltas()
         if (accessLost) runtime.cursors.delete(sessionId)
         setEventState((current) => {
           if (current.api !== api || current.epoch !== epoch) return current
@@ -489,6 +530,8 @@ export function usePlatform(
     streamClientRef.current = client
 
     return () => {
+      flushDeltas()
+      delete streamRuntime.flushDeltas
       if (streamClientRef.current === client) streamClientRef.current = null
       client.close()
       wsGraceDeadlineRef.current = 0
@@ -531,6 +574,8 @@ export function usePlatform(
     if (!api) return
     for (const id of ids) {
       if (runtime.workers.has(id)) continue
+      // Reprioritizing the WebSocket slots can move a live session to HTTP.
+      runtime.flushDeltas?.(id)
       const worker: EventWorker = { controller: new AbortController() }
       runtime.workers.set(id, worker)
       const active = () => !worker.controller.signal.aborted && eventRuntime.current === runtime && runtime.workers.get(id) === worker

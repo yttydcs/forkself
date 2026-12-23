@@ -1,5 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SessionEventsContext } from './session-events-context'
+import { useIncrementalTranscript } from './incremental-transcript'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
@@ -28,6 +29,7 @@ import type { ChoiceOption } from './select-control'
 import { FormField, FieldHelpTooltip } from './form-controls'
 import {
   ChatResourceCardGroup,
+  type ChatResourceCardCallbacks,
   extractResourceLinks,
   mergeResourceActivity,
   parseResourceActivityData,
@@ -1851,6 +1853,249 @@ type ConversationProps = {
   hideContextPopover?: boolean
 }
 
+type MessageView = Pick<ConversationProps,
+  'session' | 'currentUser' | 'api' | 'workCases' | 'onBranchSession' | 'onHandoff' | 'onHandoffCase' | 'onSaveMemory'
+> & {
+  sessionMap: ReadonlyMap<string, Session>
+  harness: Pick<Harness, 'id'> & Partial<Pick<Harness, 'name'>>
+  harnessDisplay: string
+  readOnly: boolean
+  historyReady: boolean
+  skillIndex: ReadonlyMap<string, Token>
+  canRetrieve: boolean
+  resolveAttachmentUrl: NonNullable<ConversationProps['attachmentUrl']>
+  openAttachment: NonNullable<ConversationProps['onOpenAttachment']>
+  retrieve: (source: string, name: string) => Promise<MessageAttachment>
+  handleReferenceClick: (ref: MessageReference) => void
+  handleOpenResourceItem: (item: ResourceActivityData) => void
+  openRelatedSession: (sessionId: string, placement: 'right' | 'focused') => void
+  workCasesById: ReadonlyMap<string, BoardCase>
+  highlightedResourceKey: string | null
+  resourceCardCallbacks: ChatResourceCardCallbacks
+  effectiveBusy: boolean
+  setBranchTarget: (target: { upToSequence: number; previewText: string }) => void
+}
+
+function focusAttributes(anchorSeq: number, seqStart: number, seqEnd: number) {
+  return anchorSeq > 0
+    ? { 'data-focus-seq': anchorSeq, 'data-seq-start': seqStart, 'data-seq-end': seqEnd }
+    : {}
+}
+
+function transcriptMeta(
+  assistantHeader: SessionEvent | undefined, itemReaders: PresenceViewer[] | undefined,
+  harness: MessageView['harness'], harnessDisplay: string,
+) {
+  const readers = itemReaders?.length ? <MessagePresenceReaders readers={itemReaders} /> : null
+  const entryMeta = assistantHeader ? (
+    <div className="message-meta">
+      <span className="message-avatar" aria-hidden="true"><HarnessIcon harness={harness} size={14} /></span>
+      <strong>{harnessDisplay}</strong>
+      <time>{time(assistantHeader.createdAt)}</time>
+      {readers}
+    </div>
+  ) : readers ? <div className="transcript-anchor-readers">{readers}</div> : null
+  return { readers, entryMeta }
+}
+
+type TranscriptMessageProps = Omit<RenderedEntry, 'item'> & {
+  item: Extract<TranscriptItem, { role: 'user' | 'assistant' | 'notice' | 'inbox' }>
+  view: MessageView
+  itemReaders?: PresenceViewer[]
+  isHighlighted: boolean
+  turnSet?: ReadonlySet<string>
+}
+
+// Streaming updates retain the previous rows' item identities. Keep the rich
+// text, header, attachments and actions together behind one render boundary.
+const TranscriptMessage = memo(function TranscriptMessage({
+  item, view, assistantHeader, itemReaders, anchorSeq, seqStart, seqEnd, isHighlighted, turnSet,
+}: TranscriptMessageProps) {
+  const {
+    session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
+    canRetrieve, resolveAttachmentUrl, openAttachment, retrieve, handleReferenceClick, handleOpenResourceItem,
+    openRelatedSession, workCases, workCasesById, highlightedResourceKey, resourceCardCallbacks, effectiveBusy,
+    onBranchSession, setBranchTarget, onHandoff, onHandoffCase, onSaveMemory,
+  } = view
+  const { readers, entryMeta } = transcriptMeta(assistantHeader, itemReaders, harness, harnessDisplay)
+  const focusAttrs = focusAttributes(anchorSeq, seqStart, seqEnd)
+  const messageRefs = item.role === 'user' ? parseEventReferences(item.event.data?.references) : []
+  const messageAttachments = item.role === 'user' ? parseEventAttachments(item.event.data?.attachments) : item.deliveries ?? []
+  const unmatchedMessageRefs = messageRefs.filter((ref) => {
+    const clean = ref.label?.trim()
+    return !clean || !item.text.includes(`@${clean}`)
+  })
+  const handoffFrom = item.role === 'user' ? parseEventHandoffFrom(item.event.data?.handoffFrom) : null
+  const senderName = item.role === 'user' && typeof item.event.data?.senderName === 'string' && item.event.data.senderName.trim()
+    ? item.event.data.senderName.trim()
+    : undefined
+  const senderAvatar = item.role === 'user' && typeof item.event.data?.senderAvatar === 'string' && item.event.data.senderAvatar.trim()
+    ? item.event.data.senderAvatar.trim()
+    : undefined
+  const senderAnonymous = item.role === 'user' && item.event.data?.senderAnonymous === true
+  const senderUserId = item.role === 'user' && typeof item.event.data?.senderUserId === 'string'
+    ? item.event.data.senderUserId
+    : undefined
+  const systemSender = item.role !== 'user' ? null
+    : item.event.data?.notification === true ? senderName ?? '平台通知'
+      : item.event.data?.source === 'resident' ? '分身职责'
+        : item.event.data?.source === 'timer' ? '定时任务' : null
+  const isWorkCaseNotice = item.role === 'user' && item.event.data?.source === 'work_case'
+  const summary = isWorkCaseNotice && noticeSummary(item.event.data?.noticeKind)
+  const noticeCase = isWorkCaseNotice && typeof item.event.data?.workCaseId === 'string'
+    ? workCasesById.get(item.event.data.workCaseId)
+    : undefined
+  const senderSessionId = item.role === 'user' ? runtimeSender(item.event) : ''
+  const senderSession = senderSessionId ? sessionMap.get(senderSessionId) : undefined
+  const sessionTitle = senderSession?.projectId === session.projectId ? senderSession?.title : undefined
+  const isCollaboration = isWorkCaseNotice || Boolean(systemSender) || Boolean(senderSessionId)
+  const userAvatarTarget = item.role === 'user' && !isCollaboration
+    ? (senderAnonymous
+        ? { name: senderName ?? '访客' }
+        : senderName || senderAvatar || senderUserId
+          ? (senderUserId && currentUser?.id && senderUserId === currentUser.id
+              ? currentUser
+              : { name: senderName ?? '协作者', avatar: senderAvatar })
+          : currentUser)
+    : undefined
+  const foundAssistantResources = item.role === 'assistant'
+    ? extractResourceLinks(item.text).filter(found => !turnSet?.has(resourceActivityKey(found)))
+    : []
+  const isSessionStreaming = session.status === 'running' || session.status === 'opening'
+  const isStreamingAssistant = item.role === 'assistant' && !item.settled && item.event.type === 'assistant_delta' && isSessionStreaming
+  const isSettledAssistantReply = item.role === 'assistant' && (Boolean(item.settled) || !isSessionStreaming) && !isStreamingAssistant && Boolean(item.text.trim())
+  const allowDeviceLinks = canRetrieve && isSettledAssistantReply && item.event.sessionId === session.id &&
+    (item.event.type === 'assistant_message' || item.event.type === 'assistant_delta')
+  const replyCutoffSequence = item.endSequence ?? item.event.sequence
+  const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
+  const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
+  const canHandoffCaseReply = Boolean(!readOnly && !session.archivedAt && onHandoffCase && replyCutoffSequence > 0)
+  const handoffLabelPrefix = handoffFrom?.mode === 'branch' ? '分支自' : '承接自'
+  const handoffSeqSuffix = handoffFrom?.upToSequence ? ` · #${handoffFrom.upToSequence}` : ''
+  return (
+    <div>
+      <article
+        className={`message message-${isWorkCaseNotice ? 'work-case' : isCollaboration ? 'inbox' : item.role}${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
+        {...focusAttrs}
+      >
+        {item.role === 'assistant' ? entryMeta : (
+          <div className="message-meta">
+            <span className={`message-avatar${isSafeAvatarUrl(userAvatarTarget?.avatar) ? ' message-avatar-image' : ''}`} aria-hidden="true">
+              {isWorkCaseNotice
+                ? <FolderKanban size={14} />
+                : isCollaboration
+                  ? <Mail size={14} />
+                  : <UserAvatar user={userAvatarTarget} size={24} iconSize={14} shape="rounded" />}
+            </span>
+            <strong>{isWorkCaseNotice ? 'Case 协作通知'
+              : systemSender ? systemSender
+              : senderSessionId ? (sessionTitle ? `来自会话 · ${sessionTitle}` : '来自协作会话')
+              : senderName ?? '你'}</strong>
+            <time>{time(item.event.createdAt)}</time>
+            {readers}
+          </div>
+        )}
+        <div className="message-content">
+          {handoffFrom ? (
+            <div className="message-handoff-row">
+              <Tooltip content={`在右侧分屏打开原会话：${handoffFrom.title}${handoffFrom.upToSequence ? `（截至 #${handoffFrom.upToSequence}）` : ''}`}>
+                <button
+                  type="button"
+                  className={`message-handoff-chip${handoffFrom.mode === 'branch' ? ' is-branch' : ''}`}
+                  onClick={() => openRelatedSession(handoffFrom.id, 'right')}
+                >
+                  {handoffFrom.mode === 'branch'
+                    ? <GitBranch size={11} aria-hidden="true" />
+                    : handoffFrom.harnessId
+                      ? <HarnessIcon harness={{ id: handoffFrom.harnessId }} size={12} />
+                      : <ArrowRightLeft size={11} aria-hidden="true" />}
+                  <span>{handoffLabelPrefix} {handoffFrom.title}{handoffSeqSuffix}</span>
+                </button>
+              </Tooltip>
+            </div>
+          ) : null}
+          {summary ? (
+            <details className="conversation-notice">
+              <summary>{summary}</summary>
+              <p>{item.text}</p>
+            </details>
+          ) : item.text.trim() || messageAttachments.length === 0 ? (
+            <MessageMarkdown
+              text={item.text}
+              delivery={item.linkedFiles || allowDeviceLinks ? {
+                files: item.linkedFiles ?? [],
+                resolveUrl: resolveAttachmentUrl,
+                onPreview: openAttachment,
+                retrieve: allowDeviceLinks ? name => retrieve(item.event.eventId, name) : undefined,
+                previewImage: allowDeviceLinks && api
+                  ? (name, signal) => api.previewSessionImage(session.id, item.event.eventId, name, undefined, signal) : undefined,
+              } : undefined}
+              active={isStreamingAssistant}
+              historyReady={historyReady}
+              readOnly={readOnly}
+              references={messageRefs}
+              skills={item.role === 'user' && !isCollaboration && item.text.includes('$') ? skillIndex : undefined}
+              onOpenReference={handleReferenceClick}
+              onOpenResource={handleOpenResourceItem}
+            />
+          ) : null}
+          {noticeCase && workCases ? <ConversationCaseCard item={noticeCase} openCase={workCases.openCase} /> : null}
+          {isSettledAssistantReply && workCases && workCasesById.size > 0 && item.text.includes('case_') ? (
+            <ReplyCaseCards text={item.text} byId={workCasesById} openCase={workCases.openCase} />
+          ) : null}
+          {messageAttachments.length > 0 ? (
+            <MessageAttachments
+              attachments={messageAttachments}
+              resolveUrl={resolveAttachmentUrl}
+              onPreview={openAttachment}
+              delivered={Boolean(item.deliveries)}
+              highlightedKey={highlightedResourceKey}
+            />
+          ) : null}
+          {isSettledAssistantReply ? (
+            <AssistantMessageActions
+              text={item.text}
+              sequence={replyCutoffSequence}
+              disabled={effectiveBusy}
+              onBranch={canBranchReply ? setBranchTarget : undefined}
+              onHandoff={canHandoffReply ? onHandoff : undefined}
+              onHandoffCase={canHandoffCaseReply ? onHandoffCase : undefined}
+              onSaveMemory={onSaveMemory}
+            />
+          ) : null}
+          {unmatchedMessageRefs.length > 0 ? (
+            <div className="message-ref-chips" aria-label="引用资源">
+              {unmatchedMessageRefs.map((ref) => (
+                <Tooltip
+                  key={`${ref.kind}:${ref.id}`}
+                  content={ref.kind === 'file' ? `${ref.label ?? ref.id} · ${referenceKindTitle.file}` : ref.sublabel ? `${ref.label ?? ref.id} · ${ref.sublabel}` : referenceKindTitle[ref.kind]}
+                >
+                  <button
+                    type="button"
+                    className="message-ref-chip"
+                    onClick={() => handleReferenceClick(ref)}
+                  >
+                    <ReferenceChipIcon item={ref} />
+                    <span>{ref.label ?? ref.id}</span>
+                  </button>
+                </Tooltip>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </article>
+      {foundAssistantResources.length > 0 ? (
+        <ChatResourceCardGroup
+          items={foundAssistantResources}
+          variant="found"
+          highlightedKey={highlightedResourceKey}
+          callbacks={resourceCardCallbacks}
+        />
+      ) : null}
+    </div>
+  )
+})
+
 export function Conversation(props: ConversationProps) {
   return (
     <EnsureToastProvider>
@@ -1858,6 +2103,8 @@ export function Conversation(props: ConversationProps) {
     </EnsureToastProvider>
   )
 }
+
+const noTokens: readonly Token[] = []
 
 function ConversationInner({
   session,
@@ -1931,7 +2178,7 @@ function ConversationInner({
   onReadThrough,
   draft,
   onDraftChange,
-  tokens = [],
+  tokens = noTokens,
   inspectLoading = false,
   inspectError = null,
   modelStates,
@@ -2074,7 +2321,7 @@ function ConversationInner({
   const onFocusSequenceChangeRef = useRef(onFocusSequenceChange)
   onFocusSequenceChangeRef.current = onFocusSequenceChange
 
-  const items = useMemo(() => transcript(events, session.error, startupError), [events, session.error, startupError])
+  const items = useIncrementalTranscript(transcript, events, session.error, startupError)
   const latestAssistantObjective = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i]
@@ -2170,7 +2417,7 @@ function ConversationInner({
   const online = Boolean(machine?.online && !machine.revoked)
   const canDraftOffline = !online && !machine?.revoked && tokens.some(token => token.source === 'cloud')
   const effectiveBusy = busy || starting
-  const harness = machine?.harnesses.find((item) => item.id === session.harnessId) ?? { id: session.harnessId }
+  const harness = useMemo(() => machine?.harnesses.find((item) => item.id === session.harnessId) ?? { id: session.harnessId }, [machine, session.harnessId])
   const harnessProtocol = machine?.harnesses.find((item) => item.id === session.harnessId)?.protocol
   const isTerminal = terminalStatuses.has(session.status)
   const archiveAction = sessionArchiveAction(session)
@@ -2458,12 +2705,12 @@ function ConversationInner({
     ? sessionMap.get(session.handoffFromSessionId)
     : undefined
 
-  function openRelatedSession(targetSessionId: string, placement: 'right' | 'focused' = 'right') {
+  const openRelatedSession = useCallback((targetSessionId: string, placement: 'right' | 'focused' = 'right') => {
     if (onOpenSession) onOpenSession(targetSessionId, placement)
     else onOpenReference?.({ kind: 'session', id: targetSessionId })
-  }
+  }, [onOpenSession, onOpenReference])
 
-  function handleReferenceClick(ref: MessageReference) {
+  const handleReferenceClick = useCallback((ref: MessageReference) => {
     if (ref.kind === 'file') {
       const path = ref.id || ref.label || ''
       if (path && navigator.clipboard?.writeText) {
@@ -2475,7 +2722,7 @@ function ConversationInner({
       }
     }
     onOpenReference?.(ref)
-  }
+  }, [onOpenReference, toast])
 
   const [highlightedResourceKey, setHighlightedResourceKey] = useState<string | null>(null)
   const resourceHighlightTimerRef = useRef<number | undefined>(undefined)
@@ -2513,7 +2760,7 @@ function ConversationInner({
     if (item.resourceKind === 'table' || item.resourceKind === 'memory' || item.resourceKind === 'drive_file') {
       onOpenReference?.({ kind: item.resourceKind, id: item.resourceId, label: item.title })
     }
-  }, [readOnly, onOpenResource, onOpenReference, api, attachmentUrl, session.sharedAccess, toast])
+  }, [readOnly, onOpenResource, onOpenReference, api, attachmentUrl, session.sharedAccess, toast, openRelatedSession])
 
   const turnActivityKeys = useMemo(() => {
     const map = new Map<string, Set<string>>()
@@ -2600,6 +2847,18 @@ function ConversationInner({
     onCiteResource: onCiteResource,
     onPreviewFile: (att: MessageAttachment) => setPreviewAttachment({ ...att, platformAsset: true }),
   }), [api, readOnly, resolvePlatformAssetUrl, handleOpenResourceItem, onCiteResource])
+
+  const messageView = useMemo<MessageView>(() => ({
+    session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
+    canRetrieve, resolveAttachmentUrl, openAttachment, retrieve, handleReferenceClick, handleOpenResourceItem,
+    openRelatedSession, workCases, workCasesById, highlightedResourceKey, resourceCardCallbacks, effectiveBusy,
+    onBranchSession, setBranchTarget, onHandoff, onHandoffCase, onSaveMemory,
+  }), [
+    session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
+    canRetrieve, resolveAttachmentUrl, openAttachment, retrieve, handleReferenceClick, handleOpenResourceItem,
+    openRelatedSession, workCases, workCasesById, highlightedResourceKey, resourceCardCallbacks, effectiveBusy,
+    onBranchSession, onHandoff, onHandoffCase, onSaveMemory,
+  ])
 
   const emptyStateHeading = session.status === 'opening' || starting
     ? '正在准备执行环境…'
@@ -2853,20 +3112,26 @@ function ConversationInner({
               <span className="mono">{session.cwd}</span>
             </div>
           ) : renderedEntries.map(({ item, assistantHeader, anchorSeq, seqStart, seqEnd }) => {
-            const itemReaders = readersByItemKey.get(item.key) ?? []
-            const readers = itemReaders.length > 0 ? <MessagePresenceReaders readers={itemReaders} /> : null
-            const entryMeta = assistantHeader ? (
-              <div className="message-meta">
-                <span className="message-avatar" aria-hidden="true"><HarnessIcon harness={harness} size={14} /></span>
-                <strong>{harnessDisplay}</strong>
-                <time>{time(assistantHeader.createdAt)}</time>
-                {readers}
-              </div>
-            ) : readers ? <div className="transcript-anchor-readers">{readers}</div> : null
+            const itemReaders = readersByItemKey.get(item.key)
             const isHighlighted = highlightedKey === item.key
-            const focusAttrs = anchorSeq > 0
-              ? { 'data-focus-seq': anchorSeq, 'data-seq-start': seqStart, 'data-seq-end': seqEnd }
-              : {}
+            if (item.role === 'user' || item.role === 'assistant' || (item.role === 'inbox' && !item.inboxEvents?.length)) {
+              return (
+                <TranscriptMessage
+                  key={item.key}
+                  item={item}
+                  view={messageView}
+                  assistantHeader={assistantHeader}
+                  itemReaders={itemReaders}
+                  isHighlighted={isHighlighted}
+                  anchorSeq={anchorSeq}
+                  seqStart={seqStart}
+                  seqEnd={seqEnd}
+                  turnSet={item.turnKey ? turnActivityKeys.get(item.turnKey) : undefined}
+                />
+              )
+            }
+            const focusAttrs = focusAttributes(anchorSeq, seqStart, seqEnd)
+            const { readers, entryMeta } = transcriptMeta(assistantHeader, itemReaders, harness, harnessDisplay)
             const wrapAnchor = (node: ReactNode) => (
               <div
                 key={item.key}
@@ -3034,184 +3299,7 @@ function ConversationInner({
                 </article>
               )
             }
-            const messageRefs = item.role === 'user' ? parseEventReferences(item.event.data?.references) : []
-            const messageAttachments = item.role === 'user' ? parseEventAttachments(item.event.data?.attachments) : item.deliveries ?? []
-            const unmatchedMessageRefs = messageRefs.filter((ref) => {
-              const clean = ref.label?.trim()
-              return !clean || !item.text.includes(`@${clean}`)
-            })
-            const handoffFrom = item.role === 'user' ? parseEventHandoffFrom(item.event.data?.handoffFrom) : null
-            const senderName = item.role === 'user' && typeof item.event.data?.senderName === 'string' && item.event.data.senderName.trim()
-              ? item.event.data.senderName.trim()
-              : undefined
-            const senderAvatar = item.role === 'user' && typeof item.event.data?.senderAvatar === 'string' && item.event.data.senderAvatar.trim()
-              ? item.event.data.senderAvatar.trim()
-              : undefined
-            const senderAnonymous = item.role === 'user' && item.event.data?.senderAnonymous === true
-            const senderUserId = item.role === 'user' && typeof item.event.data?.senderUserId === 'string'
-              ? item.event.data.senderUserId
-              : undefined
-            const systemSender = item.role !== 'user' ? null
-              : item.event.data?.notification === true ? senderName ?? '平台通知'
-                : item.event.data?.source === 'resident' ? '分身职责'
-                  : item.event.data?.source === 'timer' ? '定时任务' : null
-            const isWorkCaseNotice = item.role === 'user' && item.event.data?.source === 'work_case'
-            const summary = isWorkCaseNotice && noticeSummary(item.event.data?.noticeKind)
-            const noticeCase = isWorkCaseNotice && typeof item.event.data?.workCaseId === 'string'
-              ? workCasesById.get(item.event.data.workCaseId)
-              : undefined
-            const senderSessionId = item.role === 'user' ? runtimeSender(item.event) : ''
-            const senderSession = senderSessionId ? sessionMap.get(senderSessionId) : undefined
-            const sessionTitle = senderSession?.projectId === session.projectId ? senderSession?.title : undefined
-            const isCollaboration = isWorkCaseNotice || Boolean(systemSender) || Boolean(senderSessionId)
-            const userAvatarTarget = item.role === 'user' && !isCollaboration
-              ? (senderAnonymous
-                  ? { name: senderName ?? '访客' }
-                  : senderName || senderAvatar || senderUserId
-                    ? (senderUserId && currentUser?.id && senderUserId === currentUser.id
-                        ? currentUser
-                        : { name: senderName ?? '协作者', avatar: senderAvatar })
-                    : currentUser)
-              : undefined
-            const foundAssistantResources = item.role === 'assistant'
-              ? extractResourceLinks(item.text).filter((found) => {
-                  const turnSet = item.turnKey ? turnActivityKeys.get(item.turnKey) : undefined
-                  return !turnSet?.has(resourceActivityKey(found))
-                })
-              : []
-            const isSessionStreaming = session.status === 'running' || session.status === 'opening'
-            const isStreamingAssistant = item.role === 'assistant' && !item.settled && item.event.type === 'assistant_delta' && isSessionStreaming
-            const isSettledAssistantReply = item.role === 'assistant' && (Boolean(item.settled) || !isSessionStreaming) && !isStreamingAssistant && Boolean(item.text.trim())
-            const allowDeviceLinks = canRetrieve && isSettledAssistantReply && item.event.sessionId === session.id &&
-              (item.event.type === 'assistant_message' || item.event.type === 'assistant_delta')
-            const replyCutoffSequence = item.endSequence ?? item.event.sequence
-            const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
-            const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
-            const canHandoffCaseReply = Boolean(!readOnly && !session.archivedAt && onHandoffCase && replyCutoffSequence > 0)
-            const handoffLabelPrefix = handoffFrom?.mode === 'branch' ? '分支自' : '承接自'
-            const handoffSeqSuffix = handoffFrom?.upToSequence ? ` · #${handoffFrom.upToSequence}` : ''
-            return (
-              <div key={item.key}>
-                <article
-                  className={`message message-${isWorkCaseNotice ? 'work-case' : isCollaboration ? 'inbox' : item.role}${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
-                  {...focusAttrs}
-                >
-                  {item.role === 'assistant' ? entryMeta : (
-                    <div className="message-meta">
-                      <span className={`message-avatar${isSafeAvatarUrl(userAvatarTarget?.avatar) ? ' message-avatar-image' : ''}`} aria-hidden="true">
-                        {isWorkCaseNotice
-                          ? <FolderKanban size={14} />
-                          : isCollaboration
-                            ? <Mail size={14} />
-                            : <UserAvatar user={userAvatarTarget} size={24} iconSize={14} shape="rounded" />}
-                      </span>
-                      <strong>{isWorkCaseNotice ? 'Case 协作通知'
-                        : systemSender ? systemSender
-                        : senderSessionId ? (sessionTitle ? `来自会话 · ${sessionTitle}` : '来自协作会话')
-                        : senderName ?? '你'}</strong>
-                      <time>{time(item.event.createdAt)}</time>
-                      {readers}
-                    </div>
-                  )}
-                  <div className="message-content">
-                    {handoffFrom ? (
-                      <div className="message-handoff-row">
-                        <Tooltip content={`在右侧分屏打开原会话：${handoffFrom.title}${handoffFrom.upToSequence ? `（截至 #${handoffFrom.upToSequence}）` : ''}`}>
-                          <button
-                            type="button"
-                            className={`message-handoff-chip${handoffFrom.mode === 'branch' ? ' is-branch' : ''}`}
-                            onClick={() => openRelatedSession(handoffFrom.id, 'right')}
-                          >
-                            {handoffFrom.mode === 'branch'
-                              ? <GitBranch size={11} aria-hidden="true" />
-                              : handoffFrom.harnessId
-                                ? <HarnessIcon harness={{ id: handoffFrom.harnessId }} size={12} />
-                                : <ArrowRightLeft size={11} aria-hidden="true" />}
-                            <span>{handoffLabelPrefix} {handoffFrom.title}{handoffSeqSuffix}</span>
-                          </button>
-                        </Tooltip>
-                      </div>
-                    ) : null}
-                    {summary ? (
-                      <details className="conversation-notice">
-                        <summary>{summary}</summary>
-                        <p>{item.text}</p>
-                      </details>
-                    ) : item.text.trim() || messageAttachments.length === 0 ? (
-                      <MessageMarkdown
-                        text={item.text}
-                        delivery={item.linkedFiles || allowDeviceLinks ? {
-                          files: item.linkedFiles ?? [],
-                          resolveUrl: resolveAttachmentUrl,
-                          onPreview: openAttachment,
-                          retrieve: allowDeviceLinks ? name => retrieve(item.event.eventId, name) : undefined,
-                          previewImage: allowDeviceLinks && api
-                            ? (name, signal) => api.previewSessionImage(session.id, item.event.eventId, name, undefined, signal) : undefined,
-                        } : undefined}
-                        active={isStreamingAssistant}
-                        historyReady={historyReady}
-                        readOnly={readOnly}
-                        references={messageRefs}
-                        skills={item.role === 'user' && !isCollaboration && item.text.includes('$') ? skillIndex : undefined}
-                        onOpenReference={handleReferenceClick}
-                        onOpenResource={handleOpenResourceItem}
-                      />
-                    ) : null}
-                    {noticeCase && workCases ? <ConversationCaseCard item={noticeCase} openCase={workCases.openCase} /> : null}
-                    {isSettledAssistantReply && workCases && workCasesById.size > 0 && item.text.includes('case_') ? (
-                      <ReplyCaseCards text={item.text} byId={workCasesById} openCase={workCases.openCase} />
-                    ) : null}
-                    {messageAttachments.length > 0 ? (
-                      <MessageAttachments
-                        attachments={messageAttachments}
-                        resolveUrl={resolveAttachmentUrl}
-                        onPreview={openAttachment}
-                        delivered={Boolean(item.deliveries)}
-                        highlightedKey={highlightedResourceKey}
-                      />
-                    ) : null}
-                    {isSettledAssistantReply ? (
-                      <AssistantMessageActions
-                        text={item.text}
-                        sequence={replyCutoffSequence}
-                        disabled={effectiveBusy}
-                        onBranch={canBranchReply ? setBranchTarget : undefined}
-                        onHandoff={canHandoffReply ? onHandoff : undefined}
-                        onHandoffCase={canHandoffCaseReply ? onHandoffCase : undefined}
-                        onSaveMemory={onSaveMemory}
-                      />
-                    ) : null}
-                    {unmatchedMessageRefs.length > 0 ? (
-                      <div className="message-ref-chips" aria-label="引用资源">
-                        {unmatchedMessageRefs.map((ref) => (
-                          <Tooltip
-                            key={`${ref.kind}:${ref.id}`}
-                            content={ref.kind === 'file' ? `${ref.label ?? ref.id} · ${referenceKindTitle.file}` : ref.sublabel ? `${ref.label ?? ref.id} · ${ref.sublabel}` : referenceKindTitle[ref.kind]}
-                          >
-                            <button
-                              type="button"
-                              className="message-ref-chip"
-                              onClick={() => handleReferenceClick(ref)}
-                            >
-                              <ReferenceChipIcon item={ref} />
-                              <span>{ref.label ?? ref.id}</span>
-                            </button>
-                          </Tooltip>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                </article>
-                {foundAssistantResources.length > 0 ? (
-                  <ChatResourceCardGroup
-                    items={foundAssistantResources}
-                    variant="found"
-                    highlightedKey={highlightedResourceKey}
-                    callbacks={resourceCardCallbacks}
-                  />
-                ) : null}
-              </div>
-            )
+            return null
           })}
           {!syncingHistory && <ConversationActivity session={session} events={events} online={online} eventError={eventError} historyReady={historyReady} starting={starting} busy={effectiveBusy} />}
         </div>
