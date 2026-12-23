@@ -97,6 +97,16 @@ The tool renames keys in single-line assignments without printing values or over
 
 Older Node binaries cannot read the new state format. Before rolling back, stop the Node, preserve the current data and reconcile any commands and pending events since migration. Restore the configuration, state and data directory that match the older binary. Restoring a stale backup can lose events or repeat operations.
 
+## Update a Node during work
+
+Update the Controller and Dashboard first. Upgrade older Nodes while idle. Configure your service manager to restart standalone Nodes after both clean and unexpected exits. If you run a Node in a terminal, restart it with the same configuration and state paths.
+
+The idle setting in System Settings controls planned updates. Turn it off to allow updates during turns that support native resume. Running scripts, pending approvals and unconfirmed turns defer a normal update. New messages for running conversations queue during the switch.
+
+When the Node exits, it stops the Harnesses it manages. After an update or unexpected restart, the Controller attempts to continue each eligible, confirmed turn once. It reopens the native conversation and asks the model to check existing results before continuing. It does not replay commands or approvals. Completed, canceled or repeatedly interrupted turns stay stopped. A network reconnect alone never triggers continuation. Cluster workers retain their existing archive and restore flow.
+
+If the new Node fails to load its configuration or initialize local state, it can restore the previous executable after verifying the version and files. If it cannot start at all, check service logs and backups and follow the state compatibility precautions above before rolling back.
+
 ## Stop, restart and troubleshoot
 
 - Stop the Node with Ctrl+C. Restart the compiled binary with the same configuration and state paths, leaving the enrollment token unset.

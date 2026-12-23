@@ -18,6 +18,35 @@
 
 绑定时保留原生会话、模型和工作区，不会自动发消息。你可以在原对话里继续交代工作。新填的职责说明会在分身下次开启新对话时发给新会话。
 
+### 给会话和分身授权
+
+在「配置 → 会话权限」中搜索本人名下的会话或分身。选中对象，按职责选择「允许 1 小时」或「永久允许」。普通会话的权限只属于该会话。给分身预设的权限跟随分身，直到到期或撤销。设为分身本身不会增加权限。
+
+会话也可以在工作中申请权限。打开会话，在输入框上方选择授权时长或拒绝。申请中建议的期限由你决定。在这里选择 1 小时只给当前会话，更换会话后失效。分身申请获永久批准后，更换会话仍可用。审批结果会送回申请会话。
+
+```sh
+forkself automation permissions
+forkself automation request-access --capability messages.inspect --duration hour --reason "核对群消息投递和回复记录"
+```
+
+| 要做的事 | 所需权限 |
+| --- | --- |
+| 查看资源清单、预演配置、提交草案 | `automation_config` |
+| 查看当前范围的渠道、事件源及投递状态 | `messages.inspect` |
+| 引用回复本会话已收到的飞书长连接消息 | `messages.reply` |
+| 主动指定收件人外发 | `messages.send` |
+| 直接把事件源接入分身 | `messages.route` |
+| 查看平台资源清单 | `platform.inspect` |
+| 修改全站 Node 更新设置 | `platform.settings` |
+| 管理版本和批量更新设备 | `platform.devices` |
+| 使用以上全部能力，并向本人名下其他会话或分身转授 | `platform.admin` |
+
+收到群消息只表示入站成功。给客服分身配置「回复收到的消息」后，它可以用 `forkself event deliveries --replyable` 核对原事件和渠道，再用 `forkself message send CHANNEL_ID --reply-to-event EVENT_ID --text TEXT` 引用回复。平台从已验证的投递记录确定收件人。仅需原群回复时可以不授予主动外发。
+
+只有平台管理员能授予平台级权限。全权会话可用 `forkself automation grants` 查看授权对象，用 `forkself automation grant --session SESSION_ID --capability messages.inspect --duration hour` 转授。给分身授权时用 `--resident RESIDENT_ID`。撤销用 `forkself automation revoke --session SESSION_ID --capability messages.inspect`。临时授权不能转授永久权限。上级授权过期、撤销或缩短后，下级授权随之失效。另行授予的权限按各自期限生效。
+
+授权使用会话自己的身份。管理账号登录、个人令牌、逐次工具审批和个人记忆仍各自受原有规则约束。
+
 ### 让个人分身跟进招聘项目
 
 1. 在招聘项目中打开项目总控。职责定位为「路由分发」且没有上级的项目分身可以担任总控，有多个时以排序最靠前的为准。如果没有这样的分身，也可以直接指定一个总控会话。
