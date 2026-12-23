@@ -1,4 +1,7 @@
-.conversation-heading:has(.conversation-case-bar) { container: case-toolbar / inline-size }
+.conversation-heading:has(.conversation-case-bar, .conversation-workspace-btn) { container: conversation-toolbar / inline-size }
+
+/* Reserve room for the session title alongside the full running status. */
+.conversation-heading:has(.conversation-workspace-btn) .conversation-title { min-width: min(62cqi, 240px) }
 
 .conversation-case-bar {
   display: flex;
@@ -13,22 +16,26 @@
 .conversation-case-bar .conversation-related-case { max-width: 200px }
 .conversation-case-bar .choice-picker-trigger { min-height: 28px; height: 28px; font-size: 12px }
 
-@container case-toolbar (max-width: 980px) {
+@container conversation-toolbar (max-width: 1080px) {
+  .conversation-workspace-name,
+  .conversation-workspace-branch,
   .conversation-case-bar > .button > span,
   .session-artifacts-label,
   .conversation-actions > .button > span:not(.conversation-share-dot) { display: none }
+  .conversation-heading .conversation-workspace-btn { min-width: 28px; justify-content: center }
+  .conversation-heading .conversation-workspace-btn,
   .conversation-heading .conversation-actions > .button,
   .conversation-case-bar > .button { padding-inline: 6px }
   .conversation-case-bar .conversation-related-case { max-width: 140px }
+  .conversation-heading .conversation-title { flex: 1 0 min(50cqi, 192px) }
+  .conversation-heading .conversation-actions { flex-shrink: 1; overflow-x: auto; scrollbar-width: none }
+  .conversation-actions > * { flex-shrink: 0 }
 }
 
-@container case-toolbar (max-width: 640px) {
-  .conversation-heading .conversation-title { flex: 1 0 min(50cqi, 192px) }
+@container conversation-toolbar (max-width: 720px) {
   .conversation-case-bar .conversation-related-case > span:first-child,
   .conversation-case-bar .choice-picker-trigger-value { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   .conversation-case-bar .choice-picker-trigger { min-width: 26px; padding-inline: 5px }
-  .conversation-heading .conversation-actions { flex-shrink: 1; overflow-x: auto; scrollbar-width: none }
-  .conversation-actions > * { flex-shrink: 0 }
 }
 
 .conversation-notice summary { cursor: pointer; width: fit-content; font-size: var(--text-base) }

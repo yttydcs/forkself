@@ -14,12 +14,12 @@ const modelError = JSON.stringify({ type: 'error', status: 400, error: { type: '
 function event(sequence: number, type: string, text?: string, data?: Record<string, unknown>): SessionEvent { return { eventId: `event-${sequence}`, sessionId: session.id, sequence, type, text, data, createdAt: session.createdAt } }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-describe('assistant file deliveries', () => {
-  beforeAll(() => {
-    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
-    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
-  })
+beforeAll(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+})
 
+describe('assistant file deliveries', () => {
   const props = { ...baseProps, session, apiOrigin: 'https://controller.example', busy: false, onAction: vi.fn() }
   const image = { assetId: 'asset_chart', name: '图表.png', size: 80, mediaType: 'image/png', previewable: true }
   const report = { assetId: 'asset_md', name: '报告.md', size: 97, mediaType: 'text/plain; charset=utf-8', previewable: false }
@@ -2200,6 +2200,23 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     const saveDialog = await screen.findByRole('dialog', { name: '存为记忆' })
     const body = await within(saveDialog).findByRole('textbox', { name: '正文' })
     await waitFor(() => expect(body.textContent).toContain('预填的回复 Markdown 正文'))
+  })
+})
+
+describe('conversation workspace shortcut', () => {
+  it('provides a label independent of the visible workspace text and opens details without a Case', () => {
+    const current: Session = {
+      ...session, status: 'running', workspaceId: 'ws_review', workspaceKind: 'branch',
+      workspaceName: '前端交互检查', workspaceBranch: 'feature/toolbar',
+    }
+    const view = render(<Conversation {...baseProps} session={current} busy={false} onAction={vi.fn()} />)
+    const header = view.container.querySelector<HTMLElement>('.conversation-heading')!
+    const shortcut = within(header).getByRole('button', { name: '工作区 前端交互检查' })
+    expect(shortcut.getAttribute('aria-label')).toBe('工作区 前端交互检查')
+    fireEvent.click(shortcut)
+    const details = screen.getByRole('dialog', { name: '工作区 · 前端交互检查' })
+    expect(details.textContent).toContain('feature/toolbar')
+    expect(details.textContent).toContain(current.cwd)
   })
 })
 
