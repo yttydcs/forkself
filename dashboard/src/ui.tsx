@@ -1361,4 +1361,9 @@ export function Status({ status }: { status: SessionStatus }) {
   return dotOnly ? <Tooltip content={label}>{pill}</Tooltip> : pill
 }
 
-export function time(value: string): string { const date = new Date(value); return Number.isNaN(date.getTime()) ? '未知时间' : date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }
+const messageTime = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+export function time(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '未知时间' : messageTime.format(date)
+}

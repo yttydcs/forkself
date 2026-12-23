@@ -27,6 +27,34 @@ beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('workspace session runtime', () => {
+  it('only changes the transcript map when a sibling streams and preserves it across empty-page recovery', async () => {
+    const mock = platform()
+    mock.events.mockImplementation(async (id, after) => {
+      if (id === 'a' && after) return { events: [], nextSequence: after }
+      return { events: [event(id, after + 1)], nextSequence: after + 1 }
+    })
+    const { result } = renderHook(() => usePlatform(mock.api, 'a', ['a', 'b']))
+    await act(async () => {})
+    const first = result.current
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    const second = result.current
+    expect(second.eventsBySession.b).toHaveLength(2)
+    expect(second.eventsBySession.a).toBe(first.eventsBySession.a)
+    expect(second.eventHistoryReady).toBe(first.eventHistoryReady)
+    expect(second.eventErrors).toBe(first.eventErrors)
+    mock.events.mockImplementation(async (id, after) => {
+      if (id === 'b') throw new Error('offline')
+      return { events: [], nextSequence: after }
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(result.current.eventErrors.b).toBe('offline')
+    mock.events.mockImplementation(async (_id, after) => ({ events: [], nextSequence: after }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(result.current.eventErrors.b).toBeNull()
+    expect(result.current.eventsBySession).toBe(second.eventsBySession)
+    expect(result.current.eventHistoryReady).toBe(second.eventHistoryReady)
+  })
+
   it('retains empty event pages by reference rather than reparsing an unchanged transcript', async () => {
     const mock = platform()
     mock.events.mockImplementation(async (id, after) => after ? { events: [], nextSequence: after } : { events: [event(id, 1)], nextSequence: 1 })

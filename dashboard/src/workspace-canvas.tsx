@@ -242,7 +242,9 @@ function DockZones({
   )
 }
 
-function Layout(props: CanvasProps & { node: LayoutNode; isSplit: boolean }) {
+// A split's local drag preview changes only its flex sizes. Keep both child
+// trees and their inline toolbar elements stable until their own props change.
+const Layout = memo(function Layout(props: CanvasProps & { node: LayoutNode; isSplit: boolean }) {
   const focusDescriptionId = useId()
   const {
     node,
@@ -514,7 +516,7 @@ function Layout(props: CanvasProps & { node: LayoutNode; isSplit: boolean }) {
       ) : null}
     </article>
   )
-}
+})
 
 function SplitLayout(props: CanvasProps & { node: Split; isSplit: boolean }) {
   const { node, workspace, onResize } = props

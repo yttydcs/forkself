@@ -39,12 +39,14 @@ export function useShellSessionSubscriptions({
   const selected = panesOf(active.root).find((pane) => pane.id === active.focusedPaneId)?.resource
   const workspaceSelectedId = selected?.kind === 'session' ? selected.sessionId : null
   const effectiveSelectedSessionId = isPopoutMode ? popoutSessionId : workspaceSelectedId
-  const openSessionIdSet = useMemo(() => {
-    if (isPopoutMode) return new Set(popoutSessionId ? [popoutSessionId] : [])
-    return new Set(workspace.tabs.flatMap((tab) =>
+  // Focusing a different split replaces the tab but leaves session membership intact.
+  const openSessionIds = useMemo(() => {
+    if (isPopoutMode) return JSON.stringify(popoutSessionId ? [popoutSessionId] : [])
+    return JSON.stringify(workspace.tabs.flatMap((tab) =>
       panesOf(tab.root).flatMap((pane) => (pane.resource.kind === 'session' ? [pane.resource.sessionId] : [])),
     ))
   }, [isPopoutMode, popoutSessionId, workspace.tabs])
+  const openSessionIdSet = useMemo(() => new Set<string>(JSON.parse(openSessionIds)), [openSessionIds])
   openSessionIdSetRef.current = openSessionIdSet
   const readySharedSessionIds = useMemo(
     () => Object.entries(sharedOpenState).filter(([, state]) => state === 'ready').map(([id]) => id),

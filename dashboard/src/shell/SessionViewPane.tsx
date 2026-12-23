@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from 'react'
+import { createContext, memo, useCallback, useContext, useMemo } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
@@ -23,7 +23,9 @@ import { catalogCacheKey } from '@/use-catalog-cache'
 import { buildCloudSkillTokens, canCreateProjectSession, mergeComposerTokens } from '@/composer-helpers'
 import { catalogAutoRefreshSignal, isClusterOwner } from '@/catalog-status'
 import type { InjectedComposerRef } from '@/use-composer-references'
-import { Conversation } from '@/conversation'
+import { Conversation, type HandoffTriggerOptions } from '@/conversation'
+import { latestErrorSequence } from '@/session-state'
+import { SessionEventsContext } from '@/session-events-context'
 import { useSessionWorkCases } from '@/use-session-work-cases'
 import { Notice } from '@/ui'
 import { SessionCatalogLoader, SessionLivePane } from '@/app-shell-helpers'
@@ -37,6 +39,7 @@ import type {
   HandoffTarget,
   MemorySaveTarget,
   PlatformRefreshFn,
+  SessionModelChoice,
   SessionStartFailure,
   SharedOpenStatus,
 } from './types'
@@ -52,7 +55,7 @@ export type SessionViewPaneProps = {
   actions?: ReactNode
   dragHandle?: ReactNode
   allowPopout?: boolean
-  onReadThrough?: (sequence: number) => void
+  onReadThrough?: (sessionId: string, sequence: number) => void
   machines: Machine[]
   allSessions: Session[]
   projects: Project[]
@@ -76,8 +79,7 @@ export type SessionViewPaneProps = {
   sessionAttachments: Record<string, ComposerAttachmentItem[]>
   setSessionAttachments: Dispatch<SetStateAction<Record<string, ComposerAttachmentItem[]>>>
   sessionAttachmentsRef: MutableRefObject<Record<string, ComposerAttachmentItem[]>>
-  sessionModelRevisions: MutableRefObject<Map<string, string>>
-  setSessionModels: Dispatch<SetStateAction<Record<string, string>>>
+  setSessionModels: Dispatch<SetStateAction<Record<string, SessionModelChoice>>>
   sessionNativeChoices: Record<string, NonNullable<NewConversationSnapshot['nativeChoices']>>
   setSessionNativeChoices: Dispatch<SetStateAction<Record<string, NonNullable<NewConversationSnapshot['nativeChoices']>>>>
   answered: Record<string, ReadonlySet<string>>
@@ -92,8 +94,7 @@ export type SessionViewPaneProps = {
   revokeBlobUrlIfUnused: (url: string | undefined, exclude?: { paneIds?: ReadonlySet<string>; sessionIds?: ReadonlySet<string> }) => void
   loadChildEvents: (childSessionId: string, signal?: AbortSignal, parentSessionId?: string) => Promise<SessionEvent[] | null>
   canControlSession: (session: Session) => boolean
-  sessionModelRevision: (session: Session) => string
-  selectedSessionModel: (session: Session) => string
+  sessionModels: Readonly<Record<string, SessionModelChoice>>
   toggleSessionAutoApprove: (session: Session, next: boolean) => Promise<void>
   runSession: (id: string, operation: () => Promise<unknown>) => Promise<boolean>
   refreshPlatform: PlatformRefreshFn
@@ -101,7 +102,7 @@ export type SessionViewPaneProps = {
   createWorkspaceAction: (input: CreateWorkspaceInput) => Promise<Workspace>
   deleteWorkspaceAction: (workspaceId: string, force?: boolean) => Promise<void>
   handoffConversation: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
-  reopenConversation: (session: Session) => void
+  reopenConversation: (session: Session, selectedModelId: string) => void
   renameSession: (session: Session, title: string) => Promise<void>
   archiveSession: (session: Session) => Promise<void>
   unarchiveSession: (session: Session) => Promise<void>
@@ -117,7 +118,49 @@ export type SessionViewPaneProps = {
   memorySaveTarget?: MemorySaveTarget | null
 }
 
-export const SessionViewPane = memo(function SessionViewPane({
+const emptyEvents: SessionEvent[] = []
+const PaneControls = createContext<Pick<SessionViewPaneProps, 'actions' | 'dragHandle'>>({})
+
+function PaneActions() {
+  return useContext(PaneControls).actions
+}
+
+function PaneDragHandle() {
+  return useContext(PaneControls).dragHandle
+}
+
+const paneActions = <PaneActions />
+const paneDragHandle = <PaneDragHandle />
+
+type SessionBodyProps = Omit<SessionViewPaneProps, 'eventsBySession' | 'sessionDrafts' | 'sessionModels'> & {
+  events: SessionEvent[]
+  draft: string
+  model?: SessionModelChoice
+}
+
+// Keep freshly created layout controls and other sessions' streams outside
+// the memoized body. They can still update their own consumers independently.
+export function SessionViewPane({
+  actions, dragHandle, eventsBySession, sessionDrafts, sessionModels, ...props
+}: SessionViewPaneProps) {
+  const { id } = props.session
+  return (
+    <SessionEventsContext.Provider value={eventsBySession}>
+      <PaneControls.Provider value={{ actions, dragHandle }}>
+        <SessionBody
+          {...props}
+          actions={actions ? paneActions : undefined}
+          dragHandle={dragHandle ? paneDragHandle : undefined}
+          events={eventsBySession[id] ?? emptyEvents}
+          draft={sessionDrafts[id] ?? ''}
+          model={sessionModels[id]}
+        />
+      </PaneControls.Provider>
+    </SessionEventsContext.Provider>
+  )
+}
+
+const SessionBody = memo(function SessionBody({
   api,
   authPhase,
   accountLocked,
@@ -137,7 +180,7 @@ export const SessionViewPane = memo(function SessionViewPane({
   setWorkspacesById,
   catalogCache,
   ensureCatalog,
-  eventsBySession,
+  events,
   eventHistoryReady,
   eventErrors,
   busyBySession,
@@ -147,12 +190,11 @@ export const SessionViewPane = memo(function SessionViewPane({
   optimisticShared,
   sessionStartErrors,
   setSessionStartErrors,
-  sessionDrafts,
+  draft,
   setSessionDrafts,
   sessionAttachments,
   setSessionAttachments,
   sessionAttachmentsRef,
-  sessionModelRevisions,
   setSessionModels,
   sessionNativeChoices,
   setSessionNativeChoices,
@@ -168,8 +210,7 @@ export const SessionViewPane = memo(function SessionViewPane({
   revokeBlobUrlIfUnused,
   loadChildEvents,
   canControlSession,
-  sessionModelRevision,
-  selectedSessionModel,
+  model,
   toggleSessionAutoApprove,
   runSession,
   refreshPlatform,
@@ -190,7 +231,19 @@ export const SessionViewPane = memo(function SessionViewPane({
   setHandoffTarget,
   setDeleteSessionTarget,
   onRequestSaveMemory,
-}: SessionViewPaneProps) {
+}: SessionBodyProps) {
+  const markRead = useCallback((sequence: number) => onReadThrough?.(session.id, sequence), [onReadThrough, session.id])
+  const startHandoff = useCallback((options?: string | HandoffTriggerOptions) => {
+    setHandoffTarget(typeof options === 'string'
+      ? { sessionId: session.id, initialPrompt: options }
+      : { sessionId: session.id, initialPrompt: options?.initialPrompt, upToSequence: options?.upToSequence })
+  }, [session.id, setHandoffTarget])
+  const saveMemory = useCallback((content?: string) => onRequestSaveMemory?.(session.id, content), [onRequestSaveMemory, session.id])
+  const lastError = useMemo(() => latestErrorSequence(events), [events])
+  const revision = `${session.configState ?? ''}:${session.modelId ?? ''}:${JSON.stringify(session.configOptions ?? {})}:${lastError}`
+  const selectedModelId = session.configState === 'unknown' ? ''
+    : session.configState === 'confirmed' && model?.revision !== revision
+      ? session.modelId ?? '' : model?.id ?? session.modelId ?? ''
   const loadSessionInbox = useCallback(() => api.listSessionInbox(session.id), [api, session.id])
   const machine = machines.find((item) => item.id === session.machineId)
   const project = session.projectId ? projects.find((item) => item.id === session.projectId) : undefined
@@ -280,12 +333,11 @@ export const SessionViewPane = memo(function SessionViewPane({
           <Conversation
             key={session.id}
             workCases={workCases}
-            onReadThrough={onReadThrough}
+            onReadThrough={onReadThrough ? markRead : undefined}
             session={session}
             machine={machine}
             sessions={allSessions}
             machines={machines}
-            eventsBySession={eventsBySession}
             answeredBySession={answered}
             onLoadChildEvents={(childSessionId, signal) => loadChildEvents(childSessionId, signal, session.id)}
             onOpenSession={(targetSessionId, placement = 'right') => {
@@ -301,17 +353,7 @@ export const SessionViewPane = memo(function SessionViewPane({
                 setAnswered((current) => ({ ...current, [childSessionId]: new Set([...(current[childSessionId] ?? []), requestId]) }))
               })
             }
-            onHandoff={canControlSession(session) && !session.archivedAt ? (handoffOptions) => {
-              if (typeof handoffOptions === 'string') {
-                setHandoffTarget({ sessionId: session.id, initialPrompt: handoffOptions })
-              } else {
-                setHandoffTarget({
-                  sessionId: session.id,
-                  initialPrompt: handoffOptions?.initialPrompt,
-                  upToSequence: handoffOptions?.upToSequence,
-                })
-              }
-            } : undefined}
+            onHandoff={canControlSession(session) && !session.archivedAt ? startHandoff : undefined}
             workspacesById={workspacesById}
             onBranchSession={canControlSession(session) && !session.archivedAt ? handoffConversation : undefined}
             onLoadDiff={(signal) => api.getSessionDiff(session.id, signal)}
@@ -351,7 +393,7 @@ export const SessionViewPane = memo(function SessionViewPane({
             }}
             projectName={project?.name}
             currentUser={activeUser ?? undefined}
-            events={eventsBySession[session.id] ?? []}
+            events={events}
             historyReady={Boolean(eventHistoryReady[session.id])}
             eventError={eventErrors[session.id] ?? null}
             busy={busyBySession[session.id] ?? false}
@@ -366,7 +408,7 @@ export const SessionViewPane = memo(function SessionViewPane({
             isShared={optimisticShared[session.id] ?? Boolean(session.shared)}
             startupError={startError?.phase === 'open' ? startError.message : null}
             actionError={sessionErrors[session.id] ?? (startError?.phase === 'message' ? startError.message : null)}
-            draft={sessionDrafts[session.id] ?? ''}
+            draft={draft}
             onDraftChange={(update) => setSessionDrafts((current) => ({
               ...current,
               [session.id]: typeof update === 'function' ? update(current[session.id] ?? '') : update,
@@ -407,10 +449,9 @@ export const SessionViewPane = memo(function SessionViewPane({
             } : undefined}
             onAutoApproveChange={canControlSession(session) ? (next) => toggleSessionAutoApprove(session, next) : undefined}
             modelSelection={Boolean(effectiveCatalogResult?.capabilities.modelSelection)}
-            selectedModelId={selectedSessionModel(session)}
+            selectedModelId={selectedModelId}
             onModelChange={(next) => {
-              sessionModelRevisions.current.set(session.id, sessionModelRevision(session))
-              setSessionModels((current) => ({ ...current, [session.id]: next }))
+              setSessionModels((current) => ({ ...current, [session.id]: { id: next, revision } }))
             }}
             persistedNativeChoices={sessionNativeChoices[session.id]}
             onPersistedNativeChoicesChange={(next) => setSessionNativeChoices((current) => ({ ...current, [session.id]: next }))}
@@ -497,13 +538,13 @@ export const SessionViewPane = memo(function SessionViewPane({
                 machineId: session.machineId,
                 harnessId: session.harnessId,
                 cwd: session.cwd,
-                ...((modelId ?? selectedSessionModel(session)) ? { modelId: modelId ?? selectedSessionModel(session) } : {}),
+                ...((modelId ?? selectedModelId) ? { modelId: modelId ?? selectedModelId } : {}),
                 ...(session.projectId ? { projectId: session.projectId } : {}),
               })
             }}
             onReopen={() => {
               if (isPopoutMode) exitPopoutToWorkspace(session.id)
-              reopenConversation(session)
+              reopenConversation(session, selectedModelId)
             }}
             onProject={session.projectId ? () => {
               if (isPopoutMode) exitPopoutToWorkspace(session.id)
@@ -531,7 +572,7 @@ export const SessionViewPane = memo(function SessionViewPane({
             leadingAction={dragHandle}
             workspaceActions={actions}
             showTitle
-            onSaveMemory={onRequestSaveMemory ? (initialContent) => onRequestSaveMemory(session.id, initialContent) : undefined}
+            onSaveMemory={onRequestSaveMemory ? saveMemory : undefined}
           />
         )}
       </SessionLivePane>

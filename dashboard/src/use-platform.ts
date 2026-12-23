@@ -48,6 +48,29 @@ export function mergeEvents(current: SessionEvent[], incoming: SessionEvent[]): 
 type Scope = { api: PlatformApi | null; epoch: number }
 type OverviewState = Scope & { machines: Machine[]; sessions: Session[]; error: string | null; loaded: boolean }
 type EventState = Scope & { events: Record<string, SessionEvent[]>; errors: Record<string, string | null>; ready: Record<string, boolean> }
+
+function acceptEventPage(current: EventState, id: string, incoming: SessionEvent[], complete: boolean): EventState {
+  const ready = Boolean(current.ready[id]) || complete
+  const previous = current.events[id]
+  const events = mergeEvents(previous ?? [], incoming)
+  const errors = current.errors[id] === null ? current.errors : { ...current.errors, [id]: null }
+  const history = current.ready[id] === ready ? current.ready : { ...current.ready, [id]: ready }
+  if (events === previous && errors === current.errors && history === current.ready) return current
+  return { ...current, events: events === previous ? current.events : { ...current.events, [id]: events }, errors, ready: history }
+}
+
+function rejectEventPage(current: EventState, id: string, message: string, accessLost: boolean): EventState {
+  const errors = current.errors[id] === message ? current.errors : { ...current.errors, [id]: message }
+  if (!accessLost || (current.events[id] === undefined && current.ready[id] === undefined)) {
+    return errors === current.errors ? current : { ...current, errors }
+  }
+  const events = { ...current.events }
+  const ready = { ...current.ready }
+  delete events[id]
+  delete ready[id]
+  return { ...current, events, ready, errors }
+}
+
 type ActionState = Scope & { busy: Record<string, boolean>; errors: Record<string, string | null> }
 type EventWorker = { controller: AbortController; timer?: number; wake?: (submitted?: boolean) => void; status?: SessionStatus; statusOverviewRequest?: number }
 type EventRuntime = Scope & { workers: Map<string, EventWorker>; cursors: Map<string, number> }
@@ -425,15 +448,7 @@ export function usePlatform(
         runtime.cursors.set(sessionId, maxSequence)
         setEventState((current) => {
           if (current.api !== api || current.epoch !== epoch) return current
-          const ready = Boolean(current.ready[sessionId]) || !hasMore
-          if (!events.length && current.ready[sessionId] === ready && current.errors[sessionId] === null) return current
-          return {
-            api,
-            epoch,
-            events: { ...current.events, [sessionId]: mergeEvents(current.events[sessionId] ?? [], events) },
-            errors: { ...current.errors, [sessionId]: null },
-            ready: { ...current.ready, [sessionId]: ready },
-          }
+          return acceptEventPage(current, sessionId, events, !hasMore)
         })
         if (!hasMore && hadCursor && events.some(event => event.type === 'status' && ['idle', 'error', 'interrupted', 'closed', 'disconnected'].includes(String(event.data?.status)))) {
           triggerOverviewRefresh({ machines: false, sessions: true })
@@ -463,12 +478,7 @@ export function usePlatform(
         if (accessLost) runtime.cursors.delete(sessionId)
         setEventState((current) => {
           if (current.api !== api || current.epoch !== epoch) return current
-          if (!accessLost) return { ...current, errors: { ...current.errors, [sessionId]: message } }
-          const events = { ...current.events }
-          const ready = { ...current.ready }
-          delete events[sessionId]
-          delete ready[sessionId]
-          return { ...current, events, ready, errors: { ...current.errors, [sessionId]: message } }
+          return rejectEventPage(current, sessionId, message, accessLost)
         })
         if (shareExpired) {
           onShareExpiredRef.current?.(sessionId)
@@ -548,9 +558,7 @@ export function usePlatform(
           caughtUp ||= page.events.length < 100
           setEventState((current) => {
             if (current.api !== api || current.epoch !== epoch) return current
-            const ready = current.ready[id] || page.events.length < 100
-            if (!page.events.length && current.ready[id] === ready && current.errors[id] === null) return current
-            return { api, epoch, events: { ...current.events, [id]: mergeEvents(current.events[id] ?? [], page.events) }, errors: { ...current.errors, [id]: null }, ready: { ...current.ready, [id]: ready } }
+            return acceptEventPage(current, id, page.events, page.events.length < 100)
           })
           // Publish the final event batch first, then re-read its authoritative
           // session state rather than waiting for the independent 3s overview.
@@ -575,12 +583,7 @@ export function usePlatform(
           if (accessLost) { runtime.cursors.delete(id); worker.status = undefined; caughtUp = false }
           setEventState((current) => {
             if (current.api !== api || current.epoch !== epoch) return current
-            if (!accessLost) return { ...current, errors: { ...current.errors, [id]: errorMessage(error) } }
-            const events = { ...current.events }
-            const ready = { ...current.ready }
-            delete events[id]
-            delete ready[id]
-            return { ...current, events, ready, errors: { ...current.errors, [id]: errorMessage(error) } }
+            return rejectEventPage(current, id, errorMessage(error), accessLost)
           })
           if (shareExpired) {
             stopped = true

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
 import { Conversation, HandoffSessionModal, SaveMemoryDialog, transcript } from './conversation'
+import { SessionEventsContext } from './session-events-context'
 import { buildCodeReviewPrompt, parseUnifiedDiffSections } from './git-diff-modal'
 import type { Machine, Project, ProjectDetail, Session, SessionEvent } from './types'
 
@@ -1683,7 +1684,7 @@ describe('M3 Worktree badges, GitDiffModal, and 1-click review handoff', () => {
 })
 
 describe('M4 device execution permission cards in Conversation and DelegationCard', () => {
-  it('renders device badge and monospace command preview on permission cards and allows devperm_ approval', async () => {
+  it.each(['direct', 'split'])('renders device permission details and allows devperm_ approval with %s events', async (mode) => {
     const devPermEvent = event(1, 'permission_request', undefined, {
       requestId: 'devperm_ssh_1',
       title: '在远程设备执行命令',
@@ -1737,19 +1738,25 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     const onAction = vi.fn().mockResolvedValue(true)
     const onAnswerChildPermission = vi.fn().mockResolvedValue(true)
 
-    render(
+    const stream = { 'sess-child-dev': [childDevPermEvent] }
+    const parent = (
       <Conversation
         {...baseProps}
         session={{ ...session, status: 'waiting_permission', capabilities: { ...capabilities, permissions: false } }}
         sessions={[session, childSession]}
         machines={[machine]}
         events={[devPermEvent, delegationEvent]}
-        eventsBySession={{ 'sess-child-dev': [childDevPermEvent] }}
+        eventsBySession={mode === 'direct' ? stream : undefined}
         busy={false}
         onAction={onAction}
         onAnswerChildPermission={onAnswerChildPermission}
-      />,
+      />
     )
+    const view = render(<SessionEventsContext.Provider value={{}}>{parent}</SessionEventsContext.Provider>)
+    if (mode === 'split') {
+      expect(screen.queryByText('staging-k8s')).toBeNull()
+      view.rerender(<SessionEventsContext.Provider value={stream}>{parent}</SessionEventsContext.Provider>)
+    }
 
     // Main Conversation permission card renders device badge & monospace command preview
     expect(screen.getByText('prod-bastion')).toBeTruthy()

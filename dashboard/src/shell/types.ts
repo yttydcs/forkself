@@ -11,6 +11,7 @@ import type { OpenPlacement } from '@/workspace-state'
 export type ShellOpenPlacement = OpenPlacement | { source: 'rail'; lockedAtClick: boolean }
 export type AuthPhase = 'checking' | 'unauthenticated' | 'authenticated'
 export type SessionStartFailure = Pick<ConversationStartError, 'phase' | 'message'>
+export type SessionModelChoice = { id: string; revision?: string }
 export type ModalView = 'connect' | 'enroll' | 'machine' | 'create-project' | 'accept-invite' | 'avatar' | null
 
 export type PlatformRefreshFn = ReturnType<typeof usePlatform>['refresh']

@@ -627,7 +627,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
       paneId={pane.id}
       onReadThrough={
         section === 'workspace' && pane.id === activeFocusedPaneId && !view && !mobileRail && !hasMemorySaveTarget
-          ? (sequence) => markReadThrough(session.id, sequence)
+          ? markReadThrough
           : undefined
       }
       actions={actions}

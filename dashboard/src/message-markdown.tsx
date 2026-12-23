@@ -118,6 +118,8 @@ function ResourceInlineIcon({ kind }: { kind: ResourceActivityKind }) {
 const MarkdownLinkContext = createContext<{
   readOnly: boolean
   onOpenResource?: (item: ResourceActivityData) => void
+  onOpenReference?: (ref: MessageReference) => void
+  referencesByKey?: ReadonlyMap<string, MessageReference>
   delivery?: ReplyDelivery
 }>({ readOnly: true })
 
@@ -217,6 +219,25 @@ const inlineRefHint: Record<MessageReference['kind'], string> = {
   machine: '查看机器',
 }
 
+function MarkdownReference({ refKey, children }: { refKey: string; children?: ReactNode }) {
+  const { referencesByKey, onOpenReference } = useContext(MarkdownLinkContext)
+  const item = referencesByKey?.get(refKey)
+  if (!item) return <span>{children}</span>
+  const tip = item.kind === 'file'
+    ? `${item.label ?? item.id} · ${inlineRefHint.file}`
+    : item.sublabel
+      ? `${item.label ?? item.id} · ${item.sublabel}`
+      : inlineRefHint[item.kind]
+  return (
+    <Tooltip content={tip}>
+      <button type="button" className="message-inline-ref" onClick={() => onOpenReference?.(item)}>
+        <InlineRefIcon item={item} />
+        <span>{item.label ?? item.id}</span>
+      </button>
+    </Tooltip>
+  )
+}
+
 // Agent output must not silently request arbitrary remote images or tracking URLs.
 function MarkdownImage({ src, alt, node }: ComponentProps<'img'> & ExtraProps) {
   if (node?.properties['data-file-index'] !== undefined || node?.properties['data-device-file']) {
@@ -236,6 +257,8 @@ const baseComponents: Components = {
   img: MarkdownImage,
   table: ({ children }) => <div className="markdown-table-scroll" tabIndex={0} role="region" aria-label="表格"><table>{children}</table></div>,
   span: ({ children, className, node }) => {
+    const refKey = node?.properties['data-ref-key']
+    if (typeof refKey === 'string') return <MarkdownReference refKey={refKey}>{children}</MarkdownReference>
     const id = node?.properties['data-stream-id']
     return <span key={id?.toString()} className={className} data-stream-id={id}>{children}</span>
   },
@@ -321,7 +344,40 @@ function animateAppendedText({ source, ranges }: AnimationOptions) {
   }
 }
 
-// Stable historical messages avoid reparsing when another message receives a delta.
+type MarkdownBodyProps = {
+  text: string
+  active: boolean
+  historyReady: boolean
+  files: readonly MessageAttachment[]
+  canRetrieve: boolean
+  allowDevice: boolean
+  references: readonly MessageReference[]
+  skills?: ReadonlyMap<string, Token>
+}
+
+// The transcript rebuilds arrays as messages arrive. Only the ordered names
+// and IDs affect link matching. Actions and preview data stay live via context.
+function sameMarkdownBody(prev: MarkdownBodyProps, next: MarkdownBodyProps) {
+  return prev.text === next.text && prev.active === next.active && prev.historyReady === next.historyReady &&
+    prev.canRetrieve === next.canRetrieve && prev.allowDevice === next.allowDevice && prev.skills === next.skills &&
+    prev.files.length === next.files.length && prev.files.every((file, i) =>
+      file.assetId === next.files[i].assetId && file.name === next.files[i].name) &&
+    prev.references.length === next.references.length && prev.references.every((ref, i) =>
+      ref.kind === next.references[i].kind && ref.id === next.references[i].id && ref.label === next.references[i].label)
+}
+
+const MarkdownBody = memo(function MarkdownBody({
+  text, active, historyReady, files, canRetrieve, allowDevice, references, skills,
+}: MarkdownBodyProps) {
+  const ranges = useStreamingRanges(text, active, historyReady)
+  const plugins: NonNullable<Options['rehypePlugins']> = []
+  if (files.length || allowDevice) plugins.push([linkDeliveredFiles, { files, allowDevice }])
+  if (canRetrieve) plugins.push(markDevicePaths)
+  if (ranges.length) plugins.push([animateAppendedText, { source: text, ranges }])
+  if (references.length || skills?.size) plugins.push([inlineReferencesPlugin, { references, skills }])
+  return <Markdown remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={baseComponents} urlTransform={safeUrl} skipHtml>{text}</Markdown>
+}, sameMarkdownBody)
+
 export const MessageMarkdown = memo(function MessageMarkdown({
   text,
   delivery,
@@ -341,57 +397,22 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   onOpenReference?: (ref: MessageReference) => void
   onOpenResource?: (item: ResourceActivityData) => void
 }) {
-  const ranges = useStreamingRanges(text, active, historyReady)
-  const hasRefs = Boolean(references && references.length > 0)
-  const files = delivery?.files
-  const canRetrieve = Boolean(delivery?.retrieve && !readOnly)
-  const allowDevice = Boolean((delivery?.retrieve || delivery?.previewImage) && !readOnly)
-  const rehypePlugins = useMemo<Options['rehypePlugins']>(() => {
-    const plugins: NonNullable<Options['rehypePlugins']> = []
-    if (files) plugins.push([linkDeliveredFiles, { files, allowDevice }])
-    if (canRetrieve) plugins.push(markDevicePaths)
-    if (ranges.length) plugins.push([animateAppendedText, { source: text, ranges }])
-    if (hasRefs || skills?.size) plugins.push([inlineReferencesPlugin, { references, skills }])
-    return plugins
-  }, [text, ranges, hasRefs, references, skills, files, allowDevice, canRetrieve])
-
-  const components = useMemo<Components>(() => {
-    if (!hasRefs) return baseComponents
-    const byKey = new Map((references ?? []).map((item) => [`${item.kind}:${item.id}`, item]))
-    return {
-      ...baseComponents,
-      span: ({ children, className, node }) => {
-        const refKey = node?.properties['data-ref-key']
-        const matched = typeof refKey === 'string' ? byKey.get(refKey) : undefined
-        if (matched) {
-          const tip = matched.kind === 'file'
-            ? `${matched.label ?? matched.id} · ${inlineRefHint.file}`
-            : matched.sublabel
-              ? `${matched.label ?? matched.id} · ${matched.sublabel}`
-              : inlineRefHint[matched.kind]
-          return (
-            <Tooltip content={tip}>
-              <button
-                type="button"
-                className="message-inline-ref"
-                onClick={() => onOpenReference?.(matched)}
-              >
-                <InlineRefIcon item={matched} />
-                <span>{matched.label ?? matched.id}</span>
-              </button>
-            </Tooltip>
-          )
-        }
-        const id = node?.properties['data-stream-id']
-        return <span key={id?.toString()} className={className} data-stream-id={id}>{children}</span>
-      },
-    }
-  }, [hasRefs, references, onOpenReference])
-
+  const referencesByKey = useMemo(() => references?.length
+    ? new Map(references.map(item => [`${item.kind}:${item.id}`, item]))
+    : undefined, [references])
   return (
-    <MarkdownLinkContext.Provider value={{ readOnly, onOpenResource, delivery }}>
+    <MarkdownLinkContext.Provider value={{ readOnly, onOpenResource, onOpenReference, referencesByKey, delivery }}>
       <div className="message-markdown">
-        <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={safeUrl} skipHtml>{text}</Markdown>
+        <MarkdownBody
+          text={text}
+          active={active}
+          historyReady={historyReady}
+          references={references ?? []}
+          skills={skills}
+          files={delivery?.files ?? []}
+          allowDevice={Boolean((delivery?.retrieve || delivery?.previewImage) && !readOnly)}
+          canRetrieve={Boolean(delivery?.retrieve && !readOnly)}
+        />
       </div>
     </MarkdownLinkContext.Provider>
   )

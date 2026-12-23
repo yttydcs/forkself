@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { SessionEventsContext } from './session-events-context'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
@@ -835,7 +836,7 @@ function DelegationCard({
   delegation,
   liveChild,
   childMachine,
-  childEvents,
+  childEvents: suppliedEvents,
   onLoadChildEvents,
   onOpenChild,
   onOpenDiff,
@@ -855,6 +856,8 @@ function DelegationCard({
   readOnly?: boolean
 }) {
   const toast = useToast()
+  const liveEvents = useContext(SessionEventsContext)
+  const childEvents = suppliedEvents ?? liveEvents[delegation.childSessionId]
   const [fetchedEvents, setFetchedEvents] = useState<SessionEvent[]>([])
   const [loadingPermissions, setLoadingPermissions] = useState(false)
   const [submittingRequestId, setSubmittingRequestId] = useState<string | null>(null)
@@ -1514,7 +1517,7 @@ export type HandoffTriggerOptions = {
   upToSequence?: number
 }
 
-function AssistantMessageActions({
+const AssistantMessageActions = memo(function AssistantMessageActions({
   text,
   sequence,
   onBranch,
@@ -1525,9 +1528,9 @@ function AssistantMessageActions({
 }: {
   text: string
   sequence: number
-  onBranch?: (sequence: number, text: string) => void
-  onHandoff?: (sequence: number) => void
-  onHandoffCase?: (sequence: number, text: string) => void
+  onBranch?: (target: { upToSequence: number; previewText: string }) => void
+  onHandoff?: ConversationProps['onHandoff']
+  onHandoffCase?: ConversationProps['onHandoffCase']
   onSaveMemory?: (text: string) => void
   disabled?: boolean
 }) {
@@ -1573,7 +1576,7 @@ function AssistantMessageActions({
             className="message-action-btn"
             aria-label="从此处创建分支"
             disabled={disabled}
-            onClick={() => onBranch(sequence, text)}
+            onClick={() => onBranch({ upToSequence: sequence, previewText: text })}
           >
             <GitBranch size={13} aria-hidden="true" />
           </button>
@@ -1586,7 +1589,7 @@ function AssistantMessageActions({
             className="message-action-btn"
             aria-label="从此处交接"
             disabled={disabled}
-            onClick={() => onHandoff(sequence)}
+            onClick={() => onHandoff({ upToSequence: sequence })}
           >
             <ArrowRightLeft size={13} aria-hidden="true" />
           </button>
@@ -1599,7 +1602,7 @@ function AssistantMessageActions({
             className="message-action-btn"
             aria-label="转后台处理"
             disabled={disabled}
-            onClick={() => onHandoffCase(sequence, text)}
+            onClick={() => onHandoffCase({ upToSequence: sequence, initialObjective: text })}
           >
             <Briefcase size={13} aria-hidden="true" />
           </button>
@@ -1619,7 +1622,7 @@ function AssistantMessageActions({
       ) : null}
     </div>
   )
-}
+})
 
 export type ConversationWorkCases = {
   related: readonly BoardCase[]
@@ -2244,8 +2247,8 @@ function ConversationInner({
 
   useEffect(() => {
     const element = scroll.current
-    if (historyReady && nearBottom && !eventError && element && element.clientHeight > 0 && element.getClientRects().length > 0 && element.scrollHeight - element.scrollTop - element.clientHeight < 100) {
-      onReadThrough?.(latestResultSequence(events))
+    if (onReadThrough && historyReady && nearBottom && !eventError && element && element.clientHeight > 0 && element.getClientRects().length > 0 && element.scrollHeight - element.scrollTop - element.clientHeight < 100) {
+      onReadThrough(latestResultSequence(events))
     }
   }, [events, historyReady, nearBottom, eventError, onReadThrough])
 
@@ -3085,7 +3088,6 @@ function ConversationInner({
             const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
             const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
             const canHandoffCaseReply = Boolean(!readOnly && !session.archivedAt && onHandoffCase && replyCutoffSequence > 0)
-            const canSaveReplyMemory = Boolean(onSaveMemory)
             const handoffLabelPrefix = handoffFrom?.mode === 'branch' ? '分支自' : '承接自'
             const handoffSeqSuffix = handoffFrom?.upToSequence ? ` · #${handoffFrom.upToSequence}` : ''
             return (
@@ -3173,10 +3175,10 @@ function ConversationInner({
                         text={item.text}
                         sequence={replyCutoffSequence}
                         disabled={effectiveBusy}
-                        onBranch={canBranchReply ? (seq, body) => setBranchTarget({ upToSequence: seq, previewText: body }) : undefined}
-                        onHandoff={canHandoffReply ? (seq) => onHandoff?.({ upToSequence: seq }) : undefined}
-                        onHandoffCase={canHandoffCaseReply ? (seq, body) => onHandoffCase?.({ upToSequence: seq, initialObjective: body }) : undefined}
-                        onSaveMemory={canSaveReplyMemory ? (body) => onSaveMemory?.(body) : undefined}
+                        onBranch={canBranchReply ? setBranchTarget : undefined}
+                        onHandoff={canHandoffReply ? onHandoff : undefined}
+                        onHandoffCase={canHandoffCaseReply ? onHandoffCase : undefined}
+                        onSaveMemory={onSaveMemory}
                       />
                     ) : null}
                     {unmatchedMessageRefs.length > 0 ? (

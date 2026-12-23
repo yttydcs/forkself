@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import Markdown from 'react-markdown'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageMarkdown } from './message-markdown'
 
@@ -10,6 +11,7 @@ const mermaidMock = vi.hoisted(() => ({
 vi.mock('mermaid', () => ({
   default: mermaidMock,
 }))
+vi.mock('react-markdown', { spy: true })
 
 afterEach(() => {
   mermaidMock.initialize.mockReset()
@@ -20,6 +22,76 @@ afterEach(() => {
 })
 
 describe('message Markdown', () => {
+  it('only parses the changed message when another pane receives a delta or the draft changes', () => {
+    const history = (tail: string) => <>
+      <MessageMarkdown text="问题" references={[]} onOpenReference={vi.fn()} />
+      <MessageMarkdown text="**历史回答**" references={[]} delivery={{ files: [], resolveUrl: vi.fn(), retrieve: vi.fn(), onPreview: vi.fn() }}
+        onOpenReference={vi.fn()} onOpenResource={vi.fn()} />
+      <MessageMarkdown text={tail} active references={[]} onOpenReference={vi.fn()} />
+    </>
+    const view = render(history('当前'))
+    vi.mocked(Markdown).mockClear()
+    view.rerender(history('当前'))
+    expect(Markdown).not.toHaveBeenCalled()
+    view.rerender(history('当前消息'))
+    expect(vi.mocked(Markdown).mock.calls.map(([props]) => props.children)).toEqual(['当前消息'])
+    expect(view.container.querySelector('strong')?.textContent).toBe('历史回答')
+  })
+
+  it('keeps the current actions and link targets without parsing equivalent reference and file lists again', () => {
+    const text = '@报告 [文件](chart.png) [表格](aib://table/tbl_demo) [下载](data.json)'
+    const ref = { kind: 'memory' as const, id: 'first', label: '报告' }
+    const file = { assetId: 'real', name: 'chart.png', mediaType: 'image/png', previewable: true }
+    const actions = () => ({ onOpenReference: vi.fn(), onOpenResource: vi.fn() })
+    const delivery = () => ({ files: [{ ...file }], onPreview: vi.fn(), resolveUrl: vi.fn(), retrieve: vi.fn().mockResolvedValue(file) })
+    const previous = actions()
+    const firstDelivery = delivery()
+    const view = render(<MessageMarkdown text={text} references={[ref]} delivery={firstDelivery} {...previous} />)
+    const target = screen.getByRole('button', { name: '报告' })
+    fireEvent.pointerDown(target)
+    const current = actions()
+    const nextDelivery = delivery()
+    vi.mocked(Markdown).mockClear()
+    view.rerender(<MessageMarkdown text={text} references={[{ ...ref }]} delivery={nextDelivery} {...current} />)
+    expect(Markdown).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: '报告' })).toBe(target)
+    fireEvent.click(target)
+    fireEvent.click(screen.getByRole('button', { name: '表格' }))
+    fireEvent.click(screen.getByRole('button', { name: '文件' }))
+    expect(current.onOpenReference).toHaveBeenCalledExactlyOnceWith(ref)
+    expect(current.onOpenResource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ resourceId: 'tbl_demo' }))
+    expect(nextDelivery.onPreview).toHaveBeenCalledExactlyOnceWith(file)
+    expect(previous.onOpenReference).not.toHaveBeenCalled()
+    expect(previous.onOpenResource).not.toHaveBeenCalled()
+    expect(firstDelivery.onPreview).not.toHaveBeenCalled()
+
+    const updated = { ...ref, id: 'updated' }
+    view.rerender(<MessageMarkdown text={text} references={[updated]} delivery={nextDelivery} {...current} />)
+    fireEvent.click(screen.getByRole('button', { name: '报告' }))
+    expect(current.onOpenReference).toHaveBeenLastCalledWith(updated)
+    view.rerender(<MessageMarkdown text={text} references={[updated]} delivery={nextDelivery} {...current} readOnly />)
+    expect(screen.queryByRole('button', { name: '表格' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '从设备获取 data.json' })).toBeNull()
+    expect(screen.getByText('仅在执行设备上')).toBeTruthy()
+    view.rerender(<MessageMarkdown text={text} references={[updated]} delivery={{ ...nextDelivery, files: [] }} {...current} />)
+    expect(screen.getByRole('button', { name: '从设备获取 chart.png' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '从设备获取 data.json' })).toBeTruthy()
+  })
+
+  it('rechecks attachment matches when the same names are reordered or become ambiguous', () => {
+    const chart = { assetId: 'chart', name: 'chart.png', mediaType: 'image/png', previewable: true }
+    const other = { ...chart, assetId: 'other', name: 'other.png' }
+    const onPreview = vi.fn()
+    const show = (files: typeof chart[]) => <MessageMarkdown text="[图表](chart.png)" delivery={{ files, resolveUrl: vi.fn(), onPreview }} />
+    const view = render(show([chart, other]))
+    view.rerender(show([other, chart]))
+    fireEvent.click(screen.getByRole('button', { name: '图表' }))
+    expect(onPreview).toHaveBeenCalledExactlyOnceWith(chart)
+    view.rerender(show([{ ...other, name: chart.name }, chart]))
+    expect(screen.getByText('仅在执行设备上')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '图表' })).toBeNull()
+  })
+
   it.each([
     'file:///C:/Users/dev/.gemini/antigravity-cli/brain/native-session/图%20表.png',
     'C:/tmp/图%20表.png', 'C:\\tmp\\图%20表.png', '/tmp/图%20表.png', 'reports/图%20表.png',

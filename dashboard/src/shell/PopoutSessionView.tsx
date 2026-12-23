@@ -78,7 +78,7 @@ export const PopoutSessionView = memo(function PopoutSessionView({
           session={authorizedPopoutSession}
           onReadThrough={
             !view && !popoutClosePrompt && !hasMemorySaveTarget
-              ? (sequence) => onMarkReadThrough(authorizedPopoutSession.id, sequence)
+              ? onMarkReadThrough
               : undefined
           }
           allowPopout={false}

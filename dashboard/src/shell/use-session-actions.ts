@@ -13,7 +13,7 @@ import type {
   User,
 } from '@/types'
 import { canCreateProjectSession } from '@/composer-helpers'
-import { latestErrorSequence, sessionArchiveAction } from '@/session-state'
+import { sessionArchiveAction } from '@/session-state'
 import type { NewConversationSnapshot } from '@/new-conversation'
 import { errorMessage } from '@/use-platform'
 import {
@@ -27,7 +27,7 @@ import {
   workspaceOpenLimit,
 } from '@/workspace-state'
 import type { OpenPlacement, Resource, WorkspaceState } from '@/workspace-state'
-import type { AuthPhase, HandoffTarget, PlatformRefreshFn, SessionStartFailure, SharedOpenStatus } from './types'
+import type { AuthPhase, HandoffTarget, PlatformRefreshFn, SessionModelChoice, SessionStartFailure, SharedOpenStatus } from './types'
 
 type ToastLike = {
   success: (message: string, options?: { id?: string; duration?: number; action?: { label: string; onClick: () => void } }) => void
@@ -44,7 +44,6 @@ export type UseSessionActionsParams = {
   isPopoutMode: boolean
   projects: readonly Project[]
   platformSessions: readonly Session[]
-  eventsBySession: Readonly<Record<string, SessionEvent[]>>
   openSessionIdSet: ReadonlySet<string>
   foregroundSessionIds: readonly string[]
   openSessionIdSetRef: MutableRefObject<ReadonlySet<string>>
@@ -74,7 +73,6 @@ export function useSessionActions({
   isPopoutMode,
   projects,
   platformSessions,
-  eventsBySession,
   openSessionIdSet,
   foregroundSessionIds,
   openSessionIdSetRef,
@@ -101,7 +99,7 @@ export function useSessionActions({
   const [paneSubmitErrors, setPaneSubmitErrors] = useState<Record<string, string>>({})
   const [sessionDrafts, setSessionDrafts] = useState<Record<string, string>>({})
   const [sessionAttachments, setSessionAttachments] = useState<Record<string, ComposerAttachmentItem[]>>({})
-  const [sessionModels, setSessionModels] = useState<Record<string, string>>({})
+  const [sessionModels, setSessionModels] = useState<Record<string, SessionModelChoice>>({})
   const [sessionNativeChoices, setSessionNativeChoices] = useState<
     Record<string, NonNullable<NewConversationSnapshot['nativeChoices']>>
   >({})
@@ -123,7 +121,6 @@ export function useSessionActions({
   const submittingPaneLocksRef = useRef<Set<string>>(new Set())
   const paneRevisionRef = useRef<Map<string, number>>(new Map())
   const draftRevisionRef = useRef<Map<string, number>>(new Map())
-  const sessionModelRevisions = useRef<Map<string, string>>(new Map())
 
   const newDraftsRef = useRef(newDrafts)
   newDraftsRef.current = newDrafts
@@ -314,25 +311,6 @@ export function useSessionActions({
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }, [platformById, retainedSharedSessions, openSessionIdSet, api, optimisticSessions, optimisticAutoApprove])
 
-  const sessionModelRevision = useCallback(
-    (session: Session) => {
-      const lastError = latestErrorSequence(eventsBySession[session.id] ?? [])
-      return `${session.configState ?? ''}:${session.modelId ?? ''}:${JSON.stringify(session.configOptions ?? {})}:${lastError}`
-    },
-    [eventsBySession],
-  )
-
-  const selectedSessionModel = useCallback(
-    (session: Session): string => {
-      if (session.configState === 'unknown') return ''
-      if (session.configState === 'confirmed' && sessionModelRevisions.current.get(session.id) !== sessionModelRevision(session)) {
-        return session.modelId ?? ''
-      }
-      return sessionModels[session.id] ?? session.modelId ?? ''
-    },
-    [sessionModelRevision, sessionModels],
-  )
-
   const canControlSession = useCallback(
     (session: Session): boolean => {
       if (api.hasLegacyCredential) return true
@@ -349,7 +327,7 @@ export function useSessionActions({
   )
 
   const reopenConversation = useCallback(
-    (session: Session) => {
+    (session: Session, selectedModelId?: string) => {
       const project = session.projectId ? projects.find((item) => item.id === session.projectId) : undefined
       if (session.projectId && (!project || !canCreateProjectSession(project.myRole))) return
       const limit = workspaceOpenLimit(workspaceRef.current, 'tab')
@@ -360,7 +338,7 @@ export function useSessionActions({
         harnessId: session.harnessId,
         cwd: session.cwd,
         ...(session.projectId ? { projectId: session.projectId } : {}),
-        ...(selectedSessionModel(session) ? { modelId: selectedSessionModel(session) } : {}),
+        ...(selectedModelId ? { modelId: selectedModelId } : {}),
         ...(session.configState === 'unknown' ? { requireModelReview: true } : {}),
       }
       const next = openResource(workspaceRef.current, resource, 'tab')
@@ -369,7 +347,7 @@ export function useSessionActions({
       setWorkspace(next)
       setMobileRail(false)
     },
-    [projects, selectedSessionModel, setMobileRail, setWorkspace, toast, workspaceRef],
+    [projects, setMobileRail, setWorkspace, toast, workspaceRef],
   )
 
   const startFromPane = useCallback(
@@ -431,7 +409,7 @@ export function useSessionActions({
             if (api.identityKey !== expectedIdentity || signal.aborted) return
             setStartingSessions((current) => ({ ...current, [created.id]: true }))
             setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
-            if (message.modelId) setSessionModels((current) => ({ ...current, [created.id]: message.modelId! }))
+            if (message.modelId) setSessionModels((current) => ({ ...current, [created.id]: { id: message.modelId! } }))
             void refreshPlatform().catch(() => {})
 
             if (isOriginPane()) {
@@ -750,7 +728,7 @@ export function useSessionActions({
         const created = await api.open({ ...input, title: input.title?.trim() || '分支对话' }, signal)
         if (api.identityKey !== expectedIdentity || signal.aborted) return false
         setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
-        if (input.modelId) setSessionModels((current) => ({ ...current, [created.id]: input.modelId! }))
+        if (input.modelId) setSessionModels((current) => ({ ...current, [created.id]: { id: input.modelId! } }))
         setHandoffTarget(null)
         if (isPopoutMode) exitPopoutToWorkspaceRef.current(created.id)
         else openRef.current({ kind: 'session', sessionId: created.id })
@@ -764,7 +742,7 @@ export function useSessionActions({
             if (api.identityKey !== expectedIdentity || signal.aborted) return
             setStartingSessions((current) => ({ ...current, [created.id]: true }))
             setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
-            if (message!.modelId) setSessionModels((current) => ({ ...current, [created.id]: message!.modelId! }))
+            if (message!.modelId) setSessionModels((current) => ({ ...current, [created.id]: { id: message!.modelId! } }))
             setHandoffTarget(null)
             if (isPopoutMode) exitPopoutToWorkspaceRef.current(created.id)
             else openRef.current({ kind: 'session', sessionId: created.id })
@@ -809,7 +787,6 @@ export function useSessionActions({
     submittingPaneLocksRef.current.clear()
     paneRevisionRef.current.clear()
     draftRevisionRef.current.clear()
-    sessionModelRevisions.current.clear()
     setOptimisticShared({})
     setSharedOpenState({})
     setRetainedSharedSessions({})
@@ -867,10 +844,10 @@ export function useSessionActions({
     answered, setAnswered,
     deleteSessionTarget, setDeleteSessionTarget, deletingSession,
     purgeArchivedTargets, setPurgeArchivedTargets, purgingArchived,
-    submittingPaneLocksRef, paneRevisionRef, draftRevisionRef, sessionModelRevisions,
+    submittingPaneLocksRef, paneRevisionRef, draftRevisionRef,
     allSessions,
     bumpPaneRevision, revokeBlobUrlIfUnused, cleanupRemovedPanes,
-    handleShareExpired, sessionModelRevision, selectedSessionModel, canControlSession,
+    handleShareExpired, canControlSession,
     reopenConversation, startFromPane, resumeOnlyFromPane, loadChildEvents,
     renameSession, archiveSession, unarchiveSession,
     handleConfirmDeleteSession, handleConfirmPurgeArchivedSessions,

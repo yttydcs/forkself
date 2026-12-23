@@ -53,6 +53,32 @@ describe('workspace split interactions', () => {
     fireEvent.click(within(trailing).getByRole('button', { name: '远程资源 面板布局' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '关闭面板 远程资源' })); expect(close).toHaveBeenCalledTimes(2)
   })
+  it('previews the outer divider without rendering nested session panes on each pointer move', () => {
+    vi.stubGlobal('PointerEvent', TestPointerEvent)
+    const initial = openResource(createWorkspaceState(), { kind: 'session', sessionId: 's1' })
+    const first = panesOf(activeWorkspace(initial).root)[0].id
+    const workspace = activeWorkspace(splitPane(splitPane(initial, first, 'horizontal'), first, 'vertical'))
+    const resize = vi.fn()
+    const renderPane = vi.fn((_pane, actions, _isSplit, handle) => <div>{handle}{actions}</div>)
+    const view = render(
+      <WorkspaceCanvas workspace={workspace} title={() => '对话'} render={renderPane}
+        onFocus={vi.fn()} onClose={vi.fn()} onSplit={vi.fn()} onPaneDragStart={vi.fn()} onResize={resize} />,
+    )
+    const outer = view.container.querySelector('.workspace-split')!
+    const separator = within(outer as HTMLElement).getAllByRole('separator').find(item => item.parentElement === outer)!
+    vi.spyOn(outer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1001, 600))
+    vi.spyOn(separator, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 0, 1, 600))
+    expect(renderPane).toHaveBeenCalledTimes(3)
+    renderPane.mockClear()
+    fireEvent.pointerDown(separator, { pointerId: 1, clientX: 500, button: 0 })
+    for (const clientX of [550, 600, 650, 700]) fireEvent.pointerMove(window, { pointerId: 1, clientX })
+    expect(separator.getAttribute('aria-valuenow')).toBe('70')
+    expect(resize).not.toHaveBeenCalled()
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 750 })
+    expect(resize).toHaveBeenCalledExactlyOnceWith(workspace.root!.id, .75)
+    expect(renderPane).not.toHaveBeenCalled()
+  })
+
   it('rolls back pointer cancellation and window blur without committing a resize', () => {
     const { resize, separator } = setup()
     fireEvent.pointerDown(separator, { pointerId: 1, clientX: 500, button: 0 })
