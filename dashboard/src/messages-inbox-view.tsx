@@ -12,8 +12,11 @@ import {
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { InteractionOption, MessageInteraction, MessageScope } from './message-contract'
-import { interactionStatusLabels, interactionViaLabels } from './message-contract'
+import { interactionStatusLabels, interactionViaLabels, isConfigurationRequest } from './message-contract'
 import { formatScopeBadge } from './messages-icons'
+import { QuestionDialog } from './question-dialog'
+import { QuestionTime } from './question-time'
+import { configurationOptions, formatQuestionReply, isQuestion, parseQuestions, questionResponder } from './session-question'
 import { useToast } from './toast'
 import type { Project } from './types'
 import { Notice, Tooltip, time } from './ui'
@@ -46,6 +49,7 @@ type Props = {
 const ALL_SCOPES_VALUE = '__all__'
 
 const caseStageLabels = {
+  parent_session: '待父会话处理',
   case_owner: '待 Case 负责人处理',
   project_coordinator: '待项目总控处理',
   human: '待发起人本人处理',
@@ -71,6 +75,7 @@ function describeResolution(item: MessageInteraction): string {
   const actor = res.actorName || res.actorUserId || '系统'
   const via = interactionViaLabels[res.via] ?? res.via
   if (res.answerText) {
+    if (item.caseStage && res.via === 'case_owner') return `已由 ${questionResponder(item)} 回复「${res.answerText}」`
     return `已由 ${actor} 通过 ${via} 回复「${res.answerText}」`
   }
   const chosen = item.options.find((o) => o.id === res.optionId)?.name || res.optionId || '已处理'
@@ -96,6 +101,9 @@ export function MessagesInboxView({
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [raceNoticeById, setRaceNoticeById] = useState<Record<string, string>>({})
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({})
+  const [questionId, setQuestionId] = useState<string>()
+  const editing = interactions.find(item => item.id === questionId && item.harnessQuestion && isQuestion(item, api.currentUser?.id ?? ''))
+  const questions = editing && parseQuestions(editing.details)
   const requestSeqRef = useRef(0)
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
@@ -179,10 +187,12 @@ export function MessagesInboxView({
     }
     const timer = window.setInterval(refreshIfVisible, 15_000)
     window.addEventListener('focus', refreshIfVisible)
+    window.addEventListener('forkself:questions-changed', refreshIfVisible)
     document.addEventListener('visibilitychange', refreshIfVisible)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('focus', refreshIfVisible)
+      window.removeEventListener('forkself:questions-changed', refreshIfVisible)
       document.removeEventListener('visibilitychange', refreshIfVisible)
     }
   }, [active, api.hasLegacyCredential, reload])
@@ -193,7 +203,13 @@ export function MessagesInboxView({
     label: string,
     key: string,
   ) {
-    if (busyKey) return
+    if (busyKey) return false
+    if (isConfigurationRequest(interaction) &&
+      (api.hasLegacyCredential || payload.answerText !== undefined ||
+        !configurationOptions(interaction, api.currentUser?.id ?? '')?.some(option => option.id === payload.optionId))) {
+      toast.warning('当前无法确认此授权申请。')
+      return false
+    }
     setBusyKey(key)
     setRaceNoticeById((prev) => {
       if (!prev[interaction.id]) return prev
@@ -219,20 +235,21 @@ export function MessagesInboxView({
           })
         }
         toast.success(`已提交「${label}」`)
-        void reload({ silent: true })
       } else if (res.outcome === 'lost_race') {
         const msg = `该请求${describeResolution(updated)}，状态已自动同步。`
         setRaceNoticeById((prev) => ({ ...prev, [interaction.id]: msg }))
         toast.warning(msg)
-        void reload({ silent: true })
       } else {
         const msg = res.detail || '该待处理请求已过期或无法执行，状态已同步。'
         setRaceNoticeById((prev) => ({ ...prev, [interaction.id]: msg }))
         toast.warning(msg)
-        void reload({ silent: true })
       }
+      if (interaction.caseStage) window.dispatchEvent(new Event('forkself:questions-changed'))
+      else void reload({ silent: true })
+      return res.outcome !== 'invalid'
     } catch (caught) {
       toast.error(errorMessage(caught))
+      return false
     } finally {
       setBusyKey(null)
     }
@@ -251,6 +268,9 @@ export function MessagesInboxView({
 
   return (
     <>
+      {active && editing && questions && <QuestionDialog key={editing.id} questions={questions}
+        context={<QuestionTime item={editing} />} onClose={() => setQuestionId(undefined)}
+        onSubmit={answers => submitResponse(editing, { answerText: formatQuestionReply(questions, answers) }, '回复', editing.id + ':text')} />}
       <header className="messages-toolbar">
         <div className="messages-toolbar-left">
           {onOpenDrawer ? (
@@ -331,7 +351,11 @@ export function MessagesInboxView({
         ) : (
           <div className="msg-inbox-list" role="list" aria-label="待处理列表">
             {interactions.map((item) => {
-              const detailEntries = Object.entries(item.details ?? {}).slice(0, 4)
+              const configuration = isConfigurationRequest(item)
+              if (configuration && (api.hasLegacyCredential || item.ownerId !== api.currentUser?.id)) return null
+              const options = configuration ? configurationOptions(item, api.currentUser?.id ?? '') : item.options
+              const detailEntries = item.harnessQuestion || configuration ? [] :
+                Object.entries(item.details ?? {}).filter(([key]) => !item.caseStage || key !== 'handoffs').slice(0, 4)
               const hasWebOnlyOption = item.options.some((o) => !o.externalAllowed)
               const raceNotice = raceNoticeById[item.id]
               const isItemBusy = Boolean(busyKey?.startsWith(`${item.id}:`))
@@ -372,6 +396,9 @@ export function MessagesInboxView({
                   </div>
 
                   {item.summary ? <p className="msg-inbox-summary">{item.summary}</p> : null}
+                  {configuration && typeof item.details.reason === 'string' && item.details.reason.trim() && (
+                    <p className="text-xs text-muted-foreground break-words">会话说明 · <bdi>{item.details.reason}</bdi></p>
+                  )}
                   {item.escalationReason ? (
                     <p className="text-xs text-muted-foreground break-words">上报原因 · {item.escalationReason}</p>
                   ) : null}
@@ -390,13 +417,15 @@ export function MessagesInboxView({
                   {raceNotice ? <Notice tone="warning">{raceNotice}</Notice> : null}
 
                   {item.status === 'open' ? (
-                    item.options.length > 0 ? (
+                    !options ? (
+                      <span className="text-xs text-muted-foreground">当前无法确认此授权申请。</span>
+                    ) : options.length > 0 ? (
                       <div className="msg-inbox-actions-bar">
                         <div className="msg-inbox-option-buttons">
-                          {item.options.map((opt) => (
+                          {options.map((opt) => (
                             <UIButton
                               key={opt.id}
-                              variant={optionVariant(opt)}
+                              variant={configuration ? opt.id === 'allow' ? 'default' : 'outline' : optionVariant(opt)}
                               size="sm"
                               disabled={!item.canRespond || isItemBusy}
                               onClick={() => handleOptionRespond(item, opt)}
@@ -410,7 +439,7 @@ export function MessagesInboxView({
                           {hasWebOnlyOption ? (
                             <span className="msg-web-only-hint">
                               <ShieldAlert size={12} aria-hidden="true" />
-                              含高危选项（仅限网页端确认）
+                              {configuration ? '仅本人可在工作台确认' : '含高危选项（仅限网页端确认）'}
                             </span>
                           ) : null}
                           {item.expiresAt ? (
@@ -422,6 +451,14 @@ export function MessagesInboxView({
                             <span className="text-xs text-muted-foreground">仅会话所有者或有写权限成员可操作</span>
                           ) : null}
                         </div>
+                      </div>
+                    ) : item.harnessQuestion ? (
+                      <div className="msg-inbox-actions-bar">
+                        <QuestionTime item={item} />
+                        <UIButton size="sm" onClick={() => setQuestionId(item.id)}
+                          disabled={Boolean(busyKey) || !isQuestion(item, api.currentUser?.id ?? '') || !parseQuestions(item.details)}>
+                          {item.caseStage === 'human' ? '回答问题' : '我来回答'}
+                        </UIButton>
                       </div>
                     ) : (
                       <form className="msg-inbox-freetext-form" onSubmit={(event) => handleFreeTextSubmit(event, item)}>

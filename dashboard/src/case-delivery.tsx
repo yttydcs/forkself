@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { ChevronRight, CircleCheck, Eye, FileText, ShieldCheck } from 'lucide-react'
-import type { BoardDetail } from './case-board-contract'
+import { ChevronRight, CircleCheck, CircleX, Eye, FileText, ShieldCheck } from 'lucide-react'
+import { boardCaseStatusLabels, type BoardDetail } from './case-board-contract'
 import { caseHistory } from './case-history'
 import { CasePerson } from './case-person'
 import type { Session } from './types'
@@ -67,12 +67,15 @@ export function CaseTimeline({ detail, sessions, openTask, openInfo, ownerName }
   ownerName?: string
 }) {
   const history = useMemo(() => caseHistory(detail), [detail])
-  return <ol className="cs-history" aria-label="交付时间线" style={{ '--cs-rail': history.width + 'px' } as CSSProperties}>
-    {history.rows.map(({ task, submission, at, color, segments, offset }) => {
-      const name = task ? sessions.get(submission?.submittedBy ?? task.assigneeSessionId ?? '')?.title
+  if (!history.rows.length) return <div className="wcm-empty">还没有提交或复查记录。</div>
+  const canceled = detail.case.status === 'canceled'
+  const EndIcon = canceled ? CircleX : CircleCheck
+  return <ol className="cs-history" aria-label="Case 时间线" style={{ '--cs-rail': history.width + 'px' } as CSSProperties}>
+    {history.rows.map(({ task, submission, sessionId, at, color, segments, offset }) => {
+      const name = task ? sessions.get(sessionId ?? '')?.title
         : ownerName || sessions.get(detail.case.ownerSessionId ?? '')?.title
       const title = task ? task.title + (submission ? ` · 第 ${submission.revision} 轮` : task.originReviewId ? ' · 发现问题' : ' · 任务更新')
-        : detail.case.title
+        : detail.case.title + ' · ' + boardCaseStatusLabels[detail.case.status]
       return <li key={submission ? 'sub:' + submission.id : task ? 'task:' + task.id : 'case'}>
         <button type="button" className="cs-event" aria-haspopup="dialog" style={{ '--cs-ink': color } as CSSProperties}
           onClick={() => task ? openTask(task.id, submission?.id) : openInfo()}>
@@ -81,9 +84,10 @@ export function CaseTimeline({ detail, sessions, openTask, openInfo, ownerName }
             <svg viewBox={`0 0 ${history.width} 100`} preserveAspectRatio="none">
               {segments.map(({ path, color }) => <path key={path} d={path} stroke={color} />)}
             </svg>
-            <span className={task ? 'cs-dot' : 'cs-end'} style={{ left: offset * 100 + '%' }}>{!task && <CircleCheck size={16} />}</span>
+            <span className={task ? 'cs-dot' : 'cs-end'} data-status={!task ? detail.case.status : undefined}
+              style={{ left: offset * 100 + '%' }}>{!task && <EndIcon size={16} />}</span>
           </span>
-          <span className="cs-description" title={title}>{title}{!task && <span className="sr-only"> 已结案</span>}</span>
+          <span className="cs-description" title={title}>{title}</span>
           {name ? <CasePerson name={name} /> : <span className="cs-unknown">{task && '会话不可用'}</span>}
           <ChevronRight size={14} />
         </button>

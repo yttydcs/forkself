@@ -18,6 +18,8 @@ import type { AccountPool } from '@/account-sync-contract'
 import type { DeviceProfile } from '@/device-resource-contract'
 import type { DeviceResource } from '@/machine-view'
 import type { ConfigurationFocusTarget } from '@/configuration-workspace'
+import type { SaveResidentPermissions } from '@/session-grants-panel'
+import type { ResidentManagementContext } from '@/resident-management'
 import type { DriveFocusTarget, MemoryFocusTarget, TableFocusTarget } from '@/memory-workspace'
 import type { PrimarySection } from '@/primary-navigation'
 import type { ScriptsFocusTarget } from '@/scripts-workspace'
@@ -26,6 +28,7 @@ import type { RemoteWorkspace } from '@/use-remote-workspace'
 import { LazyBoundary } from '@/lazy-boundary'
 import { ModuleLoadingFallback } from '@/app-public-routes'
 import { AccountProfileHeader } from '@/account-avatar'
+import { AccountSessionsPanel } from '@/account-sessions-panel'
 import { Overview } from '@/overview'
 import { Button, Notice } from '@/ui'
 import { UIButton } from '@/components/ui'
@@ -259,6 +262,8 @@ const ConfigurationSection = memo(function ConfigurationSection({
   focusTarget,
   onOpenSession,
   onSystemSettingsChanged,
+  onSaveResidentPermissions,
+  residentManagement,
   onCloudSkillsChanged,
   onDirtyChange,
 }: {
@@ -275,6 +280,8 @@ const ConfigurationSection = memo(function ConfigurationSection({
   focusTarget: ConfigurationFocusTarget | null
   onOpenSession: (sessionId: string) => void
   onSystemSettingsChanged: (settings: SystemSettings) => void
+  onSaveResidentPermissions: SaveResidentPermissions
+  residentManagement: ResidentManagementContext
   onCloudSkillsChanged: (skills: CloudSkillSummary[]) => void
   onDirtyChange: (dirty: boolean) => void
 }) {
@@ -286,6 +293,8 @@ const ConfigurationSection = memo(function ConfigurationSection({
           enableCloudSkills={cloudSkillsEnabled}
           isAdmin={isSiteAdmin}
           onSystemSettingsChanged={onSystemSettingsChanged}
+          onSaveResidentPermissions={onSaveResidentPermissions}
+          residentManagement={residentManagement}
           projects={projects}
           projectDetails={projectDetails}
           focusTarget={focusTarget}
@@ -430,6 +439,10 @@ const AccountSection = memo(function AccountSection({
             ) : null}
           </section>
 
+          {active && !api.hasLegacyCredential && activeUser ? (
+            <AccountSessionsPanel key={identityKey} api={api} />
+          ) : null}
+
           {!api.hasLegacyCredential && Boolean(activeUser) ? (
             <LazyBoundary fallback={null}>
               <AccountTokensPanel
@@ -507,6 +520,8 @@ export type PrimarySectionsViewProps = {
   onUpdateMachine: (machine: Machine) => Promise<void>
   onBatchUpdateMachines: (machineIds: string[]) => Promise<void>
   onSystemSettingsChanged: (settings: SystemSettings) => void
+  onSaveResidentPermissions: SaveResidentPermissions
+  residentManagement: ResidentManagementContext
   onCloudSkillsChanged: (skills: CloudSkillSummary[]) => void
   onRefreshCloudSkills: () => void
   onInvalidateTableReferences: () => void
@@ -567,6 +582,8 @@ export const PrimarySectionsView = memo(function PrimarySectionsView({
   onUpdateMachine,
   onBatchUpdateMachines,
   onSystemSettingsChanged,
+  onSaveResidentPermissions,
+  residentManagement,
   onCloudSkillsChanged,
   onRefreshCloudSkills,
   onInvalidateTableReferences,
@@ -708,6 +725,8 @@ export const PrimarySectionsView = memo(function PrimarySectionsView({
           focusTarget={configurationFocusTarget}
           onOpenSession={handleOpenSessionById}
           onSystemSettingsChanged={onSystemSettingsChanged}
+          onSaveResidentPermissions={onSaveResidentPermissions}
+          residentManagement={residentManagement}
           onCloudSkillsChanged={onCloudSkillsChanged}
           onDirtyChange={onMarkConfigurationDirty}
         />

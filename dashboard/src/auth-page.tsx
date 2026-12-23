@@ -6,7 +6,7 @@ import type { AccountInput, AuthStatus, InvitationPreview, RegisterInput } from 
 import { extractInviteTokenInput, roleLabels } from './composer-helpers'
 import { BrandMark } from './brand-mark'
 import { ConnectionDialog } from './dialogs'
-import { FormField } from './form-controls'
+import { CheckboxControl, FormField } from './form-controls'
 import { EnsureToastProvider } from './toast'
 import { errorMessage } from './use-platform'
 import { Button, Notice, time } from './ui'
@@ -19,7 +19,7 @@ type Props = {
   statusError: string | null
   initialInviteToken: string | null
   onRetryStatus: () => void
-  onLogin: (email: string, password: string) => Promise<void>
+  onLogin: (email: string, password: string, rememberMe: boolean) => Promise<void>
   onBootstrap: (input: AccountInput, ownerProof: string) => Promise<void>
   onRegister: (input: RegisterInput) => Promise<void>
   onPreviewInvite: (token: string) => Promise<InvitationPreview>
@@ -55,6 +55,7 @@ function AuthEntryPageInner({
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
+  const [rememberMe, setRememberMe] = useState(true)
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
@@ -74,6 +75,7 @@ function AuthEntryPageInner({
   const emailId = useId()
   const passwordId = useId()
   const confirmPasswordId = useId()
+  const durationHintId = useId()
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const emailEditedInRegisterRef = useRef(false)
   const emailRef = useRef(email)
@@ -174,7 +176,7 @@ function AuthEntryPageInner({
     setError(null)
     try {
       if (effectiveMode === 'login') {
-        await onLogin(email.trim(), password)
+        await onLogin(email.trim(), password, rememberMe)
       } else {
         if (!name.trim()) {
           throw new Error('请输入显示名称。')
@@ -189,12 +191,12 @@ function AuthEntryPageInner({
           if (!ownerProof.trim()) {
             throw new Error('请输入现有管理令牌。')
           }
-          await onBootstrap({ email: email.trim(), name: name.trim(), password }, ownerProof.trim())
+          await onBootstrap({ email: email.trim(), name: name.trim(), password, rememberMe }, ownerProof.trim())
         } else {
           const token = extractInviteTokenInput(inviteInput)
           if (!token) throw new Error('请输入有效的项目邀请链接或凭据。')
           if (emailMismatch) throw new Error(`该邀请限定使用邮箱 ${preview?.email}。`)
-          await onRegister({ email: email.trim(), name: name.trim(), password, inviteToken: token })
+          await onRegister({ email: email.trim(), name: name.trim(), password, inviteToken: token, rememberMe })
         }
       }
     } catch (caught) {
@@ -365,6 +367,19 @@ function AuthEntryPageInner({
           </div>
         </FormField>
       ) : null}
+
+      <div className="auth-remember">
+        <CheckboxControl
+          name="rememberMe"
+          checked={rememberMe}
+          disabled={pending}
+          aria-describedby={durationHintId}
+          onChange={(event) => setRememberMe(event.target.checked)}
+        >
+          保持登录
+        </CheckboxControl>
+        <span id={durationHintId}>{rememberMe ? '30 天未使用将自动退出' : '12 小时后退出'}</span>
+      </div>
 
       {error ? <Notice tone="error">{error}</Notice> : null}
 

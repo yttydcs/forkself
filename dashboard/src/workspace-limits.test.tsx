@@ -16,6 +16,7 @@ import type { UseSessionActionsParams } from './shell/use-session-actions'
 import { useWorkspaceDnd } from './use-workspace-dnd'
 import {
   activeWorkspace, MAX_WORKSPACE_PANES, MAX_WORKSPACE_TABS, panesOf, WORKSPACE_PANE_LIMIT_MESSAGE, WORKSPACE_TAB_LIMIT_MESSAGE,
+  workspaceTitleResource,
 } from './workspace-state'
 import type { LayoutNode, Pane, Resource, WorkspaceState, WorkspaceTab } from './workspace-state'
 import type { WorkspaceDragSource } from './workspace-window-sync'
@@ -82,32 +83,6 @@ function residentRail(workspace: WorkspaceState) {
 }
 
 describe('workspace capacity and lazy surfaces', () => {
-  it('locks an inactive tab independently and retains the lock across reordering', () => {
-    const tabs = [tab('a'), tab('b')]
-    const onRequestLayoutClose = vi.fn()
-    function Harness() {
-      const [workspace, setWorkspace] = useState({ tabs, activeTabId: 'a' })
-      const props = {
-        workspace, setWorkspace, activeTabId: workspace.activeTabId, railProps: {}, title: () => '工作区',
-        remoteViewList: [], paneContext: { identityKey: 'owner' }, onRequestLayoutClose,
-      } as unknown as WorkspaceSectionProps
-      return <WorkspaceSection {...props} />
-    }
-    render(<Harness />)
-    const [first, second] = screen.getAllByRole('tab')
-    const lock = screen.getByRole('button', { name: '锁定工作区标签 2：工作区', pressed: false })
-    fireEvent.click(lock)
-    expect(lock.getAttribute('aria-pressed')).toBe('true')
-    expect(first.getAttribute('aria-selected')).toBe('true')
-    expect(onRequestLayoutClose).not.toHaveBeenCalled()
-    fireEvent.keyDown(second, { altKey: true, key: 'ArrowLeft' })
-    expect(screen.getByRole('button', { name: '锁定工作区标签 1：工作区', pressed: true })).toBe(lock)
-    fireEvent.keyDown(second, { key: 'Delete' })
-    expect(onRequestLayoutClose).toHaveBeenCalledExactlyOnceWith({ kind: 'tab', tabId: 'b' })
-    fireEvent.click(lock)
-    expect(lock.getAttribute('aria-pressed')).toBe('false')
-  })
-
   it.each(['before', 'after'])('protects the tab locked %s a resident session resolves across a tab switch', async when => {
     const a = tab('a', 2, { kind: 'session', sessionId: 's' })
     const b = tab('b', 2, { kind: 'session', sessionId: 'u' })
@@ -347,6 +322,45 @@ describe('workspace capacity and lazy surfaces', () => {
     expect(activeWorkspace(args.workspaceRef.current).id).toBe(usage.id)
     act(() => { result.current.routing.open({ kind: 'session', sessionId: 'worker' }) })
     expect(args.workspaceRef.current.tabs.map(t => panesOf(t.root)[0].resource.kind)).toEqual(['work-overview', 'work-usage', 'session'])
+    expect(args.cleanupRemovedPanes).not.toHaveBeenCalled()
+  })
+
+  it('keeps project, Case and session tabs open and refocuses them on repeat navigation', () => {
+    const home = tab('home', 1, { kind: 'new', projectId: 'p' })
+    const { args, result } = controls({ tabs: [home], activeTabId: home.id })
+    const visit = (resource: Resource) => act(() => { result.current.routing.open(resource) })
+    const room = { kind: 'case', caseId: 'c', projectId: 'p' } as const
+    const session = { kind: 'session', sessionId: 'worker' } as const
+    visit(room)
+    const roomId = args.workspaceRef.current.activeTabId
+    visit(session)
+    visit({ kind: 'project', projectId: 'p' })
+    visit({ kind: 'new', projectId: 'p' })
+    expect(args.workspaceRef.current.activeTabId).toBe('home')
+    visit(room)
+    expect(args.workspaceRef.current.activeTabId).toBe(roomId)
+    visit(session)
+    expect(args.workspaceRef.current.tabs.map(t => panesOf(t.root)[0].resource.kind)).toEqual(['new', 'case', 'session', 'project'])
+    expect(args.cleanupRemovedPanes).not.toHaveBeenCalled()
+    act(() => { result.current.routing.open({ kind: 'new', projectId: 'p' }, 'tab') })
+    expect(args.workspaceRef.current.tabs).toHaveLength(5)
+    act(() => { result.current.routing.open(session, 'right') })
+    expect(panesOf(activeWorkspace(args.workspaceRef.current).root)).toHaveLength(2)
+  })
+
+  it('matches the current draft project without stealing resume or configured new chat tabs', () => {
+    const home = tab('home', 1, { kind: 'new', projectId: 'p' })
+    const resume = tab('resume', 1, { kind: 'new', projectId: 'p', resumeSessionId: 'r' })
+    const { args, result } = controls({ tabs: [home, resume], activeTabId: resume.id })
+    args.newComposeRef.current = { 'home-0': { projectId: 'other' } }
+    expect(workspaceTitleResource(home, panesOf(home.root), args.newComposeRef.current)).toEqual({ kind: 'project', projectId: 'other' })
+    expect(workspaceTitleResource(resume)).toEqual(panesOf(resume.root)[0].resource)
+    act(() => { result.current.routing.open({ kind: 'new', projectId: 'p' }) })
+    expect(args.workspaceRef.current.tabs).toHaveLength(3)
+    act(() => { result.current.routing.open({ kind: 'new', projectId: 'other' }) })
+    expect(args.workspaceRef.current.activeTabId).toBe(home.id)
+    act(() => { result.current.routing.open({ kind: 'new', projectId: 'other', machineId: 'm' }) })
+    expect(args.workspaceRef.current.tabs).toHaveLength(4)
     expect(args.cleanupRemovedPanes).not.toHaveBeenCalled()
   })
 

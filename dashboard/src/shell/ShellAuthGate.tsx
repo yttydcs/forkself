@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { UIButton } from '@/components/ui'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { PlatformApi } from '@/api'
 import type { AuthStatus, InvitationPreview, User } from '@/types'
@@ -147,6 +148,19 @@ export const ShellPublicAndAuthRoutes = memo(function ShellPublicAndAuthRoutes({
   }
 
   if (authPhase === 'checking') {
+    if (authStatusError) {
+      return (
+        <main className="auth-shell account-verification" aria-label="正在重新连接">
+          <section className="auth-card">
+            <h1>正在重新连接</h1>
+            <p role="status">暂时无法检查登录状态，连接恢复后会自动重试。</p>
+            <div className="account-verification-actions">
+              <UIButton variant="outline" onClick={() => setAuthCheckRevision(n => n + 1)}>重新检查服务</UIButton>
+            </div>
+          </section>
+        </main>
+      )
+    }
     return (
       <main className="auth-shell" aria-label="正在验证会话">
         <div className="auth-checking">正在检查登录状态…</div>
@@ -161,8 +175,8 @@ export const ShellPublicAndAuthRoutes = memo(function ShellPublicAndAuthRoutes({
       statusError={authStatusError}
       initialInviteToken={pendingInviteToken}
       onRetryStatus={() => setAuthCheckRevision((n) => n + 1)}
-      onLogin={async (email, password) => {
-        await api.login(email, password)
+      onLogin={async (email, password, rememberMe) => {
+        await api.login(email, password, rememberMe)
         setPendingInviteToken(null)
       }}
       onBootstrap={async (input, ownerProof) => {

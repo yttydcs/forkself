@@ -483,6 +483,26 @@ describe('minimal cluster and terminal UI behavior', () => {
     expect(trustBtn.disabled).toBe(true)
     vi.useRealTimers()
   })
+  it('restores remote root expansion without starting a terminal or querying a cluster', () => {
+    const remote = mockRemote({ devices: [ssh, device] })
+    const onToggleDevice = vi.fn(), onToggleCluster = vi.fn()
+    const props = { remote, open: vi.fn(), foldedDevices: new Set([ssh.id]), expandedClusters: new Set([device.id]), onToggleDevice, onToggleCluster }
+    const tree = render(<RemoteResourceTree {...props} />)
+    const terminal = screen.getByRole('button', { name: ssh.name })
+    expect(terminal.getAttribute('aria-expanded')).toBe('false')
+    const cluster = screen.getByRole('button', { name: `收起 ${device.name}` })
+    expect(remote.start).not.toHaveBeenCalled()
+    expect(remote.query).not.toHaveBeenCalled()
+    fireEvent.click(cluster)
+    expect(onToggleCluster).toHaveBeenCalledWith(device.id)
+    tree.rerender(<RemoteResourceTree {...props} search={ssh.name} />)
+    expect(terminal.getAttribute('aria-expanded')).toBe('true')
+    expect(onToggleDevice).not.toHaveBeenCalled()
+    tree.rerender(<RemoteResourceTree {...props} />)
+    expect(terminal.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(terminal)
+    expect(onToggleDevice).toHaveBeenCalledWith(ssh.id)
+  })
   it('avoids duplicate popout/fingerprint header buttons in RemoteSessionPane and auto-expands SshBranch during search', async () => {
     const challenged = { ...session, error: '主机指纹变化', hostKeyChallenge: { id: 'c', fingerprint: 'SHA256:x', host: 'example.test', port: 22, expiresAt: '2026-11-30T00:05:00Z' } }
     const remote = mockRemote({ devices: [{ ...device, type: 'ssh' }], sessions: [challenged] })

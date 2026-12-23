@@ -210,11 +210,11 @@ describe('assistant file deliveries', () => {
     fireEvent.click(button)
     const pane = screen.getByRole('region', { name: '图表.png' })
     const img = within(pane).getByRole('img', { name: '图表.png' })
-    const stage = img.closest('.attachment-preview-stage')!
+    const original = within(pane).getByRole('button', { name: '原始大小' })
     fireEvent.click(img)
-    expect(stage.classList.contains('is-actual-size')).toBe(true)
+    expect(original.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(within(pane).getByRole('button', { name: '适应窗口' }))
-    expect(stage.classList.contains('is-actual-size')).toBe(false)
+    expect(original.getAttribute('aria-pressed')).toBe('false')
     expect(within(pane).getByRole('button', { name: '查看原始大小' })).toBeTruthy()
     expect(within(pane).getByRole('link', { name: '下载原图' }).getAttribute('download')).toBe('图表.png')
   })
@@ -2200,5 +2200,146 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     const saveDialog = await screen.findByRole('dialog', { name: '存为记忆' })
     const body = await within(saveDialog).findByRole('textbox', { name: '正文' })
     await waitFor(() => expect(body.textContent).toContain('预填的回复 Markdown 正文'))
+  })
+})
+
+describe('inline session title rename', () => {
+  const props = { ...baseProps, session, busy: false, onAction: vi.fn() }
+
+  it('only enables double-click editing when onRenameSession is provided, not readOnly, and showTitle is true', () => {
+    const onRenameSession = vi.fn().mockResolvedValue(undefined)
+    const view = render(<Conversation {...props} />)
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '对话' }))
+    expect(screen.queryByRole('textbox', { name: '会话标题' })).toBeNull()
+
+    view.rerender(<Conversation {...props} readOnly onRenameSession={onRenameSession} />)
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '对话' }))
+    expect(screen.queryByRole('textbox', { name: '会话标题' })).toBeNull()
+
+    view.rerender(<Conversation {...props} showTitle={false} onRenameSession={onRenameSession} />)
+    const hiddenHeading = view.container.querySelector('.conversation-title > h2.sr-only')!
+    expect(hiddenHeading).toBeTruthy()
+    fireEvent.doubleClick(hiddenHeading)
+    expect(screen.queryByRole('textbox', { name: '会话标题' })).toBeNull()
+
+    view.rerender(<Conversation {...props} showTitle onRenameSession={onRenameSession} />)
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '对话' }))
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: '会话标题' })
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('对话')
+    expect(input.selectionEnd).toBe(input.value.length)
+  })
+
+  it('saves trimmed title on Enter or blur, cancels on Escape, ignores IME composition, and skips no-op edits', async () => {
+    const renamed: string[] = []
+    function Harness() {
+      const [title, setTitle] = useState('初始会话')
+      return (
+        <Conversation
+          {...props}
+          session={{ ...session, title }}
+          onRenameSession={async (next) => {
+            renamed.push(next)
+            setTitle(next)
+          }}
+        />
+      )
+    }
+    render(<Harness />)
+
+    // Enter with IME composition ignored, then saved with trim
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '初始会话' }))
+    const input1 = screen.getByRole<HTMLInputElement>('textbox', { name: '会话标题' })
+    fireEvent.compositionStart(input1)
+    fireEvent.change(input1, { target: { value: '  中文标题  ' } })
+    fireEvent.keyDown(input1, { key: 'Enter' })
+    expect(renamed).toEqual([])
+    fireEvent.compositionEnd(input1)
+    fireEvent.keyDown(input1, { key: 'Enter', isComposing: true })
+    expect(renamed).toEqual([])
+    fireEvent.keyDown(input1, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: '中文标题' })).toBeTruthy())
+    expect(renamed).toEqual(['中文标题'])
+
+    // Escape cancels without calling callback
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '中文标题' }))
+    const input2 = screen.getByRole<HTMLInputElement>('textbox', { name: '会话标题' })
+    fireEvent.change(input2, { target: { value: '放弃的标题' } })
+    fireEvent.keyDown(input2, { key: 'Escape' })
+    expect(screen.getByRole('heading', { level: 2, name: '中文标题' })).toBeTruthy()
+    expect(renamed).toEqual(['中文标题'])
+
+    // Unchanged after trim does not call callback
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '中文标题' }))
+    const input3 = screen.getByRole<HTMLInputElement>('textbox', { name: '会话标题' })
+    fireEvent.change(input3, { target: { value: '  中文标题  ' } })
+    fireEvent.blur(input3)
+    expect(screen.getByRole('heading', { level: 2, name: '中文标题' })).toBeTruthy()
+    expect(renamed).toEqual(['中文标题'])
+
+    // Blur saves trimmed title
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '中文标题' }))
+    const input4 = screen.getByRole<HTMLInputElement>('textbox', { name: '会话标题' })
+    fireEvent.change(input4, { target: { value: '  失焦保存  ' } })
+    fireEvent.blur(input4)
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: '失焦保存' })).toBeTruthy())
+    expect(renamed).toEqual(['中文标题', '失焦保存'])
+  })
+
+  it('validates non-empty and 256 UTF-8 byte limits with warning toast', async () => {
+    const onRenameSession = vi.fn().mockResolvedValue(undefined)
+    render(<Conversation {...props} onRenameSession={onRenameSession} />)
+
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '对话' }))
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: '会话标题' })
+
+    // Empty / whitespace only
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByText('会话标题不能为空。')).toBeTruthy()
+    expect(onRenameSession).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: '会话标题' })).toBeTruthy()
+
+    // 258 UTF-8 bytes (86 Chinese chars * 3 bytes) -> rejected
+    const tooLong = '中'.repeat(86)
+    fireEvent.change(input, { target: { value: tooLong } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByText(/最多 256 字节/)).toBeTruthy()
+    expect(onRenameSession).not.toHaveBeenCalled()
+
+    // Exact 256 UTF-8 bytes (85 * 3 + 1 = 256) -> accepted
+    const exact256 = `${'中'.repeat(85)}a`
+    fireEvent.change(input, { target: { value: exact256 } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onRenameSession).toHaveBeenCalledExactlyOnceWith(exact256))
+  })
+
+  it('shows error toast on save rejection, guards concurrent blur, and resets when session changes', async () => {
+    let rejectSave!: (err: Error) => void
+    const onRenameSession = vi.fn().mockImplementation(
+      () => new Promise<void>((_, reject) => { rejectSave = reject }),
+    )
+    const view = render(<Conversation {...props} onRenameSession={onRenameSession} />)
+
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '对话' }))
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: '会话标题' })
+    fireEvent.change(input, { target: { value: '新名称' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    // Subsequent blur while saving must not double-submit
+    fireEvent.blur(input)
+    expect(onRenameSession).toHaveBeenCalledTimes(1)
+    expect(input.disabled).toBe(true)
+
+    await act(async () => { rejectSave(new Error('服务端拒绝重命名')) })
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByText('服务端拒绝重命名')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: '对话' })).toBeTruthy()
+
+    // Switching sessions exits edit mode cleanly
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 2, name: '对话' }))
+    expect(screen.getByRole('textbox', { name: '会话标题' })).toBeTruthy()
+    view.rerender(<Conversation {...props} session={{ ...session, id: 'session-2', title: '另一个会话' }} onRenameSession={onRenameSession} />)
+    expect(screen.queryByRole('textbox', { name: '会话标题' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: '另一个会话' })).toBeTruthy()
   })
 })

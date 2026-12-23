@@ -361,6 +361,7 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
       origin: 'http://127.0.0.1:24002',
       hasLegacyCredential: false,
       accountVerified: true,
+      checkAccountInBackground: vi.fn().mockResolvedValue(undefined),
       currentUser: { id: 'user_1', email: 'u@example.com', name: 'User' },
       websocketUrl: (path: string) => `ws://127.0.0.1:24002${path}`,
       machines,
@@ -477,6 +478,7 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     await act(async () => {
       socket.drop()
     })
+    expect(mock.api.checkAccountInBackground).toHaveBeenCalledOnce()
     expect(mock.events.mock.calls.at(-1)?.slice(0, 2)).toEqual(['a', 3])
     expect(result.current.events.map((e) => e.sequence)).toEqual([1, 2, 3, 4])
   })

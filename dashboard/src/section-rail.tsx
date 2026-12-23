@@ -19,7 +19,7 @@ function clampRailWidth(value: number): number {
   return Math.min(RAIL_MAX_WIDTH, Math.max(RAIL_MIN_WIDTH, Math.round(value)))
 }
 
-function readStoredRailWidth(): number {
+export function readStoredRailWidth(): number {
   try {
     const raw = window.localStorage.getItem(RAIL_WIDTH_STORAGE_KEY)
     if (!raw) return RAIL_DEFAULT_WIDTH
@@ -48,17 +48,21 @@ function setSharedRailWidth(next: number): number {
   return clamped
 }
 
-export function useRailResize(collapsed: boolean) {
-  const [railWidth, setRailWidth] = useState<number>(() => {
+export function useRailResize(collapsed: boolean, controlled?: { width: number; onChange: (width: number) => void }) {
+  const shared = !controlled
+  const [localWidth, setRailWidth] = useState<number>(() => {
+    if (controlled) return controlled.width
     if (railWidthListeners.size === 0 || currentRailWidth === null) {
       currentRailWidth = readStoredRailWidth()
     }
     return currentRailWidth
   })
   const [resizing, setResizing] = useState(false)
+  const railWidth = controlled && !resizing ? controlled.width : localWidth
   const resizeCleanupRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
+    if (!shared) return () => resizeCleanupRef.current?.()
     railWidthListeners.add(setRailWidth)
     if (currentRailWidth !== null) setRailWidth(currentRailWidth)
     return () => {
@@ -66,10 +70,11 @@ export function useRailResize(collapsed: boolean) {
       if (railWidthListeners.size === 0) currentRailWidth = null
       resizeCleanupRef.current?.()
     }
-  }, [])
+  }, [shared])
 
   function commitRailWidth(next: number) {
-    saveRailWidth(setSharedRailWidth(next))
+    if (controlled) controlled.onChange(clampRailWidth(next))
+    else saveRailWidth(setSharedRailWidth(next))
   }
 
   function startResize(event: ReactPointerEvent<HTMLDivElement>) {
@@ -82,11 +87,14 @@ export function useRailResize(collapsed: boolean) {
     const startX = event.clientX
     const startWidth = railWidth
     let latestWidth = startWidth
+    if (controlled) setRailWidth(startWidth)
     setResizing(true)
 
     const onMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) return
-      latestWidth = setSharedRailWidth(startWidth + (moveEvent.clientX - startX))
+      latestWidth = clampRailWidth(startWidth + (moveEvent.clientX - startX))
+      if (controlled) setRailWidth(latestWidth)
+      else setSharedRailWidth(latestWidth)
     }
 
     const cleanup = () => {
@@ -101,7 +109,8 @@ export function useRailResize(collapsed: boolean) {
       if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId)
       cleanup()
       setResizing(false)
-      saveRailWidth(latestWidth)
+      if (!controlled) saveRailWidth(latestWidth)
+      else if (endEvent.type === 'pointerup' && latestWidth !== startWidth) controlled.onChange(latestWidth)
     }
 
     resizeCleanupRef.current = cleanup

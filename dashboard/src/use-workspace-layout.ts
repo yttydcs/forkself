@@ -1,9 +1,25 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { PlatformApi } from './api'
 import { subscribeKernelHints } from './kernel-hints'
+import { RAIL_DEFAULT_WIDTH, readStoredRailWidth } from './section-rail'
 import type { ToastApi } from './toast'
+import { readWorkspaceFilters, workspaceFilterKey } from './use-workspace-filters'
 import { startWorkspaceSync } from './workspace-layout-sync'
-import type { Pane, WorkspaceState } from './workspace-state'
+import type { Pane, WorkspaceSidebar, WorkspaceState } from './workspace-state'
+
+function previousSidebar(scope: string): WorkspaceSidebar | undefined {
+  // The former width key was device-wide. Only import it alongside an
+  // existing preference belonging to this account.
+  try {
+    if (localStorage.getItem(workspaceFilterKey(scope)) === null) return
+  } catch {
+    return
+  }
+  const filters = readWorkspaceFilters(scope)
+  const width = readStoredRailWidth()
+  if (width === RAIL_DEFAULT_WIDTH && filters.projects && !filters.machines && !filters.archived) return
+  return { width, filters }
+}
 
 type Options = {
   api: PlatformApi | null
@@ -34,6 +50,7 @@ export function useWorkspaceLayout(options: Options) {
       api,
       scope,
       initial: latest.current.workspace,
+      legacySidebar: previousSidebar(scope),
       apply: (state, removed) => latest.current.apply(state, removed),
       protected: pane => latest.current.protected(pane),
       warning: message => message ? toast.warning(message, { id }) : toast.dismiss(id),

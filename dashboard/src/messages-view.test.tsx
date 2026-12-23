@@ -391,6 +391,19 @@ afterEach(() => {
 })
 
 describe('Unified Message Flow (M1 + M2 + M3)', () => {
+  it('offers opt-in replies only for conversations', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    render(<MessagesView api={api} active selection={{ view: 'routes' }} projects={sampleProjects} />)
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: '双向会话' }), { button: 0 })
+    const toggle = screen.getByRole('switch', { name: '自动引用回复' })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '交互审批' }), { button: 0 })
+    expect(screen.queryByText('自动引用回复')).toBeNull()
+  })
+
   it('preserves ordinary project delays and hides them for dynamic Case handoffs', async () => {
     const api = makeApi()
     stubEmptyDefaults(api)
@@ -840,6 +853,78 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     expect(screen.getByText('上报原因 · 请确认交付时间')).toBeTruthy()
     expect(screen.getAllByText(/上报原因/)).toHaveLength(2)
     expect(() => parseMessageInteraction({ ...question, caseStage: 'invalid' })).toThrow(/Case 处理阶段/)
+  })
+
+  it('opens the structured form from the inbox without displaying internal routing data', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const question = parseMessageInteraction({
+      ...sampleInteraction, id: 'intr_ask', requestRef: 'ask_123', caseStage: 'parent_session',
+      harnessQuestion: true, title: '提问', summary: '交付内容', options: [],
+      details: { questions: [{ question: '优先交付？', options: ['网页', '桌面端'] }], parentSessionId: 'private-sid' },
+    })
+    const list = vi.spyOn(api, 'listMessageInteractions').mockResolvedValue({ openCount: 1, interactions: [question] })
+    const reply = vi.spyOn(api, 'respondMessageInteraction').mockImplementation(async () => {
+      const result = parseMessageInteraction({ ...question, status: 'resolved', canRespond: false,
+        resolution: { via: 'case_owner', answerText: '网页', resolvedAt: sampleInteraction.updatedAt } })
+      list.mockResolvedValue({ openCount: 0, interactions: [result] })
+      return { outcome: 'lost_race', interaction: result }
+    })
+    render(<MessagesView api={api} active selection={{ view: 'inbox' }} projects={sampleProjects} />)
+    fireEvent.click(await screen.findByText('我来回答'))
+    expect(screen.queryByText('private-sid')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: '桌面端' }))
+    fireEvent.click(screen.getByText('提交回答'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(reply).toHaveBeenCalledWith('intr_ask', expect.objectContaining({ via: 'web', answerText: '1. 优先交付？\n[2] 桌面端' }))
+    expect(screen.getAllByText(/已由 父会话 回复/).length).toBeGreaterThan(0)
+  })
+
+  it('only allows the owner to submit explicit web options for a configuration request in the inbox', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const request = parseMessageInteraction({
+      ...sampleInteraction, id: 'intr_cfg', requestRef: 'cfg_1', caseStage: 'human',
+      title: '允许配置自动化？', summary: '允许查看和起草当前项目的自动化配置。',
+      details: { configurationAction: 'access', reason: '确认项目已有渠道', internal: 'private' },
+      options: [{ id: 'allow', name: '允许配置', externalAllowed: false }, { id: 'deny', name: '拒绝', externalAllowed: false }],
+    })
+    const list = vi.spyOn(api, 'listMessageInteractions').mockResolvedValue({
+      openCount: 3, interactions: [request, { ...request, id: 'intr_other', ownerId: 'other', title: '其他人的申请' }, { ...request, id: 'intr_invalid', options: [] }],
+    })
+    const reply = vi.spyOn(api, 'respondMessageInteraction').mockImplementation(async () => {
+      list.mockResolvedValue({ openCount: 0, interactions: [] })
+      return { outcome: 'won', interaction: { ...request, status: 'resolved', canRespond: false } }
+    })
+    render(<MessagesView api={api} active selection={{ view: 'inbox' }} projects={sampleProjects} />)
+    const button = await screen.findByRole('button', { name: '允许配置' })
+    expect(screen.queryByText('其他人的申请')).toBeNull()
+    expect(screen.queryByText('private')).toBeNull()
+    expect(screen.queryByText('configurationAction')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: '回复 允许配置自动化？' })).toBeNull()
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '允许配置' })).toBeNull())
+    expect(reply).toHaveBeenCalledExactlyOnceWith('intr_cfg', expect.objectContaining({ via: 'web', optionId: 'allow' }))
+  })
+
+  it('only offers permanent access for a marked platform access request in the inbox', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const request = parseMessageInteraction({
+      ...sampleInteraction, id: 'intr_cfg', requestRef: 'cfg_1', caseStage: 'human', configurationRequest: true,
+      title: '允许配置自动化？', summary: '允许查看和起草当前项目的自动化配置。',
+      details: { configurationAction: 'access' },
+      options: [{ id: 'allow', name: '允许 1 小时' }, { id: 'always', name: '永久允许' }, { id: 'deny', name: '拒绝' }]
+        .map(option => ({ ...option, externalAllowed: false })),
+    })
+    vi.spyOn(api, 'listMessageInteractions').mockResolvedValue({ openCount: 3, interactions: [
+      request, { ...request, id: 'intr_unmarked', configurationRequest: undefined },
+      { ...request, id: 'intr_route', details: { configurationAction: 'route' } },
+    ] })
+    const reply = vi.spyOn(api, 'respondMessageInteraction').mockResolvedValue({ outcome: 'won', interaction: { ...request, status: 'resolved', canRespond: false } })
+    render(<MessagesView api={api} active selection={{ view: 'inbox' }} projects={sampleProjects} />)
+    fireEvent.click(await screen.findByRole('button', { name: '永久允许' }))
+    await waitFor(() => expect(reply).toHaveBeenCalledExactlyOnceWith('intr_cfg', expect.objectContaining({ via: 'web', optionId: 'always' })))
   })
 
   it('handles pending approvals inbox, web-only hints, session jump, and 409 lost_race convergence', async () => {

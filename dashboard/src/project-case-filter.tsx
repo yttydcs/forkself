@@ -14,7 +14,7 @@ export const scopeLabels = { project: '项目共享', user: '我的全局' }
 
 export function statusLabel(status: Status) {
   if (status === 'all') return '全部'
-  return status === 'succeeded' ? '已交付' : boardCaseStatusLabels[status]
+  return boardCaseStatusLabels[status]
 }
 
 export function filterCases(cases: readonly BoardCase[], filter: CaseFilter) {
@@ -46,7 +46,7 @@ export function CaseFilterMetric({ cases, filter, matches, onFilter, onCreate, o
   const query = filter.search.trim()
   const filtered = filter.status !== 'all' || Boolean(query)
   const label = filtered ? [filter.status === 'all' ? '搜索' : statusLabel(filter.status), query].filter(Boolean).join(' · ') : '进行中的 Case'
-  const hint = filtered ? label + '，匹配 ' + matches + ' 个 Case' : '进行中 ' + active + ' · 已交付 ' + delivered + ' · 全部 ' + total
+  const hint = filtered ? label + '，匹配 ' + matches + ' 个 Case' : '进行中 ' + active + ' · 已完成 ' + delivered + ' · 全部 ' + total
 
   return <div className="cb-case-metric">
     <Popover open={open} onOpenChange={setOpen}>

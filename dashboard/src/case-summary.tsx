@@ -61,8 +61,8 @@ function CurrentWork({ detail, completion, sessions, openSession, openTask }: Pr
     : blocked ? '' : '待复查'
   const waitingFor = next === blocked && blocked ? blocked.dependsOn.filter(id => tasks.get(id)?.state !== 'done') : []
   const hint = !detail.tasks.length ? '还没有任务，可先拆分目标。'
-    : completion === 'ready' ? '任务已结束，等待确认结案。'
-    : completion === 'missing' ? '至少完成一项主任务后才能结案。'
+    : completion === 'ready' ? '任务已结束，等待确认完成。'
+    : completion === 'missing' ? '请先完成至少一项主任务。'
     : assignments.length ? '等待当前任务提交。' : '等待任务更新。'
   const visible = expanded ? assignments : assignments.slice(0, 3)
   return <div className="cs-current">

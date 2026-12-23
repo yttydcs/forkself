@@ -397,6 +397,9 @@ export function usePlatform(
             publishKernelHintBatch({ hints: [], reconnect: true })
           }
           hadConnectedOnceRef.current = true
+        } else {
+          // Remote sign-out closes the actor's stream. Verify without renewing the cookie.
+          void api.checkAccountInBackground()
         }
         setWsConnected(connected)
         overviewRescheduleRef.current?.()

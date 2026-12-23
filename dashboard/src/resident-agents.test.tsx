@@ -126,7 +126,7 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('binds a delegated conversation without additional permissions or a new parent', async () => {
+  it.each(['personal', 'project'] as const)('binds a delegated %s conversation without extra permissions or a new parent', async (scope) => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const session: Session = {
       id: 'child', machineId: sampleMachine.id, harnessId: 'codex', cwd: '/srv', title: '巡检',
@@ -135,8 +135,10 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
       parentSessionId: 'parent', delegationDepth: 1, residentManagement: true,
     }
     const memoryScopes = vi.fn()
-    render(<ResidentAgentModal scope="personal" bindSession={session} api={{ memoryScopes }}
+    const projectId = scope === 'project' ? 'proj_1' : undefined
+    render(<ResidentAgentModal scope={scope} projectId={projectId} bindSession={session} api={{ memoryScopes }}
       siblingAgents={[]} machines={[sampleMachine]} onSubmit={onSubmit} onClose={vi.fn()} />)
+    expect(screen.queryByRole('group', { name: '自动化能力授权' })).toBeNull()
     expect(screen.getByText(/保留原来的派发关系/)).toBeTruthy()
     expect(screen.getByText(/撤销这条对话的分身管理权限/)).toBeTruthy()
     expect(screen.queryByText('允许分身维护个人空间记忆')).toBeNull()
@@ -145,7 +147,7 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认绑定' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
     expect(onSubmit.mock.calls[0][0]).toEqual({
-      bindSessionId: session.id, scope: 'personal', roleKind: 'specialist', name: session.title, enabled: true, sortOrder: 0,
+      bindSessionId: session.id, scope, projectId, roleKind: 'specialist', name: session.title, enabled: true, sortOrder: 0,
     })
   })
 
@@ -203,6 +205,36 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
       roleKind: 'router',
       automationScopes: ['project_delegate', 'automation_config'],
     })
+  })
+
+  it.each([
+    { restricted: true, enabled: false, toggle: false },
+    { restricted: false, enabled: false, toggle: false },
+    { restricted: false, enabled: true, toggle: false },
+    { restricted: false, enabled: true, toggle: true },
+    { restricted: false, enabled: false, toggle: true },
+  ])('keeps project specialist grants explicit and editable only when permitted %o', async ({ restricted, enabled, toggle }) => {
+    const agent: ResidentAgent = {
+      id: 'expert', ownerId: 'me', name: '专家', scope: 'project', projectId: 'proj_1', roleKind: 'specialist',
+      activeSessionId: 'bound', epoch: 1, enabled: true, sortOrder: 0, restrictedAutomation: restricted,
+      automationScopes: enabled ? ['automation_config'] : [], createdAt: sampleMachine.lastSeen, updatedAt: sampleMachine.lastSeen,
+    }
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<ResidentAgentModal scope="project" projectId="proj_1" editingAgent={agent} siblingAgents={[agent]}
+      machines={[sampleMachine]} onClose={vi.fn()} onSubmit={onSubmit} />)
+    expect(screen.queryByRole('checkbox', { name: /允许查询项目/ })).toBeNull()
+    if (restricted) expect(screen.queryByRole('group', { name: '自动化能力授权' })).toBeNull()
+    else {
+      const grant = screen.getByRole('checkbox', { name: '允许起草与预演自动化配置' })
+      expect(grant.getAttribute('aria-checked')).toBe(String(enabled))
+      if (toggle) fireEvent.click(grant)
+    }
+    fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: '有新名称' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    const patch = onSubmit.mock.calls[0][0]
+    if (toggle) expect(patch.automationScopes).toEqual(enabled ? null : ['automation_config'])
+    else expect(patch).not.toHaveProperty('automationScopes')
   })
 
   it('probes discovered models/thinking options, browses directories, and offers rollover on runtime change', async () => {

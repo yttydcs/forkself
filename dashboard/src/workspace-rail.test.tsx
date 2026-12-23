@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, Session } from './types'
-import type { Resource } from './workspace-state'
+import type { Resource, WorkspaceSidebar } from './workspace-state'
 import { groupSessionTree, WorkspaceRail } from './workspace-rail'
 import { workspaceFilterKey } from './use-workspace-filters'
 import { GlobalTitleTooltipBridge } from './ui'
@@ -112,6 +112,94 @@ const storageKey = workspaceFilterKey(`${api.origin}::user-1`)
 
 describe('workspace filters', () => {
   afterEach(() => { localStorage.removeItem(storageKey) })
+
+  it('restores only saved folds and filters, without writing search-driven expansion or importing old local keys', () => {
+    localStorage.setItem(storageKey, JSON.stringify({ projects: false, machines: true, archived: true }))
+    const session = { ...firstSession, projectId: project.id }
+    const archived = { ...secondSession, archivedAt: secondSession.updatedAt }
+    let sidebar: WorkspaceSidebar = { foldedProjects: [project.id], foldedMachines: [firstMachine.id] }
+    const onSidebarChange = vi.fn((change: (prev: WorkspaceSidebar) => WorkspaceSidebar) => { sidebar = change(sidebar) })
+    const current = props()
+    const rail = () => <WorkspaceRail {...current} sidebar={sidebar} onSidebarChange={onSidebarChange} sessions={[session, archived]} />
+    const view = render(rail())
+    const button = (name: string) => screen.getByRole('button', { name })
+    expect(button('展示机器').getAttribute('aria-pressed')).toBe('false')
+    expect(button(`展开 ${project.name}`).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.change(screen.getByLabelText('搜索工作区'), { target: { value: session.title } })
+    expect(button(session.title)).toBeTruthy()
+    fireEvent.click(button('清空搜索'))
+    expect(screen.queryByText(session.title)).toBeNull()
+    expect(onSidebarChange).not.toHaveBeenCalled()
+    fireEvent.click(button(`展开 ${project.name}`))
+    view.rerender(rail())
+    expect(sidebar.foldedProjects).toEqual([])
+    expect(button(session.title)).toBeTruthy()
+    fireEvent.click(button('展示机器'))
+    view.rerender(rail())
+    expect(sidebar.filters).toEqual({ projects: true, machines: true, archived: false })
+    expect(button(`展开 ${firstMachine.name}`).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(button('展示归档'))
+    view.rerender(rail())
+    fireEvent.click(screen.getByRole('button', { name: /^已归档\s*1$/ }))
+    expect(sidebar.archivedExpanded).toBe(true)
+    view.unmount()
+    render(rail())
+    expect(button(archived.title)).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ projects: false, machines: true, archived: true })
+  })
+
+  it('restores an explicit delegation fold without persisting temporary activity expansion', () => {
+    const current = props()
+    const parent = { ...firstSession, projectId: project.id }
+    const child: Session = { ...parent, id: 'child', parentSessionId: parent.id, title: '校验任务', status: 'running' }
+    let sidebar: WorkspaceSidebar = {}
+    const onSidebarChange = vi.fn((change: (prev: WorkspaceSidebar) => WorkspaceSidebar) => { sidebar = change(sidebar) })
+    const rail = (status: Session['status'] = 'running') =>
+      <WorkspaceRail {...current} sessions={[parent, { ...child, status }]} sidebar={sidebar} onSidebarChange={onSidebarChange} />
+    const view = render(rail())
+    expect(screen.getByText(child.title)).toBeTruthy()
+    expect(onSidebarChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: `收起 ${parent.title} 的 1 个子会话` }))
+    expect(sidebar.collapsedActiveParents).toEqual([[`project-${project.id}:${parent.id}`, '']])
+    view.unmount()
+    const restored = render(rail())
+    expect(screen.queryByText(child.title)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: `展开 ${parent.title} 的 1 个子会话` }))
+    restored.rerender(rail('idle'))
+    expect(screen.getByText(child.title)).toBeTruthy()
+    expect(sidebar.expandedIdleParents).toEqual([`project-${project.id}:${parent.id}`])
+    expect(sidebar.collapsedActiveParents).toEqual([])
+  })
+
+  it('commits a controlled width once per drag and accepts new values while leaving other rails alone', () => {
+    let sidebar: WorkspaceSidebar = { width: 312, foldedProjects: [project.id] }
+    const onSidebarChange = vi.fn((change: (prev: WorkspaceSidebar) => WorkspaceSidebar) => { sidebar = change(sidebar) })
+    const current = props()
+    const rail = () => <WorkspaceRail {...current} sidebar={sidebar} onSidebarChange={onSidebarChange} />
+    const view = render(rail())
+    const grip = screen.getByRole('separator', { name: '调整工作区导航宽度' })
+    const width = () => grip.getAttribute('aria-valuenow')
+    expect(width()).toBe('312')
+    const pointer = { pointerId: 1, button: 0 }
+    fireEvent.pointerDown(grip, { ...pointer, clientX: 100 })
+    fireEvent.pointerMove(window, { ...pointer, clientX: 134 })
+    expect(width()).toBe('346')
+    expect(onSidebarChange).not.toHaveBeenCalled()
+    fireEvent.pointerUp(window, pointer)
+    expect(sidebar).toEqual({ width: 346, foldedProjects: [project.id] })
+    sidebar = { width: 265 }
+    view.rerender(rail())
+    expect(width()).toBe('265')
+    fireEvent.pointerDown(grip, { ...pointer, clientX: 100 })
+    fireEvent.pointerMove(window, { ...pointer, clientX: 260 })
+    fireEvent.pointerCancel(window, pointer)
+    expect(width()).toBe('265')
+    expect(onSidebarChange).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(grip, { key: 'ArrowLeft' })
+    expect(sidebar.width).toBe(249)
+    fireEvent.doubleClick(grip)
+    expect(sidebar.width).toBe(280)
+  })
 
   it('keeps the visible rows stationary during activity updates, insertions and removals in a long delegation', () => {
     const current = props()
@@ -703,6 +791,20 @@ describe('workspace resource rail accessibility, permanent search and navigation
     fireEvent.mouseEnter(splitSubTrigger)
     fireEvent.click(await screen.findByRole('menuitem', { name: '在右侧打开' }))
     expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'session', sessionId: personalSession.id }, 'right')
+  })
+
+  it('keeps the child count before the status slot as a parent becomes idle', () => {
+    const current = props()
+    const children = Array.from({ length: 12 }, (_, index) => ({
+      ...firstSession, id: `child-${index}`, title: `子会话 ${index}`, parentSessionId: firstSession.id,
+    }))
+    const view = render(<WorkspaceRail {...current} sessions={[{ ...firstSession, status: 'running' }, ...children]} />)
+    const parent = screen.getByRole('button', { name: firstSession.title })
+    expect(parent.querySelector('.nav-tree-count')?.textContent).toBe('12')
+    expect(parent.querySelector('.nav-tree-count + .session-activity .session-working')).toBeTruthy()
+
+    view.rerender(<WorkspaceRail {...current} sessions={[firstSession, ...children]} />)
+    expect(parent.querySelector('.nav-tree-count + .session-activity:empty')).toBeTruthy()
   })
 
   it.each(['running', 'unread', 'selected'] as const)('opens the entire ancestor chain when a grandchild becomes %s', (activity) => {
@@ -1402,7 +1504,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(within(projectMenu).getByRole('menuitem', { name: '打开项目概览' })).toBeTruthy()
     expect(within(projectMenu).getByRole('menuitem', { name: '收起项目列表' })).toBeTruthy()
     fireEvent.click(within(projectMenu).getByRole('menuitem', { name: '新建对话' }))
-    expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'new', projectId: project.id })
+    expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'new', projectId: project.id }, 'tab')
 
     fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
     fireEvent.click(await screen.findByRole('menuitem', { name: '收起项目列表' }))

@@ -28,16 +28,45 @@ type ReplyDelivery = AttachmentActions & {
   previewImage?: (name: string, signal: AbortSignal) => Promise<string>
 }
 
+const devicePath = /^(?:file:|[a-z]:(?:[\\/]|%5c)(?![\\/]))/i
+
 function safeUrl(value: string, _key: string, node: Element): string {
   const local = localDestination(value)
-  if (/^(?:file:|[a-z]:(?:[\\/]|%5c)(?![\\/]))/i.test(value.trim()) ||
-      (local?.name && supportedFile(local.name))) {
+  if (devicePath.test(value.trim()) || (local?.name && supportedFile(local.name))) {
     node.properties['data-local-file'] = true
     return ''
   }
   if (parseResourceUri(value)) return value.trim()
   const transformed = defaultUrlTransform(value)
   return /^(?:https?:|mailto:)/i.test(transformed) || !/^[a-z][a-z\d+.-]*:/i.test(transformed) ? transformed : ''
+}
+
+// Run after attachment matching. Matched and ambiguous files no longer have
+// an href. Keep only a display flag, never the original destination.
+function markDevicePaths() {
+  return (tree: Root) => {
+    const paths = new Map<string, { path: string; nodes: Element[] } | null>()
+    function visit(parent: Root | Element) {
+      for (const node of parent.children) {
+        if (node.type !== 'element' || node.tagName === 'blockquote') continue
+        if (node.tagName !== 'a') { visit(node); continue }
+        const href = node.properties.href
+        if (typeof href !== 'string' || !devicePath.test(href)) continue
+        const local = localDestination(href)
+        if (!local || /[\p{Cc}\p{Bidi_Control}]/u.test(local.path)) continue
+        const name = local.path.replace(/\/+$/, '').split('/').at(-1)
+        if (!name || name.includes('.') || name.includes(':')) continue
+        const match = paths.get(name)
+        if (match === undefined) paths.set(name, { path: local.path, nodes: [node] })
+        else if (match?.path === local.path) match.nodes.push(node)
+        else paths.set(name, null)
+      }
+    }
+    visit(tree)
+    for (const match of paths.values()) {
+      if (match) for (const node of match.nodes) node.properties['data-local-path'] = true
+    }
+  }
 }
 
 function nodeText(node: RootContent): string {
@@ -119,6 +148,13 @@ function MarkdownLink({ href, node, title, children }: {
         return <DeviceFileLink key={deviceFile} name={deviceFile} retrieve={delivery.retrieve} label={name}
           resolveUrl={delivery.resolveUrl} onPreview={delivery.onPreview} />
       }
+    }
+    if (name && node.properties['data-local-path']) {
+      return (
+        <Tooltip content="执行设备上的路径，未作为附件提供">
+          <span className="markdown-local-path" tabIndex={0}>{name}</span>
+        </Tooltip>
+      )
     }
     return <span>{name || '本地文件'} <small className="markdown-local-file">仅在执行设备上</small></span>
   }
@@ -308,14 +344,16 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const ranges = useStreamingRanges(text, active, historyReady)
   const hasRefs = Boolean(references && references.length > 0)
   const files = delivery?.files
+  const canRetrieve = Boolean(delivery?.retrieve && !readOnly)
   const allowDevice = Boolean((delivery?.retrieve || delivery?.previewImage) && !readOnly)
   const rehypePlugins = useMemo<Options['rehypePlugins']>(() => {
     const plugins: NonNullable<Options['rehypePlugins']> = []
     if (files) plugins.push([linkDeliveredFiles, { files, allowDevice }])
+    if (canRetrieve) plugins.push(markDevicePaths)
     if (ranges.length) plugins.push([animateAppendedText, { source: text, ranges }])
     if (hasRefs || skills?.size) plugins.push([inlineReferencesPlugin, { references, skills }])
     return plugins
-  }, [text, ranges, hasRefs, references, skills, files, allowDevice])
+  }, [text, ranges, hasRefs, references, skills, files, allowDevice, canRetrieve])
 
   const components = useMemo<Components>(() => {
     if (!hasRefs) return baseComponents

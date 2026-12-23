@@ -277,6 +277,7 @@ describe('Controller boundary', () => {
     const login = actualCalls.find(([input]) => input.endsWith('/auth/login'))!, create = actualCalls.find(([input]) => input.endsWith('/projects'))!
     const loginHeaders = new Headers(login[1].headers), createHeaders = new Headers(create[1].headers)
     expect(login[0]).toBe(`${location.origin}/api/v1/auth/login`)
+    expect(JSON.parse(String(login[1].body))).not.toHaveProperty('rememberMe')
     expect(login[1].credentials).toBe('include')
     expect(loginHeaders.get('Authorization')).toBeNull()
     expect(loginHeaders.get('X-AIBuilder-Request')).toBe('1')
@@ -284,6 +285,62 @@ describe('Controller boundary', () => {
     expect(createHeaders.get('X-CSRF-Token')).toBe(auth.csrfToken)
     expect(createHeaders.get('Idempotency-Key')).toMatch(/^[a-f0-9]{32}$/)
     expect(persist).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('sends the selected rememberMe setting (%s) for each sign-in mode', async (rememberMe) => {
+    const fetcher = vi.fn().mockImplementation(async () => response(auth))
+    vi.stubGlobal('fetch', fetcher)
+    const input = { name: 'Owner', email: user.email, password: 'synthetic-password', rememberMe }
+    await new PlatformApi().login(input.email, input.password, rememberMe)
+    await new PlatformApi().bootstrap(input, 'bootstrap-proof')
+    await new PlatformApi().register({ ...input, inviteToken: 'synthetic-invite' })
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).rememberMe)).toEqual([rememberMe, rememberMe, rememberMe])
+  })
+
+  it('reads grants for the signed-in owner, preserves distinct sources, and sends a scoped PUT with CSRF', async () => {
+    const target = { kind: 'resident', id: 'agent1' } as const
+    const change = { ...target, capability: 'automation_config', mode: 'revoke' } as const
+    const inventory = {
+      subjects: [{ ...target, name: '专家', projectId: 'p1' }],
+      capabilities: [{ id: change.capability, name: '自动化配置', description: '草案', platform: false }],
+      grants: ['resident', 'grant'].map(source => ({ ...change, source, mode: 'always' })),
+    }
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => response(url.endsWith('/auth/me') ? auth : init.method === 'PUT' ? { ok: true } : inventory))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await expect(api.sessionGrants()).rejects.toMatchObject({ code: 'ACCOUNT_REQUIRED' })
+    await expect(api.setSessionGrant(change)).rejects.toMatchObject({ code: 'ACCOUNT_REQUIRED' })
+    expect(fetcher).not.toHaveBeenCalled()
+    await api.me()
+    expect(await api.sessionGrants()).toEqual(inventory)
+    await api.setSessionGrant(change)
+    const calls = fetcher.mock.calls.filter(([url]) => url.endsWith('/api/v1/session-grants'))
+    expect(calls.map(([, init]) => init.method)).toEqual(['GET', 'PUT'])
+    expect(JSON.parse(String(calls[1][1].body))).toEqual(change)
+    expect(new Headers(calls[1][1].headers).get('X-CSRF-Token')).toBe(auth.csrfToken)
+    inventory.grants = [{ ...change, source: 'grant', mode: 'hour' }]
+    await expect(api.sessionGrants()).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: '临时授权到期时间无效。' })
+  })
+
+  it('reads session presets and delegated grants without accepting a mislabelled platform capability', async () => {
+    const target = { kind: 'session', id: 'session1' }
+    const inventory = {
+      subjects: [{ ...target, name: '会话', projectId: '' }],
+      capabilities: [
+        { id: 'automation_config', name: '自动化配置', description: '草案', platform: false },
+        { id: 'platform.admin', name: '全部平台权限', description: '平台管理', platform: true },
+      ],
+      grants: [
+        { ...target, capability: 'automation_config', source: 'session', mode: 'always' },
+        { ...target, capability: 'platform.admin', source: 'grant', mode: 'always', delegatedBy: 'agent1' },
+      ],
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url.endsWith('/auth/me') ? { ...auth, user: { ...user, isSiteAdmin: true } } : inventory)))
+    const api = new PlatformApi()
+    await api.me()
+    expect(await api.sessionGrants()).toEqual(inventory)
+    inventory.capabilities[1].platform = false
+    await expect(api.sessionGrants()).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: '平台权限标记不正确。' })
   })
 
   it('does not retain password or bootstrap proof in retry state after an uncertain auth outcome', async () => {
@@ -321,7 +378,8 @@ describe('Controller boundary', () => {
   })
 
   it('locks expired cookie credentials until the user accepts clearing the old account scope', async () => {
-    const fetcher = vi.fn().mockResolvedValueOnce(response(auth)).mockResolvedValueOnce(response({ error: { code: 'UNAUTHORIZED', message: 'Session expired' } }, 401))
+    const expired = () => response({ error: { code: 'UNAUTHORIZED', message: 'Session expired' } }, 401)
+    const fetcher = vi.fn().mockResolvedValueOnce(response(auth)).mockResolvedValueOnce(expired()).mockResolvedValueOnce(expired())
     vi.stubGlobal('fetch', fetcher)
     const api = new PlatformApi()
     await api.me()
@@ -331,7 +389,8 @@ describe('Controller boundary', () => {
     expect(api.accountBoundary.status).toBe('signed-out')
     expect(api.identityVersion).toBe(before)
     await expect(api.machines()).rejects.toMatchObject({ code: 'AUTH_RECHECK_REQUIRED' })
-    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(fetcher.mock.calls[2][0]).toMatch(/\/auth\/me$/)
     fetcher.mockResolvedValueOnce(response({ error: { code: 'UNAUTHORIZED', message: 'Session expired' } }, 401))
     await api.acceptAccountChange()
     expect(api.currentUser).toBeUndefined()
@@ -1113,6 +1172,8 @@ describe('resident agents & tiered message flow contracts', () => {
 
   it('parses ResidentAgent fields including negative sortOrder, boundDevices, and Session resident metadata', () => {
     expect(parseResidentAgent({ ...sampleAgent, automationScopes: [] }).automationScopes).toEqual([])
+    expect(parseResidentAgent({ ...sampleAgent, restrictedAutomation: true }).restrictedAutomation).toBe(true)
+    expect(() => parseResidentAgent({ ...sampleAgent, restrictedAutomation: 'false' })).toThrow()
     const parsed = parseResidentAgent(sampleAgent)
     expect(parsed.id).toBe('agt_router_1')
     expect(parsed.parentAgentId).toBeUndefined()

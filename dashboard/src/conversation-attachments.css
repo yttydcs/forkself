@@ -358,42 +358,6 @@ span.message-attachment-file > a:hover { background: var(--muted); color: var(--
   padding: 0;
   background: var(--surface);
 }
-.attachment-preview-stage.is-actual-size {
-  display: block;
-}
-.attachment-preview-zoom {
-  display: block;
-  max-width: 100%;
-  margin: auto;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-  cursor: zoom-in;
-}
-.attachment-preview-zoom:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.attachment-preview-stage.is-actual-size .attachment-preview-zoom {
-  width: max-content;
-  max-width: none;
-  cursor: zoom-out;
-}
-.attachment-preview-stage.is-actual-size .attachment-preview-full {
-  max-height: none;
-  max-width: none;
-}
-
-.attachment-preview-full {
-  display: block;
-  max-width: 100%;
-  max-height: 100cqh;
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  border-radius: 4px;
-}
 
 .attachment-preview-state {
   display: flex;
@@ -442,6 +406,14 @@ span.message-attachment-file > a:hover { background: var(--muted); color: var(--
   tab-size: 4;
   color: var(--foreground);
 }
+
+.attachment-preview-text .tok-keyword { color: var(--configuration-token-keyword) }
+.attachment-preview-text .tok-type { color: var(--configuration-token-type) }
+.attachment-preview-text .tok-name { color: var(--configuration-token-property) }
+.attachment-preview-text .tok-string { color: var(--configuration-token-string) }
+.attachment-preview-text .tok-number { color: var(--configuration-token-number) }
+.attachment-preview-text .tok-comment { color: var(--muted-foreground) }
+.attachment-preview-text .tok-deleted { color: var(--destructive) }
 
 .attachment-preview-notice {
   padding: 10px 16px;
@@ -548,7 +520,7 @@ audio.attachment-preview-media { max-width: 520px }
   flex-wrap: wrap;
   flex-shrink: 0;
   margin: 0;
-  padding: 10px 16px;
+  padding: 8px 12px;
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
@@ -618,8 +590,5 @@ audio.attachment-preview-media { max-width: 520px }
   .attachment-archive-index li {
     padding-left: 14px;
     padding-right: 14px;
-  }
-  .attachment-preview-actions {
-    padding: 8px 12px;
   }
 }

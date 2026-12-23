@@ -1,16 +1,6 @@
 .configuration-content-editor {
-  --configuration-token-property: #286ca0;
-  --configuration-token-string: #2d7b59;
-  --configuration-token-number: #986026;
-  --configuration-token-keyword: #7057a1;
   min-width: 0;
   max-width: 100%;
-}
-.dark .configuration-content-editor {
-  --configuration-token-property: #84bde3;
-  --configuration-token-string: #8cc6a4;
-  --configuration-token-number: #dfb779;
-  --configuration-token-keyword: #bdace6;
 }
 .configuration-code-editor { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius, 8px); background: var(--surface) }
 .configuration-code-editor:focus-within { border-color: var(--border-strong) }

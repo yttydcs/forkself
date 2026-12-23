@@ -5,6 +5,8 @@ import { ConfigurationWorkspace } from './configuration-workspace'
 import { SubscriptionAccounts } from './subscription-accounts'
 import type { SubscriptionAccount } from './device-resource-contract'
 import type { Configuration, ConfigurationDetail, LibraryLimits } from './resource-contract'
+import type { SessionGrants } from './session-grants-contract'
+import type { Machine, Project, ResidentAgent, Session } from './types'
 
 vi.mock('./configuration-content-editor', async () => ({ ConfigurationContentEditor: (await import('./configuration-library.test-helpers')).ConfigurationEditorFixture }))
 const limits: LibraryLimits = { maxAssetBytes: 16777216, maxConfigurationBytes: 262144, maxAccountBytes: 268435456, maxAssets: 1000, maxConfigurations: 1000 }
@@ -47,6 +49,260 @@ async function loadEntry() {
   await selectEntry()
   await waitFor(() => expect(screen.getByLabelText('配置内容').textContent).toBe('Original review instructions'))
 }
+
+describe('session permissions', () => {
+  const session = { kind: 'session', id: 'ses_1', name: '普通会话', projectId: '' } as const
+  const resident = { kind: 'resident', id: 'agt_1', name: '项目分身', projectId: 'p1' } as const
+  const memoryLimits = { maxContentBytes: 1024, maxItemsPerScope: 100, maxTotalItems: 100, maxHistoryPerItem: 1, maxTokensPerUser: 1 }
+  const library = { scope: 'library', canWrite: true, canDelete: true, activeCount: 0, archivedCount: 0 } as const
+  const agent: ResidentAgent = {
+    scope: 'project', projectId: resident.projectId, ownerId: 'fixture-owner', id: resident.id, name: resident.name,
+    roleKind: 'specialist', epoch: 1, enabled: true, sortOrder: 2, instructions: '保留原指令',
+    createdAt: entry.createdAt, updatedAt: entry.updatedAt, automationScopes: ['automation_config'],
+  }
+  const inventory: SessionGrants = {
+    subjects: [session, resident],
+    capabilities: [
+      { id: 'automation_config', name: '自动化配置', description: '配置自动化草案', platform: false },
+      { id: 'platform.inspect', name: '平台资源清单', description: '读取平台资源', platform: true },
+    ], grants: [],
+  }
+  const machine: Machine = {
+    id: 'test-machine', name: '开发机', os: 'linux', arch: 'amd64', version: '1', instanceId: 'instance1',
+    capacity: 1, roots: ['/workspace'], harnesses: [], lastSeen: entry.createdAt, online: true, revoked: false,
+  }
+  const concrete: Session = {
+    id: session.id, ownerId: agent.ownerId, title: session.name, machineId: machine.id, harnessId: 'codex', cwd: '/workspace',
+    status: 'idle', createdAt: entry.createdAt, updatedAt: entry.updatedAt,
+    capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: false },
+  }
+  const project: Project = { id: resident.projectId, ownerId: agent.ownerId, name: '项目', myRole: 'owner',
+    createdAt: entry.createdAt, updatedAt: entry.updatedAt }
+
+  it('uses the existing management confirmation on a concrete session, independent of platform permissions', async () => {
+    const { api, props } = fixture()
+    const onSetResidentManagement = vi.fn().mockResolvedValue(undefined)
+    const management = { machines: [machine], projects: [], sessions: [concrete], onSetResidentManagement }
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue(inventory)
+    const save = vi.spyOn(api, 'setSessionGrant')
+    const view = render(<ConfigurationWorkspace {...props} residentManagement={management} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '允许管理分身…' }))
+    expect(screen.getByText(/交接后的新对话都不会继承/)).toBeTruthy()
+    expect(onSetResidentManagement).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '允许' }))
+    await waitFor(() => expect(onSetResidentManagement).toHaveBeenCalledExactlyOnceWith(concrete.id, true))
+    view.rerender(<ConfigurationWorkspace {...props} residentManagement={{ ...management,
+      sessions: [{ ...concrete, residentManagement: true, residentManagementRestricted: true }] }} />)
+    fireEvent.click(await screen.findByRole('button', { name: '撤销分身管理权限' }))
+    fireEvent.click(screen.getByRole('button', { name: '撤销权限' }))
+    await waitFor(() => expect(onSetResidentManagement).toHaveBeenLastCalledWith(concrete.id, false))
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('allows revocation only for an owned session that is no longer in the platform grant inventory', async () => {
+    const { api, props } = fixture()
+    const onSetResidentManagement = vi.fn().mockResolvedValue(undefined)
+    const locked = { ...concrete, residentManagement: true, residentManagementRestricted: true }
+    const management = { machines: [], projects: [], sessions: [locked, { ...locked, ownerId: 'other', id: 'other' }], onSetResidentManagement }
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({ ...inventory, subjects: [] })
+    render(<ConfigurationWorkspace {...props} residentManagement={management} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '撤销分身管理权限' }))
+    expect(screen.queryByText('自动化配置')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '撤销权限' }))
+    await waitFor(() => expect(onSetResidentManagement).toHaveBeenCalledExactlyOnceWith(concrete.id, false))
+  })
+
+  it('only offers management for the current eligible resident session and stops a stale confirmation', async () => {
+    const { api, props } = fixture()
+    const onSetResidentManagement = vi.fn().mockResolvedValue(undefined)
+    const bound = { ...concrete, projectId: project.id, residentAgentId: agent.id, residentEpoch: agent.epoch }
+    const eligible = { ...agent, activeSessionId: bound.id, automationScopes: undefined }
+    const management = { machines: [machine], projects: [project], sessions: [bound], residentAgents: [eligible], onSetResidentManagement }
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({ ...inventory, subjects: [resident] })
+    const view = render(<ConfigurationWorkspace {...props} residentManagement={management} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '允许管理分身…' }))
+    expect(screen.getByRole('dialog').textContent).toContain(bound.title)
+    view.rerender(<ConfigurationWorkspace {...props} residentManagement={{ ...management,
+      residentAgents: [{ ...eligible, activeSessionId: 'another' }] }} />)
+    expect(screen.getByText(/绑定或权限已变化/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '允许' }))
+    expect(onSetResidentManagement).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    view.rerender(<ConfigurationWorkspace {...props} residentManagement={{ ...management,
+      residentAgents: [{ ...eligible, automationScopes: [] }] }} />)
+    expect(screen.queryByRole('button', { name: '允许管理分身…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '允许 1 小时' }))
+    expect(screen.getByRole('dialog').textContent).toContain('1 小时授权跟随分身')
+    expect(screen.getByRole('dialog').textContent).toContain('在对话中批准 1 小时只对当时的会话生效')
+  })
+
+  it('confirms a temporary grant to the selected session and refreshes its expiry without exposing platform actions', async () => {
+    const { api, props } = fixture()
+    const get = vi.spyOn(api, 'sessionGrants').mockResolvedValueOnce(inventory).mockResolvedValue({
+      ...inventory, subjects: [resident, session],
+      grants: [{ ...session, capability: 'automation_config', source: 'grant', mode: 'hour', expiresAt: new Date(Date.now() + 3600000).toISOString() }],
+    })
+    const save = vi.spyOn(api, 'setSessionGrant').mockResolvedValue()
+    render(<ConfigurationWorkspace {...props} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '允许 1 小时' }))
+    expect(screen.queryByText('平台资源清单')).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog').textContent).toContain('普通会话')
+    fireEvent.click(screen.getByRole('button', { name: '确认授权' }))
+    await screen.findByText(/到期$/)
+    expect(save).toHaveBeenCalledWith({ kind: 'session', id: session.id, capability: 'automation_config', mode: 'hour' })
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('button', { name: '允许 1 小时' })).toBeNull()
+  })
+
+  it('keeps resident permissions from the original editor and revokes only the separate grant', async () => {
+    const { api, props } = fixture()
+    const inherited = { ...resident, capability: 'automation_config', mode: 'always', source: 'resident' } as const
+    vi.spyOn(api, 'sessionGrants').mockResolvedValueOnce({
+      ...inventory, grants: [inherited, { ...inherited, source: 'grant' }],
+    }).mockResolvedValue({ ...inventory, grants: [inherited] })
+    const save = vi.spyOn(api, 'setSessionGrant').mockResolvedValue()
+    render(<ConfigurationWorkspace {...props} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: /授权对象/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /项目分身/ }))
+    expect(screen.getByText('分身预设已授权')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '允许 1 小时' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '撤销授权' }))
+    expect(screen.getByRole('dialog').textContent).toContain('分身原有的授权仍然有效')
+    fireEvent.click(screen.getByRole('button', { name: '确认撤销' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '撤销授权' })).toBeNull())
+    expect(await screen.findByText('分身预设已授权')).toBeTruthy()
+    expect(save).toHaveBeenCalledWith({ kind: 'resident', id: resident.id, capability: inherited.capability, mode: 'revoke' })
+    expect(screen.queryByRole('button', { name: '永久允许' })).toBeNull()
+  })
+
+  it('opens the existing resident permission editor in place and only patches changed grants', async () => {
+    const { api, props } = fixture()
+    const save = vi.fn().mockResolvedValue(undefined)
+    const get = vi.spyOn(api, 'sessionGrants').mockResolvedValueOnce({
+      ...inventory, subjects: [resident], grants: [{ ...resident, capability: 'automation_config', mode: 'always', source: 'resident' }],
+    }).mockResolvedValue({ ...inventory, subjects: [resident] })
+    vi.spyOn(api, 'listResidentAgents').mockResolvedValue({ agents: [agent] })
+    vi.spyOn(api, 'memoryScopes').mockResolvedValue({ scopes: [], limits: memoryLimits })
+    render(<ConfigurationWorkspace {...props} onSaveResidentPermissions={save} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '管理分身权限' }))
+    const form = within(await screen.findByRole('dialog', { name: '分身权限 · 项目分身' }))
+    expect(form.queryByLabelText(/^名称/)).toBeNull()
+    expect(form.queryByText('挂载远程连接设备')).toBeNull()
+    expect(form.queryByRole('checkbox', { name: /允许查询项目/ })).toBeNull()
+    expect(form.getByRole('button', { name: '保存权限' }).matches(':disabled')).toBe(true)
+    fireEvent.click(form.getByRole('checkbox', { name: '允许起草与预演自动化配置' }))
+    fireEvent.click(form.getByRole('button', { name: '保存权限' }))
+    await screen.findByRole('button', { name: '永久允许' })
+    expect(save).toHaveBeenCalledWith({ automationScopes: null }, agent.id)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('can change a personal router’s delegation, memory and library permissions in one save', async () => {
+    const { api, props } = fixture()
+    const save = vi.fn().mockResolvedValue(undefined)
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({ ...inventory, subjects: [{ ...resident, projectId: '' }] })
+    vi.spyOn(api, 'listResidentAgents').mockResolvedValue({ agents: [{
+      ...agent, scope: 'personal', projectId: undefined, roleKind: 'router', automationScopes: [],
+    }] })
+    vi.spyOn(api, 'memoryScopes').mockResolvedValue({ limits: memoryLimits, scopes: [
+      { ...library, name: '工作笔记', libraryId: 'lib1', role: 'owner' },
+      { ...library, name: '其他人的库', libraryId: 'lib2', role: 'editor' },
+    ] })
+    render(<ConfigurationWorkspace {...props} onSaveResidentPermissions={save} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '管理分身权限' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /允许查询项目/ }))
+    fireEvent.click(screen.getByText('允许分身维护个人空间记忆'))
+    fireEvent.click(await screen.findByText('独立记忆库'))
+    expect(screen.queryByText('其他人的库')).toBeNull()
+    fireEvent.click(screen.getByText('工作笔记'))
+    fireEvent.click(screen.getByText('允许写入'))
+    fireEvent.click(screen.getByRole('button', { name: '保存权限' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith({
+      automationScopes: ['project_delegate'], personalMemoryWrite: true,
+      memoryLibraryBindings: [{ libraryId: 'lib1', mode: 'write' }],
+    }, agent.id))
+  })
+
+  it('leaves an explicit empty automation list untouched when removing a library', async () => {
+    const { api, props } = fixture()
+    const save = vi.fn().mockResolvedValue(undefined)
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({ ...inventory, subjects: [resident] })
+    vi.spyOn(api, 'listResidentAgents').mockResolvedValue({ agents: [{
+      ...agent, automationScopes: [], memoryLibraryBindings: [{ libraryId: 'lib1', mode: 'write' }],
+    }] })
+    vi.spyOn(api, 'memoryScopes').mockResolvedValue({ limits: memoryLimits, scopes: [
+      { ...library, name: '工作笔记', libraryId: 'lib1', role: 'owner' },
+    ] })
+    render(<ConfigurationWorkspace {...props} onSaveResidentPermissions={save} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '管理分身权限' }))
+    fireEvent.click(await screen.findByText('工作笔记'))
+    fireEvent.click(screen.getByRole('button', { name: '保存权限' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ memoryLibraryBindings: [] }, agent.id))
+  })
+
+  it.each([{ restrictedAutomation: true }, { ownerId: 'other' }, { projectId: 'p2' }])('refuses a stale resident target %o', async change => {
+    const { api, props } = fixture()
+    const save = vi.fn()
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({ ...inventory, subjects: [resident] })
+    vi.spyOn(api, 'listResidentAgents').mockResolvedValue({ agents: [{ ...agent, ...change }] })
+    render(<ConfigurationWorkspace {...props} onSaveResidentPermissions={save} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    fireEvent.click(await screen.findByRole('button', { name: '管理分身权限' }))
+    await screen.findByText('此分身不可编辑，请刷新权限清单。')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('shows read-only session presets, delegation sources and the impact of shortening admin access', async () => {
+    const { api, props } = fixture()
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ ...api.currentUser!, isSiteAdmin: true })
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({
+      ...inventory, capabilities: [...inventory.capabilities, { id: 'platform.admin', name: '平台管理', description: '管理平台', platform: true }],
+      grants: [
+        { ...session, capability: 'automation_config', mode: 'always', source: 'session' },
+        { ...session, capability: 'platform.admin', mode: 'always', source: 'grant', delegatedBy: resident.id },
+      ],
+    })
+    render(<ConfigurationWorkspace {...props} isAdmin />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    const preset = within(await screen.findByRole('group', { name: '自动化配置' }))
+    expect(preset.getByText('会话预设已授权 · 只读')).toBeTruthy()
+    expect(preset.queryByRole('button')).toBeNull()
+    const admin = within(screen.getByRole('group', { name: '平台管理' }))
+    expect(screen.getByText('已包含在全部平台权限中')).toBeTruthy()
+    expect(screen.getByText(/单独授予的权限仍按各自期限生效/)).toBeTruthy()
+    expect(admin.getByText(/转授来源/).textContent).toContain('项目分身 · agt_1')
+    fireEvent.click(admin.getByRole('button', { name: '允许 1 小时' }))
+    expect(screen.getByRole('dialog').textContent).toContain('包括向其他会话和分身转授权')
+    expect(screen.getByRole('dialog').textContent).toContain('由它转授的下级权限也会失效')
+  })
+
+  it('identifies platform access for admins and explicitly confirms permanent resident access', async () => {
+    const { api, props } = fixture()
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ ...api.currentUser!, isSiteAdmin: true })
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({ ...inventory, subjects: [resident] })
+    const save = vi.spyOn(api, 'setSessionGrant').mockRejectedValue(new Error('授权未完成'))
+    render(<ConfigurationWorkspace {...props} isAdmin />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    const group = within(await screen.findByRole('group', { name: '平台资源清单' }))
+    expect(group.getByText('平台级')).toBeTruthy()
+    fireEvent.click(group.getByRole('button', { name: '永久允许' }))
+    expect(screen.getByRole('dialog').textContent).toContain('分身切换对话后仍有效')
+    fireEvent.click(screen.getByRole('button', { name: '确认授权' }))
+    await screen.findByText('授权未完成')
+    expect(save).toHaveBeenCalledWith({ kind: 'resident', id: resident.id, capability: 'platform.inspect', mode: 'always' })
+  })
+})
 
 describe('configuration workspace state boundaries', () => {
   it('selects a newly saved configuration in its parent tree and opens its persisted detail', async () => {

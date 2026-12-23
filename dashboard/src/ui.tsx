@@ -1100,12 +1100,14 @@ export function Tooltip({
   side = 'above',
   align = 'center',
   disabled = false,
+  onlyWhenTruncated = false,
 }: {
   content?: ReactNode
   children: ReactElement<Record<string, unknown>>
   side?: 'above' | 'below' | 'left' | 'right'
   align?: 'start' | 'center' | 'end'
   disabled?: boolean
+  onlyWhenTruncated?: boolean
 }) {
   const tooltipId = useId()
   const triggerRef = useRef<HTMLElement | null>(null)
@@ -1136,7 +1138,11 @@ export function Tooltip({
   const mergedDescribedBy = [existingDescribedBy, open ? tooltipId : undefined].filter(Boolean).join(' ') || undefined
 
   function show() {
-    if (disabled) return
+    const trigger = triggerRef.current
+    if (disabled || (onlyWhenTruncated && trigger && trigger.scrollWidth <= trigger.clientWidth)) {
+      setDismissed(true)
+      return
+    }
     setDismissed(false)
     prepareHost()
   }

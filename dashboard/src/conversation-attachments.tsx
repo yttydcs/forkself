@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DeviceInlineImage } from './device-inline-image'
+import { ImageViewer } from './image-viewer'
 import { InlineFileImage, linkDeliveredFiles } from './markdown-files'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -15,10 +16,8 @@ import {
   FileVideo,
   Image as ImageIcon,
   X,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react'
-import { deliveredPreview, formatPreview, maxTextBytes, mediaTypeOf, readPreviewBytes, validAssetId, type PreviewKind } from './attachment-preview'
+import { deliveredPreview, formatPreview, maxFormattedChars, maxTextBytes, mediaTypeOf, previewLanguage, readPreviewBytes, validAssetId, type PreviewKind, type PreviewLanguage } from './attachment-preview'
 import { resourceActivityKey } from './chat-resource-card'
 import { formatAttachmentSize } from './composer-helpers'
 import { LazyBoundary, lazyRetryable } from './lazy-boundary'
@@ -28,6 +27,7 @@ import './conversation-attachments.css'
 
 export { deliveredPreview }
 
+const AttachmentCodePreview = lazyRetryable(() => import('./attachment-code-preview'))
 const AttachmentPdfPreview = lazyRetryable(() => import('./attachment-pdf-preview'))
 
 export function parseEventAttachments(value: unknown): MessageAttachment[] {
@@ -472,7 +472,8 @@ const reportComponents: Components = {
 }
 const reportPlugins = [remarkGfm]
 
-function FileContents({ content, format, images }: {
+function FileContents({ content, format, images, language }: {
+  language?: PreviewLanguage
   images: ReportImages
   content: string | ZipIndex | null | undefined
   format: ReturnType<typeof formatPreview>
@@ -517,10 +518,16 @@ function FileContents({ content, format, images }: {
         </>
       )
     }
+    const source = format?.formatted ?? content
+    const plain = <pre className="attachment-preview-text">{source || '文件内容为空'}</pre>
     return (
       <>
         {format?.notice && <div className="attachment-preview-notice" role="status">{format.notice}</div>}
-        <pre className="attachment-preview-text">{format?.formatted ?? (content || '文件内容为空')}</pre>
+        {language && source && source.length <= maxFormattedChars ? (
+          <LazyBoundary label="代码高亮" compact fallback={plain}>
+            <AttachmentCodePreview language={language} source={source} />
+          </LazyBoundary>
+        ) : plain}
       </>
     )
   }
@@ -587,10 +594,7 @@ export function AttachmentPreview(props: AttachmentPreviewProps) {
 function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ...pane }: AttachmentPreviewProps & { previewUrl: string }) {
   const { assetId, name } = attachment
   const [broken, setBroken] = useState(false)
-  const [actualSize, setActualSize] = useState(false)
   const [showSource, setShowSource] = useState(false)
-  const toggleZoom = () => setActualSize((value) => !value)
-  const zoomLabel = actualSize ? '适应窗口' : '查看原始大小'
   const preview = deliveredPreview(attachment)
   const source = attachment.markdown?.sourceEventId
   const images: ReportImages = {
@@ -607,15 +611,13 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ..
 
   return (
     <AttachmentPane title={title} {...pane}>
-      <div
-        className={`attachment-preview-stage${isDocument ? ' is-document' : ''}${actualSize ? ' is-actual-size' : ''}`}
-      >
+      <div className={`attachment-preview-stage${isDocument ? ' is-document' : ''}`}>
         {preview === 'pdf' ? (
           <LazyBoundary label="PDF 预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载 PDF…</div>}>
             <AttachmentPdfPreview url={previewUrl} />
           </LazyBoundary>
         ) : isDocument ? (
-          <FileContents content={content} format={showSource ? undefined : format} images={images} />
+          <FileContents content={content} language={previewLanguage(attachment, preview)} format={showSource ? undefined : format} images={images} />
         ) : broken || !preview ? (
           <div className="attachment-preview-state is-error">
             <span role="alert">{image ? '无法预览此图片，请尝试下载。' : '无法预览此文件，请尝试下载。'}</span>
@@ -624,22 +626,7 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ..
           <Media className="attachment-preview-media" aria-label={title} src={previewUrl}
             controls preload="metadata" playsInline onError={() => setBroken(true)} />
         ) : (
-          <Tooltip content={zoomLabel}>
-            <button
-              type="button"
-              className="attachment-preview-zoom"
-              aria-label={zoomLabel}
-              aria-pressed={actualSize}
-              onClick={toggleZoom}
-            >
-              <img
-                className="attachment-preview-full"
-                src={previewUrl}
-                alt={title}
-                onError={() => setBroken(true)}
-              />
-            </button>
-          </Tooltip>
+          <ImageViewer src={previewUrl} alt={title} onError={() => setBroken(true)} />
         )}
       </div>
       <div className="attachment-preview-actions">
@@ -650,25 +637,14 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ..
               {showSource ? '查看排版' : '查看原文'}
             </button>
           ) : null}
-          {image && !broken ? (
-            <button
-              type="button"
-              className="button button-quiet button-sm"
-              aria-label="原始大小"
-              aria-pressed={actualSize}
-              onClick={toggleZoom}
-            >
-              {actualSize ? <ZoomOut size={14} aria-hidden="true" /> : <ZoomIn size={14} aria-hidden="true" />}
-              <span>{actualSize ? '适应窗口' : '原始大小'}</span>
-            </button>
-          ) : null}
           <a
             className="button button-default button-sm attachment-preview-download"
+            aria-label={image ? '下载原图' : '下载文件'}
             href={resolveUrl(assetId, false)}
             download={name || assetId}
           >
             <Download size={14} aria-hidden="true" />
-            <span>{image ? '下载原图' : '下载文件'}</span>
+            <span>下载</span>
           </a>
         </div>
       </div>

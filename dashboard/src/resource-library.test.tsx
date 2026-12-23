@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, PlatformApi } from './api'
+import { InformationFilesPanel } from './information-files-panel'
 import { LibraryWorkspace } from './resource-library'
 import type { Configuration, ConfigurationDetail, LibraryLimits } from './resource-contract'
 
@@ -101,6 +102,25 @@ describe('account resource library', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith(legacy.id, expect.objectContaining({ category: 'mcp', kind: 'text', filename: 'mcp.txt', content: 'Updated server notes', expectedVersion: 1 })))
   })
+  it.each(['files', 'assets'])('opens validated images in the %s viewer and releases the preview URL on close', async (panel) => {
+    const value = api()
+    const asset = { id: 'chart', name: 'chart.png', mediaType: 'image/png', previewable: true, size: 10, version: 1, createdAt: first.createdAt, updatedAt: first.updatedAt }
+    vi.spyOn(value, 'assets').mockResolvedValue({ assets: [asset], limits })
+    const content = vi.spyOn(value, 'assetContent').mockResolvedValue(new Blob(['chart'], { type: asset.mediaType }))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chart')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const view = render(panel === 'files'
+      ? <InformationFilesPanel api={value} active />
+      : <LibraryWorkspace api={value} kind="assets" active machines={[]} sessions={[]} events={{}} />)
+    fireEvent.click(await screen.findByRole('button', { name: /chart\.png/ }))
+    expect((await screen.findByRole('img', { name: asset.name })).getAttribute('src')).toBe('blob:chart')
+    expect(screen.getByRole('group', { name: '图片工具' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '下载' })).toBeTruthy()
+    expect(content).toHaveBeenCalledWith(asset.id, true, expect.any(AbortSignal))
+    view.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:chart')
+  })
+
   it('does not inline SVG/HTML assets and exposes deletion failures inside the confirmation dialog', async () => {
     const value = api()
     const asset = { id: 'svg', name: 'diagram.svg', mediaType: 'image/svg+xml', previewable: false, size: 10, version: 3, createdAt: first.createdAt, updatedAt: first.updatedAt }

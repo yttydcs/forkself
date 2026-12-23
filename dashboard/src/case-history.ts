@@ -1,4 +1,4 @@
-import type { BoardDetail } from './case-board-contract'
+import { isFinished, type BoardDetail } from './case-board-contract'
 
 type Task = BoardDetail['tasks'][number]
 type Submission = BoardDetail['submissions'][number]
@@ -7,6 +7,7 @@ type Segment = { color: string; path: string }
 type Entry = {
   task?: Task
   submission?: Submission
+  sessionId?: string
   at?: string
   lane: number
   segments: Segment[]
@@ -22,7 +23,7 @@ const branchColors = ['var(--cs-violet)', 'var(--cs-teal)', 'var(--cs-amber)', '
 const position = (lane: number) => 10 + 22 * lane
 
 export function caseHistory(detail: BoardDetail) {
-  const tasks = new Map(detail.tasks.filter(task => task.state === 'done').map(task => [task.id, task]))
+  const tasks = new Map(detail.tasks.map(task => [task.id, task]))
   const reviews = new Map(detail.reviews.map(review => [review.id, review]))
   const events: Entry[] = []
   const submitted = new Set<string>()
@@ -31,7 +32,9 @@ export function caseHistory(detail: BoardDetail) {
     // A repair by the original executor can be included in the parent's next submission
     // without ever receiving a submission of its own. In that case show its discovery.
     const at = submission ? submission.createdAt : task.originReviewId ? task.createdAt : task.updatedAt
-    events.push({ task, submission, at, lane: 0, segments: [] })
+    const sessionId = submission ? submission.submittedBy : task.originReviewId
+      ? reviews.get(task.originReviewId)?.assignedSessionId : task.assigneeSessionId
+    events.push({ task, submission, at, sessionId, lane: 0, segments: [] })
   }
   for (const sub of detail.submissions) {
     const task = tasks.get(sub.taskId)
@@ -39,13 +42,16 @@ export function caseHistory(detail: BoardDetail) {
     submitted.add(task.id)
     append(task, sub)
     for (const id of sub.resolves) {
-      const origin = tasks.get(id)?.originReviewId
-      if (!origin || reviews.get(origin)?.taskId !== task.id) continue
+      // A submission can claim a repair while the reviewer is still checking it.
+      const repair = tasks.get(id)
+      if (repair?.state !== 'done' || !repair.originReviewId || reviews.get(repair.originReviewId)?.taskId !== task.id) continue
       if ((resolved.get(id)?.revision ?? 0) < sub.revision) resolved.set(id, sub)
     }
   }
-  for (const task of tasks.values()) if (!submitted.has(task.id)) append(task)
-  events.push({ at: detail.case.updatedAt, lane: 0, segments: [] })
+  for (const task of tasks.values()) {
+    if (!submitted.has(task.id) && (task.originReviewId || task.state === 'done')) append(task)
+  }
+  if (isFinished(detail.case)) events.push({ at: detail.case.updatedAt, lane: 0, segments: [] })
   const timestamp = (entry: Entry) => entry.at ? Date.parse(entry.at) : Infinity
   events.sort((a, b) => timestamp(a) - timestamp(b) || Number(!a.task) - Number(!b.task)
     || (a.task?.id === b.task?.id ? (a.submission?.revision ?? 0) - (b.submission?.revision ?? 0) : 0))

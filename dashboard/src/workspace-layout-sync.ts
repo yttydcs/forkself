@@ -1,41 +1,45 @@
 import { ApiError, type PlatformApi } from './api'
-import { nextLayoutWrite, parseLayoutSnapshot, rebaseWorkspace } from './workspace-layout'
+import { mergeSidebar, nextLayoutWrite, parseLayoutSnapshot, rebaseWorkspace } from './workspace-layout'
 import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
-import { findSessionView, focusView, hasExplicitNewContext, MAX_WORKSPACE_TABS, panesOf, setWorkspaceTabLocked } from './workspace-state'
-import type { Pane, WorkspaceState, WorkspaceTab } from './workspace-state'
+import { findSessionView, focusView, hasExplicitNewContext, MAX_WORKSPACE_TABS, panesOf, renameWorkspaceTab, setWorkspaceTabLocked } from './workspace-state'
+import type { Pane, WorkspaceSidebar, WorkspaceState, WorkspaceTab } from './workspace-state'
 
 type Transport = Pick<PlatformApi, 'getWorkspaceLayout' | 'saveWorkspaceLayout'>
 type Client = {
   api: Transport
   scope: string
   initial: WorkspaceState
+  legacySidebar?: WorkspaceSidebar
   apply: (state: WorkspaceState, removed: string[]) => void
   protected: (pane: Pane) => boolean
   warning: (message: string) => void
 }
 
 function initialBlank(tab: WorkspaceTab) {
-  return !tab.locked && tab.root?.type === 'pane' && tab.root.resource.kind === 'new' && !hasExplicitNewContext(tab.root.resource)
+  return !tab.locked && !tab.alias && tab.root?.type === 'pane' && tab.root.resource.kind === 'new' && !hasExplicitNewContext(tab.root.resource)
 }
 
 // The first GET may finish after a user has already opened something.
 function joinFirstLayout(initial: WorkspaceState, local: WorkspaceState, remote: WorkspaceState) {
+  const sidebar = mergeSidebar(initial.sidebar, local.sidebar, remote.sidebar)
+  const saved = sidebar === remote.sidebar ? remote : { ...remote, sidebar }
   const first = local.tabs[0].root
   if (local.tabs.length === 1 && first?.type === 'pane' && first.resource.kind === 'session') {
     const found = findSessionView(remote, first.resource.sessionId)
     if (found) {
-      const focused = focusView(remote, found.tabId, found.paneId)
-      const locked = Boolean(local.tabs[0].locked)
-      return locked === Boolean(initial.tabs[0].locked) ? focused : setWorkspaceTabLocked(focused, found.tabId, locked)
+      const focused = focusView(saved, found.tabId, found.paneId)
+      const { alias, locked } = local.tabs[0]
+      const named = alias && alias !== initial.tabs[0].alias ? renameWorkspaceTab(focused, found.tabId, alias) : focused
+      return Boolean(locked) === Boolean(initial.tabs[0].locked) ? named : setWorkspaceTabLocked(named, found.tabId, Boolean(locked))
     }
   }
   const known = new Set(remote.tabs.map(tab => tab.id))
   const extras = local.tabs.filter(tab => !known.has(tab.id) &&
     !(tab.id === initial.tabs[0].id && initialBlank(tab)))
-  if (extras.length === 0) return remote
+  if (extras.length === 0) return saved
   if (remote.tabs.length + extras.length > MAX_WORKSPACE_TABS) throw new Error('合并后超过标签上限，请先关闭部分标签。')
   const activeTabId = extras.some(tab => tab.id === local.activeTabId) ? local.activeTabId : remote.activeTabId
-  return { tabs: [...remote.tabs, ...extras], activeTabId }
+  return { ...saved, tabs: [...remote.tabs, ...extras], activeTabId }
 }
 
 function displacedPanes(before: WorkspaceState, after: WorkspaceState): Pane[] {
@@ -62,7 +66,8 @@ function acknowledged(server: LayoutSnapshot, revision: number, patch: LayoutPat
   const saved = new Map(server.layout.tabs.map(tab => [tab.id, tab]))
   const tabs = sent.tabs.map(tab => changed.has(tab.id) ? tab : saved.get(tab.id) ?? tab)
   const activeTabId = patch.activeTabId ?? server.layout.activeTabId
-  return { revision, layout: { tabs, activeTabId: tabs.some(tab => tab.id === activeTabId) ? activeTabId : sent.activeTabId } }
+  const sidebar = patch.sidebar ?? server.layout.sidebar
+  return { revision, layout: { tabs, activeTabId: tabs.some(tab => tab.id === activeTabId) ? activeTabId : sent.activeTabId, ...(sidebar && { sidebar }) } }
 }
 
 export function startWorkspaceSync(client: Client) {
@@ -132,9 +137,11 @@ export function startWorkspaceSync(client: Client) {
 
   function receive(snapshot: LayoutSnapshot) {
     const remote = snapshot.layout
+    // Never let preferences cached by a different browser replace an existing account layout.
+    const migrate = !server && !baseline && !remote?.sidebar && client.legacySidebar
     if (remote) {
       const clean = baseline ? rebaseWorkspace(baseline, baseline, remote) : remote
-      const next = !edited ? clean : baseline ? rebaseWorkspace(baseline, current, remote) : joinFirstLayout(client.initial, current, remote)
+      let next = !edited ? clean : baseline ? rebaseWorkspace(baseline, current, remote) : joinFirstLayout(client.initial, current, remote)
       const removed = displacedPanes(current, next)
       if (removed.some(client.protected)) {
         deferred = snapshot
@@ -142,12 +149,21 @@ export function startWorkspaceSync(client: Client) {
         return
       }
       baseline = clean
+      if (migrate) {
+        next = { ...next, sidebar: { ...migrate, ...next.sidebar } }
+        edited = true
+      }
       if (next !== current) {
         current = next
         client.apply(next, removed.map(pane => pane.id))
       }
     } else {
       baseline = null
+      if (migrate) {
+        current = { ...current, sidebar: { ...migrate, ...current.sidebar } }
+        client.apply(current, [])
+        edited = true
+      }
     }
     server = snapshot
     deferred = undefined

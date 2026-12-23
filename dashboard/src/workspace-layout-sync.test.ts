@@ -3,7 +3,7 @@ import { ApiError } from './api'
 import { applyLayoutDelta, nextLayoutWrite } from './workspace-layout'
 import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
 import { startWorkspaceSync } from './workspace-layout-sync'
-import { closeTab, createWorkspaceState, openResource, setWorkspaceTabLocked } from './workspace-state'
+import { closeTab, createWorkspaceState, openResource, renameWorkspaceTab, setWorkspaceTabLocked } from './workspace-state'
 import type { WorkspaceState } from './workspace-state'
 
 function fakeServer(layout: WorkspaceState | null) {
@@ -16,6 +16,7 @@ function fakeServer(layout: WorkspaceState | null) {
       order: patch.order ?? stored.layout?.tabs.map(t => t.id),
       activeTabId: patch.activeTabId ?? stored.layout?.activeTabId,
       tabs: patch.tabs ?? [],
+      ...(patch.sidebar && { sidebar: patch.sidebar }),
     })
     return stored.revision
   })
@@ -81,6 +82,68 @@ describe('account workspace synchronization', () => {
       await tick(500)
       expect(server.snapshot().layout?.tabs.map(t => t.locked)).toEqual(blank ? [undefined, true] : [true])
     }
+  })
+
+  it('syncs renames and resets across clients without replacing a pane or resending the edit', async () => {
+    const initial = createWorkspaceState()
+    const server = fakeServer(initial)
+    const a = connect(server)
+    const b = connect(server)
+    await tick()
+    const id = initial.activeTabId
+    a.edit(renameWorkspaceTab(a.current(), id, '工作笔记'))
+    await tick(500)
+    b.reconcile(server.snapshot().revision)
+    await tick(500)
+    expect(b.current().tabs[0].alias).toBe('工作笔记')
+    expect(b.current().tabs[0].root).toBe(initial.tabs[0].root)
+    b.edit(renameWorkspaceTab(b.current(), id, ''))
+    await tick(500)
+    a.reconcile(server.snapshot().revision)
+    await tick(500)
+    expect(a.current()).toStrictEqual(initial)
+    expect(server.saveWorkspaceLayout).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a renamed blank tab while loading the account layout', async () => {
+    const server = fakeServer(createWorkspaceState())
+    const a = connect(server)
+    a.edit(renameWorkspaceTab(a.current(), a.current().activeTabId, '草稿'))
+    await tick(500)
+    expect(server.snapshot().layout?.tabs.map(t => t.alias)).toEqual([undefined, '草稿'])
+  })
+
+  it('keeps a sidebar interaction during first load without creating an extra blank tab', async () => {
+    const initial = { ...createWorkspaceState(), sidebar: { foldedProjects: ['one'] } }
+    const api = fakeServer(initial)
+    const client = connect(api)
+    client.edit({ ...client.current(), sidebar: { width: 312 } })
+    await tick(500)
+    const sidebar = { foldedProjects: ['one'], width: 312 }
+    expect(api.saveWorkspaceLayout).toHaveBeenCalledExactlyOnceWith({ revision: 1, sidebar }, expect.any(AbortSignal))
+    expect(client.current()).toEqual({ ...initial, sidebar })
+    const second = connect(api)
+    await tick(500)
+    expect(second.current()).toEqual(client.current())
+    second.edit({ ...second.current(), sidebar: { ...sidebar, collapsed: true } })
+    await tick(150)
+    client.reconcile(api.snapshot().revision)
+    await tick(500)
+    expect(client.current().sidebar?.collapsed).toBe(true)
+    expect(api.saveWorkspaceLayout).toHaveBeenCalledTimes(2)
+  })
+
+  it('handles simultaneous changes to a sidebar and a split without either overwriting the other', async () => {
+    const server = fakeServer(createWorkspaceState())
+    const a = connect(server)
+    const b = connect(server)
+    await tick()
+    a.edit(openResource(a.current(), { kind: 'session', sessionId: 'session' }, 'right'))
+    b.edit({ ...b.current(), sidebar: { width: 317 } })
+    await tick(500)
+    expect(server.snapshot().layout?.sidebar).toEqual({ width: 317 })
+    expect(server.snapshot().layout?.tabs[0].root).toEqual(a.current().tabs[0].root)
+    expect(server.saveWorkspaceLayout.mock.calls.at(-1)?.[0]).toEqual({ revision: 2, sidebar: { width: 317 } })
   })
 
   it('selects an explicitly opened session in the saved layout without duplicating it', async () => {

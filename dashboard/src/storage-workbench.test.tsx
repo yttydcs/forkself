@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PlatformApi } from './api'
+import { PlatformApi, storageContentUrl } from './api'
 import type { CloudSkillDetail } from './cloud-skill-contract'
 import { MachineView } from './machine-view'
 import { MemoryWorkspace } from './memory-workspace'
@@ -342,6 +342,21 @@ afterEach(() => {
 })
 
 describe('Unified Cloud Drive & Layered Storage Workbench UI', () => {
+  it('shows the image controls only in the opened drive preview and keeps its preview URL and download action', async () => {
+    const api = makeApi()
+    const image: StorageEntry = { name: 'chart.png', path: '/chart.png', size: 125, mtime: ts, isDir: false, mediaType: 'image/png', previewKind: 'image', editableText: false }
+    vi.mocked(api.storageEntries).mockResolvedValue({ volume: homeVolume, path: '/', entries: [image] })
+    render(<MemoryWorkspace api={api} active enableUnifiedDrive machines={[nodeMachine]} projects={projectsFixture} currentUserId="user_1" />)
+    fireEvent.click(await screen.findByRole('button', { name: '平台个人空间' }))
+    const entry = await screen.findByRole('button', { name: image.name })
+    expect(screen.queryByRole('group', { name: '图片工具' })).toBeNull()
+    fireEvent.click(entry)
+    const preview = within(await screen.findByRole('complementary', { name: '预览 chart.png' }))
+    expect(preview.getByRole('img', { name: image.name }).getAttribute('src')).toBe(storageContentUrl(api.origin, homeVolume.id, image.path, true))
+    expect(preview.getByRole('group', { name: '图片工具' })).toBeTruthy()
+    expect(preview.getByRole('button', { name: '下载 chart.png' })).toBeTruthy()
+  })
+
   it('renders parallel multi-drive items under 文件, hides 全局根空间 for non-admin, and supports inline text editing & skill registration', async () => {
     const api = makeApi(true)
     const writeText = vi.spyOn(api, 'storageWriteText').mockResolvedValue({

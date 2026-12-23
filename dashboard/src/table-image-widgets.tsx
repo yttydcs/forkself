@@ -3,6 +3,7 @@ import type { ChangeEvent, ClipboardEvent, FormEvent } from 'react'
 import { Check, ChevronLeft, ChevronRight, ExternalLink, ImagePlus, Link2, Trash2, Upload, X } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { encodeFileToBase64 } from './composer-helpers'
+import { ImageViewer } from './image-viewer'
 import type { Asset } from './resource-contract'
 import { resolveTableImageUrl } from './table-contract'
 import type { PublicTableAssetScope } from './table-contract'
@@ -28,6 +29,7 @@ export function TableImageLightboxModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
@@ -99,7 +101,7 @@ export function TableImageLightboxModal({
           </button>
         ) : null}
 
-        <img className="table-lightbox-img" src={fullUrl} alt={`${columnName || '图片'} ${index + 1}`} />
+        <ImageViewer src={fullUrl} alt={`${columnName || '图片'} ${index + 1}`} onBackdropClick={onClose} />
 
         {refs.length > 1 ? (
           <button

@@ -9,7 +9,13 @@ import './work-case-map.css'
 
 type Task = BoardDetail['tasks'][number]
 type SessionLinks = { sessions: ReadonlyMap<string, Session>; onOpenSession: (id: string) => void; onOpenTask: (id: string) => void }
-type Props = SessionLinks & { detail: BoardDetail; decisions?: ReactNode; timeline?: ReactNode; onCreate?: () => void }
+type Props = SessionLinks & {
+  detail: BoardDetail
+  decisions?: ReactNode
+  initialView: 'board' | 'timeline'
+  timeline: ReactNode
+  onCreate?: () => void
+}
 
 export const taskStates = { open: '待处理', working: '执行中', in_review: '复查中', changes_requested: '需修改', done: '已完成', canceled: '已取消' }
 const columns = ['open', 'working', 'in_review', 'done'] as const
@@ -220,15 +226,15 @@ function TaskGraph({ tasks, reviews, ...links }: TaskView & Pick<BoardDetail, 'r
   </>
 }
 
-export function WorkCaseMap({ detail, decisions, timeline, onCreate, ...links }: Props) {
-  const [view, setView] = useState<'board' | 'graph' | 'decisions' | 'timeline'>(timeline ? 'timeline' : 'board')
+export function WorkCaseMap({ detail, decisions, initialView, timeline, onCreate, ...links }: Props) {
+  const [view, setView] = useState<'board' | 'graph' | 'decisions' | 'timeline'>(initialView)
   const tasks = useMemo(() => new Map(detail.tasks.map(task => [task.id, task])), [detail.tasks])
   if (tasks.size !== detail.tasks.length) return <Notice tone="error">任务记录重复，请刷新后重试。</Notice>
   return <section className="work-case-map" aria-label="任务视图">
     <div className="wcm-tools">
       <SegmentedControl size="sm" ariaLabel="切换任务视图" value={view} onChange={setView} options={[
-        ...(timeline ? [{ value: 'timeline' as const, label: '交付时间线' }] : []),
         { value: 'board', label: '看板' },
+        { value: 'timeline', label: '时间线' },
         { value: 'graph', label: '依赖图' },
         ...(decisions ? [{ value: 'decisions' as const, label: '决策记录' }] : []),
       ]} />

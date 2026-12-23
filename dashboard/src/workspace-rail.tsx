@@ -1,17 +1,19 @@
-import { Component, createRef, memo, useEffect, useId, useRef, useState } from 'react'
+import { Component, createRef, memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Clock, Columns2, ExternalLink, FolderKanban, LayoutDashboard, MessageSquare, Monitor, Network, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
 import { residentAgentRoleKindLabels } from './types'
-import type { OpenPlacement, Resource } from './workspace-state'
+import type { OpenPlacement, Resource, WorkspaceSidebar } from './workspace-state'
 import { ActionMenu, Button, ContextMenu, Modal, statusNames } from './ui'
 import { ProjectTimers } from './project-timers'
 import { ResidentManagementDialog } from './resident-management-dialog'
+import { canBindResident, canChangeResidentManagement } from './resident-management'
 import type { ActionMenuItem } from './ui'
 import { canCreateProjectSession, canManageProject } from './composer-helpers'
-import { isBusySession, sessionArchiveAction, terminalStatuses } from './session-state'
+import { isBusySession, sessionArchiveAction } from './session-state'
 import { HarnessIcon } from './harness-icon'
+import { SessionQuestionMark } from './session-question-provider'
 import { harnessLabel } from './harness-label'
 import { SessionActivity } from './session-activity'
 import { RemoteResourceTree } from './remote-resource-tree'
@@ -29,6 +31,8 @@ import type { ResidentAgentTreeNode } from './resident-agent-modal'
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, RailSearch, useRailResize } from './section-rail'
 
 type Props = {
+  sidebar?: WorkspaceSidebar
+  onSidebarChange?: (update: (prev: WorkspaceSidebar) => WorkspaceSidebar) => void
   remote?: RemoteWorkspace
   onRemoteDragStart?: RemoteDrag
   api: PlatformApi | null
@@ -159,6 +163,8 @@ class RailScrollArea extends Component<RailScrollProps, object, RailAnchor[]> {
 }
 
 export const WorkspaceRail = memo(function WorkspaceRail({
+  sidebar: preferences,
+  onSidebarChange,
   remote,
   onRemoteDragStart,
   api,
@@ -194,20 +200,30 @@ export const WorkspaceRail = memo(function WorkspaceRail({
 }: Props) {
   const [search, setSearch] = useState('')
   const scope = buildAccountViewScope(api?.origin ?? '', user?.id, isLegacy)
-  const { filters, toggle } = useWorkspaceFilters(scope)
+  const [localSidebar, setLocalSidebar] = useState<WorkspaceSidebar>({})
+  const sidebar = preferences ?? localSidebar
+  const setSidebar = onSidebarChange ?? setLocalSidebar
+  const { filters, toggle } = useWorkspaceFilters(scope, onSidebarChange ? {
+    filters: sidebar.filters,
+    onChange: next => setSidebar(prev => ({ ...prev, filters: next })),
+  } : undefined)
   const { projects: showProjects, machines: showMachines, archived: showArchived } = filters
-  const [folded, setFolded] = useState<Set<string>>(new Set())
-  const [foldedProjects, setFoldedProjects] = useState<Set<string>>(new Set())
+  const folded = useMemo(() => new Set(sidebar.foldedMachines), [sidebar.foldedMachines])
+  const foldedProjects = useMemo(() => new Set(sidebar.foldedProjects), [sidebar.foldedProjects])
+  const foldedDevices = useMemo(() => new Set(sidebar.foldedDevices), [sidebar.foldedDevices])
+  const expandedClusters = useMemo(() => new Set(sidebar.expandedClusters), [sidebar.expandedClusters])
   const [managementTarget, setManagementTarget] = useState<Session | null>(null)
   const [personalTimersOpen, setPersonalTimersOpen] = useState(false)
-  const [foldedResidentGroups, setFoldedResidentGroups] = useState<Set<string>>(new Set())
-  const [foldedAgents, setFoldedAgents] = useState<Set<string>>(new Set())
-  const [expandedIdleParents, setExpandedIdleParents] = useState<Set<string>>(new Set())
-  const [collapsedActiveParents, setCollapsedActiveParents] = useState<Map<string, string>>(new Map())
-  const [unresolvedExpanded, setUnresolvedExpanded] = useState(true)
-  const [archivedExpanded, setArchivedExpanded] = useState(false)
+  const foldedResidentGroups = useMemo(() => new Set(sidebar.foldedResidentGroups), [sidebar.foldedResidentGroups])
+  const foldedAgents = useMemo(() => new Set(sidebar.foldedAgents), [sidebar.foldedAgents])
+  const expandedIdleParents = useMemo(() => new Set(sidebar.expandedIdleParents), [sidebar.expandedIdleParents])
+  const collapsedActiveParents = useMemo(() => new Map(sidebar.collapsedActiveParents), [sidebar.collapsedActiveParents])
+  const { unresolvedExpanded = true, archivedExpanded = false } = sidebar
   const [contextMenu, setContextMenu] = useState<RailContextMenu | null>(null)
-  const { railWidth, resizing, commitRailWidth, startResize, handleResizerKeyDown } = useRailResize(collapsed)
+  const { railWidth, resizing, commitRailWidth, startResize, handleResizerKeyDown } = useRailResize(collapsed, onSidebarChange ? {
+    width: sidebar.width ?? RAIL_DEFAULT_WIDTH,
+    onChange: width => setSidebar(prev => ({ ...prev, width })),
+  } : undefined)
   const searchInput = useRef<HTMLInputElement>(null)
   const pendingSearchFocusRef = useRef(false)
   const statusId = useId()
@@ -226,10 +242,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   const visibleMachines = machines.filter((machine) => !machine.revoked)
   const machineMap = new Map(visibleMachines.map((item) => [item.id, item]))
   const allSessionsById = new Map(sessions.map((item) => [item.id, item]))
-  const managementSession = managementTarget && allSessionsById.get(managementTarget.id)
-  const managementChanged = !managementSession || managementSession.ownerId !== user?.id ||
-    managementSession.residentAgentId !== managementTarget?.residentAgentId ||
-    Boolean(managementSession.residentManagement) !== Boolean(managementTarget?.residentManagement)
 
   // A project session can arrive before its project list refresh. Keep its ownership intact.
   const projectGroupId = (session: Session) => showProjects && session.projectId !== 'personal' ? session.projectId : undefined
@@ -496,22 +508,17 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     (showArchived ? visibleArchivedSessions.length : 0)
   const noSearchResults = hasQuery && enabledMatchCount === 0
 
-  function toggleResidentGroup(key: string) {
-    setFoldedResidentGroups((current) => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
+  function toggleGroup(field: 'foldedProjects' | 'foldedMachines' | 'foldedResidentGroups' | 'foldedAgents' | 'foldedDevices' | 'expandedClusters', id: string) {
+    setSidebar(prev => {
+      const next = new Set(prev[field])
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return { ...prev, [field]: [...next] }
     })
   }
 
-  function toggleAgentNode(agentId: string) {
-    setFoldedAgents((current) => {
-      const next = new Set(current)
-      if (next.has(agentId)) next.delete(agentId)
-      else next.add(agentId)
-      return next
-    })
+  function toggleArchived() {
+    setSidebar(prev => ({ ...prev, archivedExpanded: !prev.archivedExpanded }))
   }
 
   function canManageResidentAgent(agent: ResidentAgent): boolean {
@@ -535,28 +542,16 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   }
 
   function canSetResident(session: Session, canControl: boolean): boolean {
-    if (!canControl || isLegacy || !user || (session.ownerId && session.ownerId !== user.id)) return false
-    if (session.shared || session.sharedAccess || session.residentManagementRestricted || session.residentScope === 'system') return false
-    if (session.caseId || session.caseRole || session.archivedAt || terminalStatuses.has(session.status) || session.status === 'closing') return false
-    const machine = machineMap.get(session.machineId)
-    if (!machine || machine.kind === 'kubernetes_cluster' || (machine.ownerId && machine.ownerId !== user.id)) return false
-    return !session.projectId || canManageProject(projectMap.get(session.projectId)?.myRole)
+    return !isLegacy && canBindResident(session, canControl, user?.id, machineMap.get(session.machineId),
+      session.projectId ? projectMap.get(session.projectId) : undefined)
   }
 
   function residentManagementItems(session: Session, eligible: boolean): ActionMenuItem[] {
-    if (!onSetResidentManagement || isLegacy || !user || session.ownerId !== user.id) return []
-    const enabled = !session.residentManagement
-    // Owners must still be able to revoke after a project, role or device changes.
-    if (enabled && !eligible) return []
-    if (enabled && session.residentAgentId) {
-      const agent = agentsById.get(session.residentAgentId)
-      if (!agent?.enabled || agent.ownerId !== user.id || agent.scope === 'system' ||
-        agent.activeSessionId !== session.id || agent.automationScopes !== undefined ||
-        session.parentSessionId || session.delegationDepth) return []
-    }
+    const agent = session.residentAgentId ? agentsById.get(session.residentAgentId) : undefined
+    if (!onSetResidentManagement || isLegacy || !canChangeResidentManagement(session, eligible, user?.id, agent)) return []
     return [{
       id: 'resident-management',
-      label: enabled ? '允许管理分身…' : '撤销分身管理权限',
+      label: session.residentManagement ? '撤销分身管理权限' : '允许管理分身…',
       icon: <Shield size={13} />,
       onSelect: () => setManagementTarget(session),
     }]
@@ -701,7 +696,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         expanded={isExpanded}
         expandToggleDisabled={hasQuery}
         expandLabel={hasNested ? `${isExpanded ? '收起' : '展开'} ${agent.name}` : undefined}
-        onToggle={hasNested ? () => toggleAgentNode(agent.id) : undefined}
+        onToggle={hasNested ? () => toggleGroup('foldedAgents', agent.id) : undefined}
         groupLabel={hasNested ? `${agent.name} 的下级分身与子会话` : undefined}
         meta={
           <>
@@ -736,48 +731,19 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     )
   }
 
-  function toggleMachine(id: string) {
-    setFolded((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  function toggleProjectGroup(id: string) {
-    setFoldedProjects((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
   function toggleDelegationChildren(parentId: string, currentlyExpanded: boolean, autoActive: boolean, selectedChild: string) {
-    if (currentlyExpanded) {
-      setExpandedIdleParents((current) => {
-        if (!current.has(parentId)) return current
-        const next = new Set(current)
-        next.delete(parentId)
-        return next
-      })
-      if (autoActive) {
-        setCollapsedActiveParents((current) => {
-          const next = new Map(current)
-          next.set(parentId, selectedChild)
-          return next
-        })
+    setSidebar(prev => {
+      const expanded = new Set(prev.expandedIdleParents)
+      const collapsed = new Map(prev.collapsedActiveParents)
+      if (currentlyExpanded) {
+        expanded.delete(parentId)
+        if (autoActive) collapsed.set(parentId, selectedChild)
+      } else {
+        collapsed.delete(parentId)
+        expanded.add(parentId)
       }
-    } else {
-      setCollapsedActiveParents((current) => {
-        if (!current.has(parentId)) return current
-        const next = new Map(current)
-        next.delete(parentId)
-        return next
-      })
-      setExpandedIdleParents((current) => new Set([...current, parentId]))
-    }
+      return { ...prev, expandedIdleParents: [...expanded], collapsedActiveParents: [...collapsed] }
+    })
   }
 
   function descendantActivity(nodes: readonly SessionTreeNode[], result = { active: false, selectedChild: '' }) {
@@ -840,8 +806,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         groupLabel={hasChildren ? `${session.title} 的子会话` : undefined}
         meta={
           <>
-            <SessionActivity status={session.status} accountFailureHold={session.accountFailureHold} unread={unread} tooltip={false} />
             {hasChildren ? <span className="nav-tree-count" aria-hidden="true">{children.length}</span> : null}
+            <SessionQuestionMark sessionId={session.id} />
+            <SessionActivity status={session.status} accountFailureHold={session.accountFailureHold} unread={unread} tooltip={false} reserveSpace={hasChildren} />
             <span className="sr-only" id={descId}>状态：{session.accountFailureHold && session.status === 'idle' ? '账号受限' : statusNames[session.status]}{unread ? ' · 有未读结果' : ''}</span>
           </>
         }
@@ -928,7 +895,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             id: 'new-session',
             label: '新建对话',
             icon: <SquarePen size={13} />,
-            onSelect: () => onOpen({ kind: 'new', projectId: project.id }),
+            onSelect: () => onOpen({ kind: 'new', projectId: project.id }, 'tab'),
           }]
         : []),
       {
@@ -943,7 +910,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             label: isFolded ? '展开项目列表' : '收起项目列表',
             icon: isFolded ? <ChevronRight size={13} /> : <ChevronDown size={13} />,
             dividerBefore: true,
-            onSelect: () => toggleProjectGroup(project.id),
+            onSelect: () => toggleGroup('foldedProjects', project.id),
           }]
         : []),
     ]
@@ -972,7 +939,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             label: isFolded ? '展开会话列表' : '收起会话列表',
             icon: isFolded ? <ChevronRight size={13} /> : <ChevronDown size={13} />,
             dividerBefore: true,
-            onSelect: () => toggleMachine(machine.id),
+            onSelect: () => toggleGroup('foldedMachines', machine.id),
           }]
         : []),
     ]
@@ -1145,7 +1112,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   expandable={systemAgentTree.length > 0}
                   expanded={hasQuery ? true : !foldedResidentGroups.has('system')}
                   expandToggleDisabled={hasQuery}
-                  onToggle={systemAgentTree.length > 0 ? () => toggleResidentGroup('system') : undefined}
+                  onToggle={systemAgentTree.length > 0 ? () => toggleGroup('foldedResidentGroups', 'system') : undefined}
                   actions={
                     onCreateResidentAgent ? (
                       <Button
@@ -1173,7 +1140,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   expandable={personalAgentTree.length > 0}
                   expanded={hasQuery ? true : !foldedResidentGroups.has('personal')}
                   expandToggleDisabled={hasQuery}
-                  onToggle={personalAgentTree.length > 0 ? () => toggleResidentGroup('personal') : undefined}
+                  onToggle={personalAgentTree.length > 0 ? () => toggleGroup('foldedResidentGroups', 'personal') : undefined}
                   actions={<>
                     {api && <Button
                       variant="quiet"
@@ -1217,7 +1184,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                     expanded={!isFolded}
                     expandToggleDisabled={hasQuery}
                     expandLabel={`${!isFolded ? '收起' : '展开'} ${project.name}`}
-                    onToggle={() => toggleProjectGroup(project.id)}
+                    onToggle={() => toggleGroup('foldedProjects', project.id)}
                     actions={
                       <Button
                         variant="quiet"
@@ -1244,7 +1211,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   expandable
                   expanded={hasQuery || unresolvedExpanded}
                   expandToggleDisabled={hasQuery}
-                  onToggle={() => setUnresolvedExpanded((current) => !current)}
+                  onToggle={() => setSidebar(prev => ({ ...prev, unresolvedExpanded: !(prev.unresolvedExpanded ?? true) }))}
                 >
                   {renderSessionGroup(unresolvedSessions, 'unresolved-project', undefined, true)}
                 </NavTreeItem>
@@ -1282,7 +1249,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                     expanded={!isFolded}
                     expandToggleDisabled={hasQuery}
                     expandLabel={`${!isFolded ? '收起' : '展开'} ${machine.name}`}
-                    onToggle={() => toggleMachine(machine.id)}
+                    onToggle={() => toggleGroup('foldedMachines', machine.id)}
                     meta={
                       <>
                         <span className="sr-only" id={machineStatusId}>{statusLabel}</span>
@@ -1300,7 +1267,10 @@ export const WorkspaceRail = memo(function WorkspaceRail({
               }) : null}
 
               {remote && showMachines ? (
-                <RemoteResourceTree remote={remote} selected={selected} open={onOpen} drag={onRemoteDragStart} search={search} collapsed={false} expand={onCollapse} />
+                <RemoteResourceTree remote={remote} selected={selected} open={onOpen} drag={onRemoteDragStart} search={search}
+                  foldedDevices={foldedDevices} expandedClusters={expandedClusters}
+                  onToggleDevice={id => toggleGroup('foldedDevices', id)}
+                  onToggleCluster={id => toggleGroup('expandedClusters', id)} />
               ) : null}
 
               {showArchivedSection ? (() => {
@@ -1313,7 +1283,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                         id: 'toggle-archived',
                         label: isArchivedOpen ? '收起已归档' : '展开已归档',
                         icon: isArchivedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />,
-                        onSelect: () => setArchivedExpanded((current) => !current),
+                        onSelect: toggleArchived,
                       }]
                     : []),
                   ...(onPurgeArchivedSessions && deletableArchived.length > 0
@@ -1336,7 +1306,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   expandable
                   expanded={isArchivedOpen}
                   expandToggleDisabled={hasQuery}
-                  onToggle={() => setArchivedExpanded((current) => !current)}
+                  onToggle={toggleArchived}
                   onContextMenu={(event) => openContextMenu(event, '已归档操作', archivedGroupMenuItems)}
                   meta={<span className="nav-tree-count">{visibleArchivedSessions.length}</span>}
                   actions={
@@ -1438,7 +1408,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         <ResidentManagementDialog
           key={managementTarget.id}
           session={managementTarget}
-          changed={managementChanged}
+          current={allSessionsById.get(managementTarget.id)}
+          ownerId={user?.id}
           onSubmit={onSetResidentManagement}
           onClose={() => setManagementTarget(null)}
         />

@@ -1,24 +1,53 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent } from 'react'
 import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard, Lock, LockOpen, Menu, Plus, SquarePen, X } from 'lucide-react'
 import { ActionMenu, Button, Tooltip } from '@/ui'
 import type { ActionMenuItem } from '@/ui'
+import { useToast } from '@/toast'
+import { InlineTabTitleInput } from '@/inline-title-editor'
 import {
+  isValidWorkspaceTabAlias,
   panesOf,
+  WORKSPACE_TAB_ALIAS_MAX_LENGTH,
   workspaceTitleResource,
 } from '@/workspace-state'
-import type { OpenPlacement, PendingLayoutClose, Resource, WorkspaceState } from '@/workspace-state'
+import type { ComposerProjects, OpenPlacement, PendingLayoutClose, Resource, WorkspaceState } from '@/workspace-state'
 import { hasNonTextDropPayload, hasWorkspaceDragType } from '@/workspace-window-sync'
 import type { RemoteViewEntry } from '@/use-window-sync'
 import type { WorkspaceDragSource } from './types'
+import { TAB_GAP, TAB_STEP, TAB_WIDTH, useTabReorderPreview } from './use-tab-reorder-preview'
 
-const TAB_WIDTH = 160
-const TAB_GAP = 3
-const TAB_STEP = TAB_WIDTH + TAB_GAP
 const OVERSCAN = 4
+const SETTLE_DURATION_MS = 200
+
+function attachTabDragImage(event: ReactDragEvent<HTMLElement>): number {
+  const tabShell = event.currentTarget.closest<HTMLElement>('.workspace-tab')
+  if (!tabShell) return 0
+  const rect = tabShell.getBoundingClientRect()
+  const offsetX = Math.max(0, Math.min(rect.width, Math.round(event.clientX - rect.left)))
+  const offsetY = Math.max(0, Math.min(rect.height, Math.round(event.clientY - rect.top)))
+  if (typeof event.dataTransfer?.setDragImage !== 'function') return offsetX
+  // The source is hidden during drag. Keep a visible copy for the native snapshot.
+  const clone = tabShell.cloneNode(true) as HTMLElement
+  clone.classList.remove('is-drag-source', 'is-moving', 'tab-drop-before', 'is-renaming')
+  clone.classList.add('workspace-tab-drag-image')
+  clone.setAttribute('aria-hidden', 'true')
+  clone.style.transform = ''
+  clone.style.gridColumn = ''
+  clone.style.gridRow = ''
+  clone.style.width = `${rect.width}px`
+  clone.style.height = `${rect.height}px`
+  clone.removeAttribute('id')
+  clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
+  document.body.appendChild(clone)
+  requestAnimationFrame(() => clone.remove())
+  event.dataTransfer.setDragImage(clone, offsetX, offsetY)
+  return offsetX
+}
 
 export type WorkspaceTabBarProps = {
   workspace: WorkspaceState
+  composers?: ComposerProjects
   activeTabId: string
   activeDrag: WorkspaceDragSource | null
   tabDropIndex: number | null
@@ -28,6 +57,7 @@ export type WorkspaceTabBarProps = {
   onOpenMobileRail: () => void
   onActivateTab: (tabId: string) => void
   onLockTab: (tabId: string, locked: boolean) => void
+  onRenameTab: (tabId: string, alias: string) => void
   onReorderTabs: (tabId: string, nextIdx: number) => void
   onRequestLayoutClose: (action: PendingLayoutClose) => void
   onOpen: (resource: Resource, placement?: OpenPlacement) => void
@@ -40,6 +70,7 @@ export type WorkspaceTabBarProps = {
 
 export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   workspace,
+  composers,
   activeTabId,
   activeDrag,
   tabDropIndex,
@@ -49,6 +80,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   onOpenMobileRail,
   onActivateTab,
   onLockTab,
+  onRenameTab,
   onReorderTabs,
   onRequestLayoutClose,
   onOpen,
@@ -58,9 +90,36 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   onFocusRemoteView,
   onRequestCloseRemoteView,
 }: WorkspaceTabBarProps) {
+  const toast = useToast()
+  const [editing, setEditing] = useState<{ id: string; lead: string; hasAlias: boolean } | null>(null)
+  const [settling, setSettling] = useState(false)
+  const settleTimerRef = useRef<number | null>(null)
+  const droppedRef = useRef(false)
+  const clearSettling = useCallback(() => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = null
+    }
+    setSettling(false)
+  }, [])
+  const triggerSettling = useCallback(() => {
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
+    setSettling(true)
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null
+      setSettling(false)
+    }, SETTLE_DURATION_MS)
+  }, [])
+  useEffect(() => {
+    clearSettling()
+    return clearSettling
+  }, [clearSettling, workspace.tabs])
+
   const activeTabIndex = workspace.tabs.findIndex((tab) => tab.id === activeTabId)
   const tabList = useRef<HTMLDivElement>(null)
   const virtual = workspace.tabs.length > 64
+  const draggingTab = activeDrag?.kind === 'tab'
+  const reorder = useTabReorderPreview(tabList, workspace.tabs, draggingTab ? activeDrag.tabId : undefined, virtual)
   const [viewport, setViewport] = useState({ first: 0, count: 16 })
   const measure = useCallback(() => {
     const list = tabList.current
@@ -87,16 +146,57 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   }, [activeTabId, activeTabIndex, virtual])
   const tabInfo = useMemo(() => workspace.tabs.map(tab => {
     const panes = panesOf(tab.root)
-    const resource = workspaceTitleResource(tab, panes)
-    return { id: tab.id, lead: resource ? title(resource) : '空工作区', count: panes.length, locked: Boolean(tab.locked) }
-  }), [title, workspace.tabs])
+    const resource = workspaceTitleResource(tab, panes, composers)
+    return {
+      id: tab.id,
+      lead: tab.alias ?? (resource ? title(resource) : '空工作区'),
+      locked: Boolean(tab.locked),
+      hasAlias: Boolean(tab.alias),
+      count: panes.length,
+    }
+  }), [title, workspace.tabs, composers])
+  const activeEditing = editing && tabInfo.some((tab) => tab.id === editing.id) ? editing : null
+
+  function commitEdit(value: string, restoreFocus: boolean): boolean {
+    if (!activeEditing) return true
+    const alias = value.trim()
+    if (alias !== activeEditing.lead) {
+      if (alias && !isValidWorkspaceTabAlias(alias)) {
+        toast.warning(`标签名称最多 ${WORKSPACE_TAB_ALIAS_MAX_LENGTH} 个字符，不能包含换行或控制字符。`)
+        if (restoreFocus) return false
+      } else if (alias || activeEditing.hasAlias) {
+        onRenameTab(activeEditing.id, alias)
+      }
+    }
+    const id = activeEditing.id
+    setEditing(null)
+    if (restoreFocus) requestAnimationFrame(() => document.getElementById(`tab-${id}`)?.focus())
+    return true
+  }
+
+  function cancelEdit(restoreFocus: boolean) {
+    if (!activeEditing) return
+    const id = activeEditing.id
+    setEditing(null)
+    if (restoreFocus) requestAnimationFrame(() => document.getElementById(`tab-${id}`)?.focus())
+  }
 
   const switcherItems = useMemo<ActionMenuItem[]>(() => [
+    {
+      id: 'rename-tab',
+      label: '重命名当前标签',
+      icon: <SquarePen size={13} />,
+      onSelect: () => {
+        const current = tabInfo[activeTabIndex]
+        if (current) setEditing({ id: current.id, lead: current.lead, hasAlias: current.hasAlias })
+      },
+    },
     ...tabInfo.map((tab, idx) => {
       const { lead, count } = tab
       const suffix = (count > 1 ? ` · ${count} 分屏` : '') + (tab.locked ? ' · 已锁定' : '')
       return {
         id: `switch-${tab.id}`,
+        dividerBefore: idx === 0,
         label: `${idx + 1}. ${lead}${suffix}`,
         ariaLabel: `切换到工作区标签 ${idx + 1}：${lead}${suffix}`,
         onSelect: () => onActivateTab(tab.id),
@@ -157,26 +257,44 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   )
 
   // Keep keyboard focus and the drag source mounted even while the strip scrolls away.
-  const indexes = tabInfo.flatMap((tab, index) => !virtual || index === activeTabIndex
+  const indexes = tabInfo.flatMap((tab, index) => !virtual || index === activeTabIndex || activeEditing?.id === tab.id
     || (index >= viewport.first && index < viewport.first + viewport.count)
     || (activeDrag?.kind === 'tab' && activeDrag.tabId === tab.id) ? [index] : [])
 
+  const tabBarClassName = [
+    'workspace-tabs',
+    draggingTab ? 'is-dragging-tab' : '',
+    reorder.source !== undefined ? 'is-reordering' : '',
+    settling && reorder.source === undefined ? 'is-settling' : '',
+  ].filter(Boolean).join(' ')
+
   return (
     <div
-      className="workspace-tabs"
+      className={tabBarClassName}
       onDragOver={(event) => {
         if (activeDrag || hasWorkspaceDragType(event.dataTransfer)) {
           event.preventDefault()
           event.dataTransfer.dropEffect = activeDrag?.kind === 'rail-session' ? 'copy' : 'move'
+          if (draggingTab) {
+            if (settling) clearSettling()
+            reorder.hover(event.clientX)
+          }
         }
       }}
       onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTabDropIndex(null)
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          if (draggingTab && reorder.source !== undefined) triggerSettling()
+          reorder.clear()
+          setTabDropIndex(null)
+        }
       }}
       onDrop={(event) => {
         if (activeDrag || hasNonTextDropPayload(event.dataTransfer)) {
           event.preventDefault()
-          onTabBarDrop(event, tabDropIndex ?? undefined)
+          droppedRef.current = true
+          clearSettling()
+          if (draggingTab) void reorder.drop(event, onTabBarDrop)
+          else onTabBarDrop(event, tabDropIndex ?? undefined)
         }
       }}
     >
@@ -194,12 +312,27 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
         {indexes.map(index => {
           const tab = tabInfo[index]
           const baseName = tab.lead
+          const renaming = activeEditing?.id === tab.id
+          const isDragSource = draggingTab && activeDrag.tabId === tab.id
+          const offset = reorder.offset(index)
+          const tabClassName = [
+            'workspace-tab',
+            tab.id === activeTabId ? 'tab-active' : '',
+            tabDropIndex === index && !draggingTab ? 'tab-drop-before' : '',
+            isDragSource ? 'is-drag-source' : '',
+            reorder.source === index ? 'is-moving' : '',
+            renaming ? 'is-renaming' : '',
+          ].filter(Boolean).join(' ')
           return (
             <div
-              className={`workspace-tab ${tab.id === activeTabId ? 'tab-active' : ''}${tabDropIndex === index ? ' tab-drop-before' : ''}`}
+              className={tabClassName}
               key={tab.id}
-              style={virtual ? { gridColumn: index + 1, gridRow: 1 } : undefined}
+              style={{
+                ...(virtual && { gridColumn: index + 1, gridRow: 1 }),
+                transform: offset ? `translateX(${offset}px)` : undefined,
+              }}
               onDragOver={(event) => {
+                if (draggingTab) return
                 if (activeDrag || hasWorkspaceDragType(event.dataTransfer)) {
                   event.preventDefault()
                   event.stopPropagation()
@@ -207,6 +340,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                 }
               }}
               onDrop={(event) => {
+                if (draggingTab) return
                 if (activeDrag || hasNonTextDropPayload(event.dataTransfer)) {
                   event.preventDefault()
                   event.stopPropagation()
@@ -214,22 +348,45 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                 }
               }}
             >
-              <Tooltip content={tab.count > 1 ? `${baseName}（${tab.count} 个分屏）` : baseName}>
+              <Tooltip
+                disabled={renaming || draggingTab}
+                onlyWhenTruncated={tab.count === 1}
+                content={tab.count > 1 ? `${baseName}（${tab.count} 个分屏）` : baseName}
+              >
                 <button
                   role="tab"
                   id={`tab-${tab.id}`}
-                  draggable
+                  draggable={!renaming}
+                  aria-keyshortcuts="F2"
                   aria-description={tab.locked ? '已锁定，从侧栏打开其他会话时会新建标签' : undefined}
                   aria-selected={tab.id === activeTabId}
                   aria-posinset={virtual ? index + 1 : undefined}
                   aria-setsize={virtual ? tabInfo.length : undefined}
                   aria-controls={tab.id === activeTabId ? `panel-${tab.id}` : undefined}
                   tabIndex={tab.id === activeTabId ? 0 : -1}
-                  onDragStart={(event) => onStartWorkspaceDrag(event, { kind: 'tab', tabId: tab.id })}
-                  onDragEnd={onEndWorkspaceDrag}
+                  onDragStart={(event) => {
+                    droppedRef.current = false
+                    clearSettling()
+                    onStartWorkspaceDrag(event, { kind: 'tab', tabId: tab.id })
+                    reorder.begin(attachTabDragImage(event))
+                  }}
+                  onDragEnd={() => {
+                    if (!droppedRef.current && reorder.source !== undefined) {
+                      triggerSettling()
+                    }
+                    droppedRef.current = false
+                    reorder.clear()
+                    onEndWorkspaceDrag()
+                  }}
                   onClick={() => onActivateTab(tab.id)}
+                  onDoubleClick={() => setEditing({ id: tab.id, lead: tab.lead, hasAlias: tab.hasAlias })}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                    if (event.key === 'F2') {
+                      event.preventDefault()
+                      setEditing({ id: tab.id, lead: tab.lead, hasAlias: tab.hasAlias })
+                      return
+                    }
                     if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
                       event.preventDefault()
                       const nextIdx = index + (event.key === 'ArrowRight' ? 1 : -1)
@@ -256,6 +413,16 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                   {baseName}
                 </button>
               </Tooltip>
+              {renaming && (
+                <InlineTabTitleInput
+                  key={activeEditing.id}
+                  initialValue={activeEditing.lead}
+                  ariaLabel="工作区标签名称"
+                  placeholder="清空恢复默认"
+                  onCommit={commitEdit}
+                  onCancel={cancelEdit}
+                />
+              )}
               <Button
                 variant="quiet"
                 className="tab-lock"
@@ -317,14 +484,12 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
             items={remoteMenuItems}
           />
         ) : null}
-        {workspace.tabs.length > 1 ? (
-          <ActionMenu
-            label="工作区标签列表与排序"
-            title="切换或整理工作区标签"
-            icon={<Layers size={15} />}
-            items={switcherItems}
-          />
-        ) : null}
+        <ActionMenu
+          label="工作区标签列表与排序"
+          title="切换、重命名或整理工作区标签"
+          icon={<Layers size={15} />}
+          items={switcherItems}
+        />
       </div>
       <Button
         variant="quiet"

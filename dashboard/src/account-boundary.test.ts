@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
+import { watchBrowserSession } from './shell/browser-session'
 const userA = { id: 'a', email: 'a@example.test', name: 'A' }
 const userB = { id: 'b', email: 'b@example.test', name: 'B' }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
@@ -12,6 +13,89 @@ function deferred<T>() {
 }
 
 describe('quiet foreground account checks', () => {
+  it('keeps the session and reports a business 401 when /auth/me still recognizes the user', async () => {
+    const fetcher = vi.fn(async (url: string) => url.endsWith('/auth/me')
+      ? json({ user: userA, csrfToken: 'valid' })
+      : json({ error: { code: 'RESOURCE_UNAUTHORIZED', message: 'expired upstream' } }, 401))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await api.me()
+    const boundary = api.accountBoundary
+    await expect(api.machines()).rejects.toMatchObject({ status: 401, code: 'RESOURCE_UNAUTHORIZED' })
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/api/v1/auth/me', '/api/v1/machines', '/api/v1/auth/me'])
+    expect(api.accountBoundary).toBe(boundary)
+  })
+
+  it('backs off while offline, reconnects on online and never accepts a different user automatically', async () => {
+    vi.useFakeTimers()
+    let actor: typeof userA | null = userA
+    const fetcher = vi.fn(async () => actor ? json({ user: actor, csrfToken: 'valid' }) : json({}, 502))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await api.me()
+    const dispose = watchBrowserSession(api, true)
+    try {
+      actor = null
+      await api.checkAccountInBackground()
+      expect(api.accountBoundary.status).toBe('failed')
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetcher).toHaveBeenCalledTimes(4)
+      actor = userA
+      window.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.accountVerified).toBe(true)
+      actor = null
+      await api.checkAccountInBackground()
+      actor = userB
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(api.accountBoundary.status).toBe('changed')
+      expect(api.currentUser).toEqual(userA)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(fetcher).toHaveBeenCalledTimes(7)
+    } finally { dispose() }
+  })
+
+  it('sends guarded renewal only on throttled, trusted interaction in a visible private workspace', async () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/auth/me')) return json({ user: userA, csrfToken: 'valid' })
+      if (url.endsWith('/auth/activity') && init?.method === 'POST') return json({ ok: true })
+      throw new Error('Unexpected request')
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await api.me()
+    const listeners = vi.spyOn(window, 'addEventListener')
+    const renewal = () => fetcher.mock.calls.filter(([url]) => url.endsWith('/auth/activity'))
+    for (const allowed of [false, true]) {
+      const dispose = watchBrowserSession(api, allowed)
+      try {
+        const listener = listeners.mock.calls.filter(([name]) => name === 'pointerdown').at(-1)![1] as EventListener
+        const interact = () => listener({ isTrusted: true } as Event)
+        window.dispatchEvent(new Event('pointerdown'))
+        await vi.advanceTimersByTimeAsync(3_600_000)
+        visibility.mockReturnValue('hidden')
+        interact()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(renewal()).toHaveLength(0)
+        visibility.mockReturnValue('visible')
+        interact()
+        interact()
+        await vi.advanceTimersByTimeAsync(899_999)
+        interact()
+        expect(renewal()).toHaveLength(allowed ? 1 : 0)
+        await vi.advanceTimersByTimeAsync(1)
+        interact()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(renewal()).toHaveLength(allowed ? 2 : 0)
+      } finally { dispose() }
+    }
+    expect(renewal()[0][1]).toMatchObject({ method: 'POST', body: '{}', headers: { 'X-CSRF-Token': 'valid', 'X-AIBuilder-Expected-Actor': userA.id } })
+  })
+
   it('deduplicates a burst, keeps pending private reads and boundary intact, and refreshes same-actor CSRF', async () => {
     const probe = deferred<Response>(), machines = deferred<Response>()
     let actorReads = 0, machineSignal: AbortSignal | undefined

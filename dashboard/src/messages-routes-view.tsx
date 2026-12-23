@@ -92,6 +92,7 @@ type RouteDraft = {
   description: string
   deliveryClass: RouteDeliveryClass
   enabled: boolean
+  autoReply?: boolean
   delaySessionSeconds?: number
   delayExternalSeconds?: number
   cooldownSeconds: number
@@ -231,6 +232,7 @@ function draftFromRoute(route: MessageRoute): RouteDraft {
     name: route.name,
     description: route.description,
     deliveryClass: route.deliveryClass,
+    autoReply: route.policy.autoReply === true,
     enabled: route.enabled,
     delaySessionSeconds: Math.min(600, Math.max(0, route.policy.delaySessionSeconds ?? 0)),
     delayExternalSeconds: Math.min(600, Math.max(0, route.policy.delayExternalSeconds ?? 0)),
@@ -310,6 +312,7 @@ function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRoute
     ...(expectedVersion !== undefined ? { expectedVersion } : {}),
     policy: {
       consumeMode: 'any',
+      ...(draft.deliveryClass === 'conversation' && draft.autoReply ? { autoReply: true } : {}),
       ...(draft.deliveryClass === 'interaction' && draft.delaySessionSeconds
         ? { delaySessionSeconds: Math.trunc(draft.delaySessionSeconds) }
         : {}),
@@ -696,6 +699,7 @@ export function MessagesRoutesView({
       enabled: draft.enabled,
       policy: {
         ...selectedRoute.policy,
+        autoReply: draft.deliveryClass === 'conversation' && draft.autoReply === true,
         delaySessionSeconds: draft.deliveryClass === 'interaction' ? draft.delaySessionSeconds : 0,
         delayExternalSeconds: draft.delayExternalSeconds,
         cooldownSeconds: draft.cooldownSeconds,
@@ -1012,6 +1016,21 @@ export function MessagesRoutesView({
         </div>
         {!handoff ? (
           <div className="msg-policy-fields">
+            {draft.deliveryClass === 'conversation' ? (
+              <div>
+                <label className="msg-inline-switch">
+                  <Switch
+                    checked={draft.autoReply === true}
+                    disabled={saving || isManagedRoute}
+                    onCheckedChange={(checked) => setDraft((cur) => ({ ...cur, autoReply: checked }))}
+                  />
+                  <span>自动引用回复</span>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  已获回复权限的会话会将最终答复发回飞书原消息。已手动回复时跳过。
+                </p>
+              </div>
+            ) : null}
             {draft.deliveryClass === 'interaction' && !draft.personalCase ? (
               <FormField label="指定会话延迟（秒）" htmlFor={`${formId}-session-delay`}>
                 <Input

@@ -32,6 +32,8 @@ function StateDot({ ready, label }: { ready?: boolean; label: string }) {
   return <span className={`remote-dot ${ready === undefined ? 'unknown' : ready ? 'ready' : 'warning'}`} role="img" aria-label={label} />
 }
 
+export type RemoteBranchExpansion = { expanded: boolean; toggle: () => void }
+
 function LazyBranch({
   label,
   icon,
@@ -45,6 +47,7 @@ function LazyBranch({
   root = false,
   selected = false,
   forceExpanded = false,
+  expansion,
 }: {
   label: string
   icon: ReactNode
@@ -58,10 +61,11 @@ function LazyBranch({
   root?: boolean
   selected?: boolean
   forceExpanded?: boolean
+  expansion?: RemoteBranchExpansion
 }) {
   const [expanded, setExpanded] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const isExpanded = forceExpanded || expanded
+  const isExpanded = forceExpanded || (expansion?.expanded ?? expanded)
 
   async function load() {
     setError(null)
@@ -74,7 +78,8 @@ function LazyBranch({
 
   function toggle() {
     const nextExpanded = !isExpanded
-    setExpanded(nextExpanded)
+    if (expansion) expansion.toggle()
+    else setExpanded(nextExpanded)
     if (nextExpanded && !entry?.result && !entry?.loading) void load()
   }
 
@@ -156,9 +161,10 @@ export function NamespaceBranch({ remote, device, namespace, selected, search = 
   )
 }
 
-export function ClusterBranch({ remote, device, selected, search = '', open, drag }: {
+export function ClusterBranch({ remote, device, selected, search = '', open, drag, expansion }: {
   remote: RemoteWorkspace
   device: DeviceProfile
+  expansion?: RemoteBranchExpansion
   selected?: Resource
   search?: string
   open: RemoteOpen
@@ -182,6 +188,7 @@ export function ClusterBranch({ remote, device, selected, search = '', open, dra
   return (
     <LazyBranch
       root
+      expansion={expansion}
       label={device.name}
       icon={<Boxes size={16} aria-hidden="true" />}
       resource={{ kind: 'kubernetes', deviceId: device.id }}

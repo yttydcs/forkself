@@ -13,6 +13,8 @@ import { configurationCategory } from './resource-contract'
 import type { Configuration, ConfigurationCategory } from './resource-contract'
 import { LibraryWorkspace } from './resource-library'
 import { SectionRail } from './section-rail'
+import { SessionGrantsPanel, type SaveResidentPermissions } from './session-grants-panel'
+import type { ResidentManagementContext } from './resident-management'
 import { SubscriptionAccounts } from './subscription-accounts'
 import { SystemSettingsPanel } from './system-settings-panel'
 import { EnsureToastProvider } from './toast'
@@ -23,8 +25,7 @@ import './private-profiles.css'
 
 function sameSelection(left: ConfigurationTreeSelection, right: ConfigurationTreeSelection) {
   if (left.kind !== right.kind) return false
-  if (left.kind === 'automation' || left.kind === 'subscriptions' || left.kind === 'variables' || left.kind === 'system') return true
-  if (right.kind === 'automation' || right.kind === 'subscriptions' || right.kind === 'variables' || right.kind === 'system') return false
+  if (!('category' in left) || !('category' in right)) return true
   return left.category === right.category && (left.kind !== 'configuration' || right.kind !== 'configuration' || left.id === right.id)
 }
 export type ConfigurationFocusTarget = {
@@ -48,12 +49,14 @@ type Props = {
   onOpenSession?: (sessionId: string) => void
   onCloudSkillsChanged?: (skills: CloudSkillSummary[]) => void
   onSystemSettingsChanged?: (settings: SystemSettings) => void
+  onSaveResidentPermissions?: SaveResidentPermissions
+  residentManagement?: ResidentManagementContext
 }
 
 const skillRoot = { kind: 'category', category: 'skill' } as const
 const emptyCloudSkills: readonly CloudSkillSummary[] = []
 
-export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, focusTarget = null, onCloudSkillsChanged, onSystemSettingsChanged }: Props) {
+export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, focusTarget = null, onCloudSkillsChanged, onSystemSettingsChanged, onSaveResidentPermissions, residentManagement }: Props) {
   const [selection, setSelection] = useState<ConfigurationTreeSelection>({ kind: 'category', category: 'skill' })
   const [lastView, setLastView] = useState<ConfigurationView>({ kind: 'category', category: 'skill' })
   const [configurations, setConfigurations] = useState<Configuration[]>([])
@@ -77,6 +80,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
   const [subscriptionBusy, setSubscriptionBusy] = useState(false)
   const [systemDirty, setSystemDirty] = useState(false)
   const [systemBusy, setSystemBusy] = useState(false)
+  const [grantsBusy, setGrantsBusy] = useState(false)
   const [pending, setPending] = useState<ConfigurationTreeSelection | null>(null)
   const [reset, setReset] = useState(0)
   const [variablesReset, setVariablesReset] = useState(0)
@@ -134,10 +138,12 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
   const dirty = libraryDirty || variablesDirty || subscriptionDirty || cloudDirty || (isAdmin && systemDirty)
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
-  const navigationBusy = libraryBusy || variablesBusy || subscriptionBusy || cloudBusy || (isAdmin && systemBusy)
+  const navigationBusy = libraryBusy || variablesBusy || subscriptionBusy || cloudBusy || grantsBusy || (isAdmin && systemBusy)
+  const includeSessionGrants = !api.hasLegacyCredential && Boolean(api.currentUser)
   function change(next: ConfigurationTreeSelection, discard = false) {
     if (navigationBusy && !discard) return
     if (next.kind === 'system' && !isAdmin) return
+    if (next.kind === 'session-grants' && !includeSessionGrants) return
     setCloudDrawer(false)
     const same = sameSelection(next, selection)
     if (same && !cloudCreating) return
@@ -149,13 +155,13 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
         setVariablesReset(value => value + 1)
       } else if (selection.kind === 'system') {
         setSystemReset(value => value + 1)
-      } else if (selection.kind !== 'automation') {
-        if (next.kind === 'automation' || next.kind === 'subscriptions' || next.kind === 'variables' || next.kind === 'system') setLastView(current => ({ kind: 'category', category: current.category }))
+      } else if ('category' in selection) {
+        if (!('category' in next)) setLastView(current => ({ kind: 'category', category: current.category }))
         setReset(value => value + 1)
       }
     }
     setSelection(next)
-    if (next.kind !== 'automation' && next.kind !== 'subscriptions' && next.kind !== 'variables' && next.kind !== 'system') { setLastView(next); expand(next.category, true) }
+    if ('category' in next) { setLastView(next); expand(next.category, true) }
     setPending(null)
   }
   const [automationFocusScope, setAutomationFocusScope] = useState<AutomationFocusScope | null>(null)
@@ -188,10 +194,11 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
     })
   }, [dirty])
   const automation = !api.hasLegacyCredential && selection.kind === 'automation'
+  const sessionGrants = includeSessionGrants && selection.kind === 'session-grants'
   const subscriptions = selection.kind === 'subscriptions'
   const variables = selection.kind === 'variables'
   const system = isAdmin && selection.kind === 'system'
-  const libraryVisible = !automation && !subscriptions && !variables && !system
+  const libraryVisible = !automation && !sessionGrants && !subscriptions && !variables && !system
   const cloudVisible = enableCloudSkills && libraryVisible && lastView.category === 'skill'
   function cloudSaved(entry: CloudSkillDetail) {
     if (!catalog) return
@@ -224,6 +231,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       onSelect={change}
       disabled={navigationBusy}
       includeAutomation={!api.hasLegacyCredential}
+      includeSessionGrants={includeSessionGrants}
       includeSystem={isAdmin}
       searchInputRef={isCurrent ? searchInputRef : undefined}
     />
@@ -235,6 +243,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       onExpandSearch={expandAndFocusSearch}
       disabled={navigationBusy}
       includeAutomation={!api.hasLegacyCredential}
+      includeSessionGrants={includeSessionGrants}
       includeSystem={isAdmin}
     />
   )
@@ -249,19 +258,24 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
         <SectionRail ariaLabel="配置分类" mobile>{renderNavigation(false)}</SectionRail>
       </Modal> : null}
     </div> : null}
-    {automation ? (
+    {automation || sessionGrants ? (
       <div className="configuration-module-content">
         <SectionRail ariaLabel="配置分类" className="library-context" collapsed={railCollapsed} onToggleCollapse={toggleRailCollapse} collapsedContent={collapsedNavigation}>
           {renderNavigation(true)}
         </SectionRail>
-        <AutomationWorkbench
+        {sessionGrants ? (
+          <SessionGrantsPanel key={identity} api={api} projects={projects} active={active} isAdmin={isAdmin}
+            onSaveResidentPermissions={onSaveResidentPermissions}
+            residentManagement={residentManagement}
+            onOpenNavigation={() => setCloudDrawer(true)} onBusyChange={setGrantsBusy} />
+        ) : <AutomationWorkbench
           api={api}
           active={active && automation}
           isAdmin={isAdmin}
           projects={projects}
           focusScope={automationFocusScope}
           onOpenNavigation={() => setCloudDrawer(true)}
-        />
+        />}
         {cloudDrawer && active ? (
           <Modal title="配置分类" className="workspace-drawer" dismissOnBackdrop close={() => setCloudDrawer(false)}>
             <SectionRail ariaLabel="配置分类" mobile>{renderNavigation(false)}</SectionRail>

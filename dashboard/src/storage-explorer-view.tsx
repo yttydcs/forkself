@@ -50,6 +50,7 @@ import { ApiError, storageContentUrl } from './api'
 import type { PlatformApi } from './api'
 import { ContentEditor } from './content-editor'
 import { CheckboxControl, FormField } from './form-controls'
+import { ImageViewer } from './image-viewer'
 import { normalizeStoragePath } from './storage-contract'
 import type {
   StorageDirectoryListing,
@@ -1449,7 +1450,7 @@ export function StorageExplorerView({
                 </>
               ) : selectedEntry.previewKind === 'image' ? (
                 <div className="storage-preview-image-stage">
-                  <img
+                  <ImageViewer
                     src={storageContentUrl(api.origin, volume.id, selectedEntry.path, true)}
                     alt={selectedEntry.name}
                   />

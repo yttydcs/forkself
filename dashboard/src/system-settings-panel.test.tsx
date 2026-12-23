@@ -137,7 +137,9 @@ describe('SystemSettingsPanel', () => {
     expect(saveBtn.disabled).toBe(true)
 
     fireEvent.change(targetInput, { target: { value: 'dev-22-9f0a11c' } })
+    expect(screen.getByText('等设备空闲后再更新。')).toBeTruthy()
     fireEvent.click(screen.getByRole('switch', { name: '等待任务结束后再升级' }))
+    expect(screen.getByText(/重启后尝试继续一次/)).toBeTruthy()
     expect(saveBtn.disabled).toBe(false)
     expect(onDirtyChange).toHaveBeenLastCalledWith(true)
     expect(screen.getAllByText('有未保存修改').length).toBeGreaterThan(0)

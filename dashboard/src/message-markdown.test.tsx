@@ -86,6 +86,49 @@ describe('message Markdown', () => {
     expect(delivery.onPreview).not.toHaveBeenCalled()
   })
 
+  it('keeps extensionless device paths quiet and explains them on hover or keyboard focus', async () => {
+    const delivery = { files: [], retrieve: vi.fn(), onPreview: vi.fn(), resolveUrl: vi.fn() }
+    const text = [
+      '[整理资料](file:///C:/private/.agents/skills/collect-data)',
+      '[审查](file:///home/private/审查/)',
+      '[工具](D:/private/tool)',
+    ].join(' · ')
+    const { container } = render(<MessageMarkdown text={text} delivery={delivery} />)
+    expect(container.textContent).toBe('整理资料 · 审查 · 工具')
+    expect(container.querySelectorAll('.markdown-local-path')).toHaveLength(3)
+    expect(container.querySelector('a, button, img')).toBeNull()
+    expect(container.innerHTML).not.toMatch(/private|file:|collect-data/)
+    const trigger = screen.getByText('整理资料')
+    expect(trigger.tabIndex).toBe(0)
+    fireEvent.mouseEnter(trigger)
+    expect((await screen.findByRole('tooltip')).textContent).toBe('执行设备上的路径，未作为附件提供')
+    fireEvent.mouseLeave(trigger)
+    fireEvent.focus(screen.getByText('审查'))
+    expect((await screen.findByRole('tooltip')).id).toBe(screen.getByText('审查').getAttribute('aria-describedby'))
+    expect(delivery.retrieve).not.toHaveBeenCalled()
+    expect(delivery.resolveUrl).not.toHaveBeenCalled()
+  })
+
+  it('keeps explicit device hints for restricted, unsafe, ambiguous and file targets', () => {
+    const delivery = { files: [], retrieve: vi.fn(), onPreview: vi.fn(), resolveUrl: vi.fn() }
+    const path = '[目录](file:///home/private/tool)'
+    const view = render(<MessageMarkdown text={path} delivery={delivery} readOnly />)
+    expect(screen.getByText('仅在执行设备上')).toBeTruthy()
+    view.rerender(<MessageMarkdown text={path} delivery={{ ...delivery, retrieve: undefined }} />)
+    expect(screen.getByText('仅在执行设备上')).toBeTruthy()
+    const targets = [
+      '[甲](file:///home/private/a/tool)', '[乙](file:///home/private/b/tool)',
+      '[网络](file://remote/private/tool)', '[非法](file:///home/../private/bin)',
+      '[文件](file:///home/private/data%2Ebin)', '![图片](file:///home/private/photo)',
+      '> [引用](file:///home/private/quoted)',
+    ]
+    view.rerender(<MessageMarkdown text={targets.join('\n\n')} delivery={delivery} />)
+    expect(screen.getAllByText('仅在执行设备上')).toHaveLength(targets.length)
+    expect(view.container.querySelector('a, button, img, .markdown-local-path')).toBeNull()
+    expect(view.container.innerHTML).not.toContain('private')
+    expect(delivery.retrieve).not.toHaveBeenCalled()
+  })
+
   it('shows a device-only hint on standalone local Markdown images', () => {
     const view = render(<MessageMarkdown text="![图表](file:///home/private/chart.png)" />)
     expect(screen.getByText('仅在执行设备上')).toBeTruthy()

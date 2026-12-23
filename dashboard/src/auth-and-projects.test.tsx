@@ -145,7 +145,7 @@ describe('invite fragment scrubbing and auth entry', () => {
     fireEvent.change(confirmInput, { target: { value: 'valid-password-15chars' } })
     fireEvent.click(screen.getByRole('button', { name: '完成初始化并进入' }))
     await waitFor(() => expect(onBootstrap).toHaveBeenCalledWith(
-      { email: 'admin@example.com', name: 'Admin', password: 'valid-password-15chars' },
+      { email: 'admin@example.com', name: 'Admin', password: 'valid-password-15chars', rememberMe: true },
       'owner-secret',
     ))
 
@@ -180,8 +180,15 @@ describe('invite fragment scrubbing and auth entry', () => {
     expect(loginPasswordInput.placeholder).toBe('输入登录密码')
     fireEvent.change(screen.getByLabelText(/^邮箱/), { target: { value: 'typed-earlier@example.com' } })
     fireEvent.change(loginPasswordInput, { target: { value: 'legacy8' } })
+    const rememberMe = screen.getByRole('checkbox', { name: '保持登录' }) as HTMLInputElement
+    expect(rememberMe.checked).toBe(true)
+    expect(screen.getByText('30 天未使用将自动退出')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '登录工作台' }))
-    await waitFor(() => expect(onLogin).toHaveBeenCalledWith('typed-earlier@example.com', 'legacy8'))
+    await waitFor(() => expect(onLogin).toHaveBeenCalledWith('typed-earlier@example.com', 'legacy8', true))
+    fireEvent.click(rememberMe)
+    expect(screen.getByText('12 小时后退出')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '登录工作台' }))
+    await waitFor(() => expect(onLogin).toHaveBeenLastCalledWith('typed-earlier@example.com', 'legacy8', false))
 
     // Switch to 受邀注册 via keyboard navigation and verify email auto-fill overwrites prior login email + mismatch hint
     fireEvent.keyDown(screen.getByRole('tab', { name: '登录' }), { key: 'ArrowRight' })
@@ -210,6 +217,7 @@ describe('invite fragment scrubbing and auth entry', () => {
       name: 'Guest',
       password: 'valid-password-15chars',
       inviteToken: 'inv-abc',
+      rememberMe: false,
     }))
   })
 

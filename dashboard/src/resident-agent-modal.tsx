@@ -78,6 +78,7 @@ type ModalProps = {
   api?: Pick<PlatformApi, 'memoryScopes'>
   bindSession?: Session
   editingAgent?: ResidentAgent | null
+  permissionsOnly?: boolean
   initialParentAgentId?: string
   siblingAgents: readonly ResidentAgent[]
   machines: readonly Machine[]
@@ -112,6 +113,7 @@ export function ResidentAgentModal({
   api,
   bindSession,
   editingAgent = null,
+  permissionsOnly = false,
   initialParentAgentId = '',
   siblingAgents,
   machines: allMachines,
@@ -186,7 +188,7 @@ export function ResidentAgentModal({
   const selectedMachineId = selectedMachine?.id ?? ''
   const selectedMachineOnline = Boolean(selectedMachine && selectedMachine.online && !selectedMachine.revoked)
 
-  const hasInspectCatalog = !bindSession && Boolean(onInspectCatalog)
+  const hasInspectCatalog = !permissionsOnly && !bindSession && Boolean(onInspectCatalog)
   const candidateMachine = selectedMachineOnline
     ? selectedMachine
     : machines.find((m) => m.online && !m.revoked)
@@ -332,8 +334,9 @@ export function ResidentAgentModal({
   }, [devices, editingAgent?.boundDevices])
 
   const showDevicesSection = scope === 'personal' || scope === 'system' || deviceRows.length > 0
-  const allowProjectDelegate = !bindingChild && scope === 'personal' && !parentAgentId && roleKind === 'router'
-  const showAutomationScopes = !bindingChild && (scope === 'personal' || roleKind === 'router')
+  const allowProjectDelegate = !bindingChild && !editingAgent?.restrictedAutomation && scope === 'personal' && !parentAgentId && roleKind === 'router'
+  const showAutomationScopes = !bindingChild && !editingAgent?.restrictedAutomation &&
+    (scope === 'personal' || roleKind === 'router' || (scope === 'project' && roleKind === 'specialist'))
   const [personalMemoryWrite, setPersonalMemoryWrite] = useState(editingAgent?.personalMemoryWrite ?? false)
   const [bindings, setBindings] = useState<NonNullable<ResidentMemoryAccess['memoryLibraryBindings']>>(editingAgent?.memoryLibraryBindings ?? [])
   const [libraries, setLibraries] = useState<Array<{ id: string; name: string }>>([])
@@ -369,15 +372,39 @@ export function ResidentAgentModal({
     })
   }
 
+  const effectiveAutomationScopes = showAutomationScopes
+    ? automationScopes.filter((entry) => (residentAutomationScopes as readonly string[]).includes(entry) && (entry !== 'project_delegate' || allowProjectDelegate))
+    : []
+  const previousScopes = editingAgent?.automationScopes ?? []
+  const scopesChanged = showAutomationScopes && residentAutomationScopes.some(entry =>
+    (entry !== 'project_delegate' || allowProjectDelegate || !permissionsOnly) &&
+    effectiveAutomationScopes.includes(entry) !== previousScopes.includes(entry))
+  // For project residents, [] denies all tools. Restore default project access when removing the opt-in.
+  const restoreProjectAccess = scope === 'project' && previousScopes.length === 1 &&
+    previousScopes[0] === 'automation_config' && !effectiveAutomationScopes.length
+  const previousBindings = editingAgent?.memoryLibraryBindings ?? []
+  const bindingsChanged = bindings.length !== previousBindings.length ||
+    bindings.some(binding => !previousBindings.some(prev => binding.libraryId === prev.libraryId && binding.mode === prev.mode))
+  const memoryAccess: ResidentMemoryAccess = {
+    ...(bindingsChanged ? { memoryLibraryBindings: bindings } : {}),
+    ...((allowProjectDelegate || !permissionsOnly) && (allowProjectDelegate && personalMemoryWrite) !== Boolean(editingAgent?.personalMemoryWrite)
+      ? { personalMemoryWrite: allowProjectDelegate && personalMemoryWrite } : {}),
+  }
+  // Leave grants out of unrelated PATCHes so a concurrent revocation stays in effect.
+  const permissions: UpdateResidentAgentInput = {
+    ...memoryAccess,
+    ...(scopesChanged ? { automationScopes: restoreProjectAccess ? null : effectiveAutomationScopes } : {}),
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (busy) return
     const trimmedName = name.trim()
-    if (!trimmedName) {
+    if (!permissionsOnly && !trimmedName) {
       setError('请填写分身名称。')
       return
     }
-    if (new TextEncoder().encode(trimmedName).length > 128) {
+    if (!permissionsOnly && new TextEncoder().encode(trimmedName).length > 128) {
       setError('分身名称不能超过 128 字节，请缩短名称。')
       return
     }
@@ -389,20 +416,15 @@ export function ResidentAgentModal({
       if (key.trim() && val.trim()) cleanedConfigOptions[key.trim()] = val.trim()
     }
     const hasConfigOptions = Object.keys(cleanedConfigOptions).length > 0
-    const effectiveAutomationScopes = showAutomationScopes
-      ? automationScopes.filter((entry) => (residentAutomationScopes as readonly string[]).includes(entry) && (entry !== 'project_delegate' || allowProjectDelegate))
-      : []
-    const memoryAccess: ResidentMemoryAccess = {
-      ...(bindings.length || editingAgent?.memoryLibraryBindings?.length ? { memoryLibraryBindings: bindings } : {}),
-      ...(personalMemoryWrite || editingAgent?.personalMemoryWrite ? { personalMemoryWrite: allowProjectDelegate && personalMemoryWrite } : {}),
-    }
-
     setBusy(true)
     setError(null)
     try {
-      if (isEdit && editingAgent) {
+      if (permissionsOnly) {
+        if (!editingAgent || editingAgent.restrictedAutomation || !Object.keys(permissions).length) return
+        await onSubmit(permissions, editingAgent.id)
+      } else if (isEdit && editingAgent) {
         const patch: UpdateResidentAgentInput = {
-          ...memoryAccess,
+          ...permissions,
           parentAgentId: parentAgentId || '',
           name: trimmedName,
           description: description.trim(),
@@ -417,7 +439,6 @@ export function ResidentAgentModal({
           ...(hasConfigOptions ? { configOptions: cleanedConfigOptions } : {}),
           defaultWorktree,
           boundDevices,
-          ...(effectiveAutomationScopes.length || editingAgent.automationScopes?.length ? { automationScopes: effectiveAutomationScopes } : {}),
         }
         await onSubmit(patch, editingAgent.id, {
           rolloverAfterSave: runtimeEnvChanged && rolloverAfterSave,
@@ -462,14 +483,15 @@ export function ResidentAgentModal({
 
   return (
     <Modal
-      title={bindSession ? '设为分身' : isEdit ? `配置分身 · ${editingAgent?.name ?? ''}` : '创建分身'}
-      wide
+      title={permissionsOnly ? `分身权限 · ${editingAgent?.name ?? ''}` : bindSession ? '设为分身' : isEdit ? `配置分身 · ${editingAgent?.name ?? ''}` : '创建分身'}
+      wide={!permissionsOnly}
       close={onClose}
       preventClose={busy}
     >
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
 
+        {!permissionsOnly && <>
         {bindSession ? (
           <Notice tone="info">
             沿用「{bindSession.title}」的对话、模型和工作区。设为分身后不会自动发消息。下次开启新对话时，分身会收到职责说明。
@@ -858,6 +880,7 @@ export function ResidentAgentModal({
 
         </> : null}
 
+        </>}
         {!bindingChild && (
           <ResidentPermissionBox
             allowProjectDelegate={allowProjectDelegate}
@@ -893,7 +916,7 @@ export function ResidentAgentModal({
             })}
           </details>
         )}
-        {showDevicesSection && !bindSession ? (
+        {showDevicesSection && !bindSession && !permissionsOnly ? (
           <FormField label="挂载远程连接设备">
             <span className="field-hint">
               {scope === 'personal'
@@ -957,8 +980,8 @@ export function ResidentAgentModal({
 
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
-            {busy ? '保存中…' : bindSession ? '确认绑定' : isEdit ? '保存配置' : '创建分身'}
+          <Button type="submit" variant="primary" disabled={busy || (permissionsOnly ? !Object.keys(permissions).length : !name.trim())}>
+            {busy ? '保存中…' : permissionsOnly ? '保存权限' : bindSession ? '确认绑定' : isEdit ? '保存配置' : '创建分身'}
           </Button>
         </div>
       </form>

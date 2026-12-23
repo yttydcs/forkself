@@ -81,7 +81,7 @@ export function useSessionWorkCases(
   return {
     cases,
     related: cases.filter(c => c.ownerSessionId === session.id || c.sourceSessionId === session.id || c.sessionIds.includes(session.id)),
-    openBoard: () => open({ kind: 'new', projectId }, 'tab'),
+    openBoard: () => open({ kind: 'new', projectId }),
     openCase: caseId => {
       const item = cases.find(c => c.id === caseId && c.projectId === projectId)
       if (item) open({ kind: 'case', projectId, caseId, title: item.title })

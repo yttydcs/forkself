@@ -12,6 +12,7 @@ import { useCatalogCache } from './use-catalog-cache'
 import { useComposerReferences } from './use-composer-references'
 import { useWindowSync } from './use-window-sync'
 import { useWorkspaceDnd } from './use-workspace-dnd'
+import { readWorkspaceFilters } from './use-workspace-filters'
 import { useWorkspaceLayout } from './use-workspace-layout'
 import { usePlatform } from './use-platform'
 import { useSessionUnread } from './use-session-unread'
@@ -22,6 +23,7 @@ import type { PrimarySection } from './primary-navigation'
 import type { ConfigurationFocusTarget } from './configuration-workspace'
 import type { ScriptsFocusTarget } from './scripts-workspace'
 import { ModelPreferencesProvider } from './model-preferences'
+import { SessionQuestionProvider } from './session-question-provider'
 import { parseMessageSelectionFromSearch } from './message-contract'
 import { AccountBoundaryGate } from './app-shell-helpers'
 import type { DeviceResource } from './machine-view'
@@ -32,7 +34,7 @@ import {
   createWorkspaceState,
   panesOf,
 } from './workspace-state'
-import type { PendingLayoutClose, Resource } from './workspace-state'
+import type { PendingLayoutClose, Resource, WorkspaceSidebar } from './workspace-state'
 import { buildAccountViewScope, parsePopoutLaunchParams } from './workspace-window-sync'
 import type { ParsedPopoutLaunch } from './workspace-window-sync'
 import { readPendingEmailActionToken } from './shell/types'
@@ -120,7 +122,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [workspace, setWorkspace] = useState(createWorkspaceState)
   const [remoteLaunch, setRemoteLaunch] = useState(() => parseRemoteWindow(window.location.search))
   const [isRemoteWindow] = useState(() => Boolean(remoteLaunch.resource || remoteLaunch.invalid))
-  const [railCollapsed, setRailCollapsed] = useState(false)
+  const railCollapsed = workspace.sidebar?.collapsed ?? false
   const [mobileRail, setMobileRail] = useState(false)
   const [machineId, setMachineId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -284,7 +286,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     bumpPaneRevision, revokeBlobUrlIfUnused, cleanupRemovedPanes,
     sessionModelRevision, selectedSessionModel, canControlSession,
     reopenConversation, startFromPane, resumeOnlyFromPane, loadChildEvents,
-    archiveSession, unarchiveSession,
+    renameSession, archiveSession, unarchiveSession,
     handleConfirmDeleteSession, handleConfirmPurgeArchivedSessions,
     toggleSessionAutoApprove, handoffConversation, resetSessionActionState,
   } = sessionActions
@@ -297,8 +299,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     projects,
     allSessions,
     residentAgents,
-    setResidentAgents,
     workspaceRef,
+    setResidentAgents,
     setResidentAgentModal,
     updatePlatformSession,
     refreshPlatform,
@@ -506,6 +508,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     identityKey,
     accountLocked,
     publicShareToken,
+    publicTableShareToken,
     isPopoutMode,
     activeTabId: active.id,
     hasUnsavedWork,
@@ -611,11 +614,20 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     [api.hasLegacyCredential],
   )
 
-  const handleToggleRailCollapsed = useCallback(() => setRailCollapsed((current) => !current), [])
+  const sidebar = useMemo(() => workspace.sidebar ?? { filters: readWorkspaceFilters(accountViewScope) },
+    [accountViewScope, workspace.sidebar])
+  const handleSidebarChange = useCallback((update: (prev: WorkspaceSidebar) => WorkspaceSidebar) => {
+    setWorkspace(current => ({ ...current, sidebar: update(current.sidebar ?? {}) }))
+  }, [])
+  const handleToggleRailCollapsed = useCallback(() => {
+    handleSidebarChange(prev => ({ ...prev, collapsed: !prev.collapsed }))
+  }, [handleSidebarChange])
   const handleOpenMobileRail = useCallback(() => setMobileRail(true), [])
 
   const { railProps, sessionViewSharedProps, paneContext, overlayDialogsProps } = useShellViewProps({
     workspaceRef,
+    sidebar: accountViewScope ? sidebar : undefined,
+    onSidebarChange: accountViewScope ? handleSidebarChange : undefined,
     api, identityKey, authPhase, accountLocked, activeUser, isPopoutMode, section,
     activeFocusedPaneId: active.focusedPaneId, view, mobileRail, remote,
     machines: platform.machines, allSessions, projects, workspaceList, workspacesLoading,
@@ -642,7 +654,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     loadProject, refreshProjects, refreshPlatform, loadWorkspaces, ensurePersonalWorkspace,
     createWorkspaceAction, deleteWorkspaceAction, loadChildEvents, canControlSession,
     sessionModelRevision, selectedSessionModel, toggleSessionAutoApprove, runSession,
-    handoffConversation, reopenConversation, archiveSession, unarchiveSession,
+    handoffConversation, reopenConversation, renameSession, archiveSession, unarchiveSession,
     bumpPaneRevision, setWorkspace, setView, selectSection, setTableFocusTarget,
     setMemoryFocusTarget, setScriptsFocusTarget, open, exitPopoutToWorkspace,
     popoutSession, openOrFocusSplitTable, openHarnesses, popoutRemote, newRemoteTerminal,
@@ -698,6 +710,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   return (
     <AccountBoundaryGate api={api} boundary={accountBoundary} dirty={hasUnsavedWork}>
       <ModelPreferencesProvider key={identityKey} api={api} identityKey={identityKey}>
+        <SessionQuestionProvider api={api}>
         {isPopoutMode ? (
           <PopoutSessionView
             api={api}
@@ -814,6 +827,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
                 onUpdateMachine={handleUpdateMachine}
                 onBatchUpdateMachines={handleBatchUpdateMachines}
                 onSystemSettingsChanged={handleSystemSettingsChanged}
+                onSaveResidentPermissions={handleSaveResidentAgent}
+                residentManagement={railProps}
                 onCloudSkillsChanged={setCloudSkills}
                 onRefreshCloudSkills={refreshCloudSkills}
                 onInvalidateTableReferences={invalidateTableReferences}
@@ -885,6 +900,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           </>
         )}
         <ShellOverlayDialogs {...overlayDialogsProps} />
+        </SessionQuestionProvider>
       </ModelPreferencesProvider>
     </AccountBoundaryGate>
   )

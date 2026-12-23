@@ -147,3 +147,7 @@ export function parseBoardDetail(value: unknown) {
 export type CaseBoardData = ReturnType<typeof parseCaseBoard>
 export type BoardCase = ReturnType<typeof parseBoardCase>
 export type BoardDetail = ReturnType<typeof parseBoardDetail>
+
+export function isFinished(item: BoardCase) {
+  return item.status === 'succeeded' || item.status === 'canceled'
+}

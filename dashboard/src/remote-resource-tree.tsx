@@ -6,13 +6,16 @@ import type { RemoteWorkspace } from './use-remote-workspace'
 import { ActionMenu, Button } from './ui'
 import type { Resource } from './workspace-state'
 import { ClusterBranch, remoteOpenItems } from './kubernetes-workspace'
-import type { RemoteDrag, RemoteOpen } from './kubernetes-workspace'
+import type { RemoteBranchExpansion, RemoteDrag, RemoteOpen } from './kubernetes-workspace'
 import { errorMessage } from './use-platform'
 import { remoteSessionLabel } from './remote-session-label'
 import { RemoteSessionActions } from './remote-session-actions'
 import { NavTreeItem } from './nav-tree'
 
-export function RemoteResourceTree({ remote, selected, open, drag, search = '', collapsed = false, expand }: {
+export function RemoteResourceTree({
+  remote, selected, open, drag, search = '', collapsed = false, expand,
+  foldedDevices, expandedClusters, onToggleDevice, onToggleCluster,
+}: {
   remote: RemoteWorkspace
   selected?: Resource
   open: RemoteOpen
@@ -20,6 +23,10 @@ export function RemoteResourceTree({ remote, selected, open, drag, search = '', 
   search?: string
   collapsed?: boolean
   expand?: () => void
+  foldedDevices?: ReadonlySet<string>
+  expandedClusters?: ReadonlySet<string>
+  onToggleDevice?: (id: string) => void
+  onToggleCluster?: (id: string) => void
 }) {
   const query = search.trim().toLocaleLowerCase()
   if (!remote.api?.currentUser || remote.api.hasLegacyCredential) return null
@@ -69,26 +76,30 @@ export function RemoteResourceTree({ remote, selected, open, drag, search = '', 
           </button>
         )
       ) : device.type === 'ssh' ? (
-        <SshBranch key={device.id} remote={remote} device={device} selected={selected} open={open} drag={drag} search={query} />
+        <SshBranch key={device.id} remote={remote} device={device} selected={selected} open={open} drag={drag} search={query}
+          expansion={onToggleDevice ? { expanded: !foldedDevices?.has(device.id), toggle: () => onToggleDevice(device.id) } : undefined} />
       ) : (
-        <ClusterBranch key={device.id} remote={remote} device={device} selected={selected} search={query} open={open} drag={drag} />
+        <ClusterBranch key={device.id} remote={remote} device={device} selected={selected} search={query} open={open} drag={drag}
+          expansion={onToggleCluster ? { expanded: Boolean(expandedClusters?.has(device.id)), toggle: () => onToggleCluster(device.id) } : undefined} />
       ))}
     </div>
   )
 }
 
-function SshBranch({ remote, device, selected, open, drag, search }: {
+function SshBranch({ remote, device, selected, open, drag, search, expansion }: {
   remote: RemoteWorkspace
   device: DeviceProfile
   selected?: Resource
   open: RemoteOpen
   drag?: RemoteDrag
   search: string
+  expansion?: RemoteBranchExpansion
 }) {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const isExpanded = Boolean(search) || expanded
+  // Revealing a newly opened terminal or an error must not edit the saved folds.
+  const isExpanded = Boolean(search) || (expanded ?? expansion?.expanded ?? true)
   const sessions = remote.sessions.filter(
     session =>
       session.deviceId === device.id &&
@@ -103,11 +114,10 @@ function SshBranch({ remote, device, selected, open, drag, search }: {
     try {
       const session = await remote.start(device, 'ssh')
       open({ kind: 'terminal', sessionId: session.id }, 'tab')
-      setExpanded(true)
     } catch (caught) {
       setError(errorMessage(caught))
-      setExpanded(true)
     } finally {
+      setExpanded(expansion?.expanded ? undefined : true)
       setBusy(false)
     }
   }
@@ -121,7 +131,13 @@ function SshBranch({ remote, device, selected, open, drag, search }: {
       expandable
       expanded={isExpanded}
       expandToggleDisabled={Boolean(search)}
-      onToggle={() => setExpanded(value => !value)}
+      onToggle={() => {
+        if (!expansion) setExpanded(!isExpanded)
+        else {
+          setExpanded(undefined)
+          if (expansion.expanded === isExpanded) expansion.toggle()
+        }
+      }}
       actions={
         <>
           <Button variant="quiet" className="icon-button" aria-label={`${device.name} 新建终端`} disabled={busy} onClick={() => void start()}>

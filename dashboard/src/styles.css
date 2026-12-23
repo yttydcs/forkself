@@ -346,7 +346,7 @@
 .auth-tabs button:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent) }
 .auth-tabs button.is-active { background: var(--surface); color: var(--foreground); box-shadow: var(--shadow-xs) }
 .auth-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0 }
-.auth-form label,
+.auth-form label:not(.form-toggle),
 .auth-advanced-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-size: 13px; font-weight: 500; min-width: 0 }
 .auth-form input,
 .auth-advanced-form input {
@@ -417,6 +417,8 @@
   color: var(--muted-foreground);
 }
 .auth-context-note svg { flex-shrink: 0; margin-top: 2px; color: var(--foreground) }
+.auth-remember { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px }
+.auth-remember > span { font-size: 12px; color: var(--muted-foreground) }
 .auth-actions { display: flex; justify-content: flex-end; padding-top: 4px }
 .auth-actions .button { width: 100%; min-height: 38px; border-radius: var(--radius-md, 8px) }
 .auth-advanced {
@@ -700,29 +702,59 @@
   gap: 4px;
   flex-shrink: 0;
 }
-.workspace-tabs > [role=tablist] { display: flex; gap: 3px; min-width: 0; flex: 0 1 auto; overflow-x: auto; overflow-y: hidden; align-self: stretch }
+.workspace-tabs > [role=tablist] { position: relative; display: flex; gap: 3px; min-width: 0; flex: 0 1 auto; overflow-x: auto; overflow-y: hidden; align-self: stretch }
 .workspace-tabs > [role=tablist]::-webkit-scrollbar { height: 6px }
 .workspace-tabs > [role=tablist]::-webkit-scrollbar-thumb { border-width: 1.5px }
 .workspace-tab {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 112px;
   max-width: 210px;
   border: 1px solid transparent;
   border-bottom: 0;
-  border-radius: 7px 7px 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   padding: 0 5px 0 2px;
   flex-shrink: 0;
   color: var(--muted-foreground);
-  transition: background 120ms, color 120ms;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
-.workspace-tab:hover:not(.tab-active) { background: color-mix(in oklab, var(--surface) 45%, transparent); color: var(--foreground) }
+.workspace-tab:not(.tab-active):not(.is-renaming):not(.is-moving):not(.is-drag-source):not(:hover):not(:last-child)::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: color-mix(in oklab, var(--border-strong) 55%, transparent);
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+.workspace-tab:has(+ .tab-active)::after,
+.workspace-tab:has(+ .workspace-tab:hover)::after,
+.workspace-tab:has(+ .workspace-tab.is-renaming)::after,
+.workspace-tab:has(+ .workspace-tab.tab-drop-before)::after,
+.workspace-tabs.is-reordering .workspace-tab::after,
+.workspace-tabs.is-dragging-tab .workspace-tab::after { opacity: 0 }
+.workspace-tab:hover:not(.tab-active):not(.is-moving):not(.is-drag-source) {
+  background: color-mix(in oklab, var(--surface) 58%, transparent);
+  color: var(--foreground);
+}
 .workspace-tab.tab-active {
   background: var(--surface);
   border-color: var(--border);
   color: var(--foreground);
   margin-bottom: -1px;
   padding-bottom: 1px;
+  box-shadow: 0 -1px 2px oklch(0 0 0 / 0.03);
+}
+.dark .workspace-tab.tab-active {
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.05);
+}
+.workspace-tab.is-renaming {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--foreground);
 }
 .workspace-tab > [role=tab] {
   min-width: 0;
@@ -731,15 +763,104 @@
   overflow: hidden;
   text-overflow: ellipsis;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   text-align: left;
   font-size: 12.5px;
   font-weight: 500;
   padding: 6px 6px 6px 10px;
+  transition: opacity 140ms ease;
+}
+.workspace-tab > [role=tab]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 52%, var(--border-strong));
+}
+.workspace-tab > [role=tab]:active,
+.workspace-tabs:is(.is-dragging-tab, .is-reordering, .is-settling) .workspace-tab > [role=tab]:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 .workspace-tab.tab-active > [role=tab] { font-weight: 600 }
-.workspace-tab :is(.tab-lock, .tab-close) { flex-shrink: 0; width: 22px; height: 22px; min-height: 22px; padding: 0; opacity: 0.45; border-radius: 4px }
+.workspace-tab > [role=tab][draggable=false] { visibility: hidden }
+.workspace-tab-name {
+  position: absolute;
+  left: 5px;
+  right: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in oklab, var(--accent) 44%, var(--border-strong));
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 12%, transparent);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.workspace-tab.tab-active .workspace-tab-name {
+  font-weight: 600;
+  transform: translateY(calc(-50% - 0.5px));
+}
+.workspace-tab-name::placeholder {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: 12px;
+}
+/* Keep the drop target stationary as the tabs move beneath the pointer. */
+.workspace-tabs.is-reordering .workspace-tab {
+  pointer-events: none;
+  will-change: transform;
+  z-index: 1;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease;
+}
+.workspace-tabs.is-settling .workspace-tab {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease;
+}
+/* Only hide the source while the native image is present, not while confirming the drop. */
+.workspace-tabs.is-dragging-tab .workspace-tab.is-drag-source {
+  opacity: 0;
+  transition: none;
+}
+.workspace-tab.workspace-tab-drag-image,
+.dark .workspace-tab.tab-active.workspace-tab-drag-image {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  margin: 0;
+  padding-bottom: 0;
+  pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  color: var(--foreground);
+  box-shadow: none;
+  opacity: 1;
+  transition: none;
+}
+.workspace-tab-drag-image::before,
+.workspace-tab-drag-image::after { display: none }
+.workspace-tab-drag-image > [role=tab] {
+  opacity: 1;
+  outline: none;
+  box-shadow: none;
+}
+.workspace-tab :is(.tab-lock, .tab-close) {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  opacity: 0.42;
+  border-radius: var(--radius-xs);
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
 .workspace-tab .tab-lock[aria-pressed=true] { opacity: 1; color: var(--foreground) }
+.workspace-tab.is-renaming .tab-lock { visibility: hidden }
 @media (hover: hover) and (pointer: fine) {
   .workspace-tab:not(:hover):not(:focus-within) .tab-lock[aria-pressed=false] { opacity: 0; pointer-events: none }
 }
@@ -748,8 +869,22 @@
 .workspace-tab:hover .tab-close,
 .workspace-tab:focus-within .tab-close,
 .workspace-tab.tab-active .tab-close { opacity: 0.85 }
+.workspace-tab.is-renaming .tab-close { opacity: 0.35 }
+.workspace-tab.is-renaming .tab-close:hover { opacity: 0.9 }
 .workspace-tab :is(.tab-lock, .tab-close):hover { opacity: 1; background: var(--secondary) }
-.workspace-tab.tab-drop-before { box-shadow: inset 2px 0 0 var(--foreground) }
+.workspace-tab.tab-drop-before::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 14%, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
 .workspace-add { align-self: center; width: 28px; min-height: 28px; height: 28px }
 .workspace-move-mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px; font-size: 12px; color: var(--muted-foreground); background: var(--surface-subtle) }
 .account-scope-content:not([hidden]) { display: contents }
@@ -767,20 +902,29 @@
   align-self: center;
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
+  height: 26px;
+  padding: 0 10px;
   border: 1px dashed var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   color: var(--muted-foreground);
-  background: var(--surface-subtle);
+  background: color-mix(in oklab, var(--surface) 70%, transparent);
   white-space: nowrap;
   flex-shrink: 0;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  animation: workspace-tab-dropzone-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .workspace-tab-dropzone.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--accent) 46%, var(--border-strong));
+  background: color-mix(in oklab, var(--accent) 9%, var(--surface));
   color: var(--foreground);
   font-weight: 600;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 10%, transparent);
+}
+@keyframes workspace-tab-dropzone-in {
+  from { opacity: 0; transform: scale(0.96) }
+  to { opacity: 1; transform: scale(1) }
 }
 
 /* Canvas & split panes */
@@ -1893,18 +2037,18 @@
 }
 
 /* Carbon Composer */
-.composer-wrap {
-  flex-shrink: 0;
+.composer-wrap, .session-questions {
   width: 100%;
   min-width: 0;
   max-width: calc(var(--reading-max) + 48px);
   margin: 0 auto;
-  padding: 6px 24px 12px;
-  max-height: 52%;
+  padding-inline: 24px;
   overflow: auto;
   background: var(--surface);
 }
-.workspace-pane-split .composer-wrap { padding: 6px 16px 10px }
+.composer-wrap { flex-shrink: 0; padding-block: 6px 12px; max-height: 52% }
+.workspace-pane-split :is(.composer-wrap, .session-questions) { padding-inline: 16px }
+.workspace-pane-split .composer-wrap { padding-bottom: 10px }
 .workspace-pane-split .new-chat-page { padding: 14px 16px 24px }
 .composer-shell {
   position: relative;
@@ -4322,6 +4466,7 @@
 .split-vertical .remote-pane-header,
 .split-vertical .workspace-pane-header { height: 36px; min-height: 36px; padding: 0 10px; gap: 6px }
 .split-vertical .composer-wrap { padding: 4px 12px 8px }
+.split-vertical .session-questions { padding-inline: 12px }
 .split-vertical .composer-bottom { padding: 3px 8px 6px }
 .split-vertical .conversation-scroll { padding: 10px 12px }
 
@@ -4395,6 +4540,7 @@
   .message-meta time { font-size: 11px; margin-left: auto }
   .tool-event, .event-notice, .account-failover-notice, .diagnostic-card, .delegation-card { margin-left: 0; max-width: 100% }
   .composer-wrap { padding: 6px 12px 10px }
+  .session-questions { padding-inline: 12px }
   .composer textarea, .composer-input, .composer-highlight-backdrop { font-size: 16px }
   .auth-form input, .auth-advanced-form input { font-size: 16px }
   .latest-button { right: 12px; bottom: 152px }
@@ -4434,6 +4580,7 @@
   .workspace-tabs { height: 48px; min-height: 48px }
   .workspace-tab { min-width: 144px; padding-right: 0 }
   .workspace-tab > [role=tab] { min-height: 40px }
+  .workspace-tab-name { left: 4px; right: 42px; height: 34px; font-size: 16px }
   .workspace-tab :is(.tab-lock, .tab-close) { width: 40px; min-width: 40px; height: 40px; min-height: 40px }
   .action-menu-item, .mobile-pane-picker select { min-height: 40px }
   .native-id { min-width: 40px; min-height: 40px }

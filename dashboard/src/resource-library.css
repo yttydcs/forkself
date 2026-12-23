@@ -9,8 +9,7 @@
 .resource-detail-heading h2 { font-size: 22px; font-weight: 500; margin: 0 0 7px; overflow-wrap: anywhere }
 .resource-detail-heading p, .resource-provenance { color: var(--muted-foreground); font-size: 12px; margin: 0 0 14px; overflow-wrap: anywhere }
 .resource-detail-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; max-width: 100% }
-.asset-image-preview { margin-top: 28px; display: grid; place-items: center; min-height: 180px; background: var(--surface-subtle); border-radius: 12px; padding: 20px }
-.asset-image-preview img { max-width: 100%; max-height: 65vh; object-fit: contain }
+.asset-image-preview { display: flex; min-width: 0; height: 65dvh; min-height: 240px; margin-top: 20px; padding: 8px; background: var(--surface-subtle); border-radius: 12px }
 .asset-file-preview { display: grid; justify-items: center; gap: 12px; padding: 10vh 20px; color: var(--muted-foreground); font-size: 12px }
 .configuration-tree-navigation { display: grid; gap: 8px; padding-top: 6px; min-width: 0 }
 .context-drawer .configuration-tree-navigation { padding-top: 0 }

@@ -39,7 +39,7 @@ export function AppDangerConfirmDialogs({
       <ConfirmDialog
         open={Boolean(deleteAgentTarget)}
         title={deleteAgentTarget ? `移除分身「${deleteAgentTarget.name}」？` : '移除分身？'}
-        description="移除前请先关闭分身当前的对话，并将它负责的 Case 改派或结案。移除后，发给这个分身的消息将停止投递。"
+        description="移除前请先关闭分身当前的对话，并改派或完成它负责的 Case。移除后，发给这个分身的消息将停止投递。"
         confirmLabel="确认移除"
         busyLabel="移除中…"
         variant="danger"

@@ -587,6 +587,17 @@ export function useSessionActions({
     [api, authPhase],
   )
 
+  const renameSession = useCallback(
+    async (session: Session, title: string) => {
+      const signal = identityAbortRef.current.signal
+      const updated = await api.renameSession(session.id, title, signal)
+      if (signal.aborted) return
+      updatePlatformSession(updated)
+      setOptimisticSessions(current => session.id in current ? { ...current, [session.id]: updated } : current)
+    },
+    [api, identityAbortRef, updatePlatformSession],
+  )
+
   const unarchiveSession = useCallback(
     async (session: Session) => {
       const ok = await runSession(session.id, async () => {
@@ -861,7 +872,7 @@ export function useSessionActions({
     bumpPaneRevision, revokeBlobUrlIfUnused, cleanupRemovedPanes,
     handleShareExpired, sessionModelRevision, selectedSessionModel, canControlSession,
     reopenConversation, startFromPane, resumeOnlyFromPane, loadChildEvents,
-    archiveSession, unarchiveSession,
+    renameSession, archiveSession, unarchiveSession,
     handleConfirmDeleteSession, handleConfirmPurgeArchivedSessions,
     toggleSessionAutoApprove, handoffConversation,
     resetSessionActionState,

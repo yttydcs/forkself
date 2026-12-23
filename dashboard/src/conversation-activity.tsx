@@ -31,14 +31,27 @@ export function conversationActivity(session: Session, events: readonly SessionE
   // completed older transcript is not evidence that this new turn has ended.
   const awaitingTurn = lastStatus && finalStates.has(String(lastStatus.data?.status)) && lastStatus.sequence > (events[turn]?.sequence ?? 0)
   const startEvent = awaitingTurn ? undefined : events[turn >= 0 ? turn : running]
-  const key = `${session.id}:${!historyReady ? 'sync' : busy && session.status === 'idle' ? 'submission' : awaitingTurn ? 'awaiting-turn' : startEvent?.eventId ?? 'opening'}`
-  const startedAt = !historyReady || busy && session.status === 'idle' ? undefined : timestamp(startEvent?.createdAt) ?? (session.status === 'opening' ? timestamp(session.createdAt) : undefined)
-  const base = { key, startedAt, animated: true }
+  const preparing = session.status === 'opening' || starting
+  let stage = startEvent?.eventId ?? 'awaiting-turn'
+  let startedAt = timestamp(startEvent?.createdAt)
+  if (!historyReady) {
+    stage = 'sync'
+    startedAt = undefined
+  } else if (preparing) {
+    // A resumed session retains its creation time and previous transcript.
+    // Keep the first opening snapshot stable as history and heartbeats arrive.
+    stage = 'preparing'
+    startedAt = session.status === 'opening' ? timestamp(session.updatedAt) : undefined
+  } else if (busy && session.status === 'idle') {
+    stage = 'submission'
+    startedAt = undefined
+  }
+  const base = { key: `${session.id}:${stage}`, startedAt, animated: true }
   if (eventError) return { ...base, phase: 'paused', label: '消息同步中断', animated: false }
   if (!online || session.status === 'disconnected') return { ...base, phase: 'paused', label: '机器连接中断', animated: false }
   if (!historyReady) return { ...base, phase: 'waiting', label: '正在同步消息' }
   if (session.status === 'waiting_permission') return { ...base, phase: 'permission', label: '等待审批', animated: false }
-  if (session.status === 'opening' || starting) return { ...base, phase: 'opening', label: '正在准备' }
+  if (preparing) return { ...base, phase: 'opening', label: '正在准备' }
 
   const pending = new Map<string, { phase: 'reasoning' | 'tool'; sequence: number; detail?: string }>()
   let output = -1, finishedOutput = -1, lastTool = -1, failure = -1

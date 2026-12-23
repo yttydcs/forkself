@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Pause, Play, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react'
-import { boardCaseStatusLabels } from './case-board-contract'
+import { boardCaseStatusLabels, isFinished } from './case-board-contract'
 import type { BoardCase, BoardDetail } from './case-board-contract'
 import type { Session } from './types'
 import { ActionMenu, Button, Modal, Notice, time } from './ui'
@@ -142,7 +142,8 @@ export function CaseTasks({ detail, sessions, canEdit, edit, openSession, refres
   const [panel, setPanel] = useState<{ kind: 'info' } | { kind: 'task'; id: string; submissionId?: string }>()
   const task = panel?.kind === 'task' ? tasks.find(t => t.id === panel.id) : undefined
   const canWork = canEdit && item.status !== 'paused'
-  const completed = item.status === 'succeeded'
+  const finished = isFinished(item)
+  const initialView = finished ? 'timeline' : 'board'
   // A repair can remain done even after its parent is canceled. It cannot be the sole result.
   const completion = tasks.some(task => task.state !== 'done' && task.state !== 'canceled') ? 'pending'
     : tasks.some(task => task.state === 'done' && !task.originReviewId) ? 'ready' : 'missing'
@@ -156,7 +157,7 @@ export function CaseTasks({ detail, sessions, canEdit, edit, openSession, refres
     { id: 'configure', label: '优先级与并发', icon: <SlidersHorizontal size={14} />, onSelect: () => edit({ kind: 'configure', item }) },
     { id: 'create', label: '新建子 Case', icon: <Plus size={14} />, onSelect: () => edit({ kind: 'create', parentId: item.id }) },
     ...(!showTitle ? [{ id: 'toggle', label: item.status === 'paused' ? '恢复' : '暂停', dividerBefore: true, onSelect: () => toggle(item) }] : []),
-    { id: 'finalize', label: '结案', dividerBefore: showTitle, disabled: !canWork || completion !== 'ready', onSelect: () => edit({ kind: 'finalize', item }) },
+    { id: 'finalize', label: '完成 Case', dividerBefore: showTitle, disabled: !canWork || completion !== 'ready', onSelect: () => edit({ kind: 'finalize', item }) },
     { id: 'cancel', label: '取消 Case', danger: true, onSelect: () => edit({ kind: 'cancel', item }) },
   )
   const props: DetailProps = { detail, sessions, canEdit, edit: next => { setPanel(undefined); edit(next) },
@@ -176,12 +177,12 @@ export function CaseTasks({ detail, sessions, canEdit, edit, openSession, refres
         </div>
       </div>
       <CaseSummary detail={detail} completion={completion} sessions={sessions} ownerName={ownerName} openSession={openSession} openTask={openTask}
-        queueReason={queueReason} compact={!showTitle && !completed} />
+        queueReason={queueReason} compact={!showTitle && !finished} />
     </header>
-    {completed && <CaseDelivery detail={detail} sessions={sessions} openTask={openTask} />}
-    <WorkCaseMap key={completed ? 'delivered' : 'work'} detail={detail} sessions={sessions} onOpenSession={openSession}
+    {item.status === 'succeeded' && <CaseDelivery detail={detail} sessions={sessions} openTask={openTask} />}
+    <WorkCaseMap key={initialView} initialView={initialView} detail={detail} sessions={sessions} onOpenSession={openSession}
       onOpenTask={openTask} decisions={decisions} onCreate={!showTitle && canWork ? create : undefined}
-      timeline={completed && <CaseTimeline detail={detail} sessions={sessions} ownerName={ownerName} openTask={openTask} openInfo={openInfo} />} />
+      timeline={<CaseTimeline detail={detail} sessions={sessions} ownerName={ownerName} openTask={openTask} openInfo={openInfo} />} />
     {panel && <Modal key={task?.id} className="cb-drawer" title={panel.kind === 'info' ? 'Case 详情' : '任务详情'} dismissOnBackdrop close={() => setPanel(undefined)}>
       <div className="dialog-body cb-inspect">
         {panel.kind === 'info' ? <CaseInfo {...props} /> : task ? <TaskInfo {...props} task={task}

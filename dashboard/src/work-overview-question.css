@@ -10,18 +10,30 @@
 }
 .work-question-icon { flex: none; color: var(--muted-foreground) }
 .work-question-copy { display: grid; gap: var(--space-1); flex: 1; min-width: 0 }
-.work-question-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.work-question-copy span { font-size: var(--text-sm); color: var(--muted-foreground) }
+.work-question-copy > :is(span,strong) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.work-question-copy > span { font-size: var(--text-sm); color: var(--muted-foreground) }
 .work-question-copy strong { font-size: var(--text-base); font-weight: 600 }
 .work-question-form { overflow-wrap: anywhere }
 .work-question-form p { white-space: pre-wrap }
-.work-question-list button {
-  display: grid; width: 100%; text-align: left; gap: var(--space-1); padding: var(--space-3);
-  border: 0; border-radius: var(--radius); background: transparent; overflow-wrap: anywhere;
+.work-question-list > article { display: grid; gap: 2px; padding-block: 0 10px; border-bottom: 1px solid var(--border) }
+.work-question-list > article:last-child { border: 0; padding-bottom: 0 }
+.work-question-list > article > button {
+  display: flex; width: 100%; text-align: left; gap: 16px; padding: 6px 8px;
+  justify-content: space-between; white-space: normal; align-items: center; font-size: 12px;
 }
-.work-question-list button:hover { background: var(--surface-subtle) }
-.work-question-list span { font-size: var(--text-sm); color: var(--muted-foreground) }
+.work-question-list > article > button > span { display: grid; gap: 3px; min-width: 0; flex: 1; overflow-wrap: anywhere }
+.work-question-list strong { color: var(--foreground); font-weight: 600; font-size: 14px }
+.work-question-list small { color: var(--muted-foreground); font-weight: 400; font-size: 12px }
+.work-question-list .question-time { margin-inline: 8px }
+.question-time { color: var(--muted-foreground); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere }
+.question-time summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; font-variant-numeric: tabular-nums }
+.question-time summary::-webkit-details-marker { display: none }
+.question-time summary:hover { color: var(--foreground) }
+.question-time[open] summary svg { transform: rotate(180deg) }
+.question-time > div { display: grid; gap: 4px; margin-top: 6px; padding: 8px 10px; background: var(--surface-subtle); border-radius: 8px }
+.question-time p { margin: 0; white-space: pre-wrap; color: var(--foreground) }
 @media (max-width: 767px) {
-  .work-question { padding: var(--space-4); gap: var(--space-2) }
+  .work-question { padding: var(--space-4); gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end }
+  .work-question-copy { flex-basis: 100% }
   .work-question-icon { display: none }
 }

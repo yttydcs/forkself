@@ -5,12 +5,14 @@ import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import { canCreateProjectSession, canManageProject, encodeFileToBase64 } from './composer-helpers'
 import { FormField } from './form-controls'
+import { ImageViewer } from './image-viewer'
 import type { Asset, LibraryLimits } from './resource-contract'
 import { SelectControl } from './select-control'
 import { useToast } from './toast'
 import type { Project, Session, SessionEvent } from './types'
 import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, time, Tooltip } from './ui'
 import { errorMessage } from './use-platform'
+import './resource-library.css'
 
 export type InformationFilesPanelProps = {
   api: PlatformApi
@@ -510,7 +512,7 @@ export function InformationFilesPanel({
                 <p className="rail-hint" role="status">正在加载预览…</p>
               ) : preview ? (
                 <div className="asset-image-preview">
-                  <img src={preview} alt={selected.name} />
+                  <ImageViewer src={preview} alt={selected.name} />
                 </div>
               ) : (
                 <div className="asset-file-preview">

@@ -3,13 +3,17 @@ import type { Session } from './types'
 import { ConfirmDialog } from './ui'
 import { errorMessage } from './use-platform'
 
-export function ResidentManagementDialog({ session, changed, onSubmit, onClose }: {
+export function ResidentManagementDialog({ session, current, ownerId, onSubmit, onClose }: {
   session: Session
-  changed: boolean
+  current?: Session
+  ownerId?: string
   onSubmit: (sessionId: string, enabled: boolean) => Promise<void>
   onClose: () => void
 }) {
   const enabled = !session.residentManagement
+  const changed = !current || current.id !== session.id || current.ownerId !== ownerId ||
+    current.residentAgentId !== session.residentAgentId ||
+    Boolean(current.residentManagement) !== Boolean(session.residentManagement)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const child = Boolean(session.parentSessionId || session.delegationDepth)

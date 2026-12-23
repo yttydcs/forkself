@@ -19,9 +19,9 @@ const target = { kind: 'Deployment', namespace: 'uat', name: 'api', uid: 'uid', 
 const kube: Resource = { kind: 'kubernetes', deviceId: 'device_1', namespace: target.namespace, target }
 
 describe('workspace layout snapshots', () => {
-  it('validates locks and merges them independently of splits and remote closes', () => {
+  it('validates locks and merges them independently of aliases, splits and remote closes', () => {
     const locked = { ...a, locked: true }
-    const edited = { ...a, root: split(25, a.root!, pane(26)) }
+    const edited = { ...a, alias: '排查', root: split(25, a.root!, pane(26)) }
     const both = { ...edited, locked: true }
     for (const [base, change, other, merged] of [[a, locked, edited, both], [locked, a, both, edited]]) {
       expect(rebaseWorkspace(workspace(base), workspace(change), workspace(other))).toStrictEqual(workspace(merged))
@@ -41,6 +41,72 @@ describe('workspace layout snapshots', () => {
       expect(() => parseLayoutSnapshot({ revision: 1, layout: { activeTabId: a.id, tabs } })).toThrow()
       expect(() => applyLayoutDelta(snapshot(a), { ...delta, tabs })).toThrow()
     }
+  })
+
+  it('validates tab aliases in snapshots and deltas and keeps pane identity across a rename', () => {
+    const alias = '🍋'.repeat(100)
+    const renamed = { ...a, alias }
+    const base = snapshot(a, b)
+    expect(layoutPatch(base, workspace(renamed, b))).toEqual({ revision: 1, tabs: [renamed] })
+    const delta = { revision: 2, order: [a.id, b.id], activeTabId: a.id, tabs: [structuredClone(renamed)] }
+    const applied = applyLayoutDelta(base, delta)
+    expect(applied.layout?.tabs[0].alias).toBe(alias)
+    expect(applied.layout?.tabs[0].root).toBe(a.root)
+    expect(applied.layout?.tabs[1]).toBe(b)
+    expect(layoutPatch(applied, workspace(a, b))).toEqual({ revision: 2, tabs: [a] })
+    for (const name of [null, false, 123, [], {}, '', ' ', ' a', 'b ', 'a\nb', 'a\u0085b', 'a\u2028b', '\ud800', alias + 'x']) {
+      const bad = { ...a, alias: name }
+      expect(() => parseLayoutSnapshot({ revision: 1, layout: { ...base.layout, tabs: [bad] } })).toThrow()
+      expect(() => applyLayoutDelta(base, { ...delta, tabs: [bad] })).toThrow()
+    }
+  })
+
+  it('merges a rename or reset with another device’s split, and never reopens a remotely closed tab', () => {
+    const named = { ...a, alias: '对比' }
+    const divided = { ...a, root: split(25, a.root!, pane(26)) }
+    const both = { ...divided, alias: '对比' }
+    for (const [base, edited, other, merged] of [[a, named, divided, both], [named, a, both, divided]]) {
+      expect(rebaseWorkspace(workspace(base), workspace(edited), workspace(other))).toEqual(workspace(merged))
+      expect(rebaseWorkspace(workspace(base), workspace(other), workspace(edited))).toEqual(workspace(merged))
+    }
+    expect(rebaseWorkspace(workspace(a, b), workspace(named, b), workspace(b))).toEqual(workspace(b))
+  })
+
+  it('sends only sidebar changes, retaining references and omitting credentials or transient UI state', () => {
+    const initial = snapshot(a, b)
+    const sidebar = {
+      width: 310, collapsed: false, filters: { projects: true, machines: true, archived: false },
+      foldedProjects: ['proj-1'], expandedClusters: ['k8s'], collapsedActiveParents: [['project:p', '']] as [string, string][],
+    }
+    const changed = { ...initial.layout, sidebar }
+    expect(layoutPatch(initial, changed)).toEqual({ revision: 1, sidebar })
+    const applied = applyLayoutDelta(initial, { revision: 2, order: [a.id, b.id], activeTabId: a.id, tabs: [], sidebar })
+    expect(applied.layout?.tabs).toBe(initial.layout.tabs)
+    expect(applied.layout?.sidebar).toEqual(sidebar)
+    expect(layoutPatch(applied, structuredClone(changed))).toBeNull()
+    const later = applyLayoutDelta(applied, { revision: 3, order: [b.id, a.id], activeTabId: b.id, tabs: [] })
+    expect(later.layout?.sidebar).toBe(applied.layout?.sidebar)
+    for (const invalid of [
+      null, { width: 421 }, { width: 219 }, { width: 312.5 }, { collapsed: 0 }, { search: 'sensitive' },
+      { filters: { ...sidebar.filters, token: 'secret' } }, { filters: { projects: true } },
+      { foldedProjects: ['a', 'a'] }, { foldedProjects: ['a b'] }, { foldedDevices: ['字'.repeat(342)] },
+      { expandedClusters: [''] }, { collapsedActiveParents: [['one']] }, { collapsedActiveParents: [['a', ''], ['a', 'b']] },
+      { foldedMachines: Array.from({ length: 4097 }, (_, i) => String(i)) },
+      { foldedAgents: Array.from({ length: 300 }, (_, i) => 'x'.repeat(1000) + i) },
+    ]) {
+      expect(() => parseLayoutSnapshot({ revision: 1, layout: { ...initial.layout, sidebar: invalid } })).toThrow()
+    }
+  })
+
+  it('merges independent tree toggles and filter changes across devices', () => {
+    const base = { ...workspace(a), sidebar: {
+      width: 310, foldedMachines: ['off'], filters: { projects: true, machines: false, archived: false },
+    } }
+    const local = { ...base, sidebar: { ...base.sidebar, foldedMachines: ['local'], filters: { ...base.sidebar.filters, machines: true } } }
+    const remote = { ...base, sidebar: { ...base.sidebar, width: 320, foldedMachines: ['off', 'remote'], filters: { ...base.sidebar.filters, archived: true } } }
+    const merged = rebaseWorkspace(base, local, remote)
+    expect(merged.sidebar).toEqual({ width: 320, foldedMachines: ['remote', 'local'], filters: { projects: true, machines: true, archived: true } })
+    expect(merged.tabs).toBe(local.tabs)
   })
 
   it('retains every supported view, optional context, empty tabs and split focus', () => {

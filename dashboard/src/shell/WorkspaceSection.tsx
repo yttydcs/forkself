@@ -14,9 +14,10 @@ import {
   movePaneToPane,
   panesOf,
   remoteResourceKey,
+  renameWorkspaceTab,
+  setWorkspaceTabLocked,
   reorderTabs,
   resizeSplit,
-  setWorkspaceTabLocked,
   WORKSPACE_PANE_LIMIT_MESSAGE,
   WORKSPACE_TAB_LIMIT_MESSAGE,
 } from '@/workspace-state'
@@ -163,6 +164,10 @@ export const WorkspaceSection = memo(function WorkspaceSection({
     (tabId: string) => setWorkspace((current) => activateTab(current, tabId)),
     [setWorkspace],
   )
+  const handleRenameTab = useCallback(
+    (tabId: string, alias: string) => setWorkspace((current) => renameWorkspaceTab(current, tabId, alias)),
+    [setWorkspace],
+  )
   const handleLockTab = useCallback(
     (tabId: string, locked: boolean) => setWorkspace((current) => setWorkspaceTabLocked(current, tabId, locked)),
     [setWorkspace],
@@ -214,7 +219,9 @@ export const WorkspaceSection = memo(function WorkspaceSection({
       </div>
       <main id="workspace-content" tabIndex={-1} className="workspace-main" aria-label="工作区">
         <WorkspaceTabBar
+          key={paneContext.identityKey}
           workspace={workspace}
+          composers={paneContext.newComposeByPane}
           activeTabId={activeTabId}
           activeDrag={activeDrag}
           tabDropIndex={tabDropIndex}
@@ -223,6 +230,7 @@ export const WorkspaceSection = memo(function WorkspaceSection({
           remoteViewList={remoteViewList}
           onOpenMobileRail={onOpenMobileRail}
           onActivateTab={handleActivateTab}
+          onRenameTab={handleRenameTab}
           onLockTab={handleLockTab}
           onReorderTabs={handleReorderTabs}
           onRequestLayoutClose={onRequestLayoutClose}

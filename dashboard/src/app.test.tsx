@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import { workspaceFilterKey } from './use-workspace-filters'
-import { createWorkspaceState, focusPane, openResource } from './workspace-state'
+import { createWorkspaceState, focusPane, openResource, renameWorkspaceTab } from './workspace-state'
 import type { LayoutSnapshot } from './workspace-layout'
 import { publishKernelHintBatch } from './kernel-hints'
 import { ApiError, ConversationStartError, PlatformApi } from './api'
@@ -100,6 +100,7 @@ function setup(options: {
     if (url.pathname.endsWith('/auth/me')) return authed ? response({ user: { id: 'user-1', email: 'owner@example.com', name: 'Owner' }, csrfToken: 'csrf-1' }) : response({ error: { code: 'UNAUTHORIZED', message: '未登录' } }, 401)
     if (url.pathname.endsWith('/auth/login')) { authed = true; return response({ user: { id: 'user-1', email: 'owner@example.com', name: 'Owner' }, csrfToken: 'csrf-2' }) }
     if (url.pathname.endsWith('/auth/logout')) { authed = false; return response({ ok: true }) }
+    if (url.pathname.endsWith('/auth/sessions')) return response({ sessions: [{ id: 'browser_1', current: true, deviceName: 'Chrome · Windows', rememberMe: true, createdAt: project.createdAt, lastActiveAt: project.updatedAt, expiresAt: '2027-01-01T00:00:00Z' }] })
     if (url.pathname.endsWith('/projects')) return response({ projects: options.projects ?? [project] })
     if (url.pathname.endsWith(`/projects/${project.id}`)) return response({ project, members: [], locations: [
       { id: 'first-binding', projectId: project.id, machineId: machine.id, cwd: machine.roots[0], createdAt: project.createdAt },
@@ -150,12 +151,74 @@ async function waitForWorkspace() {
 }
 
 describe('live conversation-first workspace', () => {
+  const sidebar = { filters: { projects: true, machines: true, archived: false } }
+
+  it('keeps the login form hidden after a failed startup probe and reconnects on network recovery', async () => {
+    vi.spyOn(PlatformApi.prototype, 'me').mockRejectedValueOnce(new ApiError('服务不可达', 502, 'BAD_GATEWAY'))
+    setup()
+    await screen.findByRole('main', { name: '正在重新连接' })
+    expect(screen.queryByRole('button', { name: '登录' })).toBeNull()
+    expect(screen.getByRole('button', { name: '重新检查服务' })).toBeTruthy()
+    fireEvent(window, new Event('online'))
+    await waitForWorkspace()
+    expect(screen.queryByRole('main', { name: '正在重新连接' })).toBeNull()
+  })
+
+  it('keeps private edits hidden during a failed check and restores them when the same account returns', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const fetcher = setup()
+    await waitForWorkspace()
+    const draft = screen.getByLabelText('新对话消息') as HTMLTextAreaElement
+    fireEvent.change(draft, { target: { value: '断线前的草稿' } })
+    const original = fetcher.getMockImplementation()!
+    let offline = true
+    fetcher.mockImplementation((input, init) => offline && input.endsWith('/auth/me')
+      ? Promise.resolve(response({}, 502)) : original(input, init))
+    fireEvent.focus(window)
+    await screen.findByRole('main', { name: '确认当前登录' })
+    expect(document.querySelector('.account-scope-content')?.hasAttribute('hidden')).toBe(true)
+    offline = false
+    await waitFor(() => expect(screen.queryByRole('main', { name: '确认当前登录' })).toBeNull(), { timeout: 4000 })
+    expect((screen.getByLabelText('新对话消息') as HTMLTextAreaElement).value).toBe('断线前的草稿')
+  })
+
+  it('migrates scoped local preferences only when the account layout has no sidebar', async () => {
+    const fetcher = setup({ layout: { revision: 6, layout: createWorkspaceState() } })
+    const writes = () => fetcher.mock.calls.filter(([url, init]) => url.endsWith('/workspace-layout') && init?.method === 'POST')
+    await waitForWorkspace()
+    await waitFor(() => expect(writes()).toHaveLength(1))
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/workspace-layout?sidebar=1'))).toBe(true)
+    expect(JSON.parse(String(writes()[0][1]?.body))).toEqual({ revision: 6, sidebar: { ...sidebar, width: 280 } })
+  })
+
+  it.each(['', '独立标签'])('renames the session in the sidebar and respects the tab alias "%s"', async (alias) => {
+    const initial = openResource(createWorkspaceState(), { kind: 'session', sessionId: session.id })
+    const layout = alias ? renameWorkspaceTab(initial, initial.tabs[0].id, alias) : initial
+    const fetcher = setup({ layout: { revision: 9, layout: { ...layout, sidebar } } })
+    const fallback = fetcher.getMockImplementation()!
+    const title = '登录回归测试'
+    const route = `/sessions/${session.id}/rename`
+    fetcher.mockImplementation((input, init) => input.endsWith(route)
+      ? Promise.resolve(response({ ...session, title })) : fallback(input, init))
+    fireEvent.doubleClick(await screen.findByRole('heading', { name: session.title }))
+    const editor = screen.getByRole('textbox', { name: '会话标题' })
+    fireEvent.change(editor, { target: { value: title } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await screen.findByRole('heading', { name: title })
+    expect(screen.getByRole('button', { name: title })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: alias || title })).toBeTruthy()
+    const writes = fetcher.mock.calls.filter(([url]) => url.endsWith(route))
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ title })
+  })
+
   it('opens a sidebar session in a fresh tab without changing the locked split or its focus', async () => {
     const other = { ...session, id: 'other', title: '对照会话' }
     const first = openResource(createWorkspaceState(), { kind: 'session', sessionId: session.id })
-    const layout = openResource(first, { kind: 'session', sessionId: other.id }, 'right')
-    const fetcher = setup({ sessions: [session, other], layout: { revision: 9, layout } })
-    const original = await screen.findByRole('tab', { name: session.title })
+    const split = openResource(first, { kind: 'session', sessionId: other.id }, 'right')
+    const layout = renameWorkspaceTab(split, split.activeTabId, '双屏')
+    const fetcher = setup({ sessions: [session, other], layout: { revision: 9, layout: { ...layout, sidebar } } })
+    const original = await screen.findByRole('tab', { name: '双屏' })
     const rail = within(screen.getByRole('complementary', { name: '工作区导航' }))
     const tabs = within(screen.getByRole('tablist', { name: '工作区标签' }))
     const lock = tabs.getByRole('button', { name: /锁定工作区标签/ })
@@ -163,10 +226,8 @@ describe('live conversation-first workspace', () => {
     fireEvent.click(rail.getByRole('button', { name: other.title }))
     expect(tabs.getAllByRole('tab')).toHaveLength(1)
     fireEvent.click(rail.getByRole('button', { name: session.title }))
-    const [firstTab, opened] = tabs.getAllByRole('tab')
-    expect(firstTab).toBe(original)
-    expect(tabs.getByRole('tab', { selected: true })).toBe(opened)
-    expect(opened.textContent).toBe(session.title)
+    expect(tabs.getAllByRole('tab')[0]).toBe(original)
+    expect(tabs.getByRole('tab', { selected: true }).textContent).toBe(session.title)
     expect(tabs.getAllByRole('button', { pressed: true })).toEqual([lock])
     const writes = () => fetcher.mock.calls.filter(([url, init]) => url.endsWith('/workspace-layout') && init?.method === 'POST')
       .flatMap(([, init]) => JSON.parse(String(init?.body)).tabs ?? [])
@@ -178,11 +239,33 @@ describe('live conversation-first workspace', () => {
     expect(tabs.getByRole('tab', { selected: true })).toBe(original)
   })
 
+  it('keeps the other tabs available when a restored shared split has expired', async () => {
+    const shared: Session = {
+      ...session, id: 'shared', title: '共享会话', ownerId: 'other-user', shared: true,
+      sharedAccess: { shareId: 'shared-1', permission: 'read', contentMode: 'live' },
+    }
+    const first = openResource(createWorkspaceState(), { kind: 'session', sessionId: session.id })
+    const second = openResource(first, { kind: 'session', sessionId: shared.id }, 'tab')
+    const split = openResource(second, { kind: 'attachment', sessionId: shared.id, assetId: 'expired-image' }, 'right')
+    const fetcher = setup({ sessions: [session, shared], layout: { revision: 9, layout: { ...split, sidebar } } })
+    const fallback = fetcher.getMockImplementation()!
+    fetcher.mockImplementation((input, init) => input.endsWith('/open-share')
+      ? Promise.resolve(response({ error: { code: 'SHARE_EXPIRED', message: 'expired' } }, 410))
+      : fallback(input, init))
+    await screen.findByText(/无法打开共享会话：此分享已达最大阅读次数/, {}, { timeout: 5000 })
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/attachments/expired-image'))).toBe(false)
+    const tabs = within(screen.getByRole('tablist', { name: '工作区标签' }))
+    expect(tabs.getAllByRole('tab')).toHaveLength(2)
+    const own = tabs.getByRole('tab', { name: session.title })
+    fireEvent.click(own)
+    await waitFor(() => expect(own.getAttribute('aria-selected')).toBe('true'))
+  })
+
   it('restores focus to the saved split without the last mounted composer publishing a new focus', async () => {
     const single = createWorkspaceState()
     const split = openResource(single, { kind: 'new' }, 'right')
     const layout = focusPane(split, single.tabs[0].focusedPaneId!)
-    const fetcher = setup({ layout: { revision: 1, layout } })
+    const fetcher = setup({ layout: { revision: 1, layout: { ...layout, sidebar } } })
     await waitForWorkspace()
     await waitFor(() => expect(screen.getAllByLabelText('新对话消息')).toHaveLength(2))
     expect(document.activeElement).toBe(screen.getAllByLabelText('新对话消息')[0])
@@ -191,7 +274,7 @@ describe('live conversation-first workspace', () => {
   })
 
   it('restores the account workspace, reconciles its own hints and sends only a local focus change', async () => {
-    const initial = openResource(createWorkspaceState(), { kind: 'session', sessionId: session.id }, 'tab')
+    const initial = openResource({ ...createWorkspaceState(), sidebar }, { kind: 'session', sessionId: session.id }, 'tab')
     const options = { layout: { revision: 7, layout: initial } }
     const fetcher = setup(options)
     const requests = () => fetcher.mock.calls.filter(([url]) => url.includes('/workspace-layout'))
@@ -573,6 +656,7 @@ describe('live conversation-first workspace', () => {
     fireEvent.click(primary.getByRole('button', { name: '账户' }))
     expect(screen.queryByRole('complementary', { name: '账户导航' })).toBeNull()
     expect(document.querySelector('#section-account .module-toolbar')).toBeNull()
+    expect(await within(screen.getByRole('region', { name: '登录设备' })).findByText('当前设备')).toBeTruthy()
 
     fireEvent.click(primary.getByRole('button', { name: '工作区' }))
     expect(screen.getByLabelText('新对话消息')).toBe(input)
@@ -914,10 +998,10 @@ describe('live conversation-first workspace', () => {
     expect(inputs.every((input) => input.value === '保留这份草稿')).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: '新建工作区' }))
-    expect(screen.getAllByRole('tab')).toHaveLength(2)
-    fireEvent.click(screen.getAllByRole('tab')[0])
+    expect(screen.getAllByRole('tab')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('tab', { name: /修复登录/ }))
     expect((screen.getAllByLabelText('会话消息')[0] as HTMLTextAreaElement).value).toBe('保留这份草稿')
-    fireEvent.click(screen.getByRole('button', { name: '关闭工作区 1' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭工作区 2' }))
     expect(screen.queryByLabelText('会话消息')).toBeNull()
     expect(fetcher.mock.calls.some((call) => call[0].endsWith('/close'))).toBe(false)
   }, 15_000)
@@ -1205,7 +1289,9 @@ describe('live conversation-first workspace', () => {
       await act(async () => { vi.advanceTimersByTime(2300) })
       expect(screen.getByText(/未确认新浏览器视图是否已打开/)).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: '在当前页新建标签打开' }))
-      expect(screen.getByRole('tablist', { name: '工作区标签' }).querySelectorAll('[role="tab"]')).toHaveLength(2)
+      const tabs = within(screen.getByRole('tablist', { name: '工作区标签' }))
+      expect(tabs.getAllByRole('tab', { name: '修复登录' })).toHaveLength(2)
+      expect(tabs.getByRole('tab', { name: '新对话' })).toBeTruthy()
     } finally {
       vi.useRealTimers()
     }

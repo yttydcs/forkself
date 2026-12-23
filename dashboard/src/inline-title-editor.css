@@ -1,0 +1,80 @@
+.conversation-title {
+  padding-block: 3px;
+}
+
+.conversation-title h2.conversation-title-editable {
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  margin: 0 -6px;
+  cursor: text;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.conversation-title h2.conversation-title-editable:hover {
+  background: color-mix(in oklab, var(--foreground) 5.5%, transparent);
+}
+
+.conversation-title-editor {
+  display: inline-grid;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  margin: 0 -2px 0 -8px;
+  padding: 2px;
+}
+
+.conversation-title-editor .inline-title-sizer {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre;
+  overflow: hidden;
+  min-width: min(148px, 100%);
+  max-width: 100%;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.conversation-title-input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in oklab, var(--accent) 44%, var(--border-strong));
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 12%, transparent);
+  transition: border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+}
+
+.conversation-title-editor[data-saving='true'] .conversation-title-input {
+  opacity: 0.68;
+  cursor: progress;
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+.workspace-pane-split:not(.pane-focused) .conversation-title-input {
+  font-weight: 500;
+}
+
+.split-vertical .conversation-title-input {
+  height: 24px;
+}
+
+@media (pointer: coarse) {
+  .conversation-title-input {
+    height: 32px;
+    font-size: 16px;
+  }
+}

@@ -22,6 +22,7 @@ import {
   openResource,
   openResourceAtTabIndex,
   panesOf,
+  renameWorkspaceTab,
   reorderTabs,
   resizeSplit,
   resolveMachineSection,
@@ -29,6 +30,33 @@ import {
   workspaceOpenLimit,
 } from './workspace-state'
 import type { LayoutNode, Split, WorkspaceState, WorkspaceTab } from './workspace-state'
+
+it('keeps a tab alias independent of the active tab, session and pane resources', () => {
+  const base = openResource(createWorkspaceState(), { kind: 'session', sessionId: 'one' })
+  const two = openResource(base, { kind: 'new' }, 'tab')
+  const id = base.activeTabId
+  const renamed = renameWorkspaceTab(two, id, '  线上问题 🐛  ')
+  expect(renamed.tabs[0]).toEqual({ ...two.tabs[0], alias: '线上问题 🐛' })
+  expect(renamed.tabs[0].root).toBe(base.tabs[0].root)
+  expect(renamed.tabs[1]).toBe(two.tabs[1])
+  expect(renamed.activeTabId).toBe(two.activeTabId)
+  expect(renameWorkspaceTab(renamed, id, '线上问题 🐛')).toBe(renamed)
+  expect(renameWorkspaceTab(renamed, 'closed', 'name')).toBe(renamed)
+  expect(renameWorkspaceTab(renamed, id, '  ')).toStrictEqual(two)
+  expect(() => renameWorkspaceTab(renamed, id, 'a\nb')).toThrow()
+})
+
+it('preserves sidebar preferences when changing tabs, moving panes, and closing the last tab', () => {
+  const sidebar = { collapsed: true, width: 345, foldedProjects: ['project-1'] }
+  const first = { ...createWorkspaceState(), sidebar }
+  const second = openResourceAtTabIndex(first, { kind: 'session', sessionId: 'test' })
+  const split = openResource(second, { kind: 'attachment', sessionId: 'test', assetId: 'img' }, 'right')
+  const detached = detachPaneToTab(split, activeWorkspace(split).focusedPaneId!)
+  const focus = focusView(detached, first.activeTabId, first.tabs[0].focusedPaneId!)
+  const last = closeOtherTabs(focus, first.activeTabId)
+  expect(detached.tabs).toHaveLength(3)
+  for (const state of [second, split, detached, focus, last, closeTab(last, last.activeTabId)]) expect(state.sidebar).toBe(sidebar)
+})
 
 function workspaceTab(id: string, count = 1): WorkspaceTab {
   let root: LayoutNode = { type: 'pane', id: id + '-0', resource: { kind: 'new' } }

@@ -82,10 +82,11 @@ export function ProjectCaseMetrics({ api, project, cases, children, ...rest }: P
     <Metric label="已完成主任务" value={hasMain ? <>{done}<small>/ {tasks}</small></> : '—'}
       hint={hasMain ? '不含修复任务和已取消任务' : undefined}
       chart={<span aria-hidden="true" className="cb-segments"><i style={{ width: (tasks ? done / tasks * 100 : 0) + '%' }} /></span>} />
-    <ProjectQuestions api={api} project={project}>{({ count, limited, error, open }) =>
-      <Metric label="等你确认" open={open} hint={error ? '加载失败，' + error : limited ? '仅统计最近 200 条待处理消息' : '已转交给你的业务问题'}
-        value={count == null || limited && !count ? '—' : String(count) + (limited ? '+' : '')}
-        chart={error || count == null || limited && !count ? <HelpCircle className="cb-question" /> : count
+    <ProjectQuestions api={api} project={project}>{({ count, total, error, open }) =>
+      <Metric label="等你确认" open={open} hint={error ? '加载失败，' + error : total && count != null && total > count
+        ? `还有 ${total - count} 个问题由上级处理，点击查看全部` : '已转交给你的业务问题'}
+        value={count ?? '—'}
+        chart={error || count == null ? <HelpCircle className="cb-question" /> : count
           ? <Clock3 className="cb-question is-pending" /> : <Check className="cb-question is-clear" />} />
     }</ProjectQuestions>
   </div>

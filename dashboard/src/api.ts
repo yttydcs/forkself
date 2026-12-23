@@ -296,7 +296,7 @@ import type {
   WorkspaceDiffResponse,
   WorkspaceMergeBackResult,
 } from './workspace-contract'
-import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, CreateSessionInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionInboxItem, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { AccountInput, AuthResponse, AuthStatus, BrowserSession, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, CreateSessionInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionInboxItem, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -900,6 +900,34 @@ function parseAuth(value: unknown): AuthResponse {
   const data = object(value, '登录状态')
   return { user: parseUser(data.user), csrfToken: identifier(data.csrfToken, 'CSRF 令牌') }
 }
+function browserSessionId(value: unknown): string {
+  const id = identifier(value, '登录设备 ID')
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError('登录设备 ID 无效。', 0, 'INVALID_RESPONSE')
+  return id
+}
+function parseBrowserSessions(value: unknown): BrowserSession[] {
+  const timestamp = (input: unknown) => {
+    const text = identifier(input, '登录设备时间')
+    if (!Number.isFinite(Date.parse(text))) throw new ApiError('登录设备时间无效。', 0, 'INVALID_RESPONSE')
+    return text
+  }
+  const sessions = array(object(value, '登录设备').sessions, '登录设备').map((entry) => {
+    const item = object(entry, '登录设备')
+    return {
+      id: browserSessionId(item.id),
+      deviceName: identifier(item.deviceName, '登录设备名称'),
+      current: boolean(item.current, '当前设备'),
+      createdAt: timestamp(item.createdAt),
+      lastActiveAt: timestamp(item.lastActiveAt),
+      expiresAt: timestamp(item.expiresAt),
+      rememberMe: boolean(item.rememberMe, '保持登录'),
+    }
+  })
+  if (new Set(sessions.map((item) => item.id)).size !== sessions.length || sessions.filter((item) => item.current).length !== 1) {
+    throw new ApiError('无法区分当前设备与其他登录设备，请刷新后重试。', 0, 'INVALID_RESPONSE')
+  }
+  return sessions
+}
 function parseRepoManifest(value: unknown): RepoManifest {
   const data = object(value, '仓库清单')
   return {
@@ -1009,6 +1037,7 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
     ...(data.defaultWorktree === undefined ? {} : { defaultWorktree: boolean(data.defaultWorktree, '默认 Worktree 隔离') }),
     ...(boundDevices && boundDevices.length > 0 ? { boundDevices } : {}),
     ...(automationScopes !== undefined ? { automationScopes } : {}),
+    ...(data.restrictedAutomation === undefined ? {} : { restrictedAutomation: boolean(data.restrictedAutomation, '分身自动化权限限制') }),
     epoch: data.epoch === undefined || data.epoch === null ? 1 : number(data.epoch, '代次'),
     ...(activeSessionId ? { activeSessionId } : {}),
     ...(activeSessionStatus ? { activeSessionStatus } : {}),
@@ -1460,6 +1489,7 @@ import { parseCaseBoard, parseBoardDetail, parseBudget } from './case-board-cont
 import { applyLayoutDelta, parseLayoutSnapshot } from './workspace-layout'
 import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
 import { parseWorkOverview } from './work-overview-contract'
+import { parseSessionGrants, SessionGrantContractError, type SessionGrantChange } from './session-grants-contract'
 import { parseWorkUsage, UsageContractError, type UsageQuery } from './work-usage-contract'
 import type { BudgetInput, CaseCommand, NewTask, NewWorkCase, TaskCommand, ReassignReview } from './case-board-contract'
 
@@ -1567,6 +1597,14 @@ export class PlatformApi {
     for (const listener of this.boundaryListeners) listener()
   }
   private boundaryError() { return new ApiError('登录状态需要重新确认；本页编辑已保留。', 0, 'AUTH_RECHECK_REQUIRED') }
+  private failActorCheck(error: unknown) {
+    this.stagedAuth = undefined
+    if (error instanceof ApiError && error.status === 401) {
+      this.setBoundary('signed-out', '当前浏览器已退出登录。本页编辑仍保留。')
+    } else {
+      this.setBoundary('failed', '暂时无法确认当前账户，正在自动重试。')
+    }
+  }
   private suspendAccount(message: string) {
     this.requestFence++
     this.imageViews.clear()
@@ -1599,8 +1637,7 @@ export class PlatformApi {
       catch {
         if (this.revision !== identity || this.requestFence !== fence || this.user?.id !== expectedUser || !this.accountVerified || this.authTransactions.size) return
         this.suspendAccount('无法确认当前登录账户。')
-        this.stagedAuth = undefined
-        this.setBoundary('failed', '无法确认当前账户，请检查连接后重试。')
+        this.failActorCheck(undefined)
       } finally {
         clearTimeout(timer)
         if (this.backgroundAccountCheck?.controller === controller) this.backgroundAccountCheck = undefined
@@ -1628,8 +1665,7 @@ export class PlatformApi {
       } else { this.stagedAuth = auth; this.setBoundary('changed', '当前浏览器已登录其他账户。本页原有编辑仍保留。') }
     } catch (error) {
       if (this.requestFence !== expected || this.authTransactions.size) return
-      this.stagedAuth = undefined
-      this.setBoundary(error instanceof ApiError && error.status === 401 ? 'signed-out' : 'failed', error instanceof ApiError && error.status === 401 ? '当前浏览器已退出登录。本页编辑仍保留。' : '无法确认当前账户，请检查连接后重试。')
+      this.failActorCheck(error)
     } finally { clearTimeout(timer) }
   }
   async acceptAccountChange(): Promise<void> {
@@ -1715,8 +1751,7 @@ export class PlatformApi {
       if (signal.aborted) throw cancelled(signal)
       this.assertRequestScope(identity, fence)
       this.suspendAccount('无法确认此响应所属的账户。')
-      this.stagedAuth = undefined
-      this.setBoundary(error instanceof ApiError && error.status === 401 ? 'signed-out' : 'failed', '登录状态需要重新确认；本页编辑已保留。')
+      this.failActorCheck(error)
       throw this.boundaryError()
     }
     this.assertRequestScope(identity, fence)
@@ -1830,6 +1865,10 @@ export class PlatformApi {
       if (signal?.aborted) throw cancelled(signal)
       if (options.guardIdentity !== false) this.assertIdentity(expectedIdentity)
       if (accountRequest) this.assertRequestScope(expectedIdentity, expectedFence)
+      // A resource-specific 401 does not prove that the browser cookie expired.
+      if (response.status === 401 && accountRequest && expectedUser) {
+        await this.verifyResponseActor(expectedUser, expectedIdentity, expectedFence, timeout.signal, { minStartedAt: responseArrivedAt })
+      }
       let data: unknown
       try { data = await response.json() } catch { throw new ApiError('服务未返回有效 JSON，请检查反向代理配置。', response.status, 'INVALID_RESPONSE') }
       if (signal?.aborted) throw cancelled(signal)
@@ -1843,7 +1882,6 @@ export class PlatformApi {
           : null
         const topLevelCode = typeof obj?.code === 'string' && obj.code.trim() ? obj.code.trim() : undefined
         const maybeCode = typeof nestedErr?.code === 'string' ? nestedErr.code : topLevelCode
-        if (response.status === 401 && accountRequest) { this.suspendAccount('登录状态已失效。'); this.stagedAuth = undefined; this.setBoundary('signed-out', '当前浏览器已退出登录。本页编辑仍保留。'); throw this.boundaryError() }
         if (response.status === 409 && maybeCode === 'AUTH_ACTOR_MISMATCH' && accountRequest && expectedUser) {
           void this.recheckAccount()
           throw this.boundaryError()
@@ -1895,7 +1933,7 @@ export class PlatformApi {
       if (fingerprint !== undefined) this.pending.delete(fingerprint)
       return result
     } catch (error) {
-      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
+      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError || error instanceof SessionGrantContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError || signal?.aborted) throw error
       throw new ApiError('无法连接服务。请检查网络或稍后重试。')
     } finally {
@@ -1910,6 +1948,12 @@ export class PlatformApi {
       const data = object(value, '账户入口')
       return { setupRequired: boolean(data.setupRequired, '初始设置'), registration: oneOf(data.registration, ['invitation'] as const, '注册方式'), loginMethods: array(data.loginMethods, '登录方式').map((method) => oneOf(method, ['password'] as const, '登录方式')) }
     }, { public: true })
+  }
+  async reportActivity(): Promise<void> {
+    if (this.legacy || !this.user || !this.accountVerified || this.authTransactions.size) return
+    await this.request('/auth/activity', {}, undefined, value => {
+      if (object(value, '登录续期').ok !== true) throw new ApiError('服务未确认登录续期。', 0, 'INVALID_RESPONSE')
+    }, { sensitive: true })
   }
   async me(signal?: AbortSignal): Promise<AuthResponse> {
     if (this.user && !this.legacy) {
@@ -1943,7 +1987,7 @@ export class PlatformApi {
       return auth
     } finally { this.authBusy = false; this.endAuthTransition(transaction, committed) }
   }
-  async login(email: string, password: string): Promise<AuthResponse> { return this.authenticate('/auth/login', { email, password }) }
+  async login(email: string, password: string, rememberMe?: boolean): Promise<AuthResponse> { return this.authenticate('/auth/login', { email, password, rememberMe }) }
   async bootstrap(input: AccountInput, ownerProof: string): Promise<AuthResponse> {
     if (!ownerProof.trim() || /[\r\n]/.test(ownerProof)) throw new ApiError('请输入有效的初始管理凭据。', 400, 'INVALID_BOOTSTRAP_PROOF')
     return this.authenticate('/auth/bootstrap', input, ownerProof.trim())
@@ -1957,6 +2001,16 @@ export class PlatformApi {
     this.user = auth.user
     this.csrfToken = auth.csrfToken
     return auth.user
+  }
+  async browserSessions(signal?: AbortSignal): Promise<BrowserSession[]> {
+    if (this.legacy || !this.user) throw new ApiError('请登录后查看登录设备。', 403, 'ACCOUNT_REQUIRED')
+    return this.request('/auth/sessions', undefined, signal, parseBrowserSessions, { sensitive: true })
+  }
+  async revokeBrowserSession(id: string, signal?: AbortSignal): Promise<void> {
+    if (this.legacy || !this.user) throw new ApiError('请登录后管理登录设备。', 403, 'ACCOUNT_REQUIRED')
+    return this.request(`/auth/sessions/${browserSessionId(id)}`, undefined, signal, (value) => {
+      if (object(value, '设备退出结果').ok !== true) throw new ApiError('服务未确认该设备退出，请刷新设备列表。', 0, 'INVALID_RESPONSE')
+    }, { method: 'DELETE', sensitive: true })
   }
   async logout(): Promise<void> {
     if (this.authBusy) throw new ApiError('账户操作正在进行，请稍候再退出。', 409, 'AUTH_BUSY')
@@ -2042,6 +2096,16 @@ export class PlatformApi {
       return operation
     })
   }
+  async sessionGrants(signal?: AbortSignal) {
+    if (this.legacy || !this.user) throw new ApiError('请登录后查看会话权限。', 403, 'ACCOUNT_REQUIRED')
+    return this.request('/session-grants', undefined, signal, parseSessionGrants, { sensitive: true })
+  }
+  async setSessionGrant({ kind, id, capability, mode }: SessionGrantChange): Promise<void> {
+    if (this.legacy || !this.user) throw new ApiError('请登录后管理会话权限。', 403, 'ACCOUNT_REQUIRED')
+    await this.request('/session-grants', { kind, id, capability, mode }, undefined, value => {
+      if (object(value, '会话授权结果').ok !== true) throw new ApiError('服务未确认权限变更，请刷新权限清单。', 0, 'INVALID_RESPONSE')
+    }, { method: 'PUT', sensitive: true })
+  }
   async systemSettings(signal?: AbortSignal): Promise<{ settings: SystemSettings }> {
     return this.request('/system-settings', undefined, signal, value => ({ settings: parseSystemSettings(value) }))
   }
@@ -2126,6 +2190,9 @@ export class PlatformApi {
       if (signal?.aborted) throw cancelled(signal)
       this.assertIdentity(expectedIdentity)
       if (accountRequest) this.assertRequestScope(expectedIdentity, expectedFence)
+      if (status === 401 && accountRequest && expectedUser) {
+        await this.verifyResponseActor(expectedUser, expectedIdentity, expectedFence, timeout.signal)
+      }
       let data: unknown
       try {
         data = JSON.parse(rawBody)
@@ -2139,12 +2206,6 @@ export class PlatformApi {
           ? (obj.error as Record<string, unknown>)
           : null
         const maybeCode = typeof nestedErr?.code === 'string' ? nestedErr.code : (typeof obj?.code === 'string' ? obj.code : undefined)
-        if (status === 401 && accountRequest) {
-          this.suspendAccount('登录状态已失效。')
-          this.stagedAuth = undefined
-          this.setBoundary('signed-out', '当前浏览器已退出登录。本页编辑仍保留。')
-          throw this.boundaryError()
-        }
         if (status === 409 && maybeCode === 'AUTH_ACTOR_MISMATCH' && accountRequest && expectedUser) {
           void this.recheckAccount()
           throw this.boundaryError()
@@ -2443,11 +2504,8 @@ export class PlatformApi {
     } catch (error) {
       if (controller.signal.aborted) throw cancelled(controller.signal)
       this.assertRequestScope(identity, fence)
-      if (error instanceof ApiError && error.status === 401 && error.code !== 'STORAGE_REDIRECT_FAILED' && !this.legacy) {
-        this.suspendAccount('登录状态已失效。')
-        this.stagedAuth = undefined
-        this.setBoundary('signed-out', '当前浏览器已退出登录。本页编辑仍保留。')
-        throw this.boundaryError()
+      if (error instanceof ApiError && error.status === 401 && error.code !== 'STORAGE_REDIRECT_FAILED' && userId) {
+        await this.verifyResponseActor(userId, identity, fence, controller.signal)
       }
       if (error instanceof StorageContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError) throw error
@@ -2654,10 +2712,10 @@ export class PlatformApi {
       const response = await fetch(`${this.origin}/api/v1${path}`, { credentials: 'include', redirect: 'error', cache: 'no-store', signal: timeout.signal })
       this.assertRequestScope(expected, fence)
       if (!response.ok) {
+        if (response.status === 401) await this.verifyResponseActor(expectedUser, expected, fence, timeout.signal)
         let value: unknown
         try { value = await response.json() } catch { throw new ApiError('资源服务未返回有效错误，请重试。', response.status, 'INVALID_RESPONSE') }
         const error = object(object(value, '资源错误').error, '资源错误详情')
-        if (response.status === 401) { this.suspendAccount('登录已失效。'); this.setBoundary('signed-out', '登录已失效，本页编辑仍保留。'); throw this.boundaryError() }
         throw new ApiError(string(error.message, '资源错误说明'), response.status, string(error.code, '资源错误代码'))
       }
       const result = await response.blob()
@@ -2781,6 +2839,11 @@ export class PlatformApi {
       (value) => this.workspaceContract(() => parseWorkspaceMergeBackResult(value)),
       { timeoutMs: 70_000 },
     )
+  }
+  async renameSession(id: string, title: string, signal?: AbortSignal): Promise<Session> {
+    const result = await this.request(`/sessions/${encodeURIComponent(id)}/rename`, { title }, signal, parseSession)
+    if (result.id !== id) throw new ApiError('返回的会话与请求不一致。', 0, 'INVALID_RESPONSE')
+    return result
   }
   async archiveSession(id: string, signal?: AbortSignal, options: { closeIfIdle?: boolean } = {}): Promise<Session> {
     const expected = this.revision
@@ -3806,14 +3869,25 @@ export class PlatformApi {
   async getMessageEventTrace(eventId: string, signal?: AbortSignal): Promise<EventTraceResponse> {
     return this.request(`/messages/events/${encodeURIComponent(eventId)}/trace`, undefined, signal, (value) => this.messageContract(() => parseEventTrace(value)))
   }
+  async questionSessions(signal?: AbortSignal): Promise<string[]> {
+    return this.request('/messages/interactions?questionsOnly=1&sessionIndex=1', undefined, signal, (value) => {
+      const data = object(value, '待决策会话')
+      return array(data.sessionIds ?? [], '会话列表').map(id => string(id, '会话 ID'))
+    })
+  }
   async listMessageInteractions(
-    params: { status?: 'open' | 'resolved' | 'all'; scope?: MessageScope; projectId?: string; limit?: number } = {},
+    params: { status?: 'open' | 'resolved' | 'all'; scope?: MessageScope; projectId?: string; limit?: number;
+      sessionId?: string; questionsOnly?: boolean; humanOnly?: boolean; before?: string } = {},
     signal?: AbortSignal,
   ): Promise<InteractionListResponse> {
     const query = new URLSearchParams()
     if (params.status) query.set('status', params.status)
     if (params.scope) query.set('scope', params.scope)
     if (params.projectId) query.set('projectId', params.projectId)
+    if (params.sessionId) query.set('sessionId', params.sessionId)
+    if (params.questionsOnly) query.set('questionsOnly', '1')
+    if (params.humanOnly) query.set('humanOnly', '1')
+    if (params.before) query.set('before', params.before)
     if (params.limit !== undefined) query.set('limit', String(params.limit))
     const suffix = query.toString() ? `?${query.toString()}` : ''
     return this.request(`/messages/interactions${suffix}`, undefined, signal, (value) => this.messageContract(() => {
@@ -3823,7 +3897,7 @@ export class PlatformApi {
       const openCount = typeof data.openCount === 'number' && Number.isFinite(data.openCount)
         ? data.openCount
         : interactions.filter((item) => item.status === 'open').length
-      return { openCount, interactions }
+      return { openCount, interactions, ...(typeof data.humanCount === 'number' ? { humanCount: data.humanCount } : {}) }
     }))
   }
   async respondMessageInteraction(
@@ -4039,7 +4113,7 @@ export class PlatformApi {
     })
   }
   getWorkspaceLayout(base?: LayoutSnapshot, signal?: AbortSignal): Promise<LayoutSnapshot> {
-    const query = base ? '?since=' + base.revision : ''
+    const query = base ? '?since=' + base.revision + '&sidebar=1' : '?sidebar=1'
     return this.request('/workspace-layout' + query, undefined, signal,
       raw => base ? applyLayoutDelta(base, raw) : parseLayoutSnapshot(raw))
   }

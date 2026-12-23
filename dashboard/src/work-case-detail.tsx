@@ -174,12 +174,12 @@ export function CaseEditor({ api, projectId, sessions, residents = [], workspace
     {owners.length > 0 && (edit.kind === 'create' || edit.kind === 'assign_owner') &&
       <p className="cb-hint">选择分身后，它会在新对话中继续负责。选择具体会话则固定由该会话负责。复查人单独指定。</p>}
     {(canceling || edit.kind === 'reassign') && <label>原因<Textarea required name="reason" rows={2} /></label>}
-    {edit.kind === 'finalize' && <p>确认目标和验收要求均已满足？结案不会自动合并代码。</p>}
+    {edit.kind === 'finalize' && <p>请确认目标已达成，验收要求已满足。此操作不会自动合并代码。</p>}
     {error && <Notice tone="error">{error}</Notice>}
     <div className="form-actions">
       <UIButton variant="ghost" onClick={close}>返回</UIButton>
       <UIButton type="submit" variant={canceling ? 'destructive' : 'default'} disabled={needsSession && !available.length}>
-        {canceling ? '确认取消' : edit.kind === 'finalize' ? '确认结案' : edit.kind === 'create' || edit.kind === 'task' ? '创建' : '保存'}
+        {canceling ? '确认取消' : edit.kind === 'finalize' ? '确认完成' : edit.kind === 'create' || edit.kind === 'task' ? '创建' : '保存'}
       </UIButton>
     </div>
   </form>

@@ -102,6 +102,7 @@ export type SessionViewPaneProps = {
   deleteWorkspaceAction: (workspaceId: string, force?: boolean) => Promise<void>
   handoffConversation: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
   reopenConversation: (session: Session) => void
+  renameSession: (session: Session, title: string) => Promise<void>
   archiveSession: (session: Session) => Promise<void>
   unarchiveSession: (session: Session) => Promise<void>
   open: (resource: Resource, placement?: OpenPlacement, sourcePaneId?: string) => void
@@ -177,6 +178,7 @@ export const SessionViewPane = memo(function SessionViewPane({
   deleteWorkspaceAction,
   handoffConversation,
   reopenConversation,
+  renameSession,
   archiveSession,
   unarchiveSession,
   open,
@@ -201,6 +203,14 @@ export const SessionViewPane = memo(function SessionViewPane({
       if (isPopoutMode) exitPopoutToWorkspace()
       open(resource, placement)
     })
+
+  const catKey = catalogCacheKey(session.machineId, session.harnessId, session.cwd, session.projectId, session.id)
+  const catalog = catalogCache[catKey]
+  const effectiveCatalogResult = catalog?.result
+  const tokens = useMemo(
+    () => mergeComposerTokens(effectiveCatalogResult?.tokens ?? [], buildCloudSkillTokens(cloudSkills, session.projectId)),
+    [effectiveCatalogResult?.tokens, cloudSkills, session.projectId],
+  )
 
   if (shareOpenStatus && typeof shareOpenStatus === 'object' && 'error' in shareOpenStatus) {
     return (
@@ -242,13 +252,6 @@ export const SessionViewPane = memo(function SessionViewPane({
           : undefined)
     : undefined
   const harness = machine?.harnesses.find((item) => item.id === session.harnessId)
-  const catKey = catalogCacheKey(session.machineId, session.harnessId, session.cwd, session.projectId, session.id)
-  const catalog = catalogCache[catKey]
-  const effectiveCatalogResult = catalog?.result
-  const tokens = useMemo(
-    () => mergeComposerTokens(effectiveCatalogResult?.tokens ?? [], buildCloudSkillTokens(cloudSkills, session.projectId)),
-    [effectiveCatalogResult?.tokens, cloudSkills, session.projectId],
-  )
   const canInspectSessionCatalog = Boolean(machine?.online && !machine.revoked && harness?.available && harness.capabilities.inspect)
   const sessionCatalogSignal = catalogAutoRefreshSignal(machine, session.harnessId)
   const presenceEnabled = !api.hasLegacyCredential && authPhase === 'authenticated' && !accountLocked && Boolean(activeUser) && shareReady
@@ -518,6 +521,9 @@ export const SessionViewPane = memo(function SessionViewPane({
                 resumeTitle: session.title,
               })
             }}
+            onRenameSession={isSessionOwner && !session.sharedAccess && !readOnly && !startingSessions[session.id]
+              ? (title) => renameSession(session, title)
+              : undefined}
             onArchive={canControlSession(session) ? () => void archiveSession(session) : undefined}
             onUnarchive={canControlSession(session) ? () => void unarchiveSession(session) : undefined}
             onDelete={canControlSession(session) && session.archivedAt ? () => setDeleteSessionTarget(session) : undefined}

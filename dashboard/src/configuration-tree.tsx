@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { RefObject } from 'react'
-import { Bot, Braces, FileText, Search, SlidersHorizontal, UserRound, Workflow } from 'lucide-react'
+import { Bot, Braces, FileText, Search, ShieldCheck, SlidersHorizontal, UserRound, Workflow } from 'lucide-react'
 import { matchesCloudSkill } from './cloud-skill-contract'
 import type { CloudSkillSummary } from './cloud-skill-contract'
 import { ConfigurationIcon } from './configuration-icon'
@@ -10,7 +10,7 @@ import type { Configuration, ConfigurationCategory } from './resource-contract'
 import { RailSearch } from './section-rail'
 
 export type ConfigurationView = { kind: 'category'; category: ConfigurationCategory } | { kind: 'configuration'; category: ConfigurationCategory; id: string }
-export type ConfigurationTreeSelection = ConfigurationView | { kind: 'automation' } | { kind: 'variables' } | { kind: 'subscriptions' } | { kind: 'system' }
+export type ConfigurationTreeSelection = ConfigurationView | { kind: 'automation' } | { kind: 'session-grants' } | { kind: 'variables' } | { kind: 'subscriptions' } | { kind: 'system' }
 type Props = {
   entries: readonly Configuration[]
   cloudSkills?: readonly CloudSkillSummary[]
@@ -22,6 +22,7 @@ type Props = {
   onSelect: (selection: ConfigurationTreeSelection) => void
   disabled?: boolean
   includeAutomation?: boolean
+  includeSessionGrants?: boolean
   includeVariables?: boolean
   includeSubscriptions?: boolean
   includeSystem?: boolean
@@ -37,6 +38,7 @@ export function ConfigurationCollapsedRail({
   onExpandSearch,
   disabled = false,
   includeAutomation = true,
+  includeSessionGrants = false,
   includeVariables = true,
   includeSubscriptions = true,
   includeSystem = false,
@@ -46,6 +48,7 @@ export function ConfigurationCollapsedRail({
   onExpandSearch?: () => void
   disabled?: boolean
   includeAutomation?: boolean
+  includeSessionGrants?: boolean
   includeVariables?: boolean
   includeSubscriptions?: boolean
   includeSystem?: boolean
@@ -83,7 +86,7 @@ export function ConfigurationCollapsedRail({
           </button>
         )
       })}
-      {includeAutomation || includeVariables || includeSubscriptions || includeSystem ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
+      {includeAutomation || includeSessionGrants || includeVariables || includeSubscriptions || includeSystem ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
       {includeAutomation ? (
         <button
           type="button"
@@ -94,6 +97,18 @@ export function ConfigurationCollapsedRail({
           onClick={() => onSelect({ kind: 'automation' })}
         >
           <Workflow size={16} aria-hidden="true" />
+        </button>
+      ) : null}
+      {includeSessionGrants ? (
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'session-grants' ? ' resource-selected' : ''}`}
+          aria-label="会话权限"
+          aria-current={selection.kind === 'session-grants' ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => onSelect({ kind: 'session-grants' })}
+        >
+          <ShieldCheck size={16} aria-hidden="true" />
         </button>
       ) : null}
       {includeVariables ? (
@@ -147,6 +162,7 @@ export function ConfigurationTree({
   onSelect,
   disabled = false,
   includeAutomation = true,
+  includeSessionGrants = false,
   includeVariables = true,
   includeSubscriptions = true,
   includeSystem = false,
@@ -166,10 +182,11 @@ export function ConfigurationTree({
   }).filter(group => group.visible)
   const harnessGroupOpen = Boolean(query) || harnessGroupExpanded
   const showAutomation = includeAutomation && (!query || ['岗位配置', '岗位', 'profile'].some(term => term.includes(query)))
+  const showSessionGrants = includeSessionGrants && (!query || ['会话权限', '分身授权', '权限管理', 'session'].some(term => term.includes(query)))
   const showVariables = includeVariables && (!query || ['配置变量', '变量', '密钥', '模板', 'var', 'secret'].some(term => term.includes(query)))
   const showSubscriptions = includeSubscriptions && (!query || ['订阅账号', '原生账号', '账号', '账号池'].some(term => term.includes(query)))
   const showSystem = includeSystem && (!query || ['系统设置', '系统', 'node', 'ota', '更新', '版本', '发布包', '镜像', 'system'].some(term => term.includes(query)))
-  const hasVisible = groups.length > 0 || showAutomation || showVariables || showSubscriptions || showSystem
+  const hasVisible = groups.length > 0 || showAutomation || showSessionGrants || showVariables || showSubscriptions || showSystem
 
   return (
     <div className="configuration-tree-navigation">
@@ -239,6 +256,16 @@ export function ConfigurationTree({
             icon={<Workflow size={15} aria-hidden="true" />}
             selected={selection.kind === 'automation'}
             onSelect={() => onSelect({ kind: 'automation' })}
+          />
+        ) : null}
+        {showSessionGrants ? (
+          <NavTreeItem
+            className="configuration-tree-section"
+            nodeKey="session-grants"
+            label="会话权限"
+            icon={<ShieldCheck size={15} aria-hidden="true" />}
+            selected={selection.kind === 'session-grants'}
+            onSelect={() => onSelect({ kind: 'session-grants' })}
           />
         ) : null}
         {showVariables ? (

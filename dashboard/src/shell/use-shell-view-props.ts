@@ -30,6 +30,8 @@ export type UseShellViewPropsParams =
     | 'handoffTarget'
   > & {
     workspaceRef: MutableRefObject<WorkspaceState>
+    sidebar?: RailSharedProps['sidebar']
+    onSidebarChange?: RailSharedProps['onSidebarChange']
     handleSetResidentManagement: NonNullable<RailSharedProps['onSetResidentManagement']>
     platformError: string | null
     unreadSessionIds: ReadonlySet<string>
@@ -51,6 +53,7 @@ function railSessionPlacement(workspace: WorkspaceState): ShellOpenPlacement {
 
 export function useShellViewProps(p: UseShellViewPropsParams) {
   const {
+    sidebar, onSidebarChange,
     api, identityKey, authPhase, accountLocked, activeUser, isPopoutMode, section,
     activeFocusedPaneId, view, mobileRail, remote: remoteWorkspace, workspaceRef, machines, allSessions, projects,
     workspaceList, workspacesLoading, workspacesById, setWorkspacesById, cloudSkills,
@@ -74,7 +77,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     loadProject, refreshProjects, refreshPlatform, loadWorkspaces, ensurePersonalWorkspace,
     createWorkspaceAction, deleteWorkspaceAction, loadChildEvents, canControlSession,
     sessionModelRevision, selectedSessionModel, toggleSessionAutoApprove, runSession,
-    handoffConversation, reopenConversation, archiveSession, unarchiveSession,
+    handoffConversation, reopenConversation, renameSession, archiveSession, unarchiveSession,
     bumpPaneRevision, setWorkspace, setView, selectSection, setTableFocusTarget,
     setMemoryFocusTarget, setScriptsFocusTarget, open, exitPopoutToWorkspace,
     popoutSession, openOrFocusSplitTable, openHarnesses, popoutRemote, newRemoteTerminal,
@@ -103,7 +106,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
 
   // Precision memoized railProps: independent of eventsBySession so streaming tokens never re-render WorkspaceRail.
   const railProps = useMemo<RailSharedProps>(() => ({
-    remote,
+    remote, sidebar, onSidebarChange,
     onRemoteDragStart: (event: ReactDragEvent<HTMLElement>, resource: RemoteResource) => startWorkspaceDrag(event, { kind: 'rail-resource', resource }),
     api,
     user: api.currentUser,
@@ -140,7 +143,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     onConnect: () => requestAccountAction('connect'),
     onLogout: () => requestAccountAction('logout'),
   }), [
-    remote, workspaceRef, startWorkspaceDrag, api, machines, allSessions, residentAgents,
+    remote, sidebar, onSidebarChange, workspaceRef, startWorkspaceDrag, api, machines, allSessions, residentAgents,
     unreadSessionIds, projects, selected, platformError, open,
     handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent, handleSetResidentManagement,
     setRolloverAgentTarget, handleToggleResidentAgentEnabled, setDeleteAgentTarget,
@@ -165,7 +168,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     loadChildEvents, canControlSession, sessionModelRevision, selectedSessionModel,
     toggleSessionAutoApprove, runSession, refreshPlatform, loadWorkspaces,
     createWorkspaceAction, deleteWorkspaceAction, handoffConversation,
-    reopenConversation, archiveSession, unarchiveSession,
+    reopenConversation, renameSession, archiveSession, unarchiveSession,
     open, exitPopoutToWorkspace, popoutSession, onOpenReference: handleOpenReference,
     onOpenResource: handleOpenResource, setShareSessionId, setHandoffTarget,
     setDeleteSessionTarget,
@@ -183,7 +186,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     uploadComposerAsset, revokeBlobUrlIfUnused, loadChildEvents, canControlSession,
     sessionModelRevision, selectedSessionModel, toggleSessionAutoApprove, runSession,
     refreshPlatform, loadWorkspaces, createWorkspaceAction, deleteWorkspaceAction,
-    handoffConversation, reopenConversation, archiveSession, unarchiveSession,
+    handoffConversation, reopenConversation, renameSession, archiveSession, unarchiveSession,
     open, exitPopoutToWorkspace, popoutSession, handleOpenReference,
     handleOpenResource, setShareSessionId, setHandoffTarget,
     setDeleteSessionTarget, handleRequestSaveMemory,

@@ -12,6 +12,7 @@ import { ConfigurationFields, emptyConfiguration, validateConfiguration } from '
 import type { ConfigurationVariablesResponse } from './configuration-variables-contract'
 import { ConfigurationCreateDialog } from './configuration-create'
 import { FormField } from './form-controls'
+import { ImageViewer } from './image-viewer'
 import { NavTree, NavTreeItem } from './nav-tree'
 import { RailSearch, SectionRail } from './section-rail'
 import { EnsureToastProvider, useToast } from './toast'
@@ -618,7 +619,9 @@ function LibraryWorkspaceContent({
             </div>
           </header>
           {selected.sessionId ? <p className="resource-provenance">来源会话：{sessions.find(session => session.id === selected.sessionId)?.title ?? '已归档会话'}</p> : null}
-          {detailLoading ? <p className="rail-hint" role="status">正在加载预览…</p> : preview ? <div className="asset-image-preview"><img src={preview} alt={selected.name} /></div> : <div className="asset-file-preview"><File size={42} strokeWidth={1.2} /><p>此文件请下载查看。</p></div>}
+          {detailLoading ? <p className="rail-hint" role="status">正在加载预览…</p> : preview ? (
+            <div className="asset-image-preview"><ImageViewer src={preview} alt={selected.name} /></div>
+          ) : <div className="asset-file-preview"><File size={42} strokeWidth={1.2} /><p>此文件请下载查看。</p></div>}
         </div>
       ) : (
         <div className="module-empty">

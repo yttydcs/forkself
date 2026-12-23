@@ -34,6 +34,8 @@ import {
   resourceActivityKey,
 } from './chat-resource-card'
 import { EnsureToastProvider, useToast } from './toast'
+import { SessionQuestionGate } from './session-question-provider'
+import { SessionQuestionCard } from './session-question-card'
 import { errorMessage } from './use-platform'
 import { Button, DiscardConfirmDialog, Modal, Notice, PresenceDot, Status, statusNames, time, Tooltip, useFloatingPosition } from './ui'
 import { canAutoResumeSession, isBusySession, isCapacityBlockingSession, latestErrorSequence, sessionArchiveAction, terminalStatuses } from './session-state'
@@ -53,6 +55,7 @@ import { ToolCallCard, toolCallIdentity } from './conversation-tools'
 import type { ToolTranscriptItem } from './conversation-tools'
 import { ToolCallGroup } from './tool-call-group'
 import { ConversationActivity } from './conversation-activity'
+import { EditableSessionTitle } from './inline-title-editor'
 import './conversation-presentation.css'
 import './conversation-work-cases.css'
 import { latestResultSequence } from './session-unread'
@@ -1827,6 +1830,7 @@ type ConversationProps = {
   leadingAction?: ReactNode
   workspaceActions?: ReactNode
   showTitle?: boolean
+  onRenameSession?: (title: string) => Promise<void>
   onSaveMemory?: (initialContent?: string) => void
   viewers?: readonly PresenceViewer[]
   selfViewerKey?: string
@@ -1945,6 +1949,7 @@ function ConversationInner({
   leadingAction,
   workspaceActions,
   showTitle = true,
+  onRenameSession,
   onSaveMemory,
   viewers,
   selfViewerKey,
@@ -2620,7 +2625,13 @@ function ConversationInner({
         <div className="conversation-title">
           {leadingAction ? <div className="conversation-leading-action">{leadingAction}</div> : null}
           <HarnessIcon harness={harness} size={16} />
-          <h2 className={showTitle ? undefined : 'sr-only'}>{session.title}</h2>
+          <EditableSessionTitle
+            sessionId={session.id}
+            title={session.title}
+            showTitle={showTitle}
+            editable={Boolean(onRenameSession && !readOnly && showTitle)}
+            onRename={onRenameSession}
+          />
           {accountHeld ? <SessionActivity status={session.status} accountFailureHold /> : <Status status={session.status} />}
           {!effectiveWorkspace && session.worktree ? (
             <Tooltip content={`Git Worktree 分支：${session.worktreeBranch || 'Worktree'}`}>
@@ -3216,6 +3227,12 @@ function ConversationInner({
         </Button>
       ) : null}
 
+      {api && !api.hasLegacyCredential && !readOnly && !session.sharedAccess && !session.archivedAt &&
+        historyReady && !eventError && currentUser?.id && session.ownerId === currentUser.id && (
+          <SessionQuestionGate sessionId={session.id}>
+            <SessionQuestionCard key={session.id} api={api} sessionId={session.id} focused={Boolean(onReadThrough)} />
+          </SessionQuestionGate>
+        )}
       <div className="composer-wrap">
         {actionError ? <Notice tone="error">{actionError}</Notice> : null}
         {session.status === 'waiting_permission' && !permissions.length ? (

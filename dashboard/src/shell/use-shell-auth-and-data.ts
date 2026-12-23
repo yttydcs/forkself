@@ -180,11 +180,7 @@ export function useShellProjectData({
       })
     } catch (caught) {
       if (stale()) return
-      if (caught instanceof ApiError && caught.status === 401) {
-        void api.me().catch(() => {})
-      } else {
-        setProjectsError(errorMessage(caught))
-      }
+      setProjectsError(errorMessage(caught))
     }
   }, [api, authPhase, identityAbortRef])
 
@@ -307,10 +303,6 @@ export function useShellProjectData({
         })
         .catch((caught) => {
           if (api.identityKey !== expectedIdentity || identityAbortRef.current.signal.aborted) return
-          if (caught instanceof ApiError && caught.status === 401) {
-            void api.me().catch(() => {})
-            return
-          }
           setProjectDetailErrors((current) => ({ ...current, [projectId]: errorMessage(caught) }))
         })
         .finally(() => {

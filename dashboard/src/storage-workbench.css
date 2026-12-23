@@ -785,22 +785,14 @@
 }
 
 .storage-preview-image-stage {
-  display: grid;
-  place-items: center;
+  display: flex;
   flex: 1;
+  min-width: 0;
   min-height: 240px;
-  padding: 16px;
+  padding: 8px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-}
-
-.storage-preview-image-stage img {
-  max-width: 100%;
-  max-height: 64dvh;
-  border-radius: 6px;
-  object-fit: contain;
-  box-shadow: 0 4px 18px oklch(0 0 0 / 0.08);
 }
 
 .storage-pdf-frame {

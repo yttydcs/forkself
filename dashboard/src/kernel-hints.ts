@@ -1,4 +1,4 @@
-export type KernelHintKind = 'case' | 'draft' | 'work_case' | 'work_project' | 'workspace_layout'
+export type KernelHintKind = 'case' | 'draft' | 'work_case' | 'work_project' | 'workspace_layout' | 'question'
 
 export type KernelHint = {
   kind: KernelHintKind

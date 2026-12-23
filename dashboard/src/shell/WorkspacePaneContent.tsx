@@ -336,7 +336,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
   const renderCaseBoard = !api.hasLegacyCredential ? (project: Project) => (
     <ProjectCaseBoard key={identityKey + ':' + project.id} api={api} project={project} sessions={allSessions} residents={residentAgents}
       onOpenCase={item => open({ kind: 'case', caseId: item.id, projectId: project.id, title: item.title })}
-      workspaces={workspaceList} onOpenSession={sessionId => open({ kind: 'session', sessionId }, 'tab')} />
+      workspaces={workspaceList} onOpenSession={sessionId => open({ kind: 'session', sessionId })} />
   ) : undefined
 
   if (resource.kind === 'case') {
@@ -347,8 +347,8 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     return <ProjectCaseBoard key={identityKey + ':' + project.id + ':' + resource.caseId}
       api={api} project={project} sessions={allSessions} residents={residentAgents} workspaces={workspaceList}
       onOpenCase={item => open({ kind: 'case', caseId: item.id, projectId: project.id, title: item.title })}
-      standalone={{ caseId: resource.caseId, actions, dragHandle, onProject: () => open({ kind: 'new', projectId: project.id }, 'tab') }}
-      onOpenSession={sessionId => open({ kind: 'session', sessionId }, 'tab')} />
+      standalone={{ caseId: resource.caseId, actions, dragHandle }}
+      onOpenSession={sessionId => open({ kind: 'session', sessionId })} />
   }
 
   if (resource.kind === 'new') {
@@ -471,7 +471,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             key={project.id}
             project={project}
             timerApi={api.hasLegacyCredential ? undefined : api}
-            onOpenSession={session => open({ kind: 'session', sessionId: session.id }, 'tab')}
+            onOpenSession={session => open({ kind: 'session', sessionId: session.id })}
             detail={projectDetails[project.id]}
             detailLoading={Boolean(projectDetailLoading[project.id])}
             detailError={projectDetailErrors[project.id] ?? null}
@@ -484,7 +484,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             actions={actions}
             showTitle={true}
             onRefresh={() => loadProject(project.id, true)}
-            onStartChat={(params) => open({ kind: 'new', ...params })}
+            onStartChat={(params) => open({ kind: 'new', ...params }, 'tab')}
             onOpenHarnesses={openHarnesses}
             onAddLocation={async (pid, input) => {
               await api.addProjectLocation(pid, input)

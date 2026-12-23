@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
-import { ApiError } from '@/api'
 import type { PlatformApi } from '@/api'
 import type { Machine, MessageReference, Project, ResourceActivityData, Session } from '@/types'
 import type { DeviceProfile } from '@/device-resource-contract'
@@ -19,6 +18,7 @@ import {
   computeClosedWorkspace,
   findMemoryView,
   findCaseView,
+  findProjectHomeView,
   findProjectView,
   findRemoteView,
   findScriptRunView,
@@ -309,16 +309,12 @@ export function useShellNavigation({
       }
       return true
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401 && !api.hasLegacyCredential) {
-        void api.me().catch(() => {})
-      } else {
-        toast.error(errorMessage(error))
-      }
+      toast.error(errorMessage(error))
       return false
     } finally {
       setBusy(false)
     }
-  }, [api, refreshPlatform, refreshProjects, setBusy, toast])
+  }, [refreshPlatform, refreshProjects, setBusy, toast])
 
   const handleRetryPlatform = useCallback(() => {
     void perform(async () => { await refreshPlatform() })
@@ -576,7 +572,8 @@ export function useWorkspaceRouting({
               : resource.kind === 'script-run' ? findScriptRunView(currentWorkspace, resource.runId)
                 : resource.kind === 'table' ? findTableView(currentWorkspace, resource.tableId)
                   : resource.kind === 'memory' ? findMemoryView(currentWorkspace, resource.memoryId)
-                    : null
+                    : resource.kind === 'new' ? findProjectHomeView(currentWorkspace, resource, newComposeRef.current)
+                      : null
         if (existing) {
           setWorkspace((current) => focusView(current, existing.tabId, existing.paneId))
           selectSection('workspace')
@@ -584,13 +581,12 @@ export function useWorkspaceRouting({
           return
         }
       }
-      let targetPlacement: OpenPlacement = section === 'workspace' ? (placement ?? (resource.kind === 'case' ? 'tab' : 'focused')) : 'tab'
+      let targetPlacement: OpenPlacement = section === 'workspace' ? (placement ?? 'tab') : 'tab'
       if (targetPlacement === 'focused') {
         const currentActive = activeWorkspace(currentWorkspace)
         const currentPanes = panesOf(currentActive.root)
         const focusedPane = currentPanes.find((pane) => pane.id === currentActive.focusedPaneId) ?? currentPanes[0]
-        if ((!placement && focusedPane && isWorkView(focusedPane.resource)) ||
-          (focusedPane && focusedPane.resource.kind === 'new' && !isDisposableNewPane(focusedPane))) {
+        if (focusedPane?.resource.kind === 'new' && !isDisposableNewPane(focusedPane)) {
           targetPlacement = 'tab'
         } else if (focusedPane) {
           bumpPaneRevision(focusedPane.id)
@@ -606,7 +602,7 @@ export function useWorkspaceRouting({
       selectSection('workspace')
       setMobileRail(false)
     },
-    [bumpPaneRevision, cleanupRemovedPanes, isDisposableNewPane, section, selectSection, setDeviceResource, setMobileRail, setWorkspace, toast, workspaceRef],
+    [bumpPaneRevision, cleanupRemovedPanes, isDisposableNewPane, newComposeRef, section, selectSection, setDeviceResource, setMobileRail, setWorkspace, toast, workspaceRef],
   )
 
   const authorizedRemote = useCallback(

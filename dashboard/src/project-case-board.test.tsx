@@ -127,6 +127,7 @@ describe('Project home', () => {
     expect(screen.queryByRole('textbox', { name: '搜索 Case' })).toBeNull()
     const panel = await openCaseFilter()
     expect(panel.getByRole('button', { name: '全部 2' }).getAttribute('aria-pressed')).toBe('true')
+    expect(panel.getByRole('button', { name: '已完成 1' })).toBeTruthy()
     fireEvent.click(panel.getByRole('button', { name: '进行中 1' }))
     const trigger = screen.getByRole('button', { name: /筛选 Case，进行中，匹配 1/ })
     await waitFor(() => expect(document.activeElement).toBe(trigger))
@@ -302,6 +303,25 @@ describe('Project home', () => {
     expect(screen.queryByLabelText('前台预留')).toBeNull()
     fireEvent.click(screen.getByText('保存预算'))
     await waitFor(() => expect(api.setSessionBudget).toHaveBeenCalledWith(project.id, { scope, maxSessions: 0, maxPerAccount: 2, foregroundReserve: 0 }))
+  })
+
+  it('requires explicit confirmation before marking a Case complete', async () => {
+    const { api } = setup()
+    const ready = parseBoardDetail({ case: { ...item, doneCount: 1, running: 0, queued: 0 },
+      tasks: [{ id: 't1', title: '切换测试', state: 'done', version: 4 }] })
+    const completed = { ...ready, case: { ...ready.case, status: 'succeeded', version: item.version + 1 } }
+    api.getWorkCase.mockResolvedValueOnce(ready).mockResolvedValue(completed)
+    api.manageWorkCase.mockResolvedValue(completed)
+    const dialog = await openCase()
+    fireEvent.click(dialog.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '完成 Case' }))
+    const confirm = within(await screen.findByRole('dialog', { name: '完成 Case' }))
+    expect(confirm.getByText(/不会自动合并代码/)).toBeTruthy()
+    expect(api.manageWorkCase).not.toHaveBeenCalled()
+    fireEvent.click(confirm.getByRole('button', { name: '确认完成' }))
+    const result = within(await screen.findByRole('dialog', { name: item.title }))
+    expect(result.getByRole('list', { name: /时间线/ })).toBeTruthy()
+    expect(api.manageWorkCase).toHaveBeenCalledWith(item.id, { action: 'finalize', expectedVersion: item.version })
   })
 
   it('allows an unlimited Case and keeps the selected priority', async () => {

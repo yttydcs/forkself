@@ -70,6 +70,9 @@ function summarizeData(item: ToolTranscriptItem, sessionStatus: SessionStatus, d
   else if (['inprogress', 'running'].includes(nativeStatus ?? '') || type === 'tool_execution_start') state = 'running'
   else if (type === 'tool_execution_end' || (last.type === 'tool_result' && data.sessionUpdate !== 'tool_call_update')) state = 'completed'
   const noLongerRunning = (state === 'running' || state === 'pending') && !['running', 'waiting_permission', 'opening'].includes(sessionStatus)
+  if (sessionStatus === 'idle' && state === 'pending' && data.name === 'ask_question' && data.sessionUpdate === 'tool_call_update') {
+    return { name, isTool, state: 'unknown' as const, label: '已提问' }
+  }
   const label = noLongerRunning ? '状态未确认' : ({ running: type === 'reasoning' ? '思考中' : '执行中', pending: '等待执行', completed: '已完成', failed: '失败', cancelled: '已取消', unknown: last.type === 'tool_call' ? '已调用' : '已更新' } as const)[state]
   return { name, isTool, state: noLongerRunning ? 'unknown' as const : state, label }
 }

@@ -404,6 +404,7 @@ export const routeTimeoutActionLabels: Record<RouteTimeoutAction, string> = {
 }
 
 export type RoutePolicy = {
+  autoReply?: boolean
   consumeMode?: RouteConsumeMode
   delaySessionSeconds?: number
   delayExternalSeconds?: number
@@ -562,7 +563,9 @@ export type MessageInteraction = {
   subjectName?: string
   requestRef?: string
   workCaseId?: string
-  caseStage?: 'case_owner' | 'project_coordinator' | 'human'
+  caseStage?: 'parent_session' | 'case_owner' | 'project_coordinator' | 'human'
+  harnessQuestion?: boolean
+  configurationRequest?: boolean
   escalationReason?: string
   title: string
   summary: string
@@ -579,7 +582,12 @@ export type MessageInteraction = {
 
 export type InteractionListResponse = {
   openCount: number
+  humanCount?: number
   interactions: MessageInteraction[]
+}
+
+export function isConfigurationRequest(item: Pick<MessageInteraction, 'requestRef' | 'configurationRequest'>) {
+  return item.configurationRequest === true || item.requestRef?.startsWith('cfg_') === true
 }
 
 export type RespondInteractionInput = {
@@ -1149,6 +1157,7 @@ export function parseRoutePolicy(value: unknown): RoutePolicy {
       ? rawTimeout
       : undefined
   return {
+    ...(data.autoReply === true ? { autoReply: true } : {}),
     ...(consumeMode ? { consumeMode } : {}),
     ...(typeof data.delaySessionSeconds === 'number' && Number.isFinite(data.delaySessionSeconds)
       ? { delaySessionSeconds: data.delaySessionSeconds }
@@ -1323,8 +1332,11 @@ export function parseMessageTopology(value: unknown): MessageTopologyResponse {
 
 export function parseMessageInteraction(value: unknown): MessageInteraction {
   const data = asObject(value, '待处理交互')
+  const requestRef = asOptionalString(data.requestRef, '请求标识')
+  const configurationRequest = data.configurationRequest === true
+  const configuration = isConfigurationRequest({ requestRef, configurationRequest })
   const caseStage = asOptionalString(data.caseStage, 'Case 处理阶段')
-  if (caseStage !== undefined && caseStage !== 'case_owner' && caseStage !== 'project_coordinator' && caseStage !== 'human') {
+  if (caseStage !== undefined && caseStage !== 'parent_session' && caseStage !== 'case_owner' && caseStage !== 'project_coordinator' && caseStage !== 'human') {
     throw new MessageContractError('无法识别 Case 处理阶段。')
   }
   const escalationReason = asOptionalString(data.escalationReason, '上报原因')
@@ -1340,9 +1352,9 @@ export function parseMessageInteraction(value: unknown): MessageInteraction {
         const obj = asObject(entry, '选项')
         return {
           id: asIdentifier(obj.id, '选项 ID'),
-          name: asString(obj.name ?? obj.id, '选项名称'),
+          name: asString(obj.name ?? (configuration ? '' : obj.id), '选项名称'),
           ...(asOptionalString(obj.kind, '选项类型') ? { kind: asOptionalString(obj.kind, '选项类型') } : {}),
-          externalAllowed: obj.externalAllowed === undefined ? true : Boolean(obj.externalAllowed),
+          externalAllowed: configuration ? obj.externalAllowed !== false : obj.externalAllowed === undefined || Boolean(obj.externalAllowed),
         }
       })
   const resObj = data.resolution && typeof data.resolution === 'object' && !Array.isArray(data.resolution)
@@ -1367,6 +1379,8 @@ export function parseMessageInteraction(value: unknown): MessageInteraction {
   return {
     id: asIdentifier(data.id, '交互 ID'),
     ...(caseStage ? { caseStage } : {}),
+    ...(data.harnessQuestion === true ? { harnessQuestion: true } : {}),
+    ...(data.configurationRequest === undefined ? {} : { configurationRequest }),
     ...(escalationReason ? { escalationReason } : {}),
     scope,
     ...(asOptionalString(data.projectId, '项目 ID') ? { projectId: asOptionalString(data.projectId, '项目 ID') } : {}),
@@ -1374,7 +1388,7 @@ export function parseMessageInteraction(value: unknown): MessageInteraction {
     subjectKind: asOptionalString(data.subjectKind, '主体类型') ?? 'session',
     subjectId: asOptionalString(data.subjectId, '主体 ID') ?? '',
     ...(asOptionalString(data.subjectName, '主体名称') ? { subjectName: asOptionalString(data.subjectName, '主体名称') } : {}),
-    ...(asOptionalString(data.requestRef, '请求标识') ? { requestRef: asOptionalString(data.requestRef, '请求标识') } : {}),
+    ...(requestRef ? { requestRef } : {}),
     ...(asOptionalString(data.workCaseId, '关联 Case') ? { workCaseId: asIdentifier(data.workCaseId, '关联 Case') } : {}),
     title: asOptionalString(data.title, '标题') ?? '待处理请求',
     summary: asOptionalString(data.summary, '摘要') ?? '',
@@ -1383,7 +1397,11 @@ export function parseMessageInteraction(value: unknown): MessageInteraction {
     status,
     ...(resolution ? { resolution } : {}),
     version: data.version === undefined ? 1 : asNumber(data.version, '版本'),
-    canRespond: data.canRespond === undefined ? status === 'open' : Boolean(data.canRespond),
+    // A privilege decision must never inherit permissive defaults from older interaction payloads.
+    canRespond: configuration
+      ? data.canRespond === true && data.status === 'open' && data.subjectKind === 'session' && Boolean(data.title)
+        && (data.scope === 'personal' || data.scope === 'project') && !data.resolution
+      : data.canRespond === undefined ? status === 'open' : Boolean(data.canRespond),
     expiresAt: data.expiresAt === null ? null : asOptionalString(data.expiresAt, '过期时间'),
     createdAt: asOptionalString(data.createdAt, '创建时间') ?? '',
     updatedAt: asOptionalString(data.updatedAt, '更新时间') ?? '',

@@ -4,11 +4,12 @@ import type { SessionStatus } from './types'
 import { statusNames, Tooltip } from './ui'
 import './session-activity.css'
 
-export function SessionActivity({ status, unread = false, tooltip = true, accountFailureHold }: {
+export function SessionActivity({ status, unread = false, tooltip = true, accountFailureHold, reserveSpace = false }: {
   status: SessionStatus
   unread?: boolean
   tooltip?: boolean
   accountFailureHold?: boolean
+  reserveSpace?: boolean
 }) {
   const wrap = (label: string, node: ReactElement<Record<string, unknown>>) => (tooltip ? <Tooltip content={label}>{node}</Tooltip> : node)
   const busy = status === 'opening' || status === 'running' || status === 'closing'
@@ -39,7 +40,7 @@ export function SessionActivity({ status, unread = false, tooltip = true, accoun
   if (accountFailureHold && status === 'idle') {
     return wrap('账号受限，排队消息已暂停', <span className="resident-alert-tag is-waiting">账号受限</span>)
   }
-  if (!unread) return null
+  if (!unread) return reserveSpace ? <span className="session-activity" aria-hidden="true" /> : null
   return wrap(
     '有未读结果',
     <span className="session-activity activity-unread" aria-hidden="true">

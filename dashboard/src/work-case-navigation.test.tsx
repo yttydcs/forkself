@@ -34,7 +34,7 @@ describe('session and case navigation', () => {
     a.result.current?.openCase(sample.id)
     expect(open).toHaveBeenCalledWith({ kind: 'case', projectId: 'p1', caseId: sample.id, title: sample.title })
     a.result.current?.openBoard()
-    expect(open).toHaveBeenLastCalledWith({ kind: 'new', projectId: 'p1' }, 'tab')
+    expect(open).toHaveBeenLastCalledWith({ kind: 'new', projectId: 'p1' })
     get.mockResolvedValue({ cases: [] })
     act(() => publishKernelHintBatch({ hints: [{ kind: 'work_case', id: 'a', seq: 7 }] }))
     await waitFor(() => expect(a.result.current?.cases).toEqual([]))
@@ -54,8 +54,11 @@ describe('session and case navigation', () => {
     const api = { getWorkCase: vi.fn().mockResolvedValue(detail), listMessageInteractions: list } as unknown as PlatformApi
     const onOpenSession = vi.fn()
     render(<ProjectCaseBoard project={project} api={api} sessions={[session]} workspaces={[]}
-      standalone={{ caseId: 'a', onProject: vi.fn() }} onOpenSession={onOpenSession} />)
+      standalone={{ caseId: 'a', dragHandle: <span>拖动面板</span>, actions: <span>分屏</span> }} onOpenSession={onOpenSession} />)
     expect(await screen.findByText('会话空闲')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /返回/ })).toBeNull()
+    expect(screen.getByText('拖动面板')).toBeTruthy()
+    expect(screen.getByText('分屏')).toBeTruthy()
     expect(screen.queryByText('暂停')).toBeNull()
     expect(list).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('决策记录'))
@@ -69,8 +72,9 @@ describe('session and case navigation', () => {
   it('shows an account hold instead of an idle worker on the board', async () => {
     const api = { getWorkCase: vi.fn().mockResolvedValue(detail) } as unknown as PlatformApi
     render(<ProjectCaseBoard api={api} project={project} sessions={[{ ...session, accountFailureHold: true }]} workspaces={[]}
-      standalone={{ caseId: 'a', onProject: vi.fn() }} onOpenSession={vi.fn()} />)
+      standalone={{ caseId: 'a' }} onOpenSession={vi.fn()} />)
     expect(await screen.findByText('账号受限')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Case 工作台' }).querySelector('.cb-room-header')).toBeNull()
     expect(screen.queryByText('会话空闲')).toBeNull()
   })
 
@@ -78,7 +82,7 @@ describe('session and case navigation', () => {
     expect(() => parseBoardDetail({ case: { ...sample, sessionIds: [false] } })).toThrow()
     const api = { getWorkCase: vi.fn().mockResolvedValue(detail) } as unknown as PlatformApi
     render(<ProjectCaseBoard api={api} project={project} sessions={[]} workspaces={[]}
-      standalone={{ caseId: 'b', onProject: vi.fn() }} onOpenSession={vi.fn()} />)
+      standalone={{ caseId: 'b' }} onOpenSession={vi.fn()} />)
     expect(await screen.findByText('Case 与当前项目不匹配。')).toBeTruthy()
     expect(screen.queryByText(sample.title)).toBeNull()
   })

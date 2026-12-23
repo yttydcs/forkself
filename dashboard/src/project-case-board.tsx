@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { Project, ResidentAgent, Session, Workspace } from './types'
-import type { BoardCase, BoardDetail, BudgetInput, CaseBoardData } from './case-board-contract'
+import { isFinished, type BoardCase, type BoardDetail, type BudgetInput, type CaseBoardData } from './case-board-contract'
 import { ProjectCaseMetrics } from './project-case-metrics'
 import { allCases, CaseFilterMetric, filterCases, scopeLabels } from './project-case-filter'
-import { ProjectCaseRail, isFinished } from './project-case-rail'
+import { ProjectCaseRail } from './project-case-rail'
 import { ProjectCaseActivity } from './project-case-activity'
 import { BudgetEditor } from './case-budget-editor'
 import { CaseTasks } from './case-tasks'
@@ -29,7 +28,7 @@ type Props = {
   onOpenSession: (id: string) => void
   initialCaseId?: string
   onOpenCase?: (item: BoardCase) => void
-  standalone?: { caseId: string; actions?: ReactNode; dragHandle?: ReactNode; onProject: () => void }
+  standalone?: { caseId: string; actions?: ReactNode; dragHandle?: ReactNode }
 }
 
 const queueReasons: Record<string, string> = {
@@ -156,11 +155,10 @@ export function ProjectCaseBoard({ api, project, sessions, residents = [], works
   if (standalone) {
     const item = detail?.case
     return <section className="cb-room" aria-label="Case 工作台">
-      <header className="cb-room-header">
+      {(standalone.dragHandle || standalone.actions) && <header className="cb-room-header">
         {standalone.dragHandle}
-        <Button size="sm" variant="quiet" onClick={standalone.onProject} aria-label={`返回 ${project.name} 的 Case 看板`}><ArrowLeft size={14} /><span>{project.name}</span></Button>
         <div className="cb-room-actions">{standalone.actions}</div>
-      </header>
+      </header>}
       <div className="cb-room-scroll">
         <div className="cb-room-content">
           {!edit && message}
@@ -208,5 +206,5 @@ export function ProjectCaseBoard({ api, project, sessions, residents = [], works
 
 const editTitles = {
   create: '新建 Case', configure: '优先级与并发', assign_owner: '指定负责人', add_session: '加入会话',
-  task: '新建任务', assign: '指派任务', reassign: '改派复查', cancelTask: '取消任务', cancel: '取消 Case', finalize: '结案',
+  task: '新建任务', assign: '指派任务', reassign: '改派复查', cancelTask: '取消任务', cancel: '取消 Case', finalize: '完成 Case',
 }

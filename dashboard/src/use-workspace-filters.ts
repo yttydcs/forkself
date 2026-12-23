@@ -8,7 +8,7 @@ export function workspaceFilterKey(scope: string) {
   return `ai-builder:workspace-filters:${scope}`
 }
 
-function readFilters(scope: string | null): Filters {
+export function readWorkspaceFilters(scope: string | null): Filters {
   if (!scope) return defaults
   try {
     const raw = window.localStorage.getItem(workspaceFilterKey(scope))
@@ -24,10 +24,11 @@ function readFilters(scope: string | null): Filters {
   return defaults
 }
 
-export function useWorkspaceFilters(scope: string | null) {
-  const initial = useMemo(() => readFilters(scope), [scope])
+export function useWorkspaceFilters(accountScope: string | null, controlled?: { filters?: Filters; onChange: (filters: Filters) => void }) {
+  const scope = controlled ? null : accountScope
+  const initial = useMemo(() => readWorkspaceFilters(scope), [scope])
   const [selection, setSelection] = useState({ scope, filters: initial })
-  const filters = selection.scope === scope ? selection.filters : initial
+  const filters = controlled ? controlled.filters ?? defaults : selection.scope === scope ? selection.filters : initial
 
   // The mobile drawer and the mounted desktop rail share one account preference.
   useEffect(() => {
@@ -41,6 +42,10 @@ export function useWorkspaceFilters(scope: string | null) {
 
   function toggle(key: keyof Filters) {
     const next = { ...filters, [key]: !filters[key] }
+    if (controlled) {
+      controlled.onChange(next)
+      return
+    }
     if (!scope) {
       setSelection({ scope, filters: next })
       return

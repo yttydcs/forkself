@@ -108,6 +108,38 @@ describe('truthful conversation activity', () => {
     expect(view.container.textContent).toContain('0秒')
   })
 
+  it('times a reconnect from this opening, ignoring the session age and partially loaded previous turn', () => {
+    vi.useFakeTimers()
+    const openedAt = Date.parse(start) + (55 * 60 + 40) * 1000
+    vi.setSystemTime(openedAt + 2000)
+    const resumed: Session = { ...session, status: 'opening', nativeSessionId: 'original', updatedAt: new Date(openedAt).toISOString() }
+    const previous = [...begin, event(3, 'status', { status: 'interrupted' })]
+    const view = render(<ConversationActivity session={resumed} events={previous} online eventError={null} />)
+    const elapsed = () => view.container.querySelector('.conversation-activity-elapsed')?.textContent
+    expect(screen.getByRole('status').textContent).toBe('正在准备')
+    expect(elapsed()).toBe('2秒')
+    act(() => { vi.advanceTimersByTime(3000) })
+    const refreshed = { ...resumed, updatedAt: new Date(Date.now()).toISOString() }
+    for (const events of [begin, [], previous]) {
+      view.rerender(<ConversationActivity session={refreshed} events={events} online eventError={null} />)
+      expect(elapsed()).toBe('5秒')
+    }
+    const current = { ...event(4, 'user_message'), createdAt: refreshed.updatedAt }
+    view.rerender(<ConversationActivity session={{ ...refreshed, status: 'running' }} events={[...previous, current]} online eventError={null} />)
+    expect(screen.getByRole('status').textContent).toBe('等待回复')
+    expect(elapsed()).toBe('0秒')
+  })
+
+  it('uses local observation when the opening time is unavailable and separates a running turn with no events', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(start) + 86_400_000)
+    const view = render(<ConversationActivity session={{ ...session, status: 'opening', updatedAt: '' }} events={begin} online eventError={null} />)
+    expect(view.container.querySelector('.conversation-activity-elapsed')?.textContent).toBe('0秒')
+    act(() => { vi.advanceTimersByTime(3000) })
+    view.rerender(<ConversationActivity session={session} events={[]} online eventError={null} />)
+    expect(view.container.querySelector('.conversation-activity-elapsed')?.textContent).toBe('0秒')
+  })
+
   it('holds an observed fallback start across heartbeat timestamps without a reliable turn event', () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.parse(start))

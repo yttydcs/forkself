@@ -48,10 +48,26 @@ export type Resource = RemoteResource
 export type Pane = { type: 'pane'; id: string; resource: Resource }
 export type Split = { type: 'split'; id: string; direction: 'horizontal' | 'vertical'; ratio: number; first: LayoutNode; second: LayoutNode }
 export type LayoutNode = Pane | Split
-export type WorkspaceTab = { id: string; root: LayoutNode | null; focusedPaneId: string | null; locked?: boolean }
-export type WorkspaceState = { tabs: WorkspaceTab[]; activeTabId: string }
+export type WorkspaceTab = { id: string; root: LayoutNode | null; focusedPaneId: string | null; alias?: string; locked?: boolean }
+export type WorkspaceSidebar = {
+  width?: number
+  collapsed?: boolean
+  filters?: { projects: boolean; machines: boolean; archived: boolean }
+  foldedMachines?: string[]
+  foldedProjects?: string[]
+  foldedResidentGroups?: string[]
+  foldedAgents?: string[]
+  foldedDevices?: string[]
+  expandedClusters?: string[]
+  expandedIdleParents?: string[]
+  collapsedActiveParents?: [string, string][]
+  unresolvedExpanded?: boolean
+  archivedExpanded?: boolean
+}
+export type WorkspaceState = { tabs: WorkspaceTab[]; activeTabId: string; sidebar?: WorkspaceSidebar }
 
 export const MAX_WORKSPACE_TABS = 1000
+export const WORKSPACE_TAB_ALIAS_MAX_LENGTH = 100
 export const MAX_WORKSPACE_PANES = 100
 export const WORKSPACE_TAB_LIMIT_MESSAGE = `工作区最多可打开 ${MAX_WORKSPACE_TABS} 个标签。请先关闭一个标签。`
 export const WORKSPACE_PANE_LIMIT_MESSAGE = `每个标签最多容纳 ${MAX_WORKSPACE_PANES} 个面板。请先减少分屏，或选择其他标签。`
@@ -108,8 +124,19 @@ export function focusedSessionId(tab: WorkspaceTab): string | undefined {
   return focused?.kind === 'session' ? focused.sessionId : undefined
 }
 
-export function workspaceTitleResource(tab: WorkspaceTab, panes = panesOf(tab.root)): Resource | undefined {
+export type ComposerProjects = Readonly<Record<string, { projectId: string }>>
+
+// A project home shares its pane with a composer. Its current project may have
+// changed since the tab opened, and a resume form never shows the Case board.
+function projectHomeId({ id, resource }: Pane, composers?: ComposerProjects) {
+  if (resource.kind !== 'new' || resource.resumeSessionId) return
+  return composers?.[id]?.projectId ?? resource.projectId
+}
+
+export function workspaceTitleResource(tab: WorkspaceTab, panes = panesOf(tab.root), composers?: ComposerProjects): Resource | undefined {
   const lead = panes[0]?.resource
+  const projectId = panes[0] && projectHomeId(panes[0], composers)
+  if (projectId) return { kind: 'project', projectId }
   if (lead?.kind !== 'kubernetes') return lead
   const scoped = (pane: Pane) => pane.resource.kind === 'kubernetes' && Boolean(pane.resource.target || pane.resource.namespace)
   return (panes.find(pane => pane.id === tab.focusedPaneId && scoped(pane)) ?? panes.find(scoped))?.resource ?? lead
@@ -202,6 +229,24 @@ export function activateTab(state: WorkspaceState, id: string): WorkspaceState {
   return id === state.activeTabId || !state.tabs.some((tab) => tab.id === id) ? state : { ...state, activeTabId: id }
 }
 
+export function isValidWorkspaceTabAlias(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= WORKSPACE_TAB_ALIAS_MAX_LENGTH * 2 &&
+    value === value.trim() && !/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(value) && [...value].length <= WORKSPACE_TAB_ALIAS_MAX_LENGTH
+}
+
+export function renameWorkspaceTab(state: WorkspaceState, id: string, name: string): WorkspaceState {
+  const alias = name.trim() || undefined
+  if (alias && !isValidWorkspaceTabAlias(alias)) throw new Error(`标签名称最多 ${WORKSPACE_TAB_ALIAS_MAX_LENGTH} 个字符，不能包含换行或控制字符。`)
+  const index = state.tabs.findIndex(tab => tab.id === id)
+  if (index < 0 || state.tabs[index].alias === alias) return state
+  const tabs = state.tabs.slice()
+  const tab = { ...tabs[index] }
+  if (alias) tab.alias = alias
+  else delete tab.alias
+  tabs[index] = tab
+  return { ...state, tabs }
+}
+
 export function setWorkspaceTabLocked(state: WorkspaceState, id: string, locked: boolean): WorkspaceState {
   const index = state.tabs.findIndex(tab => tab.id === id)
   if (index < 0 || Boolean(state.tabs[index].locked) === locked) return state
@@ -216,10 +261,10 @@ export function setWorkspaceTabLocked(state: WorkspaceState, id: string, locked:
 export function closeTab(state: WorkspaceState, id: string): WorkspaceState {
   const index = state.tabs.findIndex((tab) => tab.id === id)
   if (index < 0) return state
-  if (state.tabs.length === 1) return createWorkspaceState()
+  if (state.tabs.length === 1) return { ...state, ...createWorkspaceState() }
   const tabs = state.tabs.filter((tab) => tab.id !== id)
   const activeTabId = state.activeTabId === id ? tabs[Math.min(index, tabs.length - 1)].id : state.activeTabId
-  return { tabs, activeTabId }
+  return { ...state, tabs, activeTabId }
 }
 
 export function focusPane(state: WorkspaceState, paneId: string): WorkspaceState {
@@ -337,6 +382,15 @@ export function findCaseView(state: WorkspaceState, caseId: string): { tabId: st
   return null
 }
 
+export function findProjectHomeView(state: WorkspaceState, target: Extract<Resource, { kind: 'new' }>, composers: ComposerProjects) {
+  if (!target.projectId || hasExplicitNewContext({ ...target, projectId: undefined })) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find(item => projectHomeId(item, composers) === target.projectId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
 export function findProjectView(state: WorkspaceState, projectId: string): { tabId: string; paneId: string } | null {
   if (!projectId) return null
   for (const tab of orderedTabsFromActive(state)) {
@@ -378,6 +432,7 @@ export function focusView(state: WorkspaceState, tabId: string, paneId: string):
   if (!targetTab || !panesOf(targetTab.root).some((pane) => pane.id === paneId)) return state
   if (state.activeTabId === tabId && targetTab.focusedPaneId === paneId) return state
   return {
+    ...state,
     activeTabId: tabId,
     tabs: state.tabs.map((tab) => (tab.id === tabId && tab.focusedPaneId !== paneId ? { ...tab, focusedPaneId: paneId } : tab)),
   }
@@ -388,7 +443,7 @@ export function openResourceAtTabIndex(state: WorkspaceState, resource: Resource
   const tab = createTab(resource)
   const index = insertIndex === undefined ? state.tabs.length : Math.max(0, Math.min(state.tabs.length, insertIndex))
   const tabs = [...state.tabs.slice(0, index), tab, ...state.tabs.slice(index)]
-  return { tabs, activeTabId: tab.id }
+  return { ...state, tabs, activeTabId: tab.id }
 }
 
 export function dockResourceAtPane(
@@ -415,6 +470,7 @@ export function dockResourceAtPane(
     }
     const nextRoot = replaceNode(target.tab.root, targetPaneId, (node) => (node.type === 'pane' ? { ...node, resource } : node))
     return {
+      ...state,
       activeTabId: target.tab.id,
       tabs: state.tabs.map((tab) => (tab.id === target.tab.id ? { ...tab, root: nextRoot, focusedPaneId: targetPaneId } : tab)),
     }
@@ -424,6 +480,7 @@ export function dockResourceAtPane(
   const nextRoot = placeNodeAtEdge(target.tab.root, targetPaneId, inserted, position)
   if (nextRoot === target.tab.root) return state
   return {
+    ...state,
     activeTabId: target.tab.id,
     tabs: state.tabs.map((tab) => (tab.id === target.tab.id ? { ...tab, root: nextRoot, focusedPaneId: inserted.id } : tab)),
   }
@@ -462,7 +519,7 @@ export function detachPaneToTab(state: WorkspaceState, paneId: string, insertInd
   const baseTabs = state.tabs.map((tab) => (tab.id === source.tab.id ? updatedSource : tab))
   const at = insertIndex === undefined ? source.tabIndex + 1 : Math.max(0, Math.min(baseTabs.length, insertIndex))
   const tabs = [...baseTabs.slice(0, at), detachedTab, ...baseTabs.slice(at)]
-  return { tabs, activeTabId: detachedTab.id }
+  return { ...state, tabs, activeTabId: detachedTab.id }
 }
 
 function swapPaneNodes(root: LayoutNode, firstPane: Pane, secondPane: Pane): LayoutNode {
@@ -501,7 +558,7 @@ export function movePaneToPane(
             : panes[0]?.id ?? null
       return { ...tab, root: nextRoot, focusedPaneId: nextFocus }
     })
-    return { tabs, activeTabId: target.tab.id }
+    return { ...state, tabs, activeTabId: target.tab.id }
   }
 
   if (source.tab.id === target.tab.id) {
@@ -510,6 +567,7 @@ export function movePaneToPane(
     const nextRoot = placeNodeAtEdge(withoutSource, targetPaneId, source.pane, position)
     if (nextRoot === withoutSource) return state
     return {
+      ...state,
       activeTabId: source.tab.id,
       tabs: state.tabs.map((tab) => (tab.id === source.tab.id ? { ...tab, root: nextRoot, focusedPaneId: source.pane.id } : tab)),
     }
@@ -538,7 +596,7 @@ export function movePaneToPane(
     }
     tabs.push(tab)
   }
-  return { tabs, activeTabId: target.tab.id }
+  return { ...state, tabs, activeTabId: target.tab.id }
 }
 
 export function mergeTabIntoPane(
@@ -563,6 +621,7 @@ export function mergeTabIntoPane(
   const nextTargetRoot = placeNodeAtEdge(target.tab.root, targetPaneId, sourceTab.root, position)
   if (nextTargetRoot === target.tab.root) return state
   return {
+    ...state,
     activeTabId: target.tab.id,
     tabs: state.tabs
       .filter((tab) => tab.id !== sourceTab.id)
@@ -573,7 +632,7 @@ export function mergeTabIntoPane(
 export function closeOtherTabs(state: WorkspaceState, keepTabId: string): WorkspaceState {
   if (state.tabs.length <= 1) return state
   const keep = state.tabs.find((tab) => tab.id === keepTabId)
-  return keep ? { tabs: [keep], activeTabId: keep.id } : state
+  return keep ? { ...state, tabs: [keep], activeTabId: keep.id } : state
 }
 
 export type PendingLayoutClose =

@@ -46,6 +46,13 @@
   --radius-lg: 12px;
   --radius-pill: 999px;
 
+  /* Configuration editor and read-only source previews */
+  --configuration-token-property: #286ca0;
+  --configuration-token-string: #2d7b59;
+  --configuration-token-number: #986026;
+  --configuration-token-keyword: #7057a1;
+  --configuration-token-type: #096d79;
+
   /* Subtle elevations */
   --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.05);
   --shadow-sm: 0 2px 8px oklch(0 0 0 / 0.06);
@@ -67,6 +74,11 @@
 }
 
 .dark {
+  --configuration-token-property: #84bde3;
+  --configuration-token-string: #8cc6a4;
+  --configuration-token-number: #dfb779;
+  --configuration-token-keyword: #bdace6;
+  --configuration-token-type: #7fcdd2;
   --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.28);
   --shadow-sm: 0 4px 14px oklch(0 0 0 / 0.30);
   --shadow-md: 0 12px 32px oklch(0 0 0 / 0.42);

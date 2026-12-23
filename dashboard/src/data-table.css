@@ -1534,16 +1534,12 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  display: grid;
-  place-items: center;
-  padding: 24px 64px;
+  display: flex;
+  padding: 16px 64px;
   overflow: hidden;
 }
 
-.table-lightbox-img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+.table-lightbox-stage .image-viewer-image {
   border-radius: 8px;
   box-shadow: 0 20px 50px rgb(0 0 0 / 0.5);
   background: #fff;
@@ -1551,6 +1547,7 @@
 
 .table-lightbox-nav {
   position: absolute;
+  z-index: 1;
   top: 50%;
   transform: translateY(-50%);
   display: grid;
@@ -1579,7 +1576,7 @@
 .table-lightbox-strip {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 8px;
   padding: 10px 20px 14px;
   overflow-x: auto;
@@ -1608,6 +1605,12 @@
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+@media (max-width: 640px) {
+  .table-lightbox-stage { padding: 8px }
+  .table-lightbox-nav.is-prev { left: 8px }
+  .table-lightbox-nav.is-next { right: 8px }
 }
 
 /* Columns visibility/order & Row-height popovers */

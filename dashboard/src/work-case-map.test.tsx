@@ -29,7 +29,8 @@ function setup(tasks: TestTask[], history: Partial<Pick<BoardDetail, 'reviews' |
     tasks, ...history,
   })
   const onOpenSession = vi.fn()
-  render(<WorkCaseMap detail={detail} sessions={new Map([[session.id, session]])} onOpenSession={onOpenSession} onOpenTask={vi.fn()} />)
+  render(<WorkCaseMap detail={detail} initialView="board" timeline={<div />} sessions={new Map([[session.id, session]])}
+    onOpenSession={onOpenSession} onOpenTask={vi.fn()} />)
   return onOpenSession
 }
 

@@ -687,7 +687,9 @@ function SystemSettingsContent({
                   <div className="system-settings-row">
                     <div className="system-settings-row-copy">
                       <label htmlFor={`${formId}-require-idle`}>等待任务结束后再升级</label>
-                      <span>设备正在执行任务时不会中途重启，等当前任务完成后再更新。</span>
+                      <span>{draft.requireIdle
+                        ? '等设备空闲后再更新。'
+                        : '可恢复的会话会短暂中断，重启后尝试继续一次。等待审批或无法恢复时会推迟更新。'}</span>
                     </div>
                     <Switch
                       id={`${formId}-require-idle`}

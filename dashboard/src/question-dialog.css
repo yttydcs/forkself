@@ -1,0 +1,51 @@
+.dialog.question-dialog { max-width: 540px }
+.question-dialog .dialog-header { padding-block: 9px; border: 0 }
+.question-dialog .dialog-header h2 { color: var(--muted-foreground); font-size: 13px; font-variant-numeric: tabular-nums }
+.question-dialog .dialog-body { padding-block: 0 14px; gap: 14px }
+:is(.question-dialog, .question-inline) fieldset { min-width: 0; margin: 0; border: 0; padding: 0 }
+:is(.question-dialog, .question-inline) legend {
+  max-width: 100%;
+  margin-bottom: 14px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.question-options { display: grid; gap: 4px; margin: 0 -8px 10px }
+.question-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.question-dialog .question-option:hover { background: var(--surface-subtle) }
+.question-dialog .question-option:has(:checked) { background: var(--accent-soft) }
+.question-option input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--primary) }
+.question-recommended { margin-left: 8px; font-size: 12px; color: var(--muted-foreground); white-space: nowrap }
+:is(.question-dialog, .question-inline) textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-height: 28dvh;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--surface);
+  line-height: 1.45;
+  font-size: 13.5px;
+}
+:is(.question-dialog, .question-inline) textarea::placeholder { color: var(--muted-foreground) }
+.question-dialog .dialog-actions { padding: 8px 0; border: 0 }
+@media (max-width: 520px) {
+  .question-dialog .dialog-header { padding-inline: 16px }
+  :is(.question-dialog, .question-inline) textarea { font-size: 16px }
+}

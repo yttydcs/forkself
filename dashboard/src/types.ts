@@ -691,7 +691,16 @@ export type User = { id: string; email: string; name: string; avatar?: string; i
 export type AuthUser = User
 export type AuthStatus = { setupRequired: boolean; registration: 'invitation'; loginMethods: 'password'[] }
 export type AuthResponse = { user: User; csrfToken: string }
-export type AccountInput = { email: string; name: string; password: string }
+export type BrowserSession = {
+  id: string
+  deviceName: string
+  current: boolean
+  createdAt: string
+  lastActiveAt: string
+  expiresAt: string
+  rememberMe: boolean
+}
+export type AccountInput = { email: string; name: string; password: string; rememberMe?: boolean }
 export type RegisterInput = AccountInput & { inviteToken: string }
 export type ProjectRole = 'owner' | 'admin' | 'editor' | 'viewer'
 export type InvitationRole = Exclude<ProjectRole, 'owner'>
@@ -763,6 +772,7 @@ export type ResidentAgent = ResidentMemoryAccess & {
   defaultWorktree?: boolean
   boundDevices?: ResidentAgentBoundDevice[]
   automationScopes?: string[]
+  restrictedAutomation?: boolean
   epoch: number
   activeSessionId?: string
   activeSessionStatus?: string
@@ -809,7 +819,7 @@ export type UpdateResidentAgentInput = ResidentMemoryAccess & {
   configOptions?: Record<string, string>
   defaultWorktree?: boolean
   boundDevices?: Array<{ deviceId: string; mode: ProjectBoundDeviceMode }>
-  automationScopes?: string[]
+  automationScopes?: string[] | null
 }
 
 export type RolloverResidentAgentInput = {

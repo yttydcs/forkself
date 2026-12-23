@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, PanelsTopLeft } from 'lucide-react'
-import type { BoardCase, CaseBoardData, ProjectActivity } from './case-board-contract'
+import { isFinished, type BoardCase, type CaseBoardData, type ProjectActivity } from './case-board-contract'
 import { statusLabel, type CaseFilter } from './project-case-filter'
 import { Button } from './ui'
 import { priorityLabels } from './work-case-detail'
@@ -110,8 +110,4 @@ export function ProjectCaseRail({ board, sessions, residents, openCase, modal, v
     </div>
     {edges.next && <Button variant="quiet" className="cb-nav cb-next" aria-label="下一个 Case" onClick={() => move(1)}><ChevronRight size={16} /></Button>}
   </div>
-}
-
-export function isFinished(item: BoardCase) {
-  return item.status === 'succeeded' || item.status === 'canceled'
 }

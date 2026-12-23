@@ -12,6 +12,7 @@ import type { RemoteResource, WorkspaceState } from '@/workspace-state'
 import { readPendingEmailActionToken } from './types'
 import type { AuthPhase, ModalView, SharedOpenStatus } from './types'
 import { useResidentSessionSync } from './use-shell-auth-and-data'
+import { reconnectDelay, watchBrowserSession } from './browser-session'
 
 export function useShellSessionSubscriptions({
   api,
@@ -121,6 +122,7 @@ export type UseShellLifecycleParams = {
   identityKey: string
   accountLocked: boolean
   publicShareToken: string | null
+  publicTableShareToken: string | null
   isPopoutMode: boolean
   activeTabId: string
   hasUnsavedWork: boolean
@@ -158,6 +160,7 @@ export function useShellLifecycle({
   identityKey,
   accountLocked,
   publicShareToken,
+  publicTableShareToken,
   isPopoutMode,
   activeTabId,
   hasUnsavedWork,
@@ -194,30 +197,42 @@ export function useShellLifecycle({
       return
     }
     const controller = new AbortController()
-    let activeFlag = true
+    let attempt = 0
+    let retry: number | undefined
     setAuthPhase(api.currentUser ? 'authenticated' : 'checking')
-    setAuthStatusError(null)
-    void Promise.all([
-      api.authStatus(controller.signal).then((status) => {
-        if (activeFlag) setAuthStatus(status)
-      }).catch((caught) => {
-        if (activeFlag && !controller.signal.aborted) setAuthStatusError(errorMessage(caught))
-      }),
-      api.me(controller.signal).then(() => {
-        if (activeFlag) setAuthPhase('authenticated')
-      }).catch((caught) => {
-        if (!activeFlag || controller.signal.aborted) return
-        if (caught instanceof ApiError && caught.code === 'AUTH_RECHECK_REQUIRED' && api.currentUser) return
+    const check = () => {
+      retry = undefined
+      const currentAttempt = attempt
+      if (!attempt) setAuthStatusError(null)
+      const status = api.authStatus(controller.signal).then(value => {
+        if (!controller.signal.aborted && currentAttempt === attempt) setAuthStatus(value)
+        return null
+      }).catch(errorMessage)
+      void api.me(controller.signal).then(() => {
+        if (!controller.signal.aborted) setAuthPhase('authenticated')
+      }).catch(async caught => {
+        if (controller.signal.aborted || api.currentUser) return
         if (caught instanceof ApiError && caught.status === 401) {
+          const error = await status
+          if (controller.signal.aborted || api.currentUser) return
+          setAuthStatusError(error)
           setAuthPhase('unauthenticated')
-        } else {
-          setAuthPhase('unauthenticated')
-          setAuthStatusError((prev) => prev ?? errorMessage(caught))
+          return
         }
-      }),
-    ])
+        setAuthStatusError(errorMessage(caught))
+        retry = window.setTimeout(check, reconnectDelay(attempt++))
+      })
+    }
+    const reconnect = () => {
+      if (retry === undefined) return
+      window.clearTimeout(retry)
+      check()
+    }
+    window.addEventListener('online', reconnect)
+    check()
     return () => {
-      activeFlag = false
+      window.removeEventListener('online', reconnect)
+      window.clearTimeout(retry)
       controller.abort()
     }
   }, [api, authCheckRevision, setAuthPhase, setAuthStatus, setAuthStatusError])
@@ -270,16 +285,8 @@ export function useShellLifecycle({
 
   useEffect(() => {
     if (!api.currentUser || api.hasLegacyCredential) return
-    const verify = () => { if (document.visibilityState !== 'hidden') void api.checkAccountInBackground() }
-    window.addEventListener('focus', verify)
-    window.addEventListener('pageshow', verify)
-    document.addEventListener('visibilitychange', verify)
-    return () => {
-      window.removeEventListener('focus', verify)
-      window.removeEventListener('pageshow', verify)
-      document.removeEventListener('visibilitychange', verify)
-    }
-  }, [api, identityKey])
+    return watchBrowserSession(api, !publicShareToken && !publicTableShareToken && !emailActionToken)
+  }, [api, identityKey, publicShareToken, publicTableShareToken, emailActionToken])
 
   useEffect(() => {
     if (!hasUnsavedWork) return

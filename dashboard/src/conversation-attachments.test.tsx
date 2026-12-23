@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deliveredPreview, formatPreview, maxPdfBytes, maxTextBytes } from './attachment-preview'
 import { AttachmentPreview, DeliveredFileLink, MessageAttachments } from './conversation-attachments'
@@ -73,12 +73,49 @@ describe('attachment preview pane', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
+  it('highlights TypeScript without changing whitespace, copy text or the download link', async () => {
+    const source = '// 说明\r\nexport async function rebuild(id: string): Promise<number> {\r\n\treturn id === "live" ? 42 : 0\r\n}\r\n'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(source)))
+    const view = render(<AttachmentPreview attachment={{ ...file, name: 'projection.helper.TS' }} resolveUrl={resolveUrl} />)
+    await waitFor(() => expect(view.container.querySelector('pre[data-language="ts"] .tok-keyword')?.textContent).toBe('export'))
+    const pre = view.container.querySelector('pre')!
+    expect(pre.textContent).toBe(source)
+    expect(pre.querySelector('.tok-comment')?.textContent).toContain('说明')
+    expect(pre.querySelector('.tok-type')).toBeTruthy()
+    expect(pre.querySelector('.tok-string')?.textContent).toBe('"live"')
+    expect(pre.querySelector('.tok-number')?.textContent).toBe('42')
+    expect(screen.getByRole('link', { name: '下载文件' }).getAttribute('href')).toBe(download)
+  })
+
+  it.each([
+    ['py', 'def greet():\n    return "你好"\n'],
+    ['go', 'package main\nfunc main() { println("go") }\n'],
+    ['sql', 'SELECT * FROM jobs WHERE id = 12;'],
+    ['tsx', 'export const App = () => <div title="Hello" />'],
+    ['yml', 'title: "example"\nenabled: true\n'],
+  ])('colors .%s files without changing the source', async (ext, source) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(source)))
+    const view = render(<AttachmentPreview attachment={{ ...file, name: 'source.' + ext }} resolveUrl={resolveUrl} />)
+    await waitFor(() => expect(view.container.querySelector('pre span[class^="tok-"]')).toBeTruthy())
+    expect(view.container.querySelector('pre')?.textContent).toBe(source)
+  })
+
+  it.each([['notes.txt', 'const n = 42'], ['big.ts', 'const n = 42;\n'.repeat(10_000)]])(
+    'keeps %s in plain text', async (name, source) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(source)))
+      const view = render(<AttachmentPreview attachment={{ ...file, name, size: source.length }} resolveUrl={resolveUrl} />)
+      await waitFor(() => expect(view.container.querySelector('pre')?.textContent).toBe(source))
+      expect(view.container.querySelector('pre span')).toBeNull()
+    },
+  )
+
   it('shows HTML and scripts literally and never requests embedded resources', async () => {
     const source = '<script>window.open("bad")</script><svg onload="bad()" /><img src="https://tracker.invalid" />'
     const fetcher = vi.fn().mockResolvedValueOnce(new Response(source))
     vi.stubGlobal('fetch', fetcher)
     const view = render(<AttachmentPreview attachment={{ ...file, name: 'index.html', mediaType: 'text/html' }} resolveUrl={resolveUrl} />)
-    expect((await screen.findByText(source)).tagName).toBe('PRE')
+    await waitFor(() => expect(view.container.querySelector('pre[data-language="html"] span')).toBeTruthy())
+    expect(view.container.querySelector('pre')?.textContent).toBe(source)
     expect(view.container.querySelector('.attachment-preview-stage :is(svg, script, img, iframe, object, a)')).toBeNull()
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ redirect: 'error', credentials: 'include' }))
     expect(screen.getByRole('link', { name: '下载文件' }).getAttribute('href')).toBe(download)

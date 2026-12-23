@@ -2,13 +2,13 @@ import { remoteId, remoteText } from './remote-contract'
 import { parseRemoteResource } from './remote-navigation'
 import { isPlainObject } from './shared/contract-validators'
 import {
-  createWorkspaceState, MAX_WORKSPACE_PANES, MAX_WORKSPACE_TABS, panesOf, resolveMachineSection,
+  createWorkspaceState, isValidWorkspaceTabAlias, MAX_WORKSPACE_PANES, MAX_WORKSPACE_TABS, panesOf, resolveMachineSection,
   WORKSPACE_PANE_LIMIT_MESSAGE, WORKSPACE_TAB_LIMIT_MESSAGE,
 } from './workspace-state'
-import type { LayoutNode, Resource, WorkspaceState, WorkspaceTab } from './workspace-state'
+import type { LayoutNode, Resource, WorkspaceSidebar, WorkspaceState, WorkspaceTab } from './workspace-state'
 
 export type LayoutSnapshot = { revision: number; layout: WorkspaceState | null }
-export type LayoutPatch = { revision: number; order?: string[]; activeTabId?: string; tabs?: WorkspaceTab[] }
+export type LayoutPatch = { revision: number; order?: string[]; activeTabId?: string; tabs?: WorkspaceTab[]; sidebar?: WorkspaceSidebar }
 
 const maxTabBytes = 256 * 1024
 const maxLayoutBytes = 64 * 1024 * 1024
@@ -83,9 +83,10 @@ function checkResource(value: unknown) {
 }
 
 function checkTab(raw: unknown, ids: Set<string>) {
-  const tab = record(raw, ['id', 'root', 'focusedPaneId', 'locked'])
+  const tab = record(raw, ['id', 'root', 'focusedPaneId', 'alias', 'locked'])
   uniqueId(tab.id, ids)
   if ('locked' in tab) requireLayout(typeof tab.locked === 'boolean', '工作区标签锁定状态无效。')
+  if ('alias' in tab) requireLayout(isValidWorkspaceTabAlias(tab.alias), '工作区标签名称无效。')
   let leaves = 0
   let focused = false
   function visit(value: unknown, depth: number) {
@@ -127,8 +128,50 @@ function visitTree(node: LayoutNode | null, visit: (item: LayoutNode) => void) {
   }
 }
 
+const sidebarLists = ['foldedMachines', 'foldedProjects', 'foldedResidentGroups', 'foldedAgents', 'foldedDevices', 'expandedClusters', 'expandedIdleParents'] as const
+const sidebarFlags = ['collapsed', 'unresolvedExpanded', 'archivedExpanded'] as const
+const filterKeys = ['projects', 'machines', 'archived'] as const
+
+function sidebarKey(value: unknown): string {
+  requireLayout(typeof value === 'string' && value.length > 0 && encoder.encode(value).length <= 1024 &&
+    !/[\s\p{Cc}]/u.test(value), '侧栏节点标识无效。')
+  return value
+}
+
+function checkSidebar(value: unknown) {
+  const data = record(value, [...sidebarLists, ...sidebarFlags, 'width', 'filters', 'collapsedActiveParents'])
+  if ('width' in data) {
+    requireLayout(typeof data.width === 'number' && Number.isInteger(data.width) && data.width >= 220 && data.width <= 420, '侧栏宽度无效。')
+  }
+  for (const flag of sidebarFlags) {
+    if (flag in data) requireLayout(typeof data[flag] === 'boolean', '侧栏开关无效。')
+  }
+  if ('filters' in data) {
+    const filters = record(data.filters, filterKeys)
+    requireLayout(filterKeys.every(key => typeof filters[key] === 'boolean'), '侧栏筛选无效。')
+  }
+  for (const field of [...sidebarLists, 'collapsedActiveParents']) {
+    if (!(field in data)) continue
+    const list = data[field]
+    requireLayout(Array.isArray(list) && list.length <= 4096, '侧栏节点列表无效或超过 4096 项。')
+    const keys = new Set<string>()
+    for (const item of list) {
+      let key: string
+      if (field === 'collapsedActiveParents') {
+        requireLayout(Array.isArray(item) && item.length === 2, '侧栏子会话折叠状态无效。')
+        key = sidebarKey(item[0])
+        if (item[1] !== '') sidebarKey(item[1])
+      } else key = sidebarKey(item)
+      requireLayout(!keys.has(key), '侧栏节点重复。')
+      keys.add(key)
+    }
+  }
+  requireLayout(tabBytes(value) <= 256 * 1024, '侧栏布局不能超过 256 KiB。')
+}
+
 function checkWorkspace(raw: unknown, baseline?: WorkspaceState | null): asserts raw is WorkspaceState {
-  const state = record(raw, ['tabs', 'activeTabId'])
+  const state = record(raw, ['tabs', 'activeTabId', 'sidebar'])
+  if (state.sidebar !== undefined && state.sidebar !== baseline?.sidebar) checkSidebar(state.sidebar)
   requireLayout(Array.isArray(state.tabs))
   checkCount(state.tabs.length)
   const trusted = new Set(baseline?.tabs)
@@ -166,6 +209,7 @@ export function parseLayoutSnapshot(raw: unknown): LayoutSnapshot {
 // Optional fields set to undefined are absent on the wire. Object property order is immaterial.
 function equivalent(a: unknown, b: unknown): boolean {
   if (a === b) return true
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((item, i) => equivalent(item, b[i]))
   if (!isPlainObject(a) || !isPlainObject(b)) return false
   return Object.keys(a).every(key => equivalent(a[key], b[key])) &&
     Object.keys(b).every(key => Object.hasOwn(a, key) || b[key] === undefined)
@@ -200,12 +244,13 @@ function shareWorkspace(previous: WorkspaceState | null, next: WorkspaceState): 
     const prior = byId.get(tab.id)
     if (prior === tab) return tab
     const root = tab.root && reuse(tab.root)
-    if (prior && prior.root === root && prior.focusedPaneId === tab.focusedPaneId && prior.locked === tab.locked) return prior
+    if (prior && prior.root === root && prior.focusedPaneId === tab.focusedPaneId && prior.alias === tab.alias && prior.locked === tab.locked) return prior
     return root === tab.root ? tab : { ...tab, root }
   })
   const sameTabs = previous.tabs.length === tabs.length && tabs.every((tab, i) => tab === previous.tabs[i])
-  if (sameTabs && previous.activeTabId === next.activeTabId) return previous
-  return { tabs: sameTabs ? previous.tabs : tabs, activeTabId: next.activeTabId }
+  const sameSidebar = equivalent(previous.sidebar, next.sidebar)
+  if (sameTabs && sameSidebar && previous.activeTabId === next.activeTabId) return previous
+  return { ...next, tabs: sameTabs ? previous.tabs : tabs, ...(sameSidebar && previous.sidebar && { sidebar: previous.sidebar }) }
 }
 
 export function layoutPatch(base: LayoutSnapshot, next: WorkspaceState): LayoutPatch | null {
@@ -217,18 +262,20 @@ export function layoutPatch(base: LayoutSnapshot, next: WorkspaceState): LayoutP
   const tabs = next.tabs.filter(tab => !equivalent(old.get(tab.id), tab))
   const reordered = !before || before.tabs.length !== next.tabs.length || next.tabs.some((tab, i) => before.tabs[i].id !== tab.id)
   const activated = next.activeTabId !== before?.activeTabId
-  if (!tabs.length && !reordered && !activated) return null
+  const sidebarChanged = !equivalent(before?.sidebar, next.sidebar)
+  if (!tabs.length && !reordered && !activated && !sidebarChanged) return null
   requireLayout(rev < Number.MAX_SAFE_INTEGER, '工作区布局版本已达上限，无法保存新的改动。')
   return {
     revision: rev,
     ...(reordered && { order: next.tabs.map(tab => tab.id) }),
     ...(activated && { activeTabId: next.activeTabId }),
     ...(tabs.length && { tabs }),
+    ...(sidebarChanged && { sidebar: next.sidebar ?? {} }),
   }
 }
 
 export function applyLayoutDelta(base: LayoutSnapshot, raw: unknown): LayoutSnapshot {
-  const data = record(raw, ['revision', 'layout', 'order', 'activeTabId', 'tabs'])
+  const data = record(raw, ['revision', 'layout', 'order', 'activeTabId', 'tabs', 'sidebar'])
   if (Object.hasOwn(data, 'layout')) {
     const snapshot = parseLayoutSnapshot(data)
     return snapshot.layout ? { ...snapshot, layout: shareWorkspace(base.layout, snapshot.layout) } : snapshot
@@ -254,7 +301,8 @@ export function applyLayoutDelta(base: LayoutSnapshot, raw: unknown): LayoutSnap
     requireLayout(tab, '工作区增量缺少新增标签的内容。')
     return tab
   })
-  const layout = { tabs, activeTabId: layoutId(data.activeTabId) }
+  const sidebar = data.sidebar === undefined ? base.layout?.sidebar : data.sidebar
+  const layout = { tabs, activeTabId: layoutId(data.activeTabId), ...(sidebar !== undefined && { sidebar }) }
   checkWorkspace(layout, base.layout)
   return { revision: rev, layout: shareWorkspace(base.layout, layout) }
 }
@@ -370,10 +418,10 @@ function conflictingMoves(prior: Map<string, WorkspaceTab>, local: WorkspaceStat
   return expandMoves(links, conflicts)
 }
 
-export function nextLayoutWrite(base: LayoutSnapshot, local: WorkspaceState) {
+export function nextLayoutWrite(base: LayoutSnapshot, local: WorkspaceState): { patch: LayoutPatch; sent: WorkspaceState } | null {
   const patch = layoutPatch(base, local)
   if (!patch) return null
-  if (!patch.tabs || patch.tabs.length < 4) return { patch, sent: local }
+  if (!patch.tabs || patch.tabs.length < (patch.sidebar ? 3 : 4)) return { patch, sent: local }
 
   const before = tabIndex(base.layout)
   const desired = tabIndex(local)
@@ -385,7 +433,10 @@ export function nextLayoutWrite(base: LayoutSnapshot, local: WorkspaceState) {
   const maxCount = Math.min(MAX_WORKSPACE_TABS, new Set([...before.keys(), ...desired.keys()]).size)
   const budget = maxWriteBytes - 128 - (patch.order ? maxCount * 35 : 0)
   const sizes = new Map(patch.tabs.map(tab => [tab.id, tabBytes(tab)]))
-  if (patch.tabs.reduce((n, tab) => n + sizes.get(tab.id)! + 1, 0) <= budget) return { patch, sent: local }
+  const cost = patch.tabs.reduce((n, tab) => n + sizes.get(tab.id)! + 1, 0)
+  if (cost + (patch.sidebar ? tabBytes(patch.sidebar) + 12 : 0) <= budget) return { patch, sent: local }
+  // Keep linked pane moves atomic. A large sidebar can follow the first batch.
+  if (patch.sidebar) return nextLayoutWrite(base, { ...local, sidebar: base.layout?.sidebar })
 
   const previous = new Map([...before].filter(([id]) => changed.has(id)))
   const links = moveLinks(previous, updates)
@@ -425,13 +476,51 @@ export function nextLayoutWrite(base: LayoutSnapshot, local: WorkspaceState) {
   for (const [id, tab] of before) if (!desired.has(id) && !selected.has(id)) tabs.push(tab)
   requireLayout(tabs.length && selected.size, '无法分批保存工作区，请减少同时移动的面板。')
   const activeTabId = tabs.some(tab => tab.id === local.activeTabId) ? local.activeTabId : tabs[0].id
-  const sent = { tabs, activeTabId }
+  const sent = { ...local, tabs, activeTabId }
   const partial = layoutPatch(base, sent)
   requireLayout(partial, '工作区分批保存未产生有效变更。')
   return { patch: partial, sent }
 }
 
+// Tree preferences are per node. A concurrent click on another branch must
+// survive even when both clients changed the same list.
+export function mergeSidebar(base?: WorkspaceSidebar, local?: WorkspaceSidebar, remote?: WorkspaceSidebar): WorkspaceSidebar | undefined {
+  if (equivalent(local, base)) return remote
+  if (equivalent(remote, base) || equivalent(local, remote)) return local
+  const next = { ...remote }
+  for (const field of sidebarFlags) {
+    if (local?.[field] !== base?.[field]) next[field] = local?.[field]
+  }
+  if (local?.width !== base?.width) next.width = local?.width
+  if (local?.filters && !equivalent(local.filters, base?.filters)) {
+    const before = base?.filters ?? { projects: true, machines: false, archived: false }
+    next.filters = { ...remote?.filters ?? before }
+    for (const key of filterKeys) {
+      if (local.filters[key] !== before[key]) next.filters[key] = local.filters[key]
+    }
+  }
+  for (const field of sidebarLists) {
+    if (equivalent(local?.[field], base?.[field])) continue
+    const before = new Set(base?.[field])
+    const ours = new Set(local?.[field])
+    const merged = new Set(remote?.[field])
+    for (const id of before) if (!ours.has(id)) merged.delete(id)
+    for (const id of ours) if (!before.has(id)) merged.add(id)
+    next[field] = [...merged]
+  }
+  if (!equivalent(local?.collapsedActiveParents, base?.collapsedActiveParents)) {
+    const before = new Map(base?.collapsedActiveParents)
+    const ours = new Map(local?.collapsedActiveParents)
+    const merged = new Map(remote?.collapsedActiveParents)
+    for (const id of before.keys()) if (!ours.has(id)) merged.delete(id)
+    for (const [id, child] of ours) if (before.get(id) !== child) merged.set(id, child)
+    next.collapsedActiveParents = [...merged]
+  }
+  return next
+}
+
 export function rebaseWorkspace(base: WorkspaceState, local: WorkspaceState, remote: WorkspaceState): WorkspaceState {
+  const sidebar = mergeSidebar(base.sidebar, local.sidebar, remote.sidebar)
   const prior = tabIndex(base)
   const incoming = tabIndex(remote)
   const conflicts = base !== local ? conflictingMoves(prior, local, incoming) : new Set<string>()
@@ -439,11 +528,12 @@ export function rebaseWorkspace(base: WorkspaceState, local: WorkspaceState, rem
   for (const tab of local.tabs) {
     const old = prior.get(tab.id)
     const other = incoming.get(tab.id)
-    // Merge a tab lock independently of moves and focus changes within that tab.
+    // Merge each tab preference independently of pane moves, focus and other preferences.
     const locked = old && other && Boolean(tab.locked) === Boolean(old.locked) ? other.locked : tab.locked
+    const alias = old && other && tab.alias === old.alias ? other.alias : tab.alias
     const mergedTab = (root: LayoutNode | null, focusedPaneId: string | null): WorkspaceTab =>
-      root === tab.root && focusedPaneId === tab.focusedPaneId && locked === tab.locked
-        ? tab : { id: tab.id, root, focusedPaneId, ...(locked !== undefined && { locked }) }
+      root === tab.root && focusedPaneId === tab.focusedPaneId && alias === tab.alias && locked === tab.locked
+        ? tab : { id: tab.id, root, focusedPaneId, ...(alias && { alias }), ...(locked !== undefined && { locked }) }
     if (tab === other || conflicts.has(tab.id)) {
       kept.set(tab.id, mergedTab(tab.root, tab.focusedPaneId))
       continue
@@ -464,12 +554,12 @@ export function rebaseWorkspace(base: WorkspaceState, local: WorkspaceState, rem
   for (const tab of remote.tabs) {
     if (!prior.has(tab.id) && !kept.has(tab.id) && !conflicts.has(tab.id)) kept.set(tab.id, tab)
   }
-  if (!kept.size) return createWorkspaceState()
+  if (!kept.size) return { ...createWorkspaceState(), ...(sidebar && { sidebar }) }
   checkCount(kept.size)
   const tabs = mergedOrder(base, local, remote, kept).map(id => kept.get(id)!)
   const activeTabId = kept.has(local.activeTabId) ? local.activeTabId
     : kept.has(remote.activeTabId) ? remote.activeTabId : tabs[0].id
-  const next = { tabs, activeTabId }
+  const next = { tabs, activeTabId, ...(sidebar && { sidebar }) }
   checkWorkspace(next, local)
   return shareWorkspace(local, next)
 }

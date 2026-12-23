@@ -3,14 +3,29 @@ import type { MessageAttachment } from './types'
 
 const rasterTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const audioTypes = new Set(['audio/mpeg', 'audio/wav', 'audio/wave', 'audio/ogg'])
-const codeExtensions = new Set([
-  'js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'html', 'htm', 'css', 'scss', 'less', 'vue', 'svelte',
-  'py', 'go', 'rs', 'rb', 'php', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'sql', 'sh', 'bash',
-  'zsh', 'ps1', 'bat', 'cmd', 'xml', 'yaml', 'yml', 'toml', 'ini', 'conf', 'properties', 'diff', 'patch',
-])
+const codeLanguages = {
+  js: 'js', mjs: 'js', cjs: 'js', jsx: 'jsx', ts: 'ts', mts: 'ts', cts: 'ts', tsx: 'tsx',
+  html: 'html', htm: 'html', vue: 'html', svelte: 'html', css: 'css', scss: 'scss', less: 'less',
+  py: 'python', go: 'go', rs: 'rust', rb: 'ruby', java: 'java', kt: 'kotlin', swift: 'swift',
+  c: 'c', h: 'c', cpp: 'cpp', hpp: 'cpp', cs: 'csharp', sql: 'sql', sh: 'shell', bash: 'shell',
+  zsh: 'shell', ps1: 'powershell', xml: 'xml', yaml: 'yaml', yml: 'yaml', toml: 'toml',
+  ini: 'properties', conf: 'properties', properties: 'properties', diff: 'diff', patch: 'diff',
+  php: 'plain', bat: 'plain', cmd: 'plain',
+} as const
+
+export type PreviewLanguage = Exclude<typeof codeLanguages[keyof typeof codeLanguages], 'plain'> | 'json'
+
+function codeLanguage(ext: string, mime: string) {
+  if (Object.hasOwn(codeLanguages, ext)) return codeLanguages[ext as keyof typeof codeLanguages]
+  const type = /\/(?:x-)?(javascript|typescript|html|css|xml|yaml|toml)$/.exec(mime)?.[1]
+  if (type === 'javascript') return 'js'
+  if (type === 'typescript') return 'ts'
+  if (type === 'html' || type === 'css' || type === 'xml' || type === 'yaml' || type === 'toml') return type
+}
+
 export const maxTextBytes = 1 << 20
 export const maxPdfBytes = 16 << 20
-const maxFormattedChars = 128 * 1024
+export const maxFormattedChars = 128 * 1024
 
 export function validAssetId(id: string) {
   return /^[\w.-]{1,128}$/.test(id) && id !== '.' && id !== '..'
@@ -38,17 +53,25 @@ export function deliveredPreview(att: MessageAttachment) {
   const ext = /\.([a-z0-9]+)$/.exec(name)?.[1] ?? ''
   const generic = !mime || mime === 'application/octet-stream'
   if (!generic && !mime.startsWith('text/') &&
-    !/^application\/(?:json|[a-z0-9.-]+\+json|(?:x-)?(?:yaml|javascript|ndjson|jsonl)|xml|toml)$/.test(mime)) return
+    !/^application\/(?:json|[a-z0-9.-]+\+json|(?:x-)?(?:yaml|javascript|typescript|ndjson|jsonl)|xml|toml)$/.test(mime)) return
   if (ext === 'csv' || mime === 'text/csv') return 'csv'
   if (ext === 'tsv' || mime === 'text/tab-separated-values') return 'tsv'
   if (/^(?:jsonl|ndjson)$/.test(ext) || /\/(?:x-)?(?:ndjson|jsonl)$/.test(mime)) return 'jsonl'
   if (ext === 'json' || /[/+]json$/.test(mime)) return 'json'
-  if (codeExtensions.has(ext) || /\/(?:x-)?(?:javascript|typescript|html|css|xml|yaml|toml)$/.test(mime)) return 'code'
+  if (codeLanguage(ext, mime)) return 'code'
   if (/^(?:md|markdown|mdx)$/.test(ext) || /^text\/(?:x-)?markdown$/.test(mime)) return 'markdown'
   if (!generic || /^(?:txt|log)$/.test(ext)) return 'text'
 }
 
 export type PreviewKind = ReturnType<typeof deliveredPreview>
+
+export function previewLanguage(att: MessageAttachment, kind: PreviewKind): PreviewLanguage | undefined {
+  if (kind === 'json' || kind === 'jsonl') return 'json'
+  if (kind !== 'code') return
+  const ext = /\.([a-z0-9]+)$/.exec(att.name?.toLowerCase() ?? '')?.[1] ?? ''
+  const language = codeLanguage(ext, mediaTypeOf(att))
+  return language === 'plain' ? undefined : language
+}
 
 // Keep explicit delimiters, quoted line breaks and empty fields. Stop before
 // building an unbounded cell matrix from even a small all-delimiter file.

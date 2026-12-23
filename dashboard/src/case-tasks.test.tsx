@@ -70,21 +70,68 @@ describe('CaseTasks', () => {
   })
 
   it.each([
-    { status: 'active', mainState: 'canceled', fixState: 'done', disabled: true, hint: '至少完成一项主任务后才能结案。' },
+    { status: 'active', mainState: 'canceled', fixState: 'done', disabled: true, hint: '请先完成至少一项主任务。' },
     { status: 'active', mainState: 'done', fixState: 'working', disabled: true },
     { status: 'paused', mainState: 'done', fixState: 'done', disabled: true },
-    { status: 'active', mainState: 'done', fixState: 'done', disabled: false, hint: '任务已结束，等待确认结案。' },
+    { status: 'active', mainState: 'done', fixState: 'done', disabled: false, hint: '任务已结束，等待确认完成。' },
   ])('checks finalization against $status, main $mainState and repair $fixState', async ({ status, mainState, fixState, disabled, hint }) => {
     const tasks = [{ ...main, state: mainState }, { ...fix, state: fixState }]
     const { edit } = setup({ case: { ...item, status, taskCount: tasks.length, doneCount: tasks.filter(t => t.state === 'done').length }, tasks }, true)
     if (hint) expect(screen.getByText(hint)).toBeTruthy()
-    if (disabled) expect(screen.queryByText(/等待确认结案/)).toBeNull()
+    if (disabled) expect(screen.queryByText(/等待确认完成/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
-    const action = await screen.findByRole('menuitem', { name: '结案' }) as HTMLButtonElement
+    const action = await screen.findByRole('menuitem', { name: '完成 Case' }) as HTMLButtonElement
     expect(action.disabled).toBe(disabled)
     fireEvent.click(action)
     if (disabled) expect(edit).not.toHaveBeenCalled()
     else expect(edit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'finalize' }))
+  })
+
+  it.each(['open', 'active', 'paused'])('opens %s on the board and makes the timeline available before the first submission', status => {
+    setup({ case: { ...item, status, taskCount: 1, doneCount: 0 }, tasks: [{ ...main, state: 'working', currentSubmissionId: undefined }] })
+    expect(screen.getByRole('article', { name: main.title })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '时间线' }))
+    expect(screen.getByText('还没有提交或复查记录。')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: '交付与验收' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '看板' }))
+    expect(screen.getByRole('article', { name: main.title })).toBeTruthy()
+  })
+
+  it('keeps a live timeline across refreshes and joins a repair only after acceptance', () => {
+    const reviewer = { ...worker, id: 'reviewer', title: '澄明' }
+    const renderDetail = (status: string, state: string) => {
+      const detail = parseBoardDetail({ case: { ...item, status, taskCount: 2, doneCount: state === 'done' ? 2 : 0 },
+        tasks: [{ ...main, state }, { ...fix, state }], reviews: [feedback], submissions: [first, { ...second, resolves: [fix.id] }] })
+      return <CaseTasks detail={detail} sessions={new Map([[worker.id, worker], [reviewer.id, reviewer]])} showTitle canEdit={false}
+        openSession={vi.fn()} edit={vi.fn()} refresh={vi.fn()} toggle={vi.fn()} decisions={null} />
+    }
+    const page = render(renderDetail('active', 'in_review'))
+    fireEvent.click(screen.getByRole('button', { name: '时间线' }))
+    const history = () => screen.getByRole('list', { name: 'Case 时间线' })
+    expect(within(history()).getByRole('button', { name: /提高可见度.*发现问题.*澄明/ })).toBeTruthy()
+    expect(history().querySelectorAll('path[d*="C"]')).toHaveLength(1)
+    expect(history().querySelector('.cs-end')).toBeNull()
+    page.rerender(renderDetail('paused', 'done'))
+    expect(history().querySelectorAll('path[d*="C"]')).toHaveLength(2)
+    expect(history().querySelector('.cs-end')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '看板' }))
+    page.rerender(renderDetail('succeeded', 'done'))
+    expect(within(history()).getByText('冬季更新 · 已完成')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '看板' }))
+    page.rerender(renderDetail('succeeded', 'done'))
+    expect(screen.getByRole('article', { name: main.title })).toBeTruthy()
+  })
+
+  it('opens canceled work on the timeline with the actual submissions and a cancellation marker', () => {
+    setup({ case: { ...item, status: 'canceled', taskCount: 2, doneCount: 0 },
+      tasks: [{ ...main, state: 'canceled' }, canceled], submissions: [first] })
+    const history = within(screen.getByRole('list', { name: 'Case 时间线' }))
+    expect(history.getAllByRole('button')).toHaveLength(2)
+    expect(history.getByText('冬季更新 · 已取消')).toBeTruthy()
+    expect(history.queryByText(/已完成/)).toBeNull()
+    expect(screen.queryByRole('region', { name: '交付与验收' })).toBeNull()
+    fireEvent.click(history.getByRole('button', { name: /灯塔导航.*第 1 轮/ }))
+    expect(within(screen.getByRole('dialog', { name: '任务详情' })).getByText(first.summary)).toBeTruthy()
   })
 
   it('shows only current main deliveries, follows the original review to the exact submission and preserves alternate views', () => {
@@ -94,11 +141,11 @@ describe('CaseTasks', () => {
     expect(cards.getByText('复查通过')).toBeTruthy()
     expect(cards.getByText(second.summary)).toBeTruthy()
     expect(cards.queryByText(first.summary)).toBeNull()
-    const history = within(screen.getByRole('list', { name: '交付时间线' }))
+    const history = within(screen.getByRole('list', { name: 'Case 时间线' }))
     expect(history.getAllByRole('button').map(row => row.querySelector('time')?.dateTime)).toEqual([at(2), at(3), at(4), at(6), at(8)])
     expect(history.queryByText(canceled.title)).toBeNull()
     expect(history.queryByText(/^(主任务|审查修复|测试修复|复查修复)$/)).toBeNull()
-    expect(history.getByRole('button', { name: /冬季更新.*已结案/ }).querySelector('.cs-end svg')).toBeTruthy()
+    expect(history.getByRole('button', { name: /冬季更新.*已完成/ }).querySelector('.cs-end svg')).toBeTruthy()
     fireEvent.click(history.getByRole('button', { name: /提高可见度/ }))
     const fixPanel = within(screen.getByRole('dialog', { name: '任务详情' }))
     expect(fixPanel.getByText(feedback.summary)).toBeTruthy()
@@ -142,7 +189,7 @@ describe('CaseTasks', () => {
     setup({ ...data, submissions: [{ ...second, createdAt: undefined }], reviews: [] })
     expect(screen.queryByText('复查通过')).toBeNull()
     expect(screen.getByText('已提交')).toBeTruthy()
-    const history = screen.getByRole('list', { name: '交付时间线' })
+    const history = screen.getByRole('list', { name: 'Case 时间线' })
     expect(within(history).getByText('时间未记录')).toBeTruthy()
     expect(within(history).queryByText('复查修复')).toBeNull()
     expect(within(history).getByRole('button', { name: /提高可见度/ })).toBeTruthy()
