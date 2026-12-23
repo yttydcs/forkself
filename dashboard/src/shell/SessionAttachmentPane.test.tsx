@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from '@/api'
 import type { MessageAttachment } from '@/types'
@@ -93,8 +93,8 @@ describe('SessionAttachmentPane', () => {
     fetcher.mockReturnValueOnce(request.promise)
     const view = render(<SessionAttachmentPane {...props} viewToken="first" />)
     await screen.findByRole('heading', { name: report.name })
-    expect(fetcher).toHaveBeenCalledExactlyOnceWith(url + '?preview=1&viewToken=first',
-      expect.objectContaining({ credentials: 'include', redirect: 'error' }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledExactlyOnceWith(url + '?preview=1&viewToken=first',
+      expect.objectContaining({ credentials: 'include', redirect: 'error' })))
     const signal = fetcher.mock.calls[0][1].signal as AbortSignal
     view.rerender(<SessionAttachmentPane {...props} available={false} />)
     expect(signal.aborted).toBe(true)
