@@ -2671,29 +2671,23 @@ function ConversationInner({
           ) : null}
         </div>
         {effectiveWorkspace ? (
-          <Tooltip
-            content={[
+          <Button
+            variant="quiet"
+            size="sm"
+            className={`icon-button conversation-workspace-btn${effectiveWorkspace.kind === 'branch' ? ' is-branch' : ''}`}
+            aria-label={`工作区 ${effectiveWorkspace.name}`}
+            title={[
               effectiveWorkspace.name,
               effectiveWorkspace.branchName ? `分支：${effectiveWorkspace.branchName}` : null,
               effectiveWorkspace.originPath ? `派生自：${effectiveWorkspace.originPath}` : null,
               effectiveWorkspace.path,
             ].filter(Boolean).join(' · ')}
+            onClick={() => setWorkspaceDetailOpen(true)}
           >
-            <button
-              type="button"
-              className={`conversation-workspace-btn${effectiveWorkspace.kind === 'branch' ? ' is-branch' : ''}`}
-              aria-label={`工作区 ${effectiveWorkspace.name}`}
-              onClick={() => setWorkspaceDetailOpen(true)}
-            >
-              {effectiveWorkspace.kind === 'branch'
-                ? <GitBranch size={14} aria-hidden="true" />
-                : <Folder size={14} aria-hidden="true" />}
-              <span className="conversation-workspace-name">{effectiveWorkspace.name}</span>
-              {effectiveWorkspace.branchName && effectiveWorkspace.branchName !== effectiveWorkspace.name ? (
-                <span className="conversation-workspace-branch mono">{effectiveWorkspace.branchName}</span>
-              ) : null}
-            </button>
-          </Tooltip>
+            {effectiveWorkspace.kind === 'branch'
+              ? <GitBranch size={14} aria-hidden="true" />
+              : <Folder size={14} aria-hidden="true" />}
+          </Button>
         ) : null}
         {!hidePresenceBar && viewers && viewers.length > 0 ? (
           <SessionPresenceBar

@@ -2204,18 +2204,25 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
 })
 
 describe('conversation workspace shortcut', () => {
-  it('provides a label independent of the visible workspace text and opens details without a Case', () => {
+  it.each(['main', 'branch'] as const)('keeps the %s workspace icon-only and exposes details on focus and click', async (kind) => {
     const current: Session = {
-      ...session, status: 'running', workspaceId: 'ws_review', workspaceKind: 'branch',
-      workspaceName: '前端交互检查', workspaceBranch: 'feature/toolbar',
+      ...session, status: 'running', workspaceId: 'ws_review', workspaceKind: kind,
+      workspaceName: '前端交互检查', workspaceBranch: kind === 'branch' ? 'feature/toolbar' : undefined,
     }
     const view = render(<Conversation {...baseProps} session={current} busy={false} onAction={vi.fn()} />)
     const header = view.container.querySelector<HTMLElement>('.conversation-heading')!
     const shortcut = within(header).getByRole('button', { name: '工作区 前端交互检查' })
-    expect(shortcut.getAttribute('aria-label')).toBe('工作区 前端交互检查')
+    expect(shortcut.textContent).toBe('')
+    expect(shortcut.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+    fireEvent.focus(shortcut)
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip.textContent).toContain(current.workspaceName)
+    expect(tooltip.textContent).toContain(current.cwd)
+    if (kind === 'branch') expect(tooltip.textContent).toContain('feature/toolbar')
+    fireEvent.blur(shortcut)
     fireEvent.click(shortcut)
     const details = screen.getByRole('dialog', { name: '工作区 · 前端交互检查' })
-    expect(details.textContent).toContain('feature/toolbar')
+    if (kind === 'branch') expect(details.textContent).toContain('feature/toolbar')
     expect(details.textContent).toContain(current.cwd)
   })
 })

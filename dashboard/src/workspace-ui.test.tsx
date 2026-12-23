@@ -368,10 +368,11 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
       />,
     )
 
-    // Header shows workspace trigger button with name & branch
     const wsBtn = screen.getByRole('button', { name: '工作区 feat-workspace' })
-    expect(wsBtn.textContent).toContain('feat-workspace')
-    expect(wsBtn.textContent).toContain('ws/feat-workspace')
+    expect(wsBtn.textContent).toBe('')
+    fireEvent.focus(wsBtn)
+    expect((await screen.findByRole('tooltip')).textContent).toContain('ws/feat-workspace')
+    fireEvent.blur(wsBtn)
     fireEvent.click(wsBtn)
 
     const dialog = await screen.findByRole('dialog', { name: '工作区 · feat-workspace' })

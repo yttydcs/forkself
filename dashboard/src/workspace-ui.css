@@ -195,80 +195,16 @@
 
 /* Conversation header workspace button */
 
-.conversation-workspace-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 36px;
-  max-width: 240px;
-  min-height: 28px;
-  height: 28px;
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted-foreground, #64748b);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 18px;
-  cursor: pointer;
-  flex-shrink: 1;
-  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
-}
-
-.workspace-pane-split .conversation-workspace-btn {
-  min-height: 26px;
-  height: 26px;
-  padding: 3px 6px;
-  gap: 4px;
-}
-
-.conversation-workspace-btn:hover:not(:disabled) {
-  background: var(--secondary, #f1f5f9);
-  color: var(--foreground, #0f172a);
-  border-color: transparent;
-}
-
-.conversation-workspace-btn:active:not(:disabled) {
-  background: var(--accent-soft, #e2e8f0);
-}
-
-.conversation-workspace-btn:focus-visible {
-  outline: 2px solid var(--accent, #3b82f6);
-  outline-offset: 2px;
-}
-
-.conversation-workspace-btn > svg {
-  flex-shrink: 0;
-  color: currentColor;
+@media (min-width: 681px) and (pointer: fine) {
+  .conversation-heading .conversation-workspace-btn {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+  }
 }
 
 .conversation-workspace-btn.is-branch > svg {
-  color: var(--accent, #3b82f6);
-}
-
-.conversation-workspace-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  color: var(--foreground, #0f172a);
-}
-
-.conversation-workspace-branch {
-  min-width: 0;
-  max-width: 112px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: var(--muted, #f1f5f9);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted-foreground, #64748b);
-  font-size: 11px;
-  line-height: 17px;
+  color: var(--accent);
 }
 
 /* Workspace Detail Modal */
@@ -437,11 +373,9 @@
     grid-template-columns: 1fr;
   }
 
-  .conversation-workspace-btn {
+  .conversation-heading .conversation-workspace-btn {
     width: 40px;
     height: 40px;
-    flex: 0 0 auto;
-    padding-block: 0;
-    border-radius: 8px;
+    min-height: 40px;
   }
 }

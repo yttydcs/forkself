@@ -17,13 +17,9 @@
 .conversation-case-bar .choice-picker-trigger { min-height: 28px; height: 28px; font-size: 12px }
 
 @container conversation-toolbar (max-width: 1080px) {
-  .conversation-workspace-name,
-  .conversation-workspace-branch,
   .conversation-case-bar > .button > span,
   .session-artifacts-label,
   .conversation-actions > .button > span:not(.conversation-share-dot) { display: none }
-  .conversation-heading .conversation-workspace-btn { min-width: 28px; justify-content: center }
-  .conversation-heading .conversation-workspace-btn,
   .conversation-heading .conversation-actions > .button,
   .conversation-case-bar > .button { padding-inline: 6px }
   .conversation-case-bar .conversation-related-case { max-width: 140px }
