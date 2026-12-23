@@ -68,7 +68,7 @@ func (r *Repository) CommandTarget(ctx context.Context, node Node, id string, no
 }
 
 func (r *Repository) Bindings(ctx context.Context, owner, machine string) ([]Binding, error) {
-	rows, err := pgutil.Executor(ctx, r.pool).Query(ctx, `SELECT b.machine_id,b.harness_id,b.purpose,b.version,b.pool_id,b.account_id,b.account_version,b.payload_hash,b.record
+	rows, err := pgutil.Executor(ctx, r.pool).Query(ctx, `SELECT b.machine_id,b.harness_id,b.purpose,b.version,b.pool_id,b.account_id,b.account_version,b.payload_hash,b.record,b.updated_at
  FROM aib_cp_account_bindings b JOIN aib_cp_machines m ON m.id=b.machine_id
  WHERE m.owner_id=$1 AND NOT m.revoked AND ($2='' OR m.id=$2) ORDER BY b.machine_id,b.harness_id,b.purpose`, owner, machine)
 	if err != nil {

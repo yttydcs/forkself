@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
 import { SubscriptionAccounts } from './subscription-accounts'
-import type { AccountSyncOperation, MachineAccountBinding, MachineAccountState } from './account-sync-contract'
+import { parseAccountSyncBindings, type AccountSyncOperation, type MachineAccountBinding, type MachineAccountState } from './account-sync-contract'
 import type { SubscriptionAccount } from './device-resource-contract'
 import type { LibraryLimits } from './resource-contract'
 import type { Machine } from './types'
@@ -188,6 +188,73 @@ afterEach(() => {
 })
 
 describe('two-domain cloud & machine account synchronization UI', () => {
+  it('keeps a successful probe separate from missing sync data and retries before updating the linked account', async () => {
+    const api = makeApi()
+    const binding = {
+      machineId: machineA.id, harnessId: 'codex', vendor: 'codex', cloudAccountId: cloudCodex.id,
+      lastObserved: codexState, syncState: 'synced',
+    }
+    vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [cloudCodex], limits })
+    const load = vi.spyOn(api, 'accountSyncBindings').mockImplementation(async () => parseAccountSyncBindings({ bindings: [binding] }))
+    vi.spyOn(api, 'accountSyncInspect').mockResolvedValue({
+      id: 'op_inspect', action: 'inspect', status: 'succeeded', machineId: machineA.id, harnessId: 'codex',
+      createdAt: codexState.checkedAt, expiresAt: '2026-12-01T01:10:00Z',
+      result: { action: 'inspect', supported: true, state: codexState },
+    })
+    const pull = vi.spyOn(api, 'accountSyncPull').mockResolvedValue({
+      id: 'op_pull', action: 'pull', status: 'succeeded', machineId: machineA.id, harnessId: 'codex',
+      createdAt: codexState.checkedAt, expiresAt: '2026-12-01T01:10:00Z',
+    })
+    render(<SubscriptionAccounts api={api} active navigation={null} machines={[machineA]} onDirtyChange={vi.fn()} />)
+    await screen.findByText('工作主号')
+    fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
+    await screen.findByText(/账号同步响应格式无效/)
+    const row = within(screen.getByRole('article', { name: /Codex CLI/ }))
+    fireEvent.click(row.getByRole('button', { name: /探测.*Codex CLI/ }))
+    await row.findByText('已登录')
+    await row.findByText('同步关系未知')
+    expect(row.queryByText('仅本机 · 未入云')).toBeNull()
+    expect(row.getByRole<HTMLButtonElement>('button', { name: '拉取到云端' }).disabled).toBe(true)
+    expect(row.getByRole<HTMLButtonElement>('button', { name: '下发账号' }).disabled).toBe(false)
+    expect(pull).not.toHaveBeenCalled()
+
+    let resolve!: (bindings: MachineAccountBinding[]) => void
+    const pending = new Promise<MachineAccountBinding[]>(done => { resolve = done })
+    load.mockReturnValue(pending)
+    fireEvent.click(screen.getByRole('button', { name: '重试同步状态' }))
+    expect(row.getByText('正在读取同步关系')).toBeTruthy()
+    expect(row.getByRole<HTMLButtonElement>('button', { name: '拉取到云端' }).disabled).toBe(true)
+    resolve(parseAccountSyncBindings({ bindings: [{ ...binding, updatedAt: codexState.checkedAt }] }))
+    await row.findByText('已同步 · 工作主号')
+    fireEvent.click(row.getByRole('button', { name: '拉取到云端' }))
+    const dialog = within(screen.getByRole('dialog', { name: '从机器拉取到云端' }))
+    expect(dialog.getByRole('button', { name: /更新已有云端账号/ }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(dialog.getByRole('button', { name: '拉取到云端' }))
+    await waitFor(() => expect(pull).toHaveBeenCalledWith({
+      machineId: machineA.id, harnessId: 'codex', targetAccountId: cloudCodex.id, expectedAccountVersion: cloudCodex.version,
+    }, expect.any(AbortSignal)))
+  })
+
+  it('does not present the last successful binding as current after a failed refresh', async () => {
+    const api = makeApi()
+    vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [cloudCodex], limits })
+    const load = vi.spyOn(api, 'accountSyncBindings').mockResolvedValue([{
+      machineId: machineA.id, harnessId: 'codex', vendor: 'codex', cloudAccountId: cloudCodex.id,
+      lastObserved: codexState, syncState: 'synced', updatedAt: codexState.checkedAt,
+    }])
+    render(<SubscriptionAccounts api={api} active navigation={null} machines={[machineA]} onDirtyChange={vi.fn()} />)
+    await screen.findByText('工作主号')
+    fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
+    const row = within(screen.getByRole('article', { name: /Codex CLI/ }))
+    await row.findByText('已同步 · 工作主号')
+    load.mockRejectedValue(new Error('连接中断'))
+    fireEvent.click(screen.getByRole('button', { name: '刷新订阅账号' }))
+    await row.findByText('同步关系未知')
+    expect(row.getByText('已登录')).toBeTruthy()
+    expect(row.queryByText('已同步 · 工作主号')).toBeNull()
+    expect(row.getByRole<HTMLButtonElement>('button', { name: '拉取到云端' }).disabled).toBe(true)
+  })
+
   it('separates cloud and machine tabs, creates a multi-provider cloud account, and blocks Pi !cmd values', async () => {
     const api = makeApi()
     vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [], limits })
@@ -430,6 +497,7 @@ describe('two-domain cloud & machine account synchronization UI', () => {
 
     // Drifted Codex row offers "回拉更新" pre-selected to update cloud_codex_1
     const watchoutCodex = screen.getByRole('article', { name: /WATCHOUT · 本机 · Codex CLI/ })
+    await within(watchoutCodex).findByText('本地已更新 · 工作主号')
     fireEvent.click(within(watchoutCodex).getByRole('button', { name: /回拉更新/ }))
     const pullDialog = screen.getByRole('dialog', { name: '从机器拉取到云端' })
     fireEvent.click(within(pullDialog).getByRole('button', { name: '拉取到云端' }))

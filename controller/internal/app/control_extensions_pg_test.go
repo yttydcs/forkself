@@ -118,6 +118,27 @@ func TestAppPostgresAccountCaptureAndQuota(t *testing.T) {
 	accountID := captured["accountId"].(string)
 	ack := fmt.Sprintf(`{"ok":true,"accountSyncResult":{"action":"pull","vendor":"codex","supported":true,"accountId":%q,"accountVersion":1}}`, accountID)
 	n.request("POST", path+"/commands/"+pullID+"/result", ack, token, "", 200)
+	checkBindingTime := func(binding map[string]any) {
+		t.Helper()
+		var stored time.Time
+		require(t, a.state.QueryRow(t.Context(), `SELECT updated_at FROM aib_cp_account_bindings
+			WHERE machine_id=$1 AND harness_id='codex' AND purpose='default'`, machine).Scan(&stored))
+		value, _ := binding["updatedAt"].(string)
+		got, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil || got.IsZero() || !got.Equal(stored) {
+			t.Fatalf("binding updatedAt = %q, want database timestamp %s", value, stored)
+		}
+	}
+	_, listing := owner.request("GET", "/api/v1/account-sync/bindings", "", "", "", 200)
+	bindings := listing["bindings"].([]any)
+	if len(bindings) != 1 {
+		t.Fatalf("got %d bindings after pull, want 1", len(bindings))
+	}
+	binding := bindings[0].(map[string]any)
+	checkBindingTime(binding)
+	if binding["cloudAccountId"] != accountID || binding["syncState"] != "synced" || binding["lastAction"] != "pull" {
+		t.Fatal("pulled account not shown as synced")
+	}
 	var leaked bool
 	require(t, a.state.QueryRow(t.Context(), `SELECT record::text LIKE '%test-portable-token%' FROM aib_res_records WHERE id=$1`, accountID).Scan(&leaked))
 	if leaked {
@@ -141,6 +162,7 @@ func TestAppPostgresAccountCaptureAndQuota(t *testing.T) {
 	}
 	pool := owner.account("/api/v1/account-pools", fmt.Sprintf(`{"name":"Team accounts","provider":"codex","accountIds":[%q],"strategy":"round_robin"}`, accountID), 201)["accountPool"].(map[string]any)
 	bound := owner.account("/api/v1/account-pools/bind", fmt.Sprintf(`{"machineId":%q,"harnessId":"codex","poolId":%q,"syncNow":true}`, machine, pool["id"]), 202)
+	checkBindingTime(bound["binding"].(map[string]any))
 	intent := bound["operation"].(map[string]any)["id"].(string)
 	n.request("POST", path+"/commands/"+intent+"/result", fmt.Sprintf(`{"ok":true,"accountSyncResult":{"action":"push","vendor":"codex","supported":true,"applied":true,"accountId":%q,"accountVersion":1}}`, accountID), token, "", 200)
 	_, pools := owner.request("GET", "/api/v1/account-pools", "", "", "", 200)

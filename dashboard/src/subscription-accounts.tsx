@@ -479,6 +479,7 @@ function SubscriptionAccountsContent({
   const [bindings, setBindings] = useState<MachineAccountBinding[]>([])
   const [bindingsLoading, setBindingsLoading] = useState(false)
   const [bindingsError, setBindingsError] = useState<string | null>(null)
+  const bindingsRequest = useRef(0)
   const [localStates, setLocalStates] = useState<Record<string, MachineAccountState>>({})
   const [probingKeys, setProbingKeys] = useState<Record<string, boolean>>({})
   const [cloudQuotaProbing, setCloudQuotaProbing] = useState<Record<string, boolean>>({})
@@ -512,7 +513,9 @@ function SubscriptionAccountsContent({
     setListError(null)
     setModalError(null)
     setDeleteError(null)
+    bindingsRequest.current++
     setBindings([])
+    setBindingsLoading(false)
     setBindingsError(null)
     setPools([])
     setPoolsError(null)
@@ -550,21 +553,18 @@ function SubscriptionAccountsContent({
 
   const loadBindings = useCallback(async (signal?: AbortSignal) => {
     if (api.hasLegacyCredential || !api.currentUser) return
+    // Probing several machines can trigger overlapping refreshes.
+    const request = ++bindingsRequest.current
+    const current = () => request === bindingsRequest.current && !signal?.aborted && mounted.current && api.identityKey === identityRef.current
     setBindingsLoading(true)
     setBindingsError(null)
     try {
       const result = await api.accountSyncBindings(signal)
-      if (!signal?.aborted && mounted.current && api.identityKey === identityRef.current) {
-        setBindings(result)
-      }
+      if (current()) setBindings(result)
     } catch (caught) {
-      if (!signal?.aborted && mounted.current && api.identityKey === identityRef.current) {
-        setBindingsError(errorMessage(caught))
-      }
+      if (current()) setBindingsError(errorMessage(caught))
     } finally {
-      if (!signal?.aborted && mounted.current && api.identityKey === identityRef.current) {
-        setBindingsLoading(false)
-      }
+      if (current()) setBindingsLoading(false)
     }
   }, [api])
 
@@ -1072,7 +1072,11 @@ function SubscriptionAccountsContent({
     const rowTitle = showMachineName ? `${slot.machine.name} · ${displayHarness}` : displayHarness
     const strategy = state?.capabilities.strategy ?? defaultStrategyForVendor(slot.vendor)
     const canProbe = slot.machine.online && (slot.machine.accountSync || (slot.harness.protocol === 'codex-app-server' && slot.harness.available && Boolean(slot.cwd)))
-    const canPull = Boolean(slot.machine.online && slot.machine.accountSync && state?.capabilities.canPull)
+    const bindingUnknown = slot.machine.accountSync && (bindingsLoading || bindingsError !== null)
+    const pullWarning = bindingUnknown
+      ? bindingsLoading ? '正在读取同步关系' : '同步关系未知，请重试后再拉取'
+      : binding?.cloudAccountId && !linkedCloud ? '找不到关联的云端账号，请刷新订阅账号' : undefined
+    const canPull = Boolean(slot.machine.online && slot.machine.accountSync && state?.capabilities.canPull && !pullWarning)
     const canPush = Boolean(slot.machine.online && slot.machine.accountSync && (state ? state.capabilities.canPush : Boolean(slot.vendor)))
     const hasEnvOverride = Boolean(state?.envOverrides?.length)
 
@@ -1114,7 +1118,9 @@ function SubscriptionAccountsContent({
                   {isProbing ? <LoaderCircle size={11} className="account-spin" aria-hidden="true" /> : null}
                   {statusBadgeText}
                 </span>
-                {binding && binding.cloudAccountId ? (
+                {bindingUnknown && (binding?.cloudAccountId || state?.status === 'authenticated') ? (
+                  <span className="account-pill">{bindingsLoading ? '正在读取同步关系' : '同步关系未知'}</span>
+                ) : binding && binding.cloudAccountId ? (
                   <span
                     className={`account-pill ${
                       binding.syncState === 'synced'
@@ -1186,7 +1192,7 @@ function SubscriptionAccountsContent({
                   ? '设备离线'
                   : !slot.machine.accountSync
                     ? '请更新设备端 Node 后支持拉取'
-                    : state?.capabilities.pullBlockedReason || (state ? '将此机器上的本地账号加密拉取到云端' : '请先点击右侧刷新探测本机状态')
+                    : state?.capabilities.pullBlockedReason || pullWarning || (state ? '将此机器上的本地账号加密拉取到云端' : '请先点击右侧刷新探测本机状态')
               }
               onClick={() => setPullTarget(slot)}
             >
@@ -1595,7 +1601,12 @@ function SubscriptionAccountsContent({
             </>
           ) : (
             <>
-              {bindingsError ? <Notice tone="warning">未能载入上次同步状态：{bindingsError}</Notice> : null}
+              {bindingsError !== null ? (
+                <Notice tone="warning">
+                  未能载入上次同步状态：{bindingsError}
+                  <Button variant="quiet" size="sm" onClick={() => void loadBindings()}>重试同步状态</Button>
+                </Notice>
+              ) : null}
 
               <div className="account-toolbar-row">
                 <input

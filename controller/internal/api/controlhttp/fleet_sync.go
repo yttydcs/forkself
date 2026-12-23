@@ -286,6 +286,7 @@ func bindingOperation(b fleet.Binding, account *resources.SubscriptionAccount) m
 	v := map[string]any{}
 	_ = json.Unmarshal(b.Details, &v)
 	v["machineId"], v["harnessId"], v["poolId"], v["cloudAccountId"], v["cloudAccountVersion"], v["syncedPayloadHash"] = b.MachineID, b.HarnessID, b.PoolID, b.AccountID, b.AccountVersion, b.PayloadHash
+	v["updatedAt"] = b.UpdatedAt
 	state := "unlinked"
 	if account != nil {
 		var observed struct {

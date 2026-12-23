@@ -24,6 +24,7 @@ type Binding struct {
 	AccountVersion int64           `json:"cloudAccountVersion,omitempty"`
 	PayloadHash    string          `json:"syncedPayloadHash,omitempty"`
 	Details        json.RawMessage `json:"-"`
+	UpdatedAt      time.Time       `json:"updatedAt"`
 }
 
 type AccountSelection struct {
@@ -83,7 +84,7 @@ func accountKey(machine, harness, purpose string) SyncKey {
 	return SyncKey{Domain: AccountSync, MachineID: machine, HarnessID: harness, Purpose: purpose}
 }
 
-const bindingColumns = `version,pool_id,account_id,account_version,payload_hash,record`
+const bindingColumns = `version,pool_id,account_id,account_version,payload_hash,record,updated_at`
 
 func readBinding(ctx context.Context, db pgutil.DB, k SyncKey, lock bool) (Binding, error) {
 	b := Binding{MachineID: k.MachineID, HarnessID: k.HarnessID, Purpose: k.Purpose}
@@ -91,7 +92,7 @@ func readBinding(ctx context.Context, db pgutil.DB, k SyncKey, lock bool) (Bindi
 	if lock {
 		query += ` FOR UPDATE`
 	}
-	err := db.QueryRow(ctx, query, k.MachineID, k.HarnessID, k.Purpose).Scan(&b.Version, &b.PoolID, &b.AccountID, &b.AccountVersion, &b.PayloadHash, &b.Details)
+	err := db.QueryRow(ctx, query, k.MachineID, k.HarnessID, k.Purpose).Scan(&b.Version, &b.PoolID, &b.AccountID, &b.AccountVersion, &b.PayloadHash, &b.Details, &b.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}
