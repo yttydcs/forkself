@@ -31,8 +31,8 @@ func requestObject(file string, in io.Reader) (map[string]any, error) {
 }
 
 func runAIBAutomation(ctx context.Context, action string, args []string, in io.Reader, out io.Writer) error {
-	if op,ok:=sessionAdminCommands[action];ok{
-		return runSessionAdmin(ctx,action,op,args,in,out)
+	if op, ok := sessionAdminCommands[action]; ok {
+		return runSessionAdmin(ctx, action, op, args, in, out)
 	}
 	f := flag.NewFlagSet("forkself automation "+action, flag.ContinueOnError)
 	f.SetOutput(out)

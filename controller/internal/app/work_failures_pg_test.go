@@ -17,6 +17,10 @@ import (
 )
 
 func TestWorkFailureOwnerNotice(t *testing.T) {
+	if os.Getenv("FORKSELF_TEST_NOTICE_CHILD") == "1" {
+		runWorkFailurePump(t)
+		return
+	}
 	for _, mode := range []string{
 		"modern", "legacy", "workbuddy", "explicit", "explicitLateError", "recovered", "canceled", "ackFirst", "exit",
 		"hold", "legacyHold", "explicitHold", "rest", "unknown", "sleepFirst", "sleepFirstHold", "sleepFirstExplicit", "sleepFirstStale", "sleepFirstCanceled",
@@ -234,7 +238,7 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 				require(t, err)
 				var children []*exec.Cmd
 				for range 2 {
-					child := exec.CommandContext(ctx, exe, "-test.run=^TestWorkFailurePumpProcess$")
+					child := exec.CommandContext(ctx, exe, "-test.run=^TestWorkFailureOwnerNotice$")
 					child.Env = append(os.Environ(), "FORKSELF_TEST_NOTICE_CHILD=1")
 					child.Stdin = strings.NewReader(dsn)
 					child.Stdout, child.Stderr = os.Stdout, os.Stderr
@@ -383,10 +387,8 @@ func openClusterPi(t *testing.T, owner *client, project string) (string, *client
 	return id, f.worker, base, f.token
 }
 
-func TestWorkFailurePumpProcess(t *testing.T) {
-	if os.Getenv("FORKSELF_TEST_NOTICE_CHILD") != "1" {
-		t.Skip("subprocess only")
-	}
+func runWorkFailurePump(t *testing.T) {
+	t.Helper()
 	raw, err := io.ReadAll(os.Stdin)
 	require(t, err)
 	cfg, err := pgxpool.ParseConfig(string(raw))
