@@ -2727,21 +2727,15 @@ function ConversationInner({
               <ExternalLink size={14} />
             </Button>
           ) : null}
-          {onLoadDiff || (effectiveWorkspace && onLoadWorkspaceDiff) ? (
+          {onLoadDiff ? (
             <Button
               variant="quiet"
               size="sm"
               className="conversation-diff-btn"
               aria-label="代码变更"
-              title={online ? '查看当前工作区代码变更' : '机器离线，无法读取代码变更'}
+              title={online ? '查看当前会话代码变更' : '机器离线，无法读取代码变更'}
               disabled={!online || effectiveBusy}
-              onClick={() => {
-                if (effectiveWorkspace && onLoadWorkspaceDiff) {
-                  setWorkspaceDetailOpen(true)
-                } else {
-                  setDiffTarget({ kind: 'self' })
-                }
-              }}
+              onClick={() => setDiffTarget({ kind: 'self' })}
             >
               <FileDiff size={14} />
               <span className="conversation-diff-label">代码变更</span>
