@@ -445,6 +445,10 @@ func (s *Store) routeSource(ctx context.Context, a Actor, route MessageRoute, in
 		if route.Scope != "system" || ref != "platform" {
 			return RouteSourceBinding{}, invalid("system_health requires system scope and platform sourceRef.")
 		}
+	case "personal_health":
+		if route.Scope != "personal" || route.OwnerID == "" || route.OwnerID != a.UserID || route.ProjectID != "" || mode != "lifecycle" || ref != "self" || route.DeliveryClass != "notification" {
+			return RouteSourceBinding{}, invalid("personal_health requires a personal notification route and self reference.")
+		}
 	case "project_health":
 		if ref == "" {
 			ref = route.ProjectID
@@ -602,6 +606,14 @@ func (s *Store) routeTarget(ctx context.Context, a Actor, route MessageRoute, in
 	}, nil
 }
 
+func runtimeFaultSource(src RouteSourceBinding) bool {
+	switch src.SourceKind {
+	case "personal_health", "project_health", "system_health", "event_source":
+		return slices.Contains(src.EventTypes, "runtime.fault")
+	}
+	return false
+}
+
 func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in MessageRouteInput, hooks RouteHooks) ([]RouteSourceBinding, []RouteTargetBinding, error) {
 	var sources []RouteSourceBinding
 	var targets []RouteTargetBinding
@@ -646,6 +658,41 @@ func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in 
 	}
 	if in.Targets == nil {
 		allTargets = rt.Targets
+		// Source-only edits skip routeTarget. Check both sides of a change so a
+		// restricted caller cannot add, repurpose or reactivate a guardian grant.
+		changesDelivery := in.Sources != nil || in.DeliveryClass != nil || in.Policy != nil || in.Enabled != nil && *in.Enabled
+		if changesDelivery && (slices.ContainsFunc(allSources, runtimeFaultSource) || slices.ContainsFunc(rt.Sources, runtimeFaultSource)) {
+			for _, target := range allTargets {
+				if target.TargetKind != "resident_agent" {
+					continue
+				}
+				if err := a.authorizeSubscriptionModule(target.TargetKind); err != nil {
+					return nil, nil, err
+				}
+				if target.AuthorizedBy != a.UserID {
+					return nil, nil, Forbidden()
+				}
+			}
+		}
+	}
+	for _, src := range allSources {
+		if src.SourceKind != "personal_health" && src.SourceKind != "project_health" && src.SourceKind != "system_health" {
+			continue
+		}
+		if src.SourceKind == "personal_health" && !slices.Contains(src.EventTypes, "runtime.fault") {
+			return nil, nil, invalid("Personal health requires an explicit runtime.fault event filter.")
+		}
+		if !slices.Contains(src.EventTypes, "runtime.fault") {
+			continue
+		}
+		if rt.DeliveryClass != "notification" || len(allTargets) == 0 {
+			return nil, nil, invalid("Runtime faults require a resident notification target.")
+		}
+		for _, target := range allTargets {
+			if target.TargetKind != "resident_agent" || hooks.SourceVisible == nil || !hooks.SourceVisible(target.TargetKind, target.TargetID, rt) {
+				return nil, nil, invalid("Choose an existing resident in the same scope for runtime faults.")
+			}
+		}
 	}
 	if slices.ContainsFunc(allSources, func(src RouteSourceBinding) bool { return src.SourceKind == personalCaseSource }) {
 		if rt.Scope != "personal" || rt.DeliveryClass != "interaction" || rt.OwnerID != a.UserID || len(allTargets) == 0 {

@@ -115,8 +115,8 @@ func projectMessageEvent(ctx context.Context, tx pgx.Tx, s Session, e contract.I
 			if err := queueMessageChange(ctx, tx, s, e.EventID, "session_cancel", nil, now); err != nil {
 				return err
 			}
-			if status == "error" {
-				return queueMessageChange(ctx, tx, s, e.EventID+"_failed", "session.failed", map[string]any{"title": "Session failed", "severity": "error"}, now)
+			if status == "error" || status == "interrupted" && e.Data["reason"] == "harness_exited" && priorTurnStarted {
+				return queueFailedTurn(ctx, tx, s, e.EventID+"_failed", "", now)
 			}
 		}
 		if priorStatus != "running" && !(priorStatus == "waiting_permission" && priorTurnStarted) {
@@ -136,10 +136,7 @@ func projectMessageEvent(ctx context.Context, tx pgx.Tx, s Session, e contract.I
 			return queueMessageChange(ctx, tx, s, e.EventID+"_turn", kind, map[string]any{"title": title, "details": details}, now)
 		}
 		if status == "idle" {
-			if e.Data["turnFailed"] == true {
-				return queueMessageChange(ctx, tx, s, e.EventID, "session.failed", map[string]any{"title": "Session turn failed", "severity": "error"}, now)
-			}
-			return queueMessageChange(ctx, tx, s, e.EventID, "session.turn.completed", map[string]any{"title": "Session turn completed"}, now)
+			return queueTurnOutcome(ctx, tx, s, pendingOutcome{Key: e.EventID, Failed: e.Data["turnFailed"] == true}, now)
 		}
 	}
 	return nil

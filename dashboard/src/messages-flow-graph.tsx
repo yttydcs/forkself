@@ -136,15 +136,17 @@ export function MessagesFlowGraph({
           ? '本人发起 · 含新项目'
           : src.sourceKind === 'project_sessions' && route.scope === 'personal' ? '仅个人空间' : ''
         const defaultLabel =
-          src.sourceKind === 'system_health'
-            ? '系统健康与报错'
-            : src.sourceKind === 'project_health'
-              ? '项目健康与报错'
-              : src.sourceKind === 'machine' && src.sourceRef === 'all'
-                ? '全部机器节点'
-                : src.sourceKind === 'device' && src.sourceRef === 'all'
-                  ? '全部连接设备'
-                  : src.sourceRef || kindLabel
+          src.sourceKind === 'personal_health'
+            ? '个人健康与报错'
+            : src.sourceKind === 'system_health'
+              ? '系统健康与报错'
+              : src.sourceKind === 'project_health'
+                ? '项目健康与报错'
+                : src.sourceKind === 'machine' && src.sourceRef === 'all'
+                  ? '全部机器节点'
+                  : src.sourceKind === 'device' && src.sourceRef === 'all'
+                    ? '全部连接设备'
+                    : src.sourceRef || kindLabel
         if (!sourceMap.has(srcKey)) {
           sourceMap.set(srcKey, {
             id: srcKey,

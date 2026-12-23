@@ -141,6 +141,7 @@ function allowedSourceKindsForScope(scope: MessageScope, deliveryClass: RouteDel
       return ['project_health', 'resident_agent', 'event_source', 'project_sessions', 'session', 'table', 'script']
     case 'personal': {
       const kinds: RouteSourceKind[] = ['machine', 'device', 'resident_agent', 'event_source', 'project_sessions', 'session', 'table', 'script']
+      if (deliveryClass === 'notification') kinds.push('personal_health')
       if (deliveryClass === 'interaction') kinds.push('my_case_interactions')
       return kinds
     }
@@ -152,6 +153,7 @@ function defaultEmitterModeFor(kind: RouteSourceKind): RouteEmitterMode {
     case 'session':
     case 'project_sessions':
     case 'my_case_interactions':
+    case 'personal_health':
     case 'system_health':
     case 'project_health':
     case 'machine':
@@ -168,6 +170,7 @@ function defaultEmitterModeFor(kind: RouteSourceKind): RouteEmitterMode {
 function defaultSourceRefFor(kind: RouteSourceKind, projectId?: string): string {
   switch (kind) {
     case 'my_case_interactions':
+    case 'personal_health':
       return 'self'
     case 'system_health':
       return 'platform'
@@ -518,6 +521,8 @@ export function MessagesRoutesView({
 
   function sourceRefOptions(kind: RouteSourceKind): ChoiceOption<string>[] {
     switch (kind) {
+      case 'personal_health':
+        return [{ value: 'self', label: '我的资源健康与报错' }]
       case 'system_health':
         return [{ value: 'platform', label: '平台系统健康与报错 (platform)' }]
       case 'project_health': {
@@ -751,6 +756,17 @@ export function MessagesRoutesView({
       return
     }
     const payload = toRouteInput(draft, selectedRoute?.version)
+    if (payload.sources.some((s) => s.sourceKind === 'personal_health' && !s.eventTypes?.includes('runtime.fault'))) {
+      setFormError('个人健康需要在事件类型中指定 runtime.fault。')
+      return
+    }
+    if (payload.sources.some((s) => s.sourceKind.endsWith('_health') && s.eventTypes?.includes('runtime.fault')) &&
+      (draft.deliveryClass !== 'notification' || payload.targets.some((target) => target.targetKind !== 'resident_agent' ||
+        !residentAgents.some((a) => a.id === target.targetId && a.scope === activeScopeInfo.scope &&
+          (a.scope !== 'project' || a.projectId === activeScopeInfo.projectId))))) {
+      setFormError('运行故障仅可通过通知路由投递给同一空间的分身。')
+      return
+    }
     if (payload.sources.some((s) => s.sourceKind === 'my_case_interactions' &&
       s.eventTypes?.some((type) => type !== 'agent.question' && type !== 'session.permission.requested'))) {
       setFormError('「我的 Case 待处理」只支持 agent.question 和 session.permission.requested。留空可接收这两类提醒。')
@@ -921,6 +937,21 @@ export function MessagesRoutesView({
 
       {formError ? <Notice tone="error">{formError}</Notice> : null}
 
+      {!selectedRoute && !draft.name && (
+        <UIButton type="button" variant="outline" size="sm" disabled={saving} onClick={() => {
+          const kind = `${activeScopeInfo.scope}_health` as RouteSourceKind
+          const preset = emptyRouteDraft(currentUserId)
+          setDraft({
+            ...preset,
+            scopeKey: draft.scopeKey,
+            name: '运行故障守护',
+            description: '请选择同一空间的已有分身。仅接收脱敏运行故障，不授予额外权限。保存后可随时停用。',
+            sources: [{ ...preset.sources[0], sourceKind: kind, emitterMode: 'lifecycle',
+              sourceRef: defaultSourceRefFor(kind, activeScopeInfo.projectId), eventTypesText: 'runtime.fault' }],
+            targets: [{ ...preset.targets[0], targetKind: 'resident_agent', targetId: '' }],
+          })
+        }}>使用守护订阅模板</UIButton>
+      )}
       <div className="messages-form-grid">
         {!selectedRoute ? (
           <FormField label="归属空间" required>

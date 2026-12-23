@@ -77,7 +77,8 @@ func settleAfterRejectedControl(ctx context.Context, tx pgx.Tx, s *Session, cont
 }
 
 func settleRejectedMessage(ctx context.Context, tx pgx.Tx, s *Session, commandID, kind, text string, now time.Time) (contract.CommittedChanges, error) {
-	if s.ArchivedAt != nil || s.Hibernated || s.AccountFailureHold || s.Status != "running" {
+	deferredIdle := kind != "" && s.Status == "idle"
+	if s.ArchivedAt != nil || s.AccountFailureHold || !deferredIdle && (s.Hibernated || s.Status != "running") {
 		return nil, nil
 	}
 	// Previously persisted Node recovery queues send this exact unknown
@@ -89,6 +90,24 @@ func settleRejectedMessage(ctx context.Context, tx pgx.Tx, s *Session, commandID
 	current, err := currentRejectedTurn(ctx, tx, *s, commandID)
 	if err != nil || !current {
 		return nil, err
+	}
+	var pending pendingOutcome
+	if deferredIdle {
+		// Only a deferred idle belonging to this rejection may be settled.
+		// Consume it under the session lock so a later repair cannot reuse it.
+		err = tx.QueryRow(ctx, `UPDATE aib_cp_commands c SET record=c.record-'pendingOutcome'
+        FROM aib_cp_commands prior WHERE c.id=$1 AND prior.id=c.id AND c.record?'pendingOutcome'
+        RETURNING prior.record->'pendingOutcome'`, commandID).Scan(&pending)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !pending.Failed {
+			s.ActiveWorkCaseID = pending.CaseID
+			s.Status = "running"
+		}
 	}
 	s.AccountFailureHold = kind != ""
 	switch kind {
@@ -102,13 +121,19 @@ func settleRejectedMessage(ctx context.Context, tx pgx.Tx, s *Session, commandID
 	default:
 		text = "上游账号需要重新认证，本轮已停止，排队消息已暂停。重新登录或切换账号后，请由会话所有者发送新消息恢复。"
 	}
-	batch, err := prepareEvents(Ingest{Events: []contract.IncomingEvent{
+	events := []contract.IncomingEvent{
 		{EventID: newID("evt_"), Type: "error", Text: text, Data: map[string]any{"kind": kind, "commandId": commandID}},
-		{EventID: newID("evt_"), Type: "status", Data: map[string]any{"status": "idle", "turnFailed": true}},
-	}})
+	}
+	if !pending.Failed {
+		events = append(events, failedIdleEvent(s.Hibernated))
+	}
+	batch, err := prepareEvents(Ingest{Events: events})
 	if err != nil {
 		return nil, err
 	}
 	out, err := appendTx(ctx, tx, s, batch, nil, now)
+	if err == nil && pending.Failed {
+		err = queueFailedTurn(ctx, tx, *s, pending.Key, commandID, now)
+	}
 	return out.Changes, err
 }

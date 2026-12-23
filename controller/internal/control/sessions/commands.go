@@ -212,12 +212,13 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 			}
 			s = &current
 		}
+		var pending *pendingOutcome
 		var prior *CommandResult
 		var epoch int64
 		var retired bool
-		err = tx.QueryRow(ctx, `SELECT record->'command',session_epoch,result,retired,record @> '{"archiveOnClose":true}' FROM aib_cp_commands WHERE id=$1
+		err = tx.QueryRow(ctx, `SELECT record->'command',session_epoch,result,retired,record->'pendingOutcome',record @> '{"archiveOnClose":true}' FROM aib_cp_commands WHERE id=$1
             AND machine_id=$2 AND instance_id=$3 FOR UPDATE`, ack.CommandID, node.MachineID, node.InstanceID).
-			Scan(&value.Command, &epoch, &prior, &retired, &value.Command.archiveOnClose)
+			Scan(&value.Command, &epoch, &prior, &retired, &pending, &value.Command.archiveOnClose)
 		if err != nil {
 			return missingRow(err)
 		}
@@ -244,11 +245,27 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET result=$2,updated_at=$3,record=record-ARRAY['runtimeCipher','runtimeEndpoint'] WHERE id=$1`,
-			value.Command.ID, ack.CommandResult, now); err != nil {
+		discard := []string{"runtimeCipher", "runtimeEndpoint"}
+		if pending != nil && s != nil && value.Command.Type == "message" && s.Status == "idle" && (s.Hibernated || pending.Failed) &&
+			s.ArchivedAt == nil && !ack.OK && ack.AccountFailure != nil && !uncertainOrCanceled(ack.Error) {
+			// Keep the deferred idle on this command until failover is decided.
+			// Reopening it would revive a sleeper or count an explicit failure twice.
+			pending = nil
+		} else {
+			discard = append(discard, "pendingOutcome")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET result=$2,updated_at=$3,record=record-$4::text[] WHERE id=$1`,
+			value.Command.ID, ack.CommandResult, now, discard); err != nil {
 			return err
 		}
 		if s != nil {
+			if pending != nil && value.Command.Type == "message" {
+				changes, err := settlePendingOutcome(ctx, tx, s, *pending, ack, now)
+				if err != nil {
+					return err
+				}
+				extra = append(extra, changes...)
+			}
 			value.Changes, err = applyCommandOutcome(ctx, tx, s, value.Command, ack, now)
 			if err != nil {
 				return err
@@ -269,7 +286,7 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 }
 
 func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, ack ACK, now time.Time) (contract.CommittedChanges, error) {
-	if !ack.OK && (c.Type == "interrupt" || c.Type == "steer") && s.Status == "running" {
+	if !ack.OK && (c.Type == "interrupt" || c.Type == "steer") && (s.Status == "running" || s.Status == "idle" && s.Hibernated) {
 		changes, err := settleAfterRejectedControl(ctx, tx, s, c.ID, now)
 		if err != nil || len(changes) != 0 {
 			return changes, err

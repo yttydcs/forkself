@@ -149,6 +149,12 @@ func persistedEventHash(ctx context.Context, tx pgx.Tx, session, id string) (str
 	return hash, err == nil, err
 }
 
+func recordEventReceipt(ctx context.Context, tx pgx.Tx, session string, event proposedEvent) error {
+	_, err := tx.Exec(ctx, `INSERT INTO aib_cp_session_receipts(session_id,kind,receipt_id,payload_hash)
+                VALUES($1,'event',$2,$3)`, session, event.value.EventID, event.hash)
+	return err
+}
+
 func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent, expected *int64, now time.Time) (AppendResult, error) {
 	initial := s.LastSeq
 	overview, dirty := false, false
@@ -181,6 +187,22 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 				continue
 			}
 		}
+		if e.Type == "status" && e.Data["status"] == "idle" && priorTurnStarted && e.Data["turnInterrupted"] != true && e.Data["turnFailed"] != true {
+			failed, account, err := rejectedBeforeIdle(ctx, tx, *s)
+			if err != nil {
+				return AppendResult{}, err
+			}
+			if account {
+				if err := recordEventReceipt(ctx, tx, s.ID, candidate); err != nil {
+					return AppendResult{}, err
+				}
+				continue
+			}
+			if failed {
+				e.Data = maps.Clone(e.Data)
+				e.Data["turnFailed"] = true
+			}
+		}
 		changed, err := applyEvent(ctx, tx, s, e, now)
 		if err != nil {
 			return AppendResult{}, err
@@ -193,8 +215,7 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 		if e.Type == "context_usage" || e.Type == "token_usage" {
 			// This Node observation has a receipt and updates the aggregate;
 			// the existing browser timeline contains only visible events.
-			if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_session_receipts(session_id,kind,receipt_id,payload_hash)
-                VALUES($1,'event',$2,$3)`, s.ID, e.EventID, candidate.hash); err != nil {
+			if err := recordEventReceipt(ctx, tx, s.ID, candidate); err != nil {
 				return AppendResult{}, err
 			}
 			continue

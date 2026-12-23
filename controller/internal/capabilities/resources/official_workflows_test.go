@@ -11,7 +11,7 @@ func TestOfficialWorkflows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]string{"team-management": "resident ensure", "large-scale": "case focus", "continuous-work": "timer cancel"}
+	expected := map[string]string{"runtime-guardian": "task show", "team-management": "resident ensure", "large-scale": "case focus", "continuous-work": "timer cancel"}
 	for _, s := range skills {
 		command, ok := expected[s.Slug]
 		if !ok {

@@ -148,7 +148,7 @@ func previousAssignmentText(caseID, task string) string {
 
 func workNoticeText(caseID, kind, task, submission string) string {
 	if kind == "task_turn_failed" {
-		return fmt.Sprintf("任务 %s 的执行会话在工具失败后结束了本轮，尚未提交成果。请以负责人身份先执行 forkself task show %s --case %s 核对最新进展，确认仍需协助后判断如何继续。不要重放失败的操作、绕过权限或代为审批。", task, task, caseID) + legacyCLIHint
+		return fmt.Sprintf("任务 %s 暂时无法继续，尚未提交成果（Case %s）。", task, caseID)
 	}
 	if kind == "task_completed" || kind == "dependencies_ready" {
 		return fmt.Sprintf("项目 Case %s 有任务完成。请用 forkself case summary %s 核对进展，用 forkself case focus %s --view ready 分页查看所有就绪任务，再决定分派或验收。", caseID, caseID, caseID) + legacyCLIHint

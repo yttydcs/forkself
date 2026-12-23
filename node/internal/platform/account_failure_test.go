@@ -13,6 +13,21 @@ import (
 	"time"
 )
 
+func TestClassifyAccountFailureRateLimit(t *testing.T) {
+	for _, msg := range []string{
+		"429 WorkBuddy AI：您的使用量已超出频率限制，将在 2026-12-22 10:33:51 UTC+8 重置 secret",
+		"429 Other: out of its allowance: not asked again before Dec 22 02:33 UTC+0",
+		"Pi: 429 Rate limit reached",
+	} {
+		if safeProviderError(msg) != "rate_limit_exceeded" || classifyAccountFailure(errors.New(msg), "", false) != nil {
+			t.Fatal("redaction should not authorize account switching")
+		}
+		if classifyAccountFailure(nil, msg, false) != nil {
+			t.Fatal("successful retry classified as failure")
+		}
+	}
+}
+
 func TestClassifyAccountFailure(t *testing.T) {
 	for _, tc := range []struct{ text, kind string }{
 		{"usage_limit_reached", "quota_exhausted"}, {"You've hit your usage limit", "quota_exhausted"},
@@ -120,12 +135,20 @@ func TestAccountFailureProtocolPeer(t *testing.T) {
 				send(map[string]any{"type": "tool_execution_start", "toolName": "fake-work"})
 			}
 			exit()
+			if strings.HasSuffix(mode, "workbuddy") || strings.HasSuffix(mode, "pi-retry") {
+				send(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "error", "errorMessage": "429 WorkBuddy: 您的使用量已超出频率限制，将在 2026-12-22 10:33:51 UTC+8 重置 (out of its allowance: not asked again before Dec 22 02:33 UTC+0) secret"}})
+				if strings.HasSuffix(mode, "pi-retry") {
+					send(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": []any{map[string]any{"type": "text", "text": "done"}}}})
+				}
+				send(map[string]any{"type": "agent_end"})
+				continue
+			}
 			if strings.HasSuffix(mode, "credits") {
 				send(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "error", "errorMessage": "429 WorkBuddy AI: Credits exhausted."}})
 				send(map[string]any{"type": "agent_end"})
 				continue
 			}
-			send(map[string]any{"type": "agent_end", "stopReason": "error", "errorMessage": "insufficient_quota"})
+			send(map[string]any{"type": "agent_end", "stopReason": "error", "errorMessage": "insufficient_quota secret"})
 		default:
 			if m["id"] != nil {
 				reply(map[string]any{})
@@ -139,7 +162,7 @@ func TestRuntimeAccountFailureReceipts(t *testing.T) {
 	for _, protocol := range []string{"acp", "codex-app-server", "pi-rpc"} {
 		suffixes := []string{"early", "progress", "exit", "exit-progress", "open"}
 		if protocol == "pi-rpc" {
-			suffixes = append(suffixes, "credits")
+			suffixes = append(suffixes, "credits", "workbuddy", "pi-retry")
 		}
 		for _, suffix := range suffixes {
 			progress := strings.Contains(suffix, "progress")
@@ -199,7 +222,25 @@ func TestRuntimeAccountFailureReceipts(t *testing.T) {
 					Failure *AccountFailureInfo `json:"accountFailure"`
 				}
 				_ = json.Unmarshal(raw, &result)
-				if result.OK || result.Failure == nil || result.Failure.Kind != kind || result.Failure.TurnHadProgress != progress {
+				if suffix == "workbuddy" || suffix == "pi-retry" {
+					recovered := suffix == "pi-retry"
+					statuses := sessionStatusEvents(t, r, c.SessionID)
+					if result.OK != recovered || result.Failure != nil || (!recovered && !strings.Contains(string(raw), "rate_limit_exceeded")) || len(statuses) == 0 {
+						t.Fatalf("unexpected throttle receipt %s", raw)
+					}
+					end := statuses[len(statuses)-1].Data
+					if end["status"] != "idle" || boolValue(end, "turnFailed") == recovered {
+						t.Fatal("unexpected final status", end)
+					}
+					r.store.mu.Lock()
+					encoded, err := json.Marshal(r.store.data.Outbox)
+					r.store.mu.Unlock()
+					if err != nil || strings.Contains(string(encoded)+string(raw), "secret") || strings.Contains(string(encoded)+string(raw), "10:33:51") {
+						t.Fatal("provider details in outbox")
+					}
+					return
+				}
+				if strings.Contains(string(raw), "secret") || result.OK || result.Failure == nil || result.Failure.Kind != kind || result.Failure.TurnHadProgress != progress {
 					t.Fatalf("wrong receipt %s", raw)
 				}
 				if suffix == "credits" {

@@ -191,9 +191,11 @@ CREATE TABLE IF NOT EXISTS aib_interaction_responses (
 );
 CREATE INDEX IF NOT EXISTS aib_interaction_responses_interaction ON aib_interaction_responses (interaction_id, created_at DESC);
 
-CREATE UNIQUE INDEX IF NOT EXISTS aib_event_sources_scoped_active_origin
+CREATE UNIQUE INDEX IF NOT EXISTS aib_event_sources_scoped_active_origin_v2
  ON aib_event_sources(scope,project_id,(CASE WHEN scope='personal' THEN owner_id ELSE '' END),origin_kind,origin_ref)
- WHERE kind='system' AND origin_kind IN ('session','table','run','resident_agent','system_health','project_health','machine','device','script') AND deleted_at IS NULL;
+ WHERE kind='system' AND origin_kind IN ('session','table','run','resident_agent','system_health','personal_health','project_health','machine','device','script') AND deleted_at IS NULL;
+
+DROP INDEX IF EXISTS aib_event_sources_scoped_active_origin;
 
 CREATE INDEX IF NOT EXISTS aib_events_root ON aib_events(root_event_id,created_at,id);
 CREATE INDEX IF NOT EXISTS aib_events_interaction ON aib_events((payload->>'interactionId')) WHERE payload ? 'interactionId';

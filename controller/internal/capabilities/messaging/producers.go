@@ -18,7 +18,7 @@ func EnsureAssetMessageSource(ctx context.Context, tx pgx.Tx, scope, project, ow
  (id,scope,project_id,owner_id,name,kind,origin_kind,origin_ref,emitter_mode,created_at,updated_at)
  VALUES($1,$2,$3,$4,$5,'system',$6,$7,$8,$9,$9)
  ON CONFLICT(scope,project_id,(CASE WHEN scope='personal' THEN owner_id ELSE '' END),origin_kind,origin_ref)
- WHERE kind='system' AND origin_kind IN ('session','table','run','resident_agent','system_health','project_health','machine','device','script') AND deleted_at IS NULL
+ WHERE kind='system' AND origin_kind IN ('session','table','run','resident_agent','system_health','personal_health','project_health','machine','device','script') AND deleted_at IS NULL
  DO UPDATE SET name=EXCLUDED.name RETURNING id,name`, id, scope, project, owner, name, kind, ref, mode, now).Scan(&src.ID, &src.Name)
 	return src, err
 }

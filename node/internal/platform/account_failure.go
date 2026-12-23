@@ -21,6 +21,16 @@ var accountRPCFailureCode = regexp.MustCompile(`\b(?:(?:code|status)["']?\s*:\s*
 // Pi can report a bare status followed by a provider label, without an HTTP prefix.
 var accountCreditsExhausted = regexp.MustCompile(`\b429\s+(?:[\w .-]+:\s*)?credits exhausted\b`)
 
+// Redaction must not turn additional provider errors into account switches.
+var rateDiagnostic = regexp.MustCompile(`(?i)\b429\b[^\r\n;]*(?:频率限制|out of its allowance|\brate limit\b)`)
+
+func safeProviderError(message string) string {
+	if rateDiagnostic.MatchString(message) {
+		return "rate_limit_exceeded"
+	}
+	return message
+}
+
 func classifyAccountFailure(err error, lastErrorEvent string, turnHadProgress bool) *AccountFailureInfo {
 	if err == nil {
 		return nil

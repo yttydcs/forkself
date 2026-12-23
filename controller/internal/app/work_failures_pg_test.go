@@ -3,20 +3,38 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
 	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+	"github.com/yttydcs/forkself/controller/internal/testkit"
 )
 
 func TestWorkFailureOwnerNotice(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+	for _, mode := range []string{
+		"modern", "legacy", "workbuddy", "explicit", "explicitLateError", "recovered", "canceled", "ackFirst", "exit",
+		"hold", "legacyHold", "explicitHold", "rest", "unknown", "sleepFirst", "sleepFirstHold", "sleepFirstExplicit", "sleepFirstStale", "sleepFirstCanceled",
+	} {
+		legacy := mode == "legacy"
+		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
-			a, _, node, base, token, _, open := setupWorkProject(t)
+			dsn := testkit.Postgres(t)
+			a, owner, node, base, token, project, open := setupWorkProjectWithConfig(t, appTestConfig(t, dsn))
 			lead, leadToken := open("Owner")
-			dev, _ := open("Artist")
+			leadNode, leadBase, leadAuth := node, base, token
+			var dev string
+			cluster := mode == "workbuddy" || strings.HasPrefix(mode, "sleepFirst")
+			if cluster {
+				dev, node, base, token = openClusterPi(t, owner, project)
+			} else {
+				dev, _ = open("Artist")
+			}
 			const prefix = "/api/v1/runtime/work-cases"
 			_, created := node.request("POST", prefix, `{"title":"Launch","objective":"Deliver assets","maxSessions":1}`, leadToken, "7db76a7f-64ce-472a-a6bc-098ab62a50f1", 201)
 			id := created["case"].(map[string]any)["id"].(string)
@@ -41,10 +59,50 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 				t.Helper()
 				node.request("POST", base+"/sessions/"+dev+"/events", `{"events":[`+body+`]}`, token, "", 200)
 			}
-			events(`{"eventId":"begin","type":"status","data":{"status":"running"}},
+			rejection := `{"ok":false,"error":"429 WorkBuddy: 您的使用量已超出频率限制，将在 2026-12-22 10:33:51 UTC+8 重置，您也可以切换其他模型继续使用。 (out of its allowance: not asked again before Dec 22 02:33 UTC+0) secret"}`
+			ack := func(result string) {
+				node.request("POST", base+"/commands/"+msg["id"].(string)+"/result", result, token, "", 200)
+			}
+			events(`{"eventId":"start","type":"status","data":{"status":"running"}}`)
+			switch mode {
+			case "workbuddy", "recovered", "canceled", "ackFirst":
+				events(`{"eventId":"retry","type":"error","text":"429 WorkBuddy: 频率限制"},{"eventId":"retry2","type":"error","text":"429 WorkBuddy: 频率限制"}`)
+				if mode == "ackFirst" {
+					ack(rejection)
+				}
+				if mode == "recovered" {
+					events(`{"eventId":"ok","type":"assistant_message","text":"done"}`)
+				}
+				if mode == "canceled" {
+					events(fmt.Sprintf(`{"eventId":"end","type":"status","data":{"status":"idle","turnInterrupted":true,"turnCommandId":%q}}`, msg["id"]))
+				} else {
+					events(`{"eventId":"end","type":"status","data":{"status":"idle"}}`)
+				}
+				if mode == "workbuddy" {
+					events(`{"eventId":"late","type":"error","text":"secret"}`)
+				}
+			case "exit":
+				events(`{"eventId":"die","type":"error","text":"Pi process exited","data":{"reason":"harness_exited"}},{"eventId":"end","type":"status","data":{"status":"interrupted","reason":"harness_exited"}}`)
+			case "legacyHold", "rest", "unknown":
+				events(`{"eventId":"old-idle","type":"status","data":{"status":"idle"}}`)
+			case "hold":
+			case "explicitHold":
+				events(`{"eventId":"end","type":"status","data":{"status":"idle","turnFailed":true}}`)
+			case "sleepFirst", "sleepFirstHold", "sleepFirstStale":
+				events(`{"eventId":"idle","type":"status","data":{"status":"idle"}},{"eventId":"sleep","type":"status","data":{"status":"idle","hibernated":true}}`)
+			case "sleepFirstCanceled":
+				events(fmt.Sprintf(`{"eventId":"end","type":"status","data":{"status":"idle","turnInterrupted":true,"turnCommandId":%q}},{"eventId":"sleep","type":"status","data":{"status":"idle","hibernated":true}}`, msg["id"]))
+			case "explicit", "sleepFirstExplicit":
+				events(`{"eventId":"end","type":"status","data":{"status":"idle","turnFailed":true}},{"eventId":"sleep","type":"status","data":{"status":"idle","hibernated":true}}`)
+			case "explicitLateError":
+				events(`{"eventId":"retry","type":"error","text":"timeout"},{"eventId":"end","type":"status","data":{"status":"idle","turnFailed":true}}`)
+				events(`{"eventId":"late","type":"error","text":"rate_limit_exceeded"}`)
+			default:
+				events(`{"eventId":"begin","type":"status","data":{"status":"running"}},
  {"eventId":"fail","type":"tool_result","data":{"status":"failed","rawOutput":"restricted command"}},
  {"eventId":"end","type":"status","data":{"status":"idle"}},
  {"eventId":"sleep","type":"status","data":{"status":"idle","hibernated":true}}`)
+			}
 			check := func(want int) {
 				t.Helper()
 				require(t, p.workNoticePump()(ctx))
@@ -54,8 +112,144 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 					t.Fatalf("got %d owner notices, want %d", count, want)
 				}
 			}
-			check(0)
-			node.request("POST", base+"/commands/"+msg["id"].(string)+"/result", `{"ok":true}`, token, "", 200)
+			if mode == "workbuddy" || mode == "recovered" || mode == "unknown" {
+				var premature bool
+				require(t, a.state.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_session_message_outbox WHERE session_id=$1 AND payload->>'kind' IN ('session.failed','session.turn.completed'))`, dev).Scan(&premature))
+				if premature {
+					t.Fatal("plain idle published an outcome before the receipt")
+				}
+			}
+			if mode != "ackFirst" {
+				check(0)
+			}
+			outcomes := func(wantFailed, wantCompleted int) {
+				t.Helper()
+				var failed, completed int
+				require(t, a.state.QueryRow(ctx, `SELECT count(*) FILTER(WHERE payload->>'kind'='session.failed'),count(*) FILTER(WHERE payload->>'kind'='session.turn.completed') FROM aib_cp_session_message_outbox WHERE session_id=$1`, dev).Scan(&failed, &completed))
+				if failed != wantFailed || completed != wantCompleted {
+					t.Fatalf("failed %d completed %d", failed, completed)
+				}
+			}
+			switch mode {
+			case "exit":
+				ack(`{"ok":false,"error":"process exited"}`)
+			case "hold", "legacyHold", "explicitHold", "sleepFirstHold", "sleepFirstExplicit", "sleepFirstStale", "sleepFirstCanceled":
+				const quota = `{"ok":false,"error":"quota_exhausted (rate_limit_exceeded)","accountFailure":{"kind":"quota_exhausted","code":"rate_limit_exceeded","message":"quota_exhausted (rate_limit_exceeded)"}}`
+				ack(quota)
+				outcomes(0, 0)
+				check(0)
+				if cluster {
+					var waiting bool
+					require(t, a.state.QueryRow(ctx, `SELECT status='idle' AND meta->>'hibernated'='true'
+ AND NOT meta @> '{"session":{"accountFailureHold":true}}' FROM aib_cp_sessions WHERE id=$1`, dev).Scan(&waiting))
+					if !waiting {
+						t.Fatal("late ACK changed the sleeping session before the failover decision")
+					}
+				}
+				if mode == "sleepFirstStale" {
+					// A newer turn finished while the worker was deciding whether to switch.
+					_, err := a.state.Exec(ctx, `INSERT INTO aib_cp_commands(id,machine_id,instance_id,session_id,session_epoch,kind,record,result)
+ SELECT 'newer',machine_id,instance_id,session_id,session_epoch,'message','{}','{"ok":true}' FROM aib_cp_commands WHERE id=$1`, msg["id"])
+					require(t, err)
+				}
+				require(t, a.reconcileAccountFailures(ctx, Config{Now: time.Now}))
+				ack(quota)
+				require(t, a.reconcileAccountFailures(ctx, Config{Now: time.Now}))
+				var held, asleep bool
+				require(t, a.state.QueryRow(ctx, `SELECT meta @> '{"session":{"accountFailureHold":true}}',
+ status='idle' AND worker_machine_id IS NOT NULL AND meta->>'hibernated'='true' FROM aib_cp_sessions WHERE id=$1`, dev).Scan(&held, &asleep))
+				if cluster && !asleep {
+					t.Fatal("account failure woke the sleeping session")
+				}
+				if mode == "sleepFirstStale" || mode == "sleepFirstCanceled" {
+					if held {
+						t.Fatal("stale or interrupted turn paused the session")
+					}
+					outcomes(0, 0)
+					check(0)
+					return
+				}
+				if !held {
+					t.Fatal("unrecoverable account failure did not pause the session")
+				}
+				outcomes(1, 0)
+				var failures int
+				require(t, a.state.QueryRow(ctx, `SELECT count(*) FROM aib_cp_session_usage
+ WHERE session_id=$1 AND work_case_id=$2 AND kind='turn_failed'`, dev, id).Scan(&failures))
+				if failures != 1 {
+					t.Fatalf("got %d failed turns for assignment, want 1", failures)
+				}
+			case "rest", "unknown":
+				if mode == "rest" {
+					ack(`{"ok":true}`)
+					outcomes(0, 1)
+				} else {
+					ack(`{"ok":false,"error":"Node restarted during command; outcome is unknown. Native history may be resumed in a new session when supported."}`)
+					outcomes(0, 0)
+				}
+				events(`{"eventId":"sleep","type":"status","data":{"status":"idle","hibernated":true}}`)
+				check(0)
+				return
+			case "recovered":
+				ack(`{"ok":true}`)
+				outcomes(0, 1)
+				check(0)
+				return
+			case "canceled":
+				ack(rejection)
+				outcomes(0, 0)
+				check(0)
+				return
+			case "workbuddy", "ackFirst", "explicit", "explicitLateError", "sleepFirst":
+				ack(rejection)
+				if mode == "workbuddy" {
+					ack(rejection)
+					events(`{"eventId":"sleep","type":"status","data":{"status":"idle","hibernated":true}}`)
+				}
+				if cluster {
+					var asleep bool
+					require(t, a.state.QueryRow(ctx, `SELECT worker_machine_id IS NOT NULL AND meta->>'hibernated'='true' FROM aib_cp_sessions WHERE id=$1`, dev).Scan(&asleep))
+					if !asleep {
+						t.Fatal("expected sleeping cluster session")
+					}
+				}
+				outcomes(1, 0)
+				if mode == "explicit" || mode == "explicitLateError" {
+					var category string
+					require(t, a.state.QueryRow(ctx, `SELECT payload#>>'{fault,category}' FROM aib_cp_session_message_outbox
+ WHERE session_id=$1 AND payload->>'kind'='session.failed'`, dev).Scan(&category))
+					if category != "rate_limit" {
+						t.Fatalf("failure category %q, want rate_limit", category)
+					}
+				}
+			default:
+				ack(`{"ok":true}`)
+				outcomes(1, 0)
+
+			}
+			if mode == "workbuddy" {
+				// No in-memory information from the failed turn is available to the
+				// two fresh processes racing to publish the same owner notice.
+				exe, err := os.Executable()
+				require(t, err)
+				var children []*exec.Cmd
+				for range 2 {
+					child := exec.CommandContext(ctx, exe, "-test.run=^TestWorkFailurePumpProcess$")
+					child.Env = append(os.Environ(), "FORKSELF_TEST_NOTICE_CHILD=1")
+					child.Stdin = strings.NewReader(dsn)
+					child.Stdout, child.Stderr = os.Stdout, os.Stderr
+					require(t, child.Start())
+					children = append(children, child)
+				}
+				for _, child := range children {
+					require(t, child.Wait())
+				}
+				var n int
+				require(t, a.state.QueryRow(ctx, `SELECT count(*) FROM aib_work_notices WHERE kind='task_turn_failed'`).Scan(&n))
+				if n != 1 {
+					t.Fatal("concurrent notice count", n)
+				}
+			}
 			check(1)
 			check(1)
 			// The Case pump publishes a durable event. Its consumer can be
@@ -80,7 +274,15 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 			if ref.CaseID != id || ref.NoticeKind != "task_turn_failed" || ref.Failure == nil || ref.Failure.Assignee != dev {
 				t.Fatal("missing assignment identity")
 			}
-			if !legacy {
+			if mode == "exit" {
+				if ref.Failure.Category != "exit" {
+					t.Fatal("missing harness exit")
+				}
+			} else if mode != "modern" && !legacy {
+				if ref.Failure.Category != "rate_limit" || entry.Text != fmt.Sprintf("任务 %s 暂时无法继续，尚未提交成果（Case %s）。", task, id) || strings.Contains(string(entry.Attributes)+entry.Text, "secret") {
+					t.Fatal("bad fault projection")
+				}
+			} else if !legacy {
 				testWorkFailureGuards(t, a, lead, entry, dev)
 			} else {
 				// A newer turn during a budget wait makes the already queued hint obsolete.
@@ -103,10 +305,15 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 				if notices != 1 || messages != 1 || interactions != 0 {
 					t.Fatal("expected exactly one Case message and no interaction")
 				}
-				wake := waitNodeCommand(t, node, base, token, "message")
+				wake := waitNodeCommand(t, leadNode, leadBase, leadAuth, "message")
 				if wake["sessionId"] != lead || wake["payload"].(map[string]any)["controllerMessage"] != true {
 					t.Fatal("expected a Controller-authored wake to the original owner")
 				}
+			}
+			var attempts int
+			require(t, a.state.QueryRow(ctx, `SELECT count(*) FROM aib_cp_commands WHERE session_id=$1 AND kind='message'`, dev).Scan(&attempts))
+			if attempts != 1 {
+				t.Fatalf("assignment executed %d times", attempts)
 			}
 			var state string
 			var version int
@@ -156,4 +363,43 @@ func testWorkFailureGuards(t *testing.T, a *App, lead string, entry sessions.Inb
 			}
 		})
 	}
+}
+
+func openClusterPi(t *testing.T, owner *client, project string) (string, *client, string, string) {
+	t.Helper()
+	report := strings.NewReplacer("codex-app-server", "pi-rpc", "codex", "pi", "Codex", "Pi").Replace(workerReport(owner.url, "worker-pi"))
+	var workspace string
+	f := newClusterFixtureWithReport(t, owner, "{}", report, func(cluster string) {
+		w := owner.account("/api/v1/workspaces", fmt.Sprintf(`{"name":"Elastic","kind":"main","projectId":%q,"machineId":%q,"path":"/workspace"}`, project, cluster), 201)
+		workspace = w["workspace"].(map[string]any)["id"].(string)
+	})
+	base := "/api/v1/machines/" + f.machine
+	prep := waitNodeCommand(t, f.worker, base, f.token, "workspace_prepare")
+	f.worker.request("POST", base+"/commands/"+prep["id"].(string)+"/result", fmt.Sprintf(`{"ok":true,"workspaceResult":{"id":%q,"kind":"main","path":"/workspace","repos":[]}}`, workspace), f.token, "", 200)
+	id := owner.account("/api/v1/sessions", fmt.Sprintf(`{"workspaceId":%q,"projectId":%q,"machineId":%q,"harnessId":"pi","cwd":"/workspace","title":"Artist"}`, workspace, project, f.cluster), 201)["id"].(string)
+	open := waitNodeCommand(t, f.worker, base, f.token, "open")
+	f.worker.request("POST", base+"/commands/"+open["id"].(string)+"/result", `{"ok":true}`, f.token, "", 200)
+	f.worker.request("POST", base+"/sessions/"+id+"/events", `{"events":[{"eventId":"native","type":"native_session","data":{"nativeSessionId":"fake-pi"}},{"eventId":"resume","type":"capabilities","data":{"resume":true}}]}`, f.token, "", 200)
+	return id, f.worker, base, f.token
+}
+
+func TestWorkFailurePumpProcess(t *testing.T) {
+	if os.Getenv("FORKSELF_TEST_NOTICE_CHILD") != "1" {
+		t.Skip("subprocess only")
+	}
+	raw, err := io.ReadAll(os.Stdin)
+	require(t, err)
+	cfg, err := pgxpool.ParseConfig(string(raw))
+	require(t, err)
+	if !strings.HasPrefix(cfg.ConnConfig.RuntimeParams["search_path"], "aib_test_") {
+		t.Fatal("expected isolated schema")
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require(t, err)
+	defer pool.Close()
+	store, err := messaging.Open(pool, false, time.Now, messaging.Control{})
+	require(t, err)
+	defer store.Close()
+	ports := casePorts{app: &App{state: pool, messageStore: store}, cfg: Config{Now: time.Now}}
+	require(t, ports.checkWorkFailures(t.Context(), &workNoticeKey{}))
 }

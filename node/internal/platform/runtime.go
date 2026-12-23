@@ -661,7 +661,7 @@ func (r *Runtime) completeCommandWithConfig(c Command, err error, report bool, c
 		result["configResult"] = configurationError.Result
 	}
 	if err != nil {
-		result["error"] = shortText(err.Error(), 2048)
+		result["error"] = shortText(safeProviderError(err.Error()), 2048)
 		var failure *AccountFailureInfo
 		if c.Type == "open" || c.Type == "message" || c.Type == "steer" {
 			var turnError *accountTurnError
@@ -672,7 +672,15 @@ func (r *Runtime) completeCommandWithConfig(c Command, err error, report bool, c
 			}
 		}
 		if failure != nil {
-			result["accountFailure"] = failure
+			// Only forward known classification fields. Provider diagnostics can
+			// contain credentials, local paths or tenant-specific URLs.
+			safe := *failure
+			safe.Message = safe.Kind
+			if safe.Code != "" && safe.Code != "429" {
+				safe.Message += " (" + safe.Code + ")"
+			}
+			result["error"] = safe.Message
+			result["accountFailure"] = &safe
 		} else if report && !errors.Is(err, context.Canceled) {
 			_ = r.emit(c.SessionID, "error", err.Error(), nil)
 		}
@@ -1647,6 +1655,9 @@ func (r *Runtime) emit(sessionID, kind, text string, data map[string]any) error 
 		}
 	}
 	r.mu.Unlock()
+	if kind == "error" {
+		text = safeProviderError(text)
+	}
 	if kind == "status" && (stringValue(data, "status") == "interrupted" || stringValue(data, "status") == "closed") {
 		if err := r.store.SetActive(sessionID, false); err != nil {
 			r.fail(err)

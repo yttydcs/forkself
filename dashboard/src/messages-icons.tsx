@@ -71,6 +71,7 @@ export function SourceKindIcon({ kind, size = 14 }: { kind: RouteSourceKind; siz
       return <Bot size={size} aria-hidden="true" />
     case 'system_health':
       return <ShieldAlert size={size} aria-hidden="true" />
+    case 'personal_health':
     case 'project_health':
       return <Activity size={size} aria-hidden="true" />
     case 'machine':

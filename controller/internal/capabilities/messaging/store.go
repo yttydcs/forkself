@@ -210,6 +210,7 @@ func LoadEvent(ctx context.Context, db pgutil.DB, id string) (PlatformEvent, err
 }
 
 type EventInput struct {
+	runtimeFault                                                bool
 	workRecipients                                              map[string]bool
 	threadRouteMatched                                          *bool
 	threadSessionID, threadRouteTargetID, threadCaseID          string
@@ -522,7 +523,7 @@ func (s *Store) enqueueEventDeliveries(ctx context.Context, tx pgx.Tx, src Event
 	enqueueAt := s.now().UTC()
 	batch := &pgx.Batch{}
 	for _, sub := range subs {
-		if in.caseStage != "" || sub.TargetKind == "session" && in.workRecipients[sub.TargetID] || !MatchesEvent(sub.Filter, e) {
+		if in.runtimeFault || in.caseStage != "" || sub.TargetKind == "session" && in.workRecipients[sub.TargetID] || !MatchesEvent(sub.Filter, e) {
 			continue
 		}
 		delivery, err := newID("dlv_")

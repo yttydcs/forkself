@@ -547,6 +547,16 @@ func (m *messagePorts) deliver(ctx context.Context, in messaging.DeliveryInput, 
 			return "", true, m.store.SkipEventDelivery(ctx, in.Delivery, "Resident agent is paused.")
 		}
 		target = resident.ActiveSessionID
+		if in.Event.EventType == "runtime.fault" && in.Event.SubjectKind == "runtime" {
+			var ready bool
+			if err := a.state.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_sessions WHERE id=$1 AND archived_at IS NULL
+ AND status NOT IN ('error','closing','closed','interrupted') AND meta#>>'{session,accountFailureHold}' IS DISTINCT FROM 'true')`, target).Scan(&ready); err != nil {
+				return "", false, err
+			}
+			if !ready {
+				return "", true, m.store.SkipEventDelivery(ctx, in.Delivery, "Guardian session unavailable or held. Review resident and account status.")
+			}
+		}
 	}
 	if target == "" {
 		return "", false, messaging.ErrInboxBackpressure
@@ -640,6 +650,11 @@ func (m *messagePorts) flushSessionOutbox(ctx context.Context) error {
 			item, err := decodeSessionOutboxItem(row.Payload)
 			if err != nil {
 				return err
+			}
+			if item.Kind == "session.failed" {
+				if err := m.projectRuntimeFault(ctx, tx, row, item); err != nil {
+					return err
+				}
 			}
 			snapshot := messaging.OutboxSnapshot{SessionID: row.SessionID, OwnerID: row.OwnerID, ProjectID: row.ProjectID, Title: row.Title, Scope: row.Scope, ResidentID: row.ResidentID}
 			return m.store.ProjectOutboxItem(ctx, tx, snapshot, row.Scope, item)

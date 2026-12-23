@@ -229,7 +229,7 @@ func ValidDeliveryClass(v string) bool {
 
 func ValidRouteSourceKind(v string) bool {
 	switch v {
-	case "event_source", "session", "project_sessions", personalCaseSource, "table", "script", "resident_agent", "system_health", "project_health", "machine", "device":
+	case "event_source", "session", "project_sessions", personalCaseSource, "table", "script", "resident_agent", "system_health", "personal_health", "project_health", "machine", "device":
 		return true
 	default:
 		return false
@@ -380,6 +380,19 @@ type TopologyLegacyEdge struct {
 	Status         string `json:"status"`
 }
 
+type routeCandidate struct {
+	routeID       string
+	deliveryClass string
+	eventTypes    []string
+	severities    []string
+	filter        EventFilterConfig
+	targetRowID   string
+	targetKind    string
+	targetID      string
+	allowedScopes []string
+	policy        RoutePolicy
+}
+
 // enqueueRouteDeliveriesTx expands enabled M:N routes matching an emitted EventSource event.
 func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, src EventSource, e PlatformEvent, in EventInput, now time.Time) error {
 	personalCase := src.Scope == "project" && src.ProjectID != "" && src.OwnerID != "" && in.SubjectKind == "session" &&
@@ -409,32 +422,28 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 	if err != nil {
 		return err
 	}
-	type candidate struct {
-		routeID       string
-		deliveryClass string
-		eventTypes    []string
-		severities    []string
-		filter        EventFilterConfig
-		targetRowID   string
-		targetKind    string
-		targetID      string
-		allowedScopes []string
-		policy        RoutePolicy
-	}
-	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
-		var c candidate
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (routeCandidate, error) {
+		var c routeCandidate
 		err := row.Scan(&c.routeID, &c.deliveryClass, &c.eventTypes, &c.severities, &c.filter, &c.targetRowID, &c.targetKind, &c.targetID, &c.allowedScopes, &c.policy)
 		return c, err
 	})
-
 	if err != nil {
 		return err
 	}
+	return enqueueRouteCandidatesTx(ctx, tx, batch, src, e, in, now, candidates)
+}
+
+func enqueueRouteCandidatesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, src EventSource, e PlatformEvent, in EventInput, now time.Time, candidates []routeCandidate) error {
 	seenTargets := map[string]bool{}
 	// Explicit bindings are evaluated first. Only suppress overlapping defaults.
 	var explicitCaseRoute, explicitCoordinator bool
 	cooldowns := map[string]bool{}
 	for _, c := range candidates {
+		// New fault signals require explicit opt-in. Existing wildcard routes,
+		// especially external channels, must not acquire another message stream.
+		if in.runtimeFault && (c.deliveryClass != "notification" || c.targetKind != "resident_agent" || !slices.Contains(c.eventTypes, e.EventType)) {
+			continue
+		}
 		if c.targetKind == "session" && in.workRecipients[c.targetID] {
 			continue
 		}
@@ -475,10 +484,14 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 				explicitCoordinator = true
 			}
 		}
-		if seenTargets[c.targetRowID] {
+		targetKey := c.targetRowID
+		if in.runtimeFault {
+			// Only one wake per resident, even across overlapping subscriptions.
+			targetKey = c.targetID
+		}
+		if seenTargets[targetKey] {
 			continue
 		}
-		seenTargets[c.targetRowID] = true
 		if in.threadRouteMatched != nil && c.targetKind == "session" && c.targetID == in.threadSessionID {
 			*in.threadRouteMatched = true
 		}
@@ -500,6 +513,7 @@ func enqueueRouteDeliveriesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 				continue
 			}
 		}
+		seenTargets[targetKey] = true
 		lane := "realtime"
 		if c.deliveryClass == "bulk" && in.InteractionID == "" {
 			lane = "bulk"

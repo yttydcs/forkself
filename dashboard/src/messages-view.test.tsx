@@ -417,6 +417,15 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     expect(seconds('外部渠道延迟（秒）')).toBe('0')
   })
 
+  it('prefills a personal guardian notification without an external target', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    render(<MessagesView api={api} active selection={{ view: 'routes' }} projects={sampleProjects} />)
+    fireEvent.click(await screen.findByRole('button', { name: '使用守护订阅模板' }))
+    expect((screen.getByLabelText('消息源 1 类型') as HTMLSelectElement).value).toBe('personal_health')
+    expect((screen.getByLabelText('目标 1 类型') as HTMLSelectElement).value).toBe('resident_agent')
+  })
+
   it('requires an explicit personal channel for my Case reminders across current and future projects', async () => {
     const api = makeApi()
     stubEmptyDefaults(api)

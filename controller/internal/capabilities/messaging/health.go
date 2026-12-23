@@ -47,7 +47,7 @@ func (s *Store) EmitHealthTx(ctx context.Context, tx pgx.Tx, e HealthEvent) erro
 	_, _, err = s.EmitEventTx(ctx, tx, source, EventInput{
 		EventType: e.EventType, Severity: e.Severity, Summary: e.EventType + " · " + e.SubjectID,
 		Payload: payload, DedupKey: e.Dedup, SubjectKind: e.SubjectKind, SubjectID: e.SubjectID,
-		routeSourceKind: e.Kind, routeSourceRef: e.Ref, AllowedScopes: e.Scopes,
+		runtimeFault: e.EventType == "runtime.fault", routeSourceKind: e.Kind, routeSourceRef: e.Ref, AllowedScopes: e.Scopes,
 		routeScriptRef: scriptRef,
 	}, e.Hop, e.Root, now)
 	return err

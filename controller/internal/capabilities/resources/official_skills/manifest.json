@@ -61,6 +61,18 @@
       ],
       "autoInstall": true,
       "defaultSyncToNode": true
+    },
+    {
+      "key": "official-skill:runtime-guardian",
+      "slug": "runtime-guardian",
+      "name": "运行守护",
+      "description": "收到 runtime.fault 运行故障通知或明确受托排障时，在已授权范围内核验故障并说明需要人工处理的事项。",
+      "path": "skills/runtime-guardian",
+      "files": [
+        "SKILL.md"
+      ],
+      "autoInstall": true,
+      "defaultSyncToNode": true
     }
   ]
 }
