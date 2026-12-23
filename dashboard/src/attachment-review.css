@@ -1,0 +1,75 @@
+.review-page, .review-host {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  color: var(--foreground);
+}
+.review-page { height: 100dvh; width: 100% }
+.review-page-status { margin: auto; display: grid; justify-items: center; gap: 12px; padding: 20px; font-size: 14px }
+.review-host {
+  container: review-host / size;
+  flex: 1 1 0;
+  --review-ink: oklch(0.52 0.17 258);
+  --review-tint: color-mix(in oklab, var(--review-ink) 9%, var(--surface));
+}
+.dark .review-host { --review-ink: oklch(0.78 0.12 258) }
+.review-host .attachment-preview-actions-group { min-width: 0; gap: 5px; max-width: 100% }
+.review-access, .review-dock-status { font-size: var(--text-sm); color: var(--muted-foreground) }
+.review-access { white-space: nowrap }
+.review-dock {
+  position: relative;
+  display: flex;
+  align-items: end;
+  align-self: center;
+  flex: none;
+  width: min(calc(100% - 32px), var(--measure-reading));
+  min-width: 0;
+  margin: 0 0 var(--space-4);
+  padding: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  --review-control: var(--control-md);
+}
+.review-host .attachment-preview-pane { --preview-inset: var(--space-4) }
+.review-host .attachment-preview-stage.is-spatial { padding: 0 }
+.review-host .attachment-preview-stage.is-spatial + .review-dock {
+  position: absolute;
+  z-index: 3;
+  bottom: 0;
+  inset-inline: 0;
+  margin-inline: auto;
+}
+.review-dock[hidden] { display: none }
+.review-host .attachment-preview-pane:has(.review-dock:not([hidden])) { background: var(--surface-subtle) }
+.review-host .attachment-preview-pane:has(.review-dock:not([hidden])) .attachment-preview-stage.is-document { margin-bottom: 8px }
+.review-dock-body { flex: 1; min-width: 0 }
+@container preview (width < 680px) {
+  .review-host .attachment-preview-stage { --preview-inset: var(--space-2) }
+  .review-dock { width: calc(100% - 16px); margin-bottom: var(--space-2); padding: 4px }
+}
+@media (pointer: coarse) {
+  .review-dock { --review-control: var(--control-lg) }
+}
+.review-dock-status, .attachment-review-tools { display: flex; align-items: center; gap: 4px }
+.review-dock-status { padding-inline: 6px; min-height: var(--review-control) }
+.review-dock-status .notice { flex: 1; min-width: 0 }
+.attachment-review-tools { flex: none; gap: 2px }
+.attachment-review-tools .button { width: 28px; height: 28px; min-height: 28px; padding: 0 }
+.review-host .conversation-heading { gap: 4px }
+.review-host .conversation-title { margin-right: 4px }
+@container preview (max-width: 550px) {
+  .review-host .attachment-preview-actions > .attachment-preview-meta { display: none }
+  .review-host .attachment-preview-actions { padding: 6px 8px }
+  .review-host .attachment-preview-actions-group { gap: 2px }
+  .review-host .attachment-preview-actions-group .button { padding-inline: 7px }
+}
+@container preview (max-width: 390px) {
+  .review-host .attachment-preview-actions-group .button[aria-label] > span { display: none }
+  .review-host .attachment-preview-actions-group { flex-wrap: wrap }
+}
+@media (pointer: coarse) {
+  .attachment-review-tools .button { min-height: 40px; width: 36px }
+}

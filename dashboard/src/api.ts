@@ -321,6 +321,8 @@ export function normalizeOrigin(value: string): string {
   return url.origin
 }
 
+export const zipIndexType = 'application/vnd.forkself.zip-index+json'
+
 export function sessionAttachmentUrl(origin: string, sessionId: string, assetId: string, preview = false, viewToken?: string): string {
   const base = origin.replace(/\/+$/, '')
   const params = new URLSearchParams()
@@ -1364,7 +1366,7 @@ function requestId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; public?: boolean; bearer?: string; sensitive?: boolean; credentials?: RequestCredentials; guardIdentity?: boolean; fingerprint?: string; accountTransition?: boolean; headers?: Record<string, string>; timeoutMs?: number; compressBody?: boolean; keepalive?: boolean; idempotencyKey?: string; allowStatuses?: readonly number[] }
+type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; public?: boolean; bearer?: string; sensitive?: boolean; credentials?: RequestCredentials; guardIdentity?: boolean; fingerprint?: string; accountTransition?: boolean; headers?: Record<string, string>; timeoutMs?: number; compressBody?: boolean; keepalive?: boolean; idempotencyKey?: string; allowStatuses?: readonly number[]; responseType?: 'blob' }
 
 async function maybeGzipJsonBody(serialized: string): Promise<{ body: BodyInit; compressed: boolean }> {
   if (serialized.length < 32 * 1024 || typeof CompressionStream !== 'function' || typeof Response !== 'function') {
@@ -1490,8 +1492,21 @@ import { applyLayoutDelta, parseLayoutSnapshot } from './workspace-layout'
 import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
 import { parseWorkOverview } from './work-overview-contract'
 import { parseSessionGrants, SessionGrantContractError, type SessionGrantChange } from './session-grants-contract'
+import {
+  parseAttachmentReview, parseCreatedReviewInvite, parseReviewNote, reviewClientId, reviewId, reviewInviteInput, reviewNoteInput, reviewToken, ReviewContractError,
+  type ReviewData, type ReviewGuest, type ReviewInvite, type ReviewInviteInput, type ReviewNote, type ReviewNoteInput, type ReviewOwner, type ReviewTarget,
+} from './attachment-review-contract'
 import { parseWorkUsage, UsageContractError, type UsageQuery } from './work-usage-contract'
 import type { BudgetInput, CaseCommand, NewTask, NewWorkCase, TaskCommand, ReassignReview } from './case-board-contract'
+
+function ownerReviewPath(target: ReviewOwner) {
+  return `/sessions/${reviewId(target.sessionId)}/attachments/${reviewId(target.assetId)}/review`
+}
+
+// Reuse this target across polls, file reads and comments for one counted page view.
+export function newReviewGuest(token: string): ReviewGuest {
+  return { token, clientId: requestId() }
+}
 
 export class PlatformApi {
   readonly origin: string
@@ -1812,7 +1827,7 @@ export class PlatformApi {
     const isMutation = method !== 'GET'
     const serialized = body === undefined ? undefined : JSON.stringify(body)
     const fingerprint = !isMutation || options.sensitive ? undefined : options.fingerprint ?? `${method} ${path}\n${serialized ?? ''}`
-    const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}) }
+    const headers: Record<string, string> = { Accept: options.responseType === 'blob' ? '*/*' : 'application/json', ...(options.headers ?? {}) }
     if (!options.public && this.shareViewTokens.size > 0) {
       const match = path.match(/^\/sessions\/([^/?]+)/)
       if (match) {
@@ -1870,7 +1885,10 @@ export class PlatformApi {
         await this.verifyResponseActor(expectedUser, expectedIdentity, expectedFence, timeout.signal, { minStartedAt: responseArrivedAt })
       }
       let data: unknown
-      try { data = await response.json() } catch { throw new ApiError('服务未返回有效 JSON，请检查反向代理配置。', response.status, 'INVALID_RESPONSE') }
+      if (response.ok && options.responseType === 'blob') data = await response.blob()
+      else {
+        try { data = await response.json() } catch { throw new ApiError('服务未返回有效 JSON，请检查反向代理配置。', response.status, 'INVALID_RESPONSE') }
+      }
       if (signal?.aborted) throw cancelled(signal)
       if (options.guardIdentity !== false) this.assertIdentity(expectedIdentity)
       if (accountRequest) this.assertRequestScope(expectedIdentity, expectedFence)
@@ -1933,7 +1951,7 @@ export class PlatformApi {
       if (fingerprint !== undefined) this.pending.delete(fingerprint)
       return result
     } catch (error) {
-      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError || error instanceof SessionGrantContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
+      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError || error instanceof SessionGrantContractError || error instanceof ReviewContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError || signal?.aborted) throw error
       throw new ApiError('无法连接服务。请检查网络或稍后重试。')
     } finally {
@@ -2932,6 +2950,60 @@ export class PlatformApi {
         }
       }
       return file
+    })
+  }
+  private reviewEndpoint(target: ReviewTarget): { path: string; options: RequestOptions } {
+    if (!('token' in target)) return { path: ownerReviewPath(target), options: {} }
+    const token = reviewToken(target.token)
+    const project = token.startsWith('arptok_')
+    if (project && (this.legacy || !this.currentUser)) throw new ApiError('请登录项目成员账户查看文件。', 401, 'ACCOUNT_REQUIRED')
+    return {
+      path: '/attachment-reviews',
+      options: {
+        sensitive: true,
+        ...(!project && { public: true, credentials: 'omit', guardIdentity: false }),
+        headers: { 'X-Share-View-Token': token, 'X-AIBuilder-Client': reviewClientId(target.clientId) },
+      },
+    }
+  }
+  async getAttachmentReview(target: ReviewTarget, signal?: AbortSignal): Promise<ReviewData> {
+    const { path, options } = this.reviewEndpoint(target)
+    return this.request('token' in target ? `${path}/view` : path, undefined, signal,
+      value => parseAttachmentReview(value, target, parseSessionFile), options)
+  }
+  async reviewContent(target: ReviewTarget, signal?: AbortSignal, archive = false): Promise<Blob> {
+    const { path, options } = this.reviewEndpoint(target)
+    const content = await this.request<Blob>(`${path}/content?preview=1`, undefined, signal, undefined, {
+      ...options, responseType: 'blob', timeoutMs: 30_000,
+      headers: archive ? { ...options.headers, Accept: zipIndexType } : options.headers,
+    })
+    if (archive && content.type.split(';', 1)[0].trim().toLowerCase() !== zipIndexType) {
+      throw new ApiError('压缩包目录的返回类型无效。', 0, 'INVALID_RESPONSE')
+    }
+    return content
+  }
+  async addReviewNote(target: ReviewTarget, input: ReviewNoteInput, signal?: AbortSignal): Promise<ReviewNote> {
+    const { path, options } = this.reviewEndpoint(target)
+    return this.request(`${path}/notes`, reviewNoteInput(input, options.public === true), signal,
+      value => parseReviewNote(object(value, '标注响应').note), options)
+  }
+  async resolveReviewNote(target: ReviewOwner, noteId: string, resolved: boolean, signal?: AbortSignal): Promise<ReviewNote> {
+    if (typeof resolved !== 'boolean') throw new ReviewContractError('标注处理状态无效。')
+    return this.request(`${ownerReviewPath(target)}/notes/${reviewId(noteId)}/resolve`, { resolved }, signal, value => {
+      const note = parseReviewNote(object(value, '标注响应').note)
+      if (note.id !== noteId || note.resolved !== resolved) throw new ReviewContractError('标注处理结果与请求不一致。')
+      return note
+    })
+  }
+  async createReviewInvite(
+    target: ReviewOwner, input: ReviewInviteInput, signal?: AbortSignal,
+  ): Promise<{ invite: ReviewInvite; token: string }> {
+    const body = reviewInviteInput(input)
+    return this.request(`${ownerReviewPath(target)}/invites`, body, signal, value => parseCreatedReviewInvite(value, body))
+  }
+  async revokeReviewInvite(target: ReviewOwner, inviteId: string, signal?: AbortSignal): Promise<void> {
+    return this.request(`${ownerReviewPath(target)}/invites/${reviewId(inviteId)}/revoke`, {}, signal, value => {
+      if (object(value, '标注邀请响应').revoked !== true) throw new ReviewContractError('标注邀请未撤销。')
     })
   }
   // Splitting a pane re-mounts the conversation in the same commit. Keep a

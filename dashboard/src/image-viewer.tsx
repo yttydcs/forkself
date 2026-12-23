@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { Maximize, Minus, Plus, RotateCw } from 'lucide-react'
-import { Button } from './ui'
+import { ImageMinimap } from './image-minimap'
+import type { ReviewRegion } from './attachment-review-contract'
+import { PreviewNavigator } from './preview-navigator'
 import './image-viewer.css'
 
 type ImageViewerProps = {
@@ -8,9 +9,20 @@ type ImageViewerProps = {
   alt: string
   onError?: () => void
   onBackdropClick?: () => void
+  review?: ImageReviewOverlay
 }
 
 type Point = { x: number; y: number }
+export type ImageReviewRegion = ReviewRegion
+export type ImageReviewOverlay = {
+  dismissNote?: () => void
+  pins: readonly (ImageReviewRegion & { id: string; number: number; label?: string; resolved?: boolean })[]
+  selectedId?: string
+  placing: boolean
+  onPlace: (region: ImageReviewRegion) => void
+  onSelect: (id: string) => void
+}
+
 type View = Point & {
   width: number
   height: number
@@ -81,11 +93,52 @@ function distance(a: Point, b: Point) {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
+// Mirror the image transform in both directions. Coordinates on the wire stay
+// relative to the unrotated image, while numbers remain upright at any zoom.
+function rotatePoint({ x, y }: Point, degrees: number): Point {
+  switch (degrees % 360) {
+    case 90: return { x: -y, y: x }
+    case 180: return { x: -x, y: -y }
+    case 270: return { x: y, y: -x }
+    default: return { x, y }
+  }
+}
+
+function imagePoint(view: View, scale: number, p: Point) {
+  const { x, y } = rotatePoint({ x: p.x - view.x, y: p.y - view.y }, 360 - view.rotation)
+  return { x: x / (view.imageWidth * scale) + .5, y: y / (view.imageHeight * scale) + .5 }
+}
+
+function clampPoint({ x, y }: Point) {
+  return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) }
+}
+
+function markRegion(start: Point, end: Point, view: View, scale: number): ImageReviewRegion {
+  const width = Math.abs(end.x - start.x)
+  const height = Math.abs(end.y - start.y)
+  if (width * view.imageWidth * scale < 3 || height * view.imageHeight * scale < 3) return { ...start, width: 0, height: 0 }
+  return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width, height }
+}
+
+function regionStyle(view: View, scale: number, region: ImageReviewRegion) {
+  const { x, y } = rotatePoint({
+    x: (region.x + region.width / 2 - .5) * view.imageWidth * scale,
+    y: (region.y + region.height / 2 - .5) * view.imageHeight * scale,
+  }, view.rotation)
+  const sideways = view.rotation % 180 !== 0
+  const w = region.width * view.imageWidth * scale
+  const h = region.height * view.imageHeight * scale
+  const width = sideways ? h : w
+  const height = sideways ? w : h
+  return { left: view.width / 2 + view.x + x - width / 2, top: view.height / 2 + view.y + y - height / 2, width, height }
+}
+
 export function ImageViewer(props: ImageViewerProps) {
   return <ImageCanvas key={props.src} {...props} />
 }
 
-function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
+function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewerProps) {
+  const image = useRef<HTMLImageElement>(null)
   const viewport = useRef<HTMLButtonElement>(null)
   const pointers = useRef(new Map<number, Point>())
   const moved = useRef(false)
@@ -93,12 +146,22 @@ function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
   const [broken, setBroken] = useState(false)
   const [view, setView] = useState(initial)
   const { scale, fitted, minZoom, ready } = geometry(view)
+  const [drawing, setDrawing] = useState<{ pointerId: number; start: Point; region: ImageReviewRegion } | null>(null)
+  const placing = ready && review?.placing
+  const lastSelection = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!ready || lastSelection.current === review?.selectedId) return
+    lastSelection.current = review?.selectedId
+    const pin = review?.pins.find(item => item.id === review.selectedId)
+    if (pin) revealPin(pin)
+  }, [ready, review, view, scale])
   const isFit = view.zoom === null && view.x === 0 && view.y === 0
   const enlargeSmall = ready && fitted === 1
 
   useLayoutEffect(() => {
     const node = viewport.current
-    if (!node) return
+    const surface = node?.parentElement
+    if (!node || !surface) return
     function measure() {
       if (!node) return
       const { clientWidth: width, clientHeight: height } = node
@@ -116,21 +179,31 @@ function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     observer?.observe(node)
     if (!observer) window.addEventListener('resize', measure)
-    node.addEventListener('wheel', wheel, { passive: false })
+    surface.addEventListener('wheel', wheel, { passive: false })
     return () => {
       observer?.disconnect()
       if (!observer) window.removeEventListener('resize', measure)
-      node.removeEventListener('wheel', wheel)
+      surface.removeEventListener('wheel', wheel)
     }
   }, [broken])
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     const active = pointers.current
     if (event.button !== 0 || active.size >= 2) return
-    moved.current = active.size > 0
+    moved.current = active.size > 0 || Boolean(placing || review?.dismissNote)
+    review?.dismissNote?.()
     backdrop.current = event.target === event.currentTarget
-    active.set(event.pointerId, relativePoint(event.currentTarget, event))
+    const p = relativePoint(event.currentTarget, event)
+    active.set(event.pointerId, p)
     event.currentTarget.setPointerCapture(event.pointerId)
+    if (placing && active.size === 1) {
+      const start = imagePoint(view, scale, p)
+      if (start.x >= 0 && start.y >= 0 && start.x <= 1 && start.y <= 1) {
+        setDrawing({ pointerId: event.pointerId, start, region: { ...start, width: 0, height: 0 } })
+      }
+    } else if (drawing) {
+      setDrawing(null)
+    }
   }
 
   function move(event: PointerEvent<HTMLButtonElement>) {
@@ -138,6 +211,12 @@ function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
     const from = active.get(event.pointerId)
     if (!from) return
     const to = relativePoint(event.currentTarget, event)
+    if (placing && drawing?.pointerId === event.pointerId) {
+      active.set(event.pointerId, to)
+      const region = markRegion(drawing.start, clampPoint(imagePoint(view, scale, to)), view, scale)
+      setDrawing({ ...drawing, region })
+      return
+    }
     if (!moved.current && distance(from, to) < (event.pointerType === 'touch' ? 4 : 2)) return
     moved.current = true
     const other = active.size === 2 ? Array.from(active.values()).find(point => point !== from) : undefined
@@ -151,7 +230,12 @@ function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
   }
 
   function end(event: PointerEvent<HTMLButtonElement>) {
-    pointers.current.delete(event.pointerId)
+    if (!pointers.current.delete(event.pointerId) || drawing?.pointerId !== event.pointerId) return
+    setDrawing(null)
+    if (event.type === 'pointerup' && placing) {
+      const end = clampPoint(imagePoint(view, scale, relativePoint(event.currentTarget, event)))
+      review.onPlace(markRegion(drawing.start, end, view, scale))
+    }
   }
 
   function reset() {
@@ -166,6 +250,23 @@ function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
     setView(prev => bounded({ ...prev, ...center, rotation: (prev.rotation + 90) % 360 }))
   }
 
+  function revealPin(pin: ImageReviewRegion) {
+    const { left, top } = regionStyle(view, scale, pin)
+    if (left >= 0 && left <= view.width && top >= 0 && top <= view.height) {
+      const host = viewport.current?.closest('.review-host')
+      const rect = viewport.current?.getBoundingClientRect()
+      if (!host || !rect) return
+      const covered = Array.from(host.querySelectorAll('.preview-navigator, .review-dock:not([hidden])')).some(el => {
+        const box = el.getBoundingClientRect()
+        const x = left + rect.left
+        const y = top + rect.top
+        return x + 24 > box.left && x - 24 < box.right && y + 24 > box.top && y - 24 < box.bottom
+      })
+      if (!covered) return
+    }
+    setView(bounded({ ...view, x: view.x + view.width / 2 - left, y: view.y + view.height / 2 - top }))
+  }
+
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.metaKey || event.ctrlKey || event.altKey) return
     switch (event.key) {
@@ -175,7 +276,7 @@ function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
       case '1': originalSize(); break
       case 'r': case 'R': rotate(); break
       default: {
-        if (event.target !== viewport.current || isFit || !ready) return
+        if (event.target !== viewport.current || (isFit && !placing) || !ready) return
         const dx = event.key === 'ArrowLeft' ? 48 : event.key === 'ArrowRight' ? -48 : 0
         const dy = event.key === 'ArrowUp' ? 48 : event.key === 'ArrowDown' ? -48 : 0
         if (!dx && !dy) return
@@ -187,58 +288,77 @@ function ImageCanvas({ src, alt, onError, onBackdropClick }: ImageViewerProps) {
   }
 
   if (broken) return <div className="image-viewer-error" role="alert">无法预览此图片，请尝试下载。</div>
-  const label = isFit ? (enlargeSmall ? '放大图片' : '查看原始大小') : '恢复适应窗口'
+  const label = placing ? '在图片上标注' : isFit ? (enlargeSmall ? '放大图片' : '查看原始大小') : '恢复适应窗口'
+  const keyboardPoint = placing ? { ...clampPoint(imagePoint(view, scale, center)), width: 0, height: 0 } : null
   const percent = ready ? `${Math.round(scale * 100) || '<1'}%` : '—'
   return (
     <div className="image-viewer" onKeyDown={keyDown}>
-      <button
-        ref={viewport}
-        type="button"
-        className="image-viewer-viewport"
-        aria-label={label}
-        aria-pressed={!isFit}
-        onPointerDown={start}
-        onPointerMove={move}
-        onPointerUp={end}
-        onPointerCancel={end}
-        onLostPointerCapture={end}
-        onClick={event => {
-          if (event.detail && moved.current) return
-          if (event.detail && backdrop.current) { onBackdropClick?.(); return }
-          if (!isFit) { reset(); return }
-          const anchor = event.detail ? relativePoint(event.currentTarget, event) : center
-          setView(prev => zoomTo(prev, enlargeSmall ? 2 : 1, anchor))
-        }}
-      >
-        <img
-          src={src}
-          alt={alt}
-          className="image-viewer-image"
-          draggable={false}
-          onError={() => { setBroken(true); onError?.() }}
-          onLoad={event => {
-            const { naturalWidth: imageWidth, naturalHeight: imageHeight } = event.currentTarget
-            setView(prev => bounded({ ...prev, imageWidth, imageHeight }))
+      <div className="image-viewer-surface">
+        <button
+          ref={viewport}
+          type="button"
+          className={`image-viewer-viewport${placing ? ' is-placing' : ''}`}
+          aria-label={label}
+          aria-pressed={placing ? undefined : !isFit}
+          aria-description={placing ? '单击标注位置，拖动框选区域。也可以用方向键移动图片，按回车标注准星位置。' : undefined}
+          onPointerDown={start}
+          onPointerMove={move}
+          onPointerUp={end}
+          onPointerCancel={end}
+          onLostPointerCapture={end}
+          onClick={event => {
+            if (review?.placing) {
+              if (!event.detail && keyboardPoint) review.onPlace(keyboardPoint)
+              return
+            }
+            if (event.detail && moved.current) return
+            if (event.detail && backdrop.current) { onBackdropClick?.(); return }
+            if (!isFit) { reset(); return }
+            const anchor = event.detail ? relativePoint(event.currentTarget, event) : center
+            setView(prev => zoomTo(prev, enlargeSmall ? 2 : 1, anchor))
           }}
-          style={{ transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) rotate(${view.rotation}deg) scale(${scale})` }}
-        />
-      </button>
-      <div className="image-viewer-tools" role="group" aria-label="图片工具">
-        <Button variant="quiet" className="icon-button" aria-label="缩小" title="缩小 (−)"
-          disabled={scale <= minZoom} onClick={() => setView(prev => step(prev, -1))}><Minus size={16} /></Button>
-        <Button variant="quiet" className="image-viewer-percent" title="原始大小 (1:1)" aria-label="原始大小"
-          aria-pressed={view.zoom === 1} aria-description={ready ? `当前缩放 ${percent}` : '正在加载图片'}
-          onClick={originalSize}>
-          {percent}
-        </Button>
-        <Button variant="quiet" className="icon-button" aria-label="放大" title="放大 (+)"
-          disabled={scale >= maxZoom} onClick={() => setView(prev => step(prev, 1))}><Plus size={16} /></Button>
-        <span className="image-viewer-divider" aria-hidden="true" />
-        <Button variant="quiet" className="icon-button" aria-label="适应窗口" title="适应窗口 (0)"
-          aria-pressed={isFit} onClick={reset}><Maximize size={15} /></Button>
-        <Button variant="quiet" className="icon-button" aria-label="顺时针旋转" title="顺时针旋转 (R)"
-          onClick={rotate}><RotateCw size={15} /></Button>
+        >
+          <img
+            ref={image}
+            src={src}
+            alt={alt}
+            className="image-viewer-image"
+            draggable={false}
+            onError={() => { setBroken(true); onError?.() }}
+            onLoad={event => {
+              const { naturalWidth: imageWidth, naturalHeight: imageHeight } = event.currentTarget
+              setView(prev => bounded({ ...prev, imageWidth, imageHeight }))
+            }}
+            style={{ transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) rotate(${view.rotation}deg) scale(${scale})` }}
+          />
+        </button>
+        {review && ready && (
+          <div className="image-review-overlay">
+            {review.pins.map(pin => {
+              const position = regionStyle(view, scale, pin)
+              return <div key={pin.id} className={`image-review-region${pin.width ? ' is-box' : ''}${pin.id === review.selectedId ? ' is-selected' : ''}`}
+                style={position}>
+                <button type="button" className="image-review-pin" aria-label={`标注 ${pin.number}`} title={pin.label}
+                  data-note-id={pin.id} data-resolved={pin.resolved || undefined}
+                  data-below={position.top < 30 || undefined} data-left={position.left > view.width - 42 || undefined}
+                  aria-pressed={pin.id === review.selectedId} onFocus={() => revealPin(pin)} onClick={() => review.onSelect(pin.id)}>
+                  {pin.number}
+                </button>
+              </div>
+            })}
+            {placing && drawing && <div className={`image-review-region is-draft${drawing.region.width ? ' is-box' : ''}`}
+              style={regionStyle(view, scale, drawing.region)} />}
+            {keyboardPoint && !drawing && <div className="image-review-target" style={regionStyle(view, scale, keyboardPoint)} />}
+          </div>
+        )}
       </div>
+      <PreviewNavigator label="图片工具" percent={percent} compact={view.height < 310 || view.width < 295}
+        overview={ready && <ImageMinimap image={image} view={view} scale={scale}
+          onPan={offset => setView(prev => bounded({ ...prev, ...offset }))} />}
+        min={scale <= minZoom} max={scale >= maxZoom} original={view.zoom === 1}
+        onZoom={direction => setView(prev => step(prev, direction))} onOriginal={originalSize}
+        fit={{ active: isFit, apply: reset }} onRotate={rotate}
+        onReset={() => setView(prev => ({ ...prev, ...fit, rotation: 0 }))} />
     </div>
   )
 }

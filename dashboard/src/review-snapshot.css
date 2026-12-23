@@ -1,0 +1,58 @@
+.button.review-snapshot-inline {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-inline-start: 3px;
+  padding: 0;
+  vertical-align: middle;
+}
+.review-snapshot { container-type: inline-size; overflow-wrap: anywhere }
+.review-snapshot-source {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.review-snapshot-source svg { flex: none }
+a.review-snapshot-source:hover { text-decoration: underline }
+.review-snapshot-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: clamp(16px, 4dvh, 32px) 16px;
+  min-height: min(184px, 30dvh);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.review-snapshot-stage:has(img) { padding: 10px }
+.review-snapshot-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 45dvh;
+  object-fit: contain;
+}
+.review-snapshot-tools {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.review-snapshot-history { display: grid; max-height: min(360px, 50dvh); overflow: auto; gap: 3px }
+.review-snapshot-history .button { min-width: 0; justify-content: space-between }
+.review-snapshot-history .button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.review-snapshot-history .button small { flex: none; color: var(--muted-foreground) }
+@container (max-width: 300px) {
+  .review-snapshot-tools { flex-direction: column; width: 100% }
+  .review-snapshot .dialog-actions-start { width: 100% }
+  .review-snapshot-history .button { flex-direction: column; align-items: flex-start }
+  .review-snapshot-history .button span { max-width: 100% }
+}

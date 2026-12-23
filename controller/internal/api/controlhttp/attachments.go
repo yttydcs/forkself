@@ -45,6 +45,7 @@ func (h *Handler) resolveAttachments(ctx context.Context, owner, project string,
 }
 
 func (h *Handler) registerAttachments(r api.Registrar) {
+	h.registerAttachmentReviews(r)
 	r.HandleHTTP("POST /api/v1/runtime/files/deliver", h.deliverFile)
 	r.Handle("POST /api/v1/sessions/{id}/attachments/fetch", controlJSON, h.fetchAttachment)
 	r.HandleHTTP("POST /api/v1/node/commands/{commandId}/attachment", h.uploadFetchedAttachment)

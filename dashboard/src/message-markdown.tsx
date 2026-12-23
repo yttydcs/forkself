@@ -8,6 +8,7 @@ import type { Element, Root, RootContent, Text } from 'hast'
 import type { MessageAttachment, MessageReference, ResourceActivityData, ResourceActivityKind, Token } from './types'
 import { DeliveredFileLink, type AttachmentActions } from './conversation-attachments'
 import { DeviceInlineImage } from './device-inline-image'
+import { ReviewSnapshotButton, reviewSnapshotSource, type ReviewSnapshotTarget } from './review-snapshot'
 import { DeviceFileLink, InlineFileImage, linkDeliveredFiles, localDestination, supportedFile, type RetrieveFile } from './markdown-files'
 import { parseResourceUri, resourceActivityActionTip } from './chat-resource-card'
 import { segmentReferenceHighlights } from './composer-helpers'
@@ -121,6 +122,7 @@ const MarkdownLinkContext = createContext<{
   onOpenReference?: (ref: MessageReference) => void
   referencesByKey?: ReadonlyMap<string, MessageReference>
   delivery?: ReplyDelivery
+  snapshot?: ReviewSnapshotTarget
 }>({ readOnly: true })
 
 function MarkdownLink({ href, node, title, children }: {
@@ -129,7 +131,7 @@ function MarkdownLink({ href, node, title, children }: {
   title?: string
   children?: ReactNode
 }) {
-  const { readOnly, onOpenResource, delivery } = useContext(MarkdownLinkContext)
+  const { readOnly, onOpenResource, delivery, snapshot } = useContext(MarkdownLinkContext)
   if (node?.properties['data-local-file']) {
     const label = node.tagName === 'img' ? String(node.properties.alt ?? '') : nodeText(node)
     const name = label.trim().split(/[\\/]/).at(-1)
@@ -192,7 +194,9 @@ function MarkdownLink({ href, node, title, children }: {
     )
   }
   const link = <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-  return title ? <Tooltip content={title}>{link}</Tooltip> : link
+  const labeledLink = title ? <Tooltip content={title}>{link}</Tooltip> : link
+  if (!snapshot || node?.tagName !== 'a' || !reviewSnapshotSource(href)) return labeledLink
+  return <>{labeledLink}<ReviewSnapshotButton {...snapshot} inline sourceUrl={href} /></>
 }
 
 function InlineRefIcon({ item }: { item: MessageReference }) {
@@ -381,6 +385,7 @@ const MarkdownBody = memo(function MarkdownBody({
 export const MessageMarkdown = memo(function MessageMarkdown({
   text,
   delivery,
+  snapshot,
   active = false,
   historyReady = true,
   readOnly = false,
@@ -391,6 +396,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }: InlineMentions & {
   text: string
   delivery?: ReplyDelivery
+  snapshot?: ReviewSnapshotTarget
   active?: boolean
   historyReady?: boolean
   readOnly?: boolean
@@ -401,7 +407,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     ? new Map(references.map(item => [`${item.kind}:${item.id}`, item]))
     : undefined, [references])
   return (
-    <MarkdownLinkContext.Provider value={{ readOnly, onOpenResource, onOpenReference, referencesByKey, delivery }}>
+    <MarkdownLinkContext.Provider value={{ readOnly, onOpenResource, onOpenReference, referencesByKey, delivery,
+      snapshot: readOnly || active ? undefined : snapshot }}>
       <div className="message-markdown">
         <MarkdownBody
           text={text}

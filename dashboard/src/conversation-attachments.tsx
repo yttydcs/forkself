@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DeviceInlineImage } from './device-inline-image'
-import { ImageViewer } from './image-viewer'
+import { zipIndexType } from './api'
+import { ImageViewer, type ImageReviewOverlay } from './image-viewer'
 import { InlineFileImage, linkDeliveredFiles } from './markdown-files'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
+  Box,
   Download,
   Eye,
   File,
@@ -29,6 +31,7 @@ export { deliveredPreview }
 
 const AttachmentCodePreview = lazyRetryable(() => import('./attachment-code-preview'))
 const AttachmentPdfPreview = lazyRetryable(() => import('./attachment-pdf-preview'))
+const ModelViewer = lazyRetryable(() => import('./model-viewer'))
 
 export function parseEventAttachments(value: unknown): MessageAttachment[] {
   if (!Array.isArray(value)) return []
@@ -58,7 +61,6 @@ export type AttachmentActions = {
   onPreview: (att: MessageAttachment) => void
 }
 
-const zipIndexType = 'application/vnd.forkself.zip-index+json'
 const maxZipEntries = 100
 
 function splitFilename(name: string): { stem: string; ext: string } {
@@ -79,6 +81,7 @@ function friendlyFileType(att: MessageAttachment): string | null {
   if (mime === 'image/gif' || ext === 'gif') return 'GIF'
   if (mime === 'image/webp' || ext === 'webp') return 'WebP'
   if (mime === 'image/svg+xml' || ext === 'svg') return 'SVG'
+  if (preview === 'model') return mime === 'model/stl' ? 'STL 模型' : 'GLB 模型'
   if (preview === 'markdown' || ext === 'md' || ext === 'markdown') return 'Markdown'
   if (preview === 'csv' || preview === 'tsv' || preview === 'json' || preview === 'jsonl') return preview.toUpperCase()
   if (preview === 'text' || ext === 'txt' || ext === 'log') return '纯文本'
@@ -102,6 +105,7 @@ function formatMeta(att: MessageAttachment, includeType = true): string | null {
 }
 
 function fileIconFor(att: MessageAttachment, preview: PreviewKind) {
+  if (preview === 'model') return Box
   if (preview === 'archive') return FileArchive
   if (preview === 'audio') return FileAudio
   if (preview === 'video') return FileVideo
@@ -577,7 +581,12 @@ export function AttachmentPane({ title, children, actions, leadingAction, close 
   )
 }
 
-type AttachmentPreviewProps = {
+export type AttachmentPreviewProps = {
+  imageReview?: ImageReviewOverlay
+  previewActions?: ReactNode
+  reviewBar?: ReactNode
+  reviewing?: boolean
+  hideDownload?: boolean
   previewImage?: (source: string, name: string, signal: AbortSignal) => Promise<string>
   attachment: MessageAttachment
   resolveUrl: AttachmentUrl
@@ -591,7 +600,7 @@ export function AttachmentPreview(props: AttachmentPreviewProps) {
   return <AttachmentViewer key={previewUrl} {...props} previewUrl={previewUrl} />
 }
 
-function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ...pane }: AttachmentPreviewProps & { previewUrl: string }) {
+function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, imageReview, previewActions, reviewBar, reviewing, hideDownload, ...pane }: AttachmentPreviewProps & { previewUrl: string }) {
   const { assetId, name } = attachment
   const [broken, setBroken] = useState(false)
   const [showSource, setShowSource] = useState(false)
@@ -603,18 +612,41 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ..
   }
   const image = preview === 'image'
   const Media = preview === 'audio' || preview === 'video' ? preview : undefined
-  const isDocument = !!preview && !image && !Media
+  const isDocument = !!preview && !image && !Media && preview !== 'model'
   const title = name || (image ? '图片预览' : '文件预览')
   const content = usePreviewContents(isDocument && preview !== 'pdf' ? previewUrl : undefined, preview === 'archive')
   const format = useMemo(() => typeof content === 'string' ? formatPreview(preview, content) : undefined, [preview, content])
   const meta = formatMeta(attachment, true)
+  const toggleFormat = format && !format.notice && (
+    <Button variant="quiet" size="sm" aria-label={showSource ? '查看排版' : '查看原文'}
+      title={showSource ? '查看排版' : '查看原文'} onClick={() => setShowSource(value => !value)}>
+      {reviewing ? (showSource ? <Eye size={14} /> : <FileCode size={14} />) : showSource ? '查看排版' : '查看原文'}
+    </Button>
+  )
+  const download = !hideDownload && <a
+    className={`button button-sm attachment-preview-download ${reviewing ? 'button-quiet icon-button' : 'button-default'}`}
+    aria-label={image ? '下载原图' : '下载文件'}
+    title={image ? '下载原图' : '下载文件'}
+    href={resolveUrl(assetId, false)}
+    download={name || assetId}
+  >
+    <Download size={14} aria-hidden="true" />
+    {!reviewing && <span>下载</span>}
+  </a>
 
   return (
-    <AttachmentPane title={title} {...pane}>
-      <div className={`attachment-preview-stage${isDocument ? ' is-document' : ''}`}>
+    <AttachmentPane title={title} {...pane} actions={<>
+      {reviewing && (toggleFormat || download) && <div className="attachment-review-tools">{toggleFormat}{download}</div>}
+      {pane.actions}
+    </>}>
+      <div className={`attachment-preview-stage${isDocument ? ' is-document' : image || preview === 'model' ? ' is-spatial' : ''}`}>
         {preview === 'pdf' ? (
           <LazyBoundary label="PDF 预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载 PDF…</div>}>
             <AttachmentPdfPreview url={previewUrl} />
+          </LazyBoundary>
+        ) : preview === 'model' ? (
+          <LazyBoundary label="3D 模型预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载模型…</div>}>
+            <ModelViewer src={previewUrl} mime={mediaTypeOf(attachment)} alt={title} review={imageReview} />
           </LazyBoundary>
         ) : isDocument ? (
           <FileContents content={content} language={previewLanguage(attachment, preview)} format={showSource ? undefined : format} images={images} />
@@ -626,28 +658,18 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, ..
           <Media className="attachment-preview-media" aria-label={title} src={previewUrl}
             controls preload="metadata" playsInline onError={() => setBroken(true)} />
         ) : (
-          <ImageViewer src={previewUrl} alt={title} onError={() => setBroken(true)} />
+          <ImageViewer src={previewUrl} alt={title} onError={() => setBroken(true)} review={imageReview} />
         )}
       </div>
-      <div className="attachment-preview-actions">
+      {reviewBar}
+      {!reviewing && <div className="attachment-preview-actions">
         {meta ? <span className="attachment-preview-meta">{meta}</span> : null}
         <div className="attachment-preview-actions-group">
-          {format && !format.notice ? (
-            <button type="button" className="button button-quiet button-sm" onClick={() => setShowSource((value) => !value)}>
-              {showSource ? '查看排版' : '查看原文'}
-            </button>
-          ) : null}
-          <a
-            className="button button-default button-sm attachment-preview-download"
-            aria-label={image ? '下载原图' : '下载文件'}
-            href={resolveUrl(assetId, false)}
-            download={name || assetId}
-          >
-            <Download size={14} aria-hidden="true" />
-            <span>下载</span>
-          </a>
+          {previewActions}
+          {toggleFormat}
+          {download}
         </div>
-      </div>
+      </div>}
     </AttachmentPane>
   )
 }

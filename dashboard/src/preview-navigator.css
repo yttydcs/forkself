@@ -1,0 +1,93 @@
+.preview-navigator {
+  position: absolute;
+  z-index: 2;
+  top: var(--preview-inset, 0px);
+  right: var(--preview-inset, 0px);
+  max-width: calc(100% - 2 * var(--preview-inset, 0px));
+  padding: 4px;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  user-select: none;
+  --map-height: 108px;
+  --map-control: var(--control-sm);
+}
+.preview-map {
+  position: relative;
+  display: grid;
+  contain: size;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  height: var(--map-height);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface-subtle);
+  margin-bottom: 4px;
+}
+.preview-map canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.preview-map-window {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1.5px var(--review-ink, #2965cd), 0 0 0 500px rgb(26 43 68 / 26%);
+  background: rgb(60 128 230 / 5%);
+}
+.image-minimap {
+  position: relative;
+  width: min(100%, var(--map-height) * var(--image-ratio));
+  aspect-ratio: var(--image-ratio);
+  min-width: 1px;
+  max-height: var(--map-height);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.image-minimap:active { cursor: grabbing }
+.image-minimap:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.image-viewer-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1px;
+}
+.image-viewer-tools .button {
+  width: var(--map-control);
+  height: var(--map-control);
+  min-height: 0;
+  padding: 0;
+  color: inherit;
+}
+.image-viewer-tools .image-viewer-percent {
+  width: 46px;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.image-viewer-divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: 3px;
+  background: var(--border);
+}
+@media (pointer: coarse) {
+  .preview-navigator { --map-control: var(--control-lg) }
+}
+@container (max-width: 520px) {
+  .preview-navigator { --map-height: 84px }
+}
+@container (max-width: 300px) {
+  .preview-navigator { --map-control: var(--control-sm) }
+  .image-viewer-tools { gap: 0 }
+  .image-viewer-divider { display: none }
+}

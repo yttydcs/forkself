@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { PlatformApi } from './api'
+import { SharedReviewPage } from './attachment-review'
 import type {
   AuthStatus,
   Machine,
@@ -66,11 +67,18 @@ export {
   pruneModelStatesAfterBase,
 } from './use-catalog-cache'
 
+function subscribeToFragment(listener: () => void) {
+  window.addEventListener('hashchange', listener)
+  return () => window.removeEventListener('hashchange', listener)
+}
+
 export function App({ initialApi }: { initialApi?: PlatformApi } = {}) {
+  const hash = useSyncExternalStore(subscribeToFragment, () => window.location.hash, () => '')
+  const review = hash.match(/^#review=([^&]*)$/)
   return (
     <ToastProvider>
       <GlobalTitleTooltipBridge />
-      <AppContent initialApi={initialApi} />
+      {review ? <SharedReviewPage key={review[1]} token={review[1]} initialApi={initialApi} /> : <AppContent initialApi={initialApi} />}
     </ToastProvider>
   )
 }

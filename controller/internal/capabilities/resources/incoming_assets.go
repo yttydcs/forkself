@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"maps"
-	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,7 +49,7 @@ func (s *Store) SaveIncomingAssets(ctx context.Context, tx pgx.Tx, owner, projec
 				return nil, err
 			}
 			record = Record{ID: asset.ID, Kind: "asset", OwnerID: owner, ProjectID: project, SessionID: asset.SessionID, Name: asset.Name,
-				BlobID: blob, Size: int64(len(asset.Content)), Hash: digest(asset.Content), MediaType: http.DetectContentType(asset.Content),
+				BlobID: blob, Size: int64(len(asset.Content)), Hash: digest(asset.Content), MediaType: AssetMediaType(asset.Name, asset.Content),
 				Version: 1, CreatedAt: now, UpdatedAt: now}
 			if err := s.CheckQuota(next, record); err != nil {
 				return nil, err

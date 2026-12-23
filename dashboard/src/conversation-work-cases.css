@@ -1,4 +1,4 @@
-.conversation-heading:has(.conversation-case-bar, .conversation-workspace-btn) { container: conversation-toolbar / inline-size }
+.conversation-heading:has(.conversation-case-bar, .conversation-workspace-btn, .conversation-share-btn) { container: conversation-toolbar / inline-size }
 
 /* Reserve room for the session title alongside the full running status. */
 .conversation-heading:has(.conversation-workspace-btn) .conversation-title { min-width: min(62cqi, 240px) }
@@ -23,8 +23,8 @@
   .conversation-heading .conversation-actions > .button,
   .conversation-case-bar > .button { padding-inline: 6px }
   .conversation-case-bar .conversation-related-case { max-width: 140px }
-  .conversation-heading .conversation-title { flex: 1 0 min(50cqi, 192px) }
-  .conversation-heading .conversation-actions { flex-shrink: 1; overflow-x: auto; scrollbar-width: none }
+  .conversation-heading:has(.conversation-case-bar, .conversation-workspace-btn) .conversation-title { flex: 1 0 min(50cqi, 192px) }
+  .conversation-heading:has(.conversation-case-bar, .conversation-workspace-btn) .conversation-actions { flex-shrink: 1; overflow-x: auto; scrollbar-width: none }
   .conversation-actions > * { flex-shrink: 0 }
 }
 

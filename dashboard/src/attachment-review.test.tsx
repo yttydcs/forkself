@@ -1,0 +1,313 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, PlatformApi } from './api'
+import { ReviewableAttachment, SharedReviewPage } from './attachment-review'
+import { SessionAttachmentPane } from './shell/SessionAttachmentPane'
+import { App } from './app'
+
+const file = { name: '界面.png', assetId: 'asset_1', mediaType: 'image/png', size: 100, previewable: true }
+const html = { ...file, name: '原型.html', mediaType: 'text/plain', previewable: false }
+const target = { sessionId: 'ses_1', assetId: file.assetId }
+const note = {
+  id: 'note_1', author: '访客 · 小李', text: '这里请标明单位', createdAt: '2026-12-20T00:00:00Z', resolved: false,
+  region: { x: .2, y: .3, width: .15, height: .05 },
+}
+const token = 'arvtok_' + 'a'.repeat(32)
+function setup() {
+  const api = new PlatformApi()
+  const get = vi.spyOn(api, 'getAttachmentReview').mockResolvedValue({ file, notes: [note], invites: [], permission: 'view' })
+  const content = vi.spyOn(api, 'reviewContent').mockResolvedValue(new Blob(['test'], { type: 'image/png' }))
+  const draft = vi.fn()
+  vi.stubGlobal('fetch', vi.fn())
+  return { api, get, content, draft }
+}
+function mockBlobUrl() {
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:review-test'
+    static revokeObjectURL = revoke
+  })
+  return revoke
+}
+function button(name: string) { return screen.getByRole('button', { name }) }
+function mockDialog() {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+}
+function citeSelection(element: HTMLElement) {
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  window.getSelection()?.removeAllRanges()
+  window.getSelection()?.addRange(range)
+  fireEvent.click(button('引用选区'))
+}
+
+afterEach(() => {
+  window.history.replaceState(null, '', '/')
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('preview annotations', () => {
+  it('uses the same top share action as a conversation without opening the annotation bar or replacing its draft', async () => {
+    const { api } = setup()
+    mockDialog()
+    const view = render(<ReviewableAttachment api={api} target={target} attachment={file} resolveUrl={() => '/owner'} />)
+    const share = button('分享预览')
+    expect(share.closest('.conversation-heading .conversation-actions')).toBeTruthy()
+    expect(share.classList.contains('conversation-share-btn')).toBe(true)
+    expect(button('标注').closest('.attachment-preview-actions')).toBeTruthy()
+    fireEvent.click(share)
+    await screen.findByRole('button', { name: '创建只读链接' })
+    expect(screen.queryByRole('region', { name: '文件标注' })).toBeNull()
+    fireEvent.click(button('关闭窗口'))
+    fireEvent.click(button('标注'))
+    const input = await screen.findByRole('textbox', { name: '标注内容' })
+    fireEvent.change(input, { target: { value: '尚未发送' } })
+    const navigator = view.container.querySelector('.image-viewer .preview-navigator')
+    for (const name of ['缩小', '放大', '原始大小', '重置视图']) {
+      expect(navigator?.contains(button(name))).toBe(true)
+      expect(button(name).closest('.review-dock')).toBeNull()
+    }
+    expect(view.container.querySelector('.attachment-preview-actions')).toBeNull()
+    expect(button('分享预览')).toBe(share)
+    fireEvent.click(share)
+    fireEvent.click(button('关闭窗口'))
+    expect((input as HTMLTextAreaElement).value).toBe('尚未发送')
+    fireEvent.click(button('关闭标注'))
+    expect(button('缩小').closest('.attachment-preview-stage')).toBeTruthy()
+    fireEvent.click(button('标注'))
+    expect((screen.getByLabelText('标注内容') as HTMLTextAreaElement).value).toBe('尚未发送')
+  })
+
+  it('places annotations with C only in the preview and lets Escape cancel placement', async () => {
+    const { api } = setup()
+    const view = render(<ReviewableAttachment api={api} target={target} attachment={file} resolveUrl={() => '/owner'} />)
+    const stage = view.container.querySelector('.attachment-preview-stage')!
+    fireEvent.keyDown(stage, { key: 'c', ctrlKey: true })
+    expect(screen.queryByRole('region', { name: '文件标注' })).toBeNull()
+    fireEvent.keyDown(stage, { key: 'c' })
+    await screen.findByRole('button', { name: '取消定位' })
+    fireEvent.keyDown(stage, { key: 'Escape' })
+    fireEvent.keyDown(screen.getByLabelText('标注内容'), { key: 'c' })
+    expect(button('定位').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('does not submit during IME selection or a line break and returns to the selected note after sending', async () => {
+    const { api, get } = setup()
+    const add = vi.spyOn(api, 'addReviewNote').mockResolvedValue(note)
+    const prior = { ...note, id: 'prior', text: '上一条' }
+    get.mockResolvedValue({ file, notes: [prior, note], invites: [] })
+      .mockResolvedValueOnce({ file, notes: [prior], invites: [] })
+    render(<ReviewableAttachment api={api} target={target} attachment={file} resolveUrl={() => '/owner'} />)
+    fireEvent.click(button('标注'))
+    const input = await screen.findByLabelText('标注内容')
+    fireEvent.change(input, { target: { value: note.text } })
+    fireEvent.compositionStart(input)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.compositionEnd(input)
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(add).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(add).toHaveBeenCalledExactlyOnceWith(target, { text: note.text })
+    expect(await screen.findByText(note.text)).toBeTruthy()
+    expect(screen.queryByText(prior.text)).toBeNull()
+    fireEvent.click(button('标注列表（2 条）'))
+    expect(screen.getByText(prior.text)).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByText(note.text)).toBeNull()
+  })
+
+  it('loads only on demand and returns an explicitly selected note to the existing draft', async () => {
+    const { api, get, draft } = setup()
+    const create = vi.spyOn(api, 'createReviewInvite')
+    const resolved = { ...note, resolved: true }
+    const resolve = vi.spyOn(api, 'resolveReviewNote').mockResolvedValue(resolved)
+    render(<ReviewableAttachment api={api} target={target} attachment={file} resolveUrl={() => '/owner'} onDraft={draft} />)
+    expect(get).not.toHaveBeenCalled()
+    fireEvent.click(button('标注'))
+    const listToggle = await screen.findByRole('button', { name: /标注列表/ })
+    expect(screen.queryByText(note.text)).toBeNull()
+    fireEvent.click(listToggle)
+    expect(screen.getByText(note.text)).toBeTruthy()
+    expect(draft).not.toHaveBeenCalled()
+    fireEvent.click(button('加入会话草稿'))
+    expect(draft).toHaveBeenCalledWith(expect.stringContaining('宽高 15.0% × 5.0%'), undefined)
+    expect(draft.mock.calls[0][0]).toContain('> ' + note.text)
+    get.mockResolvedValue({ file, notes: [resolved], invites: [] })
+    fireEvent.click(button('解决'))
+    await screen.findByText('重开')
+    expect(resolve).toHaveBeenCalledWith(target, note.id, true)
+    expect(create).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('accepts only text selected inside this preview', async () => {
+    const { api, get } = setup()
+    const text = { ...file, mediaType: 'text/plain', name: '说明.txt', previewable: false }
+    get.mockResolvedValue({ file: text, notes: [], invites: [] })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('能看到的内容')))
+    const add = vi.spyOn(api, 'addReviewNote').mockResolvedValue({ ...note, region: undefined, quote: '能看到的内容' })
+    render(<><div>原对话的文字</div><ReviewableAttachment api={api} target={target} attachment={text} resolveUrl={() => '/text'} /></>)
+    fireEvent.click(button('标注'))
+    const inside = await screen.findByText('能看到的内容')
+    citeSelection(screen.getByText('原对话的文字'))
+    expect(screen.getByText('请先在预览中选中一段文字。')).toBeTruthy()
+    citeSelection(inside)
+    fireEvent.click(button('移除引用'))
+    expect(screen.queryByRole('button', { name: '移除引用' })).toBeNull()
+    citeSelection(inside)
+    fireEvent.change(screen.getByLabelText('标注内容'), { target: { value: note.text } })
+    fireEvent.click(button('添加标注'))
+    await waitFor(() => expect(add).toHaveBeenCalledWith(target, { text: note.text, quote: '能看到的内容' }))
+  })
+
+  it('keeps the HTML source quote and draft when page capture is cancelled from the annotation bar', async () => {
+    const { api, get } = setup()
+    mockDialog()
+    const source = '<button>报名</button>'
+    const onSnapshot = vi.fn()
+    const add = vi.spyOn(api, 'addReviewNote')
+    get.mockResolvedValue({ file: html, notes: [], invites: [] })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(source)))
+    const view = render(<ReviewableAttachment api={api} target={target} attachment={html}
+      resolveUrl={() => '/html'} onSnapshot={onSnapshot} />)
+    expect(button('截图标注').textContent).toBe('截图标注页面')
+    fireEvent.click(button('标注源码'))
+    const input = await screen.findByLabelText('标注内容')
+    await waitFor(() => expect(view.container.querySelector('pre[data-language="html"]')?.textContent).toBe(source))
+    citeSelection(view.container.querySelector('pre')!)
+    fireEvent.change(input, { target: { value: '改为立即报名' } })
+    const capture = button('截图标注')
+    expect(capture.textContent).toBe('截图标注页面')
+    expect(screen.getByRole('region', { name: '文件标注' }).contains(capture)).toBe(true)
+    fireEvent.click(capture)
+    expect(screen.getByRole('dialog', { name: '截图标注' })).toBeTruthy()
+    fireEvent.click(button('取消'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('region', { name: '文件标注' }).textContent).toContain(source)
+    expect((screen.getByLabelText('标注内容') as HTMLTextAreaElement).value).toBe('改为立即报名')
+    expect(onSnapshot).not.toHaveBeenCalled()
+    expect(add).not.toHaveBeenCalled()
+  })
+
+  it('keeps Vue component annotations generic even when the source is highlighted as HTML', async () => {
+    const { api, get } = setup()
+    const vue = { ...html, name: '报名.vue' }
+    get.mockResolvedValue({ file: vue, notes: [], invites: [] })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<template>报名</template>')))
+    const view = render(<ReviewableAttachment api={api} target={target} attachment={vue}
+      resolveUrl={() => '/vue'} onSnapshot={vi.fn()} />)
+    await waitFor(() => expect(view.container.querySelector('pre[data-language="html"]')).toBeTruthy())
+    expect(button('截图标注').textContent).toBe('截图标注')
+    fireEvent.click(button('标注'))
+    await screen.findByLabelText('标注内容')
+    expect(screen.queryByRole('button', { name: /截图标注/ })).toBeNull()
+    expect(button('引用选区').textContent).toBe('引用选区')
+  })
+
+  it('allows HTML source annotations without offering capture when the session has no snapshot handler', async () => {
+    const { api, get } = setup()
+    const page = { ...html, name: '原型', mediaType: 'text/html; charset=utf-8' }
+    get.mockResolvedValue({ file: page, notes: [], invites: [] })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<p>报名</p>')))
+    render(<ReviewableAttachment api={api} target={target} attachment={page} resolveUrl={() => '/html'} />)
+    expect(screen.queryByRole('button', { name: /截图标注/ })).toBeNull()
+    fireEvent.click(button('标注源码'))
+    await screen.findByRole('button', { name: '引用选区' })
+    expect(screen.queryByRole('button', { name: /截图标注/ })).toBeNull()
+  })
+
+  it('keeps page capture out of a writable HTML guest preview', async () => {
+    const { api, get, content } = setup()
+    mockBlobUrl()
+    const source = '<p>报名</p>'
+    get.mockResolvedValue({ file: html, notes: [], invites: [], permission: 'comment' })
+    content.mockResolvedValue(new Blob([source], { type: html.mediaType }))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(source)))
+    render(<SharedReviewPage initialApi={api} token={token} />)
+    await screen.findByLabelText('访客昵称')
+    expect(button('引用选区')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /截图标注/ })).toBeNull()
+  })
+
+  it('opens only the chosen annotation and labels image-wide notes separately from pinned ones', async () => {
+    const { api, get } = setup()
+    const general = { ...note, id: 'general', text: '整体字号偏小', region: undefined }
+    get.mockResolvedValue({ file, notes: [note, general], invites: [] })
+    render(<ReviewableAttachment api={api} target={target} attachment={file} resolveUrl={() => '/owner'} />)
+    fireEvent.click(button('标注'))
+    const toggle = await screen.findByRole('button', { name: '标注列表（2 条）' })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: /整张图/ }))
+    expect(screen.getByRole('region', { name: '当前标注' }).textContent).toContain(general.text)
+    expect(screen.getByText('整张图')).toBeTruthy()
+    expect(screen.queryByText(note.text)).toBeNull()
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByText(note.text))
+    expect(screen.getByRole('region', { name: '当前标注' }).textContent).toContain(note.text)
+    expect(screen.queryByText('整张图')).toBeNull()
+    expect(screen.queryByText(general.text)).toBeNull()
+  })
+
+  it('restores an unsent screenshot only via its owner review and attaches it when explicitly requested', async () => {
+    const { api, draft, get } = setup()
+    vi.spyOn(api, 'getSessionAttachment').mockRejectedValue(new ApiError('没有交付', 404))
+    render(<SessionAttachmentPane {...target} api={api} active available review={{ onDraft: draft }} />)
+    const img = await screen.findByAltText(file.name)
+    expect(img.getAttribute('src')).toContain('/attachments/asset_1/review/content?preview=1')
+    expect(get).toHaveBeenCalledWith(target, expect.any(AbortSignal))
+    fireEvent.click(screen.getByRole('button', { name: /标注列表/ }))
+    fireEvent.click(button('加入会话草稿'))
+    expect(draft).toHaveBeenCalledWith(expect.stringContaining(file.name), file)
+  })
+
+  it('does not look up a private screenshot through a session share or after permission denial', async () => {
+    const { api, draft, get } = setup()
+    vi.spyOn(api, 'getSessionAttachment').mockRejectedValueOnce(new ApiError('禁止', 403)).mockRejectedValueOnce(new ApiError('不可见', 404))
+    const view = render(<SessionAttachmentPane {...target} api={api} active available review={{ onDraft: draft }} />)
+    await screen.findByText('禁止')
+    view.unmount()
+    render(<SessionAttachmentPane {...target} api={api} active available review={{ onDraft: draft }} viewToken="restricted" />)
+    await screen.findByText('不可见')
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('keeps visitors out of the workspace, reuses a single view and drops the image on revocation', async () => {
+    const { api, get, content } = setup()
+    const revoke = mockBlobUrl()
+    const me = vi.spyOn(api, 'me')
+    window.history.replaceState(null, '', '/?preview=review#review=' + token)
+    render(<App initialApi={api} />)
+    const img = await screen.findByAltText(file.name)
+    expect(img.getAttribute('src')).toBe('blob:review-test')
+    expect(screen.queryByLabelText('标注内容')).toBeNull()
+    expect(screen.queryByText('分享')).toBeNull()
+    expect(screen.queryByText('加入会话草稿')).toBeNull()
+    expect(content.mock.calls[0][0]).toBe(get.mock.calls[0][0])
+    get.mockResolvedValue({ file, notes: [], invites: [], permission: 'comment' })
+    act(() => {
+      window.history.replaceState(null, '', '/?preview=review#review=arvtok_' + 'b'.repeat(32))
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await screen.findByLabelText('访客昵称')
+    expect(get.mock.calls.at(-1)?.[0]).not.toEqual(get.mock.calls[0][0])
+    expect(me).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    get.mockRejectedValue(new ApiError('gone', 410))
+    fireEvent.click(screen.getByRole('button', { name: /标注列表/ }))
+    fireEvent.click(button('刷新标注'))
+    await screen.findByText(/链接已失效/)
+    expect(screen.queryByAltText(file.name)).toBeNull()
+    expect(revoke).toHaveBeenCalledTimes(2)
+  })
+
+  it('verifies the project account before accessing the file and never falls back to anonymous', async () => {
+    const { api, get, content } = setup()
+    vi.spyOn(api, 'me').mockRejectedValue(new ApiError('未登录', 401))
+    render(<SharedReviewPage initialApi={api} token={'arptok_' + 'a'.repeat(32)} />)
+    await screen.findByText(/请先登录受邀的项目账号/)
+    expect(get).not.toHaveBeenCalled()
+    expect(content).not.toHaveBeenCalled()
+  })
+})

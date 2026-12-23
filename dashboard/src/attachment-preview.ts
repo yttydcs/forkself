@@ -25,6 +25,7 @@ function codeLanguage(ext: string, mime: string) {
 
 export const maxTextBytes = 1 << 20
 export const maxPdfBytes = 16 << 20
+export const maxModelBytes = 16 << 20
 export const maxFormattedChars = 128 * 1024
 
 export function validAssetId(id: string) {
@@ -48,6 +49,7 @@ export function deliveredPreview(att: MessageAttachment) {
   if (mime === 'video/mp4' || mime === 'video/webm') return /\.(m4a|weba)$/.test(name) ? 'audio' : 'video'
   if (att.size === undefined || !Number.isSafeInteger(att.size) || att.size < 0) return
   if (mime === 'application/pdf') return att.size > 0 && att.size <= maxPdfBytes ? 'pdf' : undefined
+  if (mime === 'model/gltf-binary' || mime === 'model/stl') return att.size > 0 && att.size <= maxModelBytes ? 'model' : undefined
   if (att.size > maxTextBytes) return
 
   const ext = /\.([a-z0-9]+)$/.exec(name)?.[1] ?? ''

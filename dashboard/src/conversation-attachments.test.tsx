@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deliveredPreview, formatPreview, maxPdfBytes, maxTextBytes } from './attachment-preview'
+import { deliveredPreview, formatPreview, maxModelBytes, maxPdfBytes, maxTextBytes } from './attachment-preview'
 import { AttachmentPreview, DeliveredFileLink, MessageAttachments } from './conversation-attachments'
 
 const file = { assetId: 'asset-1', name: 'result.js', mediaType: 'text/plain; charset=utf-8', size: 120, previewable: false }
@@ -171,4 +171,26 @@ describe('attachment preview pane', () => {
     expect(screen.getByRole('alert')).toBeTruthy()
     expect(screen.getByRole('link').getAttribute('href')).toBe(download)
   })
+})
+
+it('only enables the 3D viewer for a bounded model recognized by the controller', () => {
+  for (const mediaType of ['model/gltf-binary', 'model/stl']) {
+    const file = { assetId: 'model', name: 'part.glb', mediaType, previewable: false, size: maxModelBytes }
+    expect(deliveredPreview(file)).toBe('model')
+    expect(deliveredPreview({ ...file, mediaType: 'application/octet-stream' })).toBeUndefined()
+    expect(deliveredPreview({ ...file, size: 0 })).toBeUndefined()
+    expect(deliveredPreview({ ...file, size: maxModelBytes + 1 })).toBeUndefined()
+  }
+})
+
+it('floats the annotation bar over images and lazy models without covering document or video controls', () => {
+  const attachment = { ...file, name: 'part.glb', mediaType: 'model/gltf-binary' }
+  const renderFile = (mediaType: string) => <AttachmentPreview attachment={{ ...attachment, mediaType, previewable: true }}
+    resolveUrl={resolveUrl} reviewing reviewBar={<div className="review-dock" />} />
+  const pane = render(renderFile('model/gltf-binary'))
+  for (const mediaType of ['model/gltf-binary', 'model/stl', 'image/png', 'video/mp4', 'text/plain']) {
+    pane.rerender(renderFile(mediaType))
+    expect(!!pane.container.querySelector('.attachment-preview-stage.is-spatial + .review-dock'))
+      .toBe(mediaType.startsWith('model/') || mediaType === 'image/png')
+  }
 })

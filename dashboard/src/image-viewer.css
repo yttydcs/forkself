@@ -1,4 +1,5 @@
 .image-viewer {
+  position: relative;
   container-type: inline-size;
   display: flex;
   flex: 1 1 auto;
@@ -7,12 +8,17 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  gap: 10px;
+}
+.image-viewer-surface {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
 }
 .image-viewer-viewport {
   position: relative;
   display: block;
-  flex: 1 1 0;
   width: 100%;
   min-height: 0;
   overflow: hidden;
@@ -41,49 +47,69 @@
 }
 .image-viewer-viewport:active,
 .image-viewer-viewport:active .image-viewer-image { cursor: grabbing }
-.image-viewer-tools {
-  display: flex;
-  align-self: center;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--surface);
-  color: var(--foreground);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.05);
+.image-viewer-viewport.is-placing .image-viewer-image { cursor: crosshair }
+.image-review-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
 }
-.image-viewer-tools .button {
-  width: 30px;
-  height: 30px;
-  min-height: 0;
-  padding: 0;
-  color: inherit;
+.image-review-region, .image-review-target { position: absolute }
+.image-review-region.is-box {
+  background: color-mix(in oklab, var(--review-ink, var(--primary)) 5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--review-ink, var(--primary));
+  border-radius: var(--radius-xs);
 }
-.image-viewer-tools .image-viewer-percent {
-  width: 50px;
+.image-review-region.is-selected,
+.image-review-region:focus-within { z-index: 1 }
+.image-review-region.is-box:is(.is-selected, .is-draft) {
+  background: color-mix(in oklab, var(--review-ink, var(--primary)) 9%, transparent);
+  box-shadow: inset 0 0 0 2px var(--review-ink, var(--primary));
+}
+.image-review-region:has([data-resolved]):not(.is-selected) { --review-ink: var(--muted-foreground); opacity: .64 }
+.image-review-pin {
+  --pin-x: -2px;
+  --pin-y: calc(-100% + 2px);
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform: translate(var(--pin-x), var(--pin-y));
+  display: grid;
+  place-items: center;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 5px;
+  border: 2px solid var(--surface);
+  border-radius: 13px 13px 13px 3px;
+  background: var(--review-ink, var(--primary));
+  color: var(--surface);
+  box-shadow: 0 1px 5px rgb(0 0 0 / .28);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: auto;
+  cursor: pointer;
 }
-.image-viewer-divider {
-  width: 1px;
-  height: 15px;
-  margin-inline: 4px;
-  background: var(--border);
+.image-review-pin[data-below] { --pin-y: -2px; border-radius: 3px 13px 13px 13px }
+.image-review-pin[data-left] { --pin-x: calc(-100% + 2px); border-radius: 13px 13px 3px 13px }
+.image-review-pin[data-below][data-left] { border-radius: 13px 3px 13px 13px }
+.image-review-pin:is(:hover, [aria-pressed="true"]) { box-shadow: 0 0 0 3px color-mix(in oklab, var(--review-ink, var(--primary)) 20%, transparent), var(--shadow-sm) }
+.image-review-pin:focus-visible { outline: 2px solid var(--review-ink, var(--primary)); outline-offset: 2px }
+.image-review-target { display: none }
+.image-viewer-viewport:focus-visible + .image-review-overlay .image-review-target { display: block }
+.image-review-target::before, .image-review-region.is-draft:not(.is-box)::before {
+  content: '';
+  display: block;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--review-ink, var(--primary));
+  outline: 2px solid var(--primary-foreground);
 }
 .image-viewer-error {
   margin: auto;
   padding: 12px;
   color: var(--muted-foreground);
   font-size: 13px;
-}
-@media (pointer: coarse) {
-  .image-viewer-tools .icon-button { width: 38px; height: 38px }
-}
-@container (max-width: 232px) {
-  .image-viewer-tools { gap: 0 }
-  .image-viewer-tools .icon-button { width: 28px }
-  .image-viewer-divider { display: none }
 }

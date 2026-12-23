@@ -415,7 +415,7 @@ func (s *Handler) mutatePersonalResource(next *resources.State, r *http.Request,
 				return
 			}
 			record.ProjectID = upload.ProjectID
-			record.Name, record.Kind, record.SessionID, record.MediaType = upload.Name, "asset", upload.SessionID, http.DetectContentType(content)
+			record.Name, record.Kind, record.SessionID, record.MediaType = upload.Name, "asset", upload.SessionID, resources.AssetMediaType(upload.Name, content)
 		} else {
 			var input struct {
 				Name            string `json:"name"`

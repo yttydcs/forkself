@@ -9,7 +9,7 @@ import (
 )
 
 // ServeAssetContent writes an already authorized asset. Only verified raster
-// images and media are inline. Text and PDFs are fetched as data by the UI.
+// images and media are inline. Documents and models are fetched as data by the UI.
 func ServeAssetContent(w http.ResponseWriter, r *http.Request, name, mediaType string, data []byte, inlineImage bool) {
 	header := w.Header()
 	header.Set("Referrer-Policy", "no-referrer")
@@ -43,7 +43,7 @@ func ServeAssetContent(w http.ResponseWriter, r *http.Request, name, mediaType s
 		if preview {
 			disposition = "inline"
 		}
-	case "application/pdf":
+	case "application/pdf", "model/gltf-binary", "model/stl":
 		// Keep attachment disposition even when previewing in the canvas viewer.
 	default:
 		if preview {

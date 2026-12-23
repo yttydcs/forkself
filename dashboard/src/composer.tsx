@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { ArrowUp, BookOpen, FileCode, FileText, Folder, HardDrive, Loader2, Paperclip, RotateCw, ShieldOff, Square, Table2, X } from 'lucide-react'
 import type { ComposerAttachmentItem, Harness, InspectResult, MessageAttachment, MessageInput, MessageReference, Model, SessionContextUsage, Token } from './types'
 import { buildSkillHighlightIndex, detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedCloudSkillIds, extractReferencedSkillIds, filterReferenceOptions, formatAttachmentSize, listActiveReferences, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
-import type { ComposerReferenceOption, ReferenceFilterKind } from './composer-helpers'
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, type ComposerReferenceOption, type ReferenceFilterKind } from './composer-helpers'
 import { describeCatalogStatus, describeModelSettingsStatus, hasModelSettingsFailure, isModelSettingsUnloaded } from './catalog-status'
 import type { EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { WORKSPACE_DRAG_MIME } from './workspace-window-sync'
@@ -19,8 +19,6 @@ import { Button, Tooltip, useFloatingPosition } from './ui'
 const EMPTY_NATIVE_VALUES: Record<string, string> = {}
 const EMPTY_TOKENS: readonly Token[] = []
 const EMPTY_REFERENCES: readonly ComposerReferenceOption[] = []
-const MAX_ATTACHMENTS = 8
-const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 const REFERENCE_DRAG_MIME = 'application/x-aibuilder-reference'
 
 function isExternalFileDrag(dataTransfer: DataTransfer | null | undefined): boolean {

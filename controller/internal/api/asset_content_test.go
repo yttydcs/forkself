@@ -29,6 +29,8 @@ func TestAssetContentDisposition(t *testing.T) {
 		{"JSON", "?preview=1", "application/json", false, "text/plain; charset=utf-8", "attachment"},
 		{"PDF", "?preview=1", "application/pdf", false, "application/pdf", "attachment"},
 		{"PDF download", "", "application/pdf", false, "application/pdf", "attachment"},
+		{"GLB", "?preview=1", "model/gltf-binary", false, "model/gltf-binary", "attachment"},
+		{"STL", "?preview=1", "model/stl", false, "model/stl", "attachment"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := []byte("example")

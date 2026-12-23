@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { sessionAttachmentUrl, type PlatformApi } from '@/api'
+import { ApiError, sessionAttachmentUrl, type PlatformApi } from '@/api'
+import { ReviewableAttachment, type ReviewActions } from '@/attachment-review'
+import type { ReviewData } from '@/attachment-review-contract'
 import { AttachmentPane, AttachmentPreview, deliveredPreview } from '@/conversation-attachments'
 import type { MessageAttachment } from '@/types'
 import { Button, Notice } from '@/ui'
@@ -12,6 +14,7 @@ type Props = {
   active: boolean
   available: boolean
   viewToken?: string
+  review?: ReviewActions
   actions?: ReactNode
   leadingAction?: ReactNode
 }
@@ -30,26 +33,44 @@ export function SessionAttachmentPane(props: Props) {
   return <AuthorizedAttachment {...props} />
 }
 
-function AuthorizedAttachment({ api, assetId, sessionId, viewToken, actions, leadingAction }: Props) {
-  const [result, setResult] = useState<{ file: MessageAttachment } | { error: string }>()
+function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, actions, leadingAction }: Props) {
+  const owner = !!review && !viewToken && !api.hasLegacyCredential
+  const [result, setResult] = useState<{ file: MessageAttachment; snapshot?: ReviewData } | { error: string }>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    api.getSessionAttachment(sessionId, assetId, signal).then(
-      file => { if (!signal.aborted) setResult({ file }) },
+    async function load() {
+      try {
+        return { file: await api.getSessionAttachment(sessionId, assetId, signal) }
+      } catch (err) {
+        // A captured screenshot belongs to the session before it appears in chat.
+        if (signal.aborted || !owner || !(err instanceof ApiError) || err.status !== 404) throw err
+        const snapshot = await api.getAttachmentReview({ sessionId, assetId }, signal)
+        return { file: snapshot.file, snapshot }
+      }
+    }
+    load().then(
+      file => { if (!signal.aborted) setResult(file) },
       error => { if (!signal.aborted) setResult({ error: errorMessage(error) }) },
     )
     return () => controller.abort()
-  }, [api, sessionId, assetId, viewToken, attempt])
+  }, [api, sessionId, assetId, viewToken, owner, attempt])
 
   const resolveUrl = (id: string, preview: boolean) => sessionAttachmentUrl(api.origin, sessionId, id, preview, viewToken)
   if (result && 'file' in result) {
-    const { file } = result
+    const { file, snapshot } = result
     if (deliveredPreview(file)) {
-      return <AttachmentPreview attachment={file} resolveUrl={resolveUrl} actions={actions} leadingAction={leadingAction}
-        previewImage={!viewToken && file.markdown?.sourceEventId
-          ? (source, name, signal) => api.previewSessionImage(sessionId, source, name, assetId, signal) : undefined} />
+      const preview = {
+        attachment: file, resolveUrl, actions, leadingAction,
+        previewImage: !viewToken && file.markdown?.sourceEventId
+          ? (source: string, name: string, signal: AbortSignal) => api.previewSessionImage(sessionId, source, name, assetId, signal) : undefined,
+      }
+      if (!owner) return <AttachmentPreview {...preview} />
+      return <ReviewableAttachment {...preview} {...review} api={api} target={{ sessionId, assetId }}
+        snapshot={snapshot} resolveUrl={snapshot
+          ? (id, inline) => resolveUrl(id, false) + '/review/content' + (inline ? '?preview=1' : '?download=1')
+          : resolveUrl} />
     }
     return (
       <AttachmentPane title={file.name || '文件预览'} actions={actions} leadingAction={leadingAction}>

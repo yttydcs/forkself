@@ -3,7 +3,7 @@ import { SessionEventsContext } from './session-events-context'
 import { useIncrementalTranscript } from './incremental-transcript'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
+import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
 import type { Case, CaseMergeBackResult, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, SessionInboxItem, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
 import { friendlyWorkspace, ProposalCard } from './case-chat'
 import type { ProposalActions, Resolution } from './case-chat'
@@ -52,6 +52,8 @@ import { MachineIcon } from './machine-icon'
 import { SessionActivity } from './session-activity'
 import { MessagePresenceReaders, SessionPresenceBar, isSelfViewer } from './session-presence'
 import { MessageMarkdown } from './message-markdown'
+import type { ReviewSnapshotTarget } from './review-snapshot'
+import { ShareButton } from './share-button'
 import { AttachmentPreview, deliveredPreview, MessageAttachments, parseEventAttachments } from './conversation-attachments'
 import { ContentEditor } from './content-editor'
 import { ToolCallCard, toolCallIdentity } from './conversation-tools'
@@ -1863,6 +1865,7 @@ type MessageView = Pick<ConversationProps,
   historyReady: boolean
   skillIndex: ReadonlyMap<string, Token>
   canRetrieve: boolean
+  snapshot?: ReviewSnapshotTarget
   resolveAttachmentUrl: NonNullable<ConversationProps['attachmentUrl']>
   openAttachment: NonNullable<ConversationProps['onOpenAttachment']>
   retrieve: (source: string, name: string) => Promise<MessageAttachment>
@@ -2022,6 +2025,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
           ) : item.text.trim() || messageAttachments.length === 0 ? (
             <MessageMarkdown
               text={item.text}
+              snapshot={item.event.sessionId === session.id && (isSettledAssistantReply || item.role === 'user') ? view.snapshot : undefined}
               delivery={item.linkedFiles || allowDeviceLinks ? {
                 files: item.linkedFiles ?? [],
                 resolveUrl: resolveAttachmentUrl,
@@ -2850,6 +2854,9 @@ function ConversationInner({
 
   const messageView = useMemo<MessageView>(() => ({
     session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
+    snapshot: canRetrieve && api && !api.hasLegacyCredential && onOpenAttachment
+      ? { api, sessionId: session.id, projectId: session.projectId || undefined, onReady: onOpenAttachment }
+      : undefined,
     canRetrieve, resolveAttachmentUrl, openAttachment, retrieve, handleReferenceClick, handleOpenResourceItem,
     openRelatedSession, workCases, workCasesById, highlightedResourceKey, resourceCardCallbacks, effectiveBusy,
     onBranchSession, setBranchTarget, onHandoff, onHandoffCase, onSaveMemory,
@@ -2857,7 +2864,7 @@ function ConversationInner({
     session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
     canRetrieve, resolveAttachmentUrl, openAttachment, retrieve, handleReferenceClick, handleOpenResourceItem,
     openRelatedSession, workCases, workCasesById, highlightedResourceKey, resourceCardCallbacks, effectiveBusy,
-    onBranchSession, onHandoff, onHandoffCase, onSaveMemory,
+    onBranchSession, onHandoff, onHandoffCase, onSaveMemory, onOpenAttachment,
   ])
 
   const emptyStateHeading = session.status === 'opening' || starting
@@ -2968,20 +2975,7 @@ function ConversationInner({
             items={sessionArtifacts}
             onSelect={handleSelectSessionArtifact}
           />
-          {onShare ? (
-            <Button
-              variant="quiet"
-              size="sm"
-              className={`conversation-share-btn${isShared ? ' is-shared' : ''}`}
-              aria-label="分享会话"
-              title={isShared ? '管理会话分享（已分享）' : '分享会话'}
-              onClick={onShare}
-            >
-              <Share2 size={14} />
-              <span>分享</span>
-              {isShared ? <span className="conversation-share-dot" aria-hidden="true" /> : null}
-            </Button>
-          ) : null}
+          {onShare && <ShareButton subject="会话" shared={isShared} onClick={onShare} />}
           {onPopout && !workspaceActions ? (
             <Button
               variant="quiet"

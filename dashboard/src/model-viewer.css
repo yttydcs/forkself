@@ -1,0 +1,37 @@
+.model-viewer .image-viewer-viewport[hidden] { display: none }
+.model-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+.model-stage:active { cursor: grabbing }
+.image-viewer-viewport.is-placing .model-stage { cursor: crosshair }
+.mini-model {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.mini-model:active { cursor: grabbing }
+.mini-model:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.mini-model .preview-map-window { inset: var(--window-y, 0) var(--window-x, 0) }
+.model-miss {
+  position: absolute;
+  left: 50%;
+  top: 60%;
+  transform: translateX(-50%);
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-sm);
+}

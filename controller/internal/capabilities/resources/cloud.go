@@ -3,7 +3,6 @@ package resources
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"unicode"
@@ -184,8 +183,6 @@ type AssetUpload struct {
 	SessionID     string `json:"sessionId,omitempty"`
 	ProjectID     string `json:"projectId,omitempty"`
 }
-
-func AssetMediaType(raw []byte) string { return http.DetectContentType(raw) }
 
 func BuildSkillArchive(record Record, entries []SkillFileEntry, origin string) ([]byte, []SkillFileEntry, string, string, error) {
 	var main []byte

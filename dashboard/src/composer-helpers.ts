@@ -2,6 +2,9 @@ import type { Harness, InvitationRole, Machine, MessageReference, ProjectRole, R
 import { validCloudSkillSlug, type CloudSkillSummary } from './cloud-skill-contract'
 import type { DeviceType } from './device-resource-contract'
 
+export const MAX_ATTACHMENTS = 8
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
 export const roleLabels: Record<ProjectRole, string> = {
   owner: '创建者',
   admin: '可管理',
