@@ -48,7 +48,7 @@ export type Resource = RemoteResource
 export type Pane = { type: 'pane'; id: string; resource: Resource }
 export type Split = { type: 'split'; id: string; direction: 'horizontal' | 'vertical'; ratio: number; first: LayoutNode; second: LayoutNode }
 export type LayoutNode = Pane | Split
-export type WorkspaceTab = { id: string; root: LayoutNode | null; focusedPaneId: string | null }
+export type WorkspaceTab = { id: string; root: LayoutNode | null; focusedPaneId: string | null; locked?: boolean }
 export type WorkspaceState = { tabs: WorkspaceTab[]; activeTabId: string }
 
 export const MAX_WORKSPACE_TABS = 1000
@@ -101,6 +101,11 @@ export function panesOf(root: LayoutNode | null): Pane[] {
   }
   visit(root)
   return panes
+}
+
+export function focusedSessionId(tab: WorkspaceTab): string | undefined {
+  const focused = panesOf(tab.root).find(pane => pane.id === tab.focusedPaneId)?.resource
+  return focused?.kind === 'session' ? focused.sessionId : undefined
 }
 
 export function workspaceTitleResource(tab: WorkspaceTab, panes = panesOf(tab.root)): Resource | undefined {
@@ -195,6 +200,17 @@ export function openAttachmentPane(state: WorkspaceState, sourcePaneId: string, 
 
 export function activateTab(state: WorkspaceState, id: string): WorkspaceState {
   return id === state.activeTabId || !state.tabs.some((tab) => tab.id === id) ? state : { ...state, activeTabId: id }
+}
+
+export function setWorkspaceTabLocked(state: WorkspaceState, id: string, locked: boolean): WorkspaceState {
+  const index = state.tabs.findIndex(tab => tab.id === id)
+  if (index < 0 || Boolean(state.tabs[index].locked) === locked) return state
+  const tabs = state.tabs.slice()
+  const tab = { ...tabs[index] }
+  if (locked) tab.locked = true
+  else delete tab.locked
+  tabs[index] = tab
+  return { ...state, tabs }
 }
 
 export function closeTab(state: WorkspaceState, id: string): WorkspaceState {

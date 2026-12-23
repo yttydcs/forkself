@@ -9,6 +9,8 @@ import { useShellViewProps } from './shell/use-shell-view-props'
 import { useShellSessionSubscriptions } from './shell/use-shell-lifecycle'
 import { MAX_STREAM_SESSIONS } from './platform-stream'
 import type { PlatformApi } from './api'
+import { useResidentAndCaseActions } from './shell/use-resident-and-case-actions'
+import type { ResidentAgent } from './types'
 import { useSessionActions } from './shell/use-session-actions'
 import type { UseSessionActionsParams } from './shell/use-session-actions'
 import { useWorkspaceDnd } from './use-workspace-dnd'
@@ -63,7 +65,114 @@ function controls(workspace: WorkspaceState) {
   return { args, result, drag }
 }
 
+function residentRail(workspace: WorkspaceState) {
+  const { args, result: routing } = controls(workspace)
+  const ensureResidentAgentSession = vi.fn()
+  const api = { ...args.api, ensureResidentAgentSession }
+  const open = routing.current.routing.open
+  const { result } = renderHook(() => {
+    const { handleOpenResidentAgent } = useResidentAndCaseActions({
+      ...args, api, openRef: { current: open }, setResidentAgents: vi.fn(), updatePlatformSession: vi.fn(),
+    } as unknown as Parameters<typeof useResidentAndCaseActions>[0])
+    return useShellViewProps({
+      ...args, api, open, handleOpenResidentAgent,
+    } as unknown as Parameters<typeof useShellViewProps>[0]).railProps
+  })
+  return { ...args, ensureResidentAgentSession, click: result.current.onOpenResidentAgent! }
+}
+
 describe('workspace capacity and lazy surfaces', () => {
+  it('locks an inactive tab independently and retains the lock across reordering', () => {
+    const tabs = [tab('a'), tab('b')]
+    const onRequestLayoutClose = vi.fn()
+    function Harness() {
+      const [workspace, setWorkspace] = useState({ tabs, activeTabId: 'a' })
+      const props = {
+        workspace, setWorkspace, activeTabId: workspace.activeTabId, railProps: {}, title: () => '工作区',
+        remoteViewList: [], paneContext: { identityKey: 'owner' }, onRequestLayoutClose,
+      } as unknown as WorkspaceSectionProps
+      return <WorkspaceSection {...props} />
+    }
+    render(<Harness />)
+    const [first, second] = screen.getAllByRole('tab')
+    const lock = screen.getByRole('button', { name: '锁定工作区标签 2：工作区', pressed: false })
+    fireEvent.click(lock)
+    expect(lock.getAttribute('aria-pressed')).toBe('true')
+    expect(first.getAttribute('aria-selected')).toBe('true')
+    expect(onRequestLayoutClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(second, { altKey: true, key: 'ArrowLeft' })
+    expect(screen.getByRole('button', { name: '锁定工作区标签 1：工作区', pressed: true })).toBe(lock)
+    fireEvent.keyDown(second, { key: 'Delete' })
+    expect(onRequestLayoutClose).toHaveBeenCalledExactlyOnceWith({ kind: 'tab', tabId: 'b' })
+    fireEvent.click(lock)
+    expect(lock.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it.each(['before', 'after'])('protects the tab locked %s a resident session resolves across a tab switch', async when => {
+    const a = tab('a', 2, { kind: 'session', sessionId: 's' })
+    const b = tab('b', 2, { kind: 'session', sessionId: 'u' })
+    const locked = when === 'before' ? a : b
+    locked.locked = true
+    const target = locked.id + '-1'
+    const agent = { id: 'resident', activeSessionId: target } as ResidentAgent
+    const { workspaceRef, ensureResidentAgentSession, click } = residentRail({ tabs: [a, b], activeTabId: a.id })
+    ensureResidentAgentSession.mockResolvedValue({ agent, session: { id: target } })
+    await act(async () => {
+      click(agent)
+      expect(ensureResidentAgentSession).toHaveBeenCalledExactlyOnceWith(agent.id)
+      workspaceRef.current = { ...workspaceRef.current, activeTabId: b.id }
+    })
+    const next = workspaceRef.current
+    expect(next.tabs).toHaveLength(3)
+    expect(next.tabs[0]).toBe(a)
+    expect(next.tabs[1]).toBe(b)
+    expect(activeWorkspace(next)).toBe(next.tabs[2])
+    expect(next.tabs[2].locked).toBeFalsy()
+    expect(panesOf(next.tabs[2].root)[0].resource).toEqual({ kind: 'session', sessionId: target })
+  })
+
+  it('warns before creating a resident conversation from a full locked workspace', () => {
+    const workspace = full()
+    workspace.tabs[0].locked = true
+    const { ensureResidentAgentSession, setWorkspace, click } = residentRail(workspace)
+    act(() => click({ id: 'no-session' } as ResidentAgent))
+    expect(ensureResidentAgentSession).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(WORKSPACE_TAB_LIMIT_MESSAGE)
+    expect(setWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('allows the current resident and an explicit split at the tab limit', async () => {
+    const workspace = full()
+    workspace.activeTabId = 't1'
+    workspace.tabs[1].locked = true
+    workspace.tabs[1].focusedPaneId = 't1-1'
+    const { workspaceRef, ensureResidentAgentSession, click } = residentRail(workspace)
+    const agent = { id: 'resident', activeSessionId: 't1-1' } as ResidentAgent
+    act(() => click(agent))
+    expect(ensureResidentAgentSession).not.toHaveBeenCalled()
+    expect(workspaceRef.current).toBe(workspace)
+    ensureResidentAgentSession.mockResolvedValue({ agent, session: { id: 't1-1' } })
+    await act(async () => click(agent, 'right'))
+    expect(panesOf(activeWorkspace(workspaceRef.current).root)).toHaveLength(3)
+    expect(activeWorkspace(workspaceRef.current).locked).toBe(true)
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('rechecks capacity when the last slot was taken while resolving a resident', async () => {
+    const workspace = full()
+    workspace.tabs[0].locked = true
+    const { workspaceRef, setWorkspace, ensureResidentAgentSession, click } = residentRail({ ...workspace, tabs: workspace.tabs.slice(0, -1) })
+    const agent = { id: 'resident' } as ResidentAgent
+    ensureResidentAgentSession.mockResolvedValue({ agent, session: { id: 't0-1' } })
+    await act(async () => {
+      click(agent)
+      workspaceRef.current = workspace
+    })
+    expect(ensureResidentAgentSession).toHaveBeenCalledOnce()
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(WORKSPACE_TAB_LIMIT_MESSAGE)
+    expect(setWorkspace).not.toHaveBeenCalled()
+  })
+
   it('bounds background subscriptions and always includes every visible conversation', () => {
     const tabs = Array.from({ length: 1000 }, (_, i) => tab('t' + i, 1, { kind: 'session', sessionId: 's' + i }))
     tabs[0] = tab('t0', 100, { kind: 'session', sessionId: 's0' })
@@ -207,6 +316,22 @@ describe('workspace capacity and lazy surfaces', () => {
     rerender(section('recent3', 'other'))
     expect(container.querySelectorAll('.workspace-surface')).toHaveLength(1)
     expect(screen.queryByTestId('editor-0')).toBeNull()
+  })
+
+  it('protects a locked tab at capacity while leaving explicit navigation and pane limits intact', () => {
+    const workspace = full()
+    workspace.tabs[0].locked = true
+    const { args, result } = controls(workspace)
+    const session = { kind: 'session', sessionId: 't0-1' } as const
+    act(() => { result.current.routing.open(session, { source: 'rail', lockedAtClick: true }) })
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(WORKSPACE_TAB_LIMIT_MESSAGE)
+    expect(args.setWorkspace).not.toHaveBeenCalled()
+    expect(args.cleanupRemovedPanes).not.toHaveBeenCalled()
+    act(() => { result.current.routing.open(session, 'right') })
+    expect(toast.warning).toHaveBeenLastCalledWith(WORKSPACE_PANE_LIMIT_MESSAGE)
+    expect(args.workspaceRef.current).toBe(workspace)
+    act(() => { result.current.routing.open(session) })
+    expect(activeWorkspace(args.workspaceRef.current).focusedPaneId).toBe('t0-1')
   })
 
   it('opens usage separately, refocuses it and preserves both work views when following a session', () => {

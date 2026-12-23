@@ -1,6 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent } from 'react'
-import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard, Menu, Plus, SquarePen, X } from 'lucide-react'
+import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard, Lock, LockOpen, Menu, Plus, SquarePen, X } from 'lucide-react'
 import { ActionMenu, Button, Tooltip } from '@/ui'
 import type { ActionMenuItem } from '@/ui'
 import {
@@ -27,6 +27,7 @@ export type WorkspaceTabBarProps = {
   remoteViewList: readonly RemoteViewEntry[]
   onOpenMobileRail: () => void
   onActivateTab: (tabId: string) => void
+  onLockTab: (tabId: string, locked: boolean) => void
   onReorderTabs: (tabId: string, nextIdx: number) => void
   onRequestLayoutClose: (action: PendingLayoutClose) => void
   onOpen: (resource: Resource, placement?: OpenPlacement) => void
@@ -47,6 +48,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   remoteViewList,
   onOpenMobileRail,
   onActivateTab,
+  onLockTab,
   onReorderTabs,
   onRequestLayoutClose,
   onOpen,
@@ -86,13 +88,13 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   const tabInfo = useMemo(() => workspace.tabs.map(tab => {
     const panes = panesOf(tab.root)
     const resource = workspaceTitleResource(tab, panes)
-    return { id: tab.id, lead: resource ? title(resource) : '空工作区', count: panes.length }
+    return { id: tab.id, lead: resource ? title(resource) : '空工作区', count: panes.length, locked: Boolean(tab.locked) }
   }), [title, workspace.tabs])
 
   const switcherItems = useMemo<ActionMenuItem[]>(() => [
     ...tabInfo.map((tab, idx) => {
       const { lead, count } = tab
-      const suffix = count > 1 ? ` · ${count} 分屏` : ''
+      const suffix = (count > 1 ? ` · ${count} 分屏` : '') + (tab.locked ? ' · 已锁定' : '')
       return {
         id: `switch-${tab.id}`,
         label: `${idx + 1}. ${lead}${suffix}`,
@@ -217,6 +219,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                   role="tab"
                   id={`tab-${tab.id}`}
                   draggable
+                  aria-description={tab.locked ? '已锁定，从侧栏打开其他会话时会新建标签' : undefined}
                   aria-selected={tab.id === activeTabId}
                   aria-posinset={virtual ? index + 1 : undefined}
                   aria-setsize={virtual ? tabInfo.length : undefined}
@@ -253,6 +256,16 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                   {baseName}
                 </button>
               </Tooltip>
+              <Button
+                variant="quiet"
+                className="tab-lock"
+                aria-label={`锁定工作区标签 ${index + 1}：${baseName}`}
+                aria-pressed={tab.locked}
+                title={tab.locked ? '解锁标签' : '锁定标签，从侧栏打开其他会话时新建标签'}
+                onClick={() => onLockTab(tab.id, !tab.locked)}
+              >
+                {tab.locked ? <Lock size={13} /> : <LockOpen size={13} />}
+              </Button>
               <Button
                 variant="quiet"
                 className="tab-close"

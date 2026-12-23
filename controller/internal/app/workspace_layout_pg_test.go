@@ -99,6 +99,40 @@ func TestWorkspaceLayoutHTTP(t *testing.T) {
 	}
 }
 
+func TestWorkspaceLayoutTabLockAcrossDevices(t *testing.T) {
+	_, first := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	const email = "layout-tabs@example.test"
+	first.signIn("bootstrap", email, "")
+	first.account(layoutURL, firstLayout(), 200)
+	second := &client{testing: t, url: first.url, key: 100}
+	second.signIn("login", email, "")
+	_, initial := second.request("GET", layoutURL, "", "", "", 200)
+	layout := initial["layout"].(map[string]any)
+	tab := layout["tabs"].([]any)[0].(map[string]any)
+	patch := func(revision int) string {
+		data, err := json.Marshal(map[string]any{"revision": revision, "tabs": []any{tab}})
+		require(t, err)
+		return string(data)
+	}
+	tab["locked"] = true
+	first.account(layoutURL, patch(1), 200)
+	second.account(layoutURL, patch(1), 409)
+	_, delta := second.request("GET", layoutURL+"?since=1", "", "", "", 200)
+	if delta["revision"] != 2.0 || !reflect.DeepEqual(delta["tabs"], []any{tab}) {
+		t.Fatal("locking must update just the selected tab", delta)
+	}
+	_, snapshot := second.request("GET", layoutURL, "", "", "", 200)
+	if !reflect.DeepEqual(snapshot["layout"], layout) {
+		t.Fatal("full layout did not preserve the tab lock and original resources", snapshot)
+	}
+	delete(tab, "locked")
+	second.account(layoutURL, patch(2), 200)
+	_, cleared := first.request("GET", layoutURL+"?since=2", "", "", "", 200)
+	if cleared["revision"] != 3.0 || !reflect.DeepEqual(cleared["tabs"], []any{tab}) {
+		t.Fatal("unlocking did not restore the original tab", cleared)
+	}
+}
+
 func TestWorkspaceLayoutCompareAndSwap(t *testing.T) {
 	a, c := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	c.signIn("bootstrap", "cas-layout@example.test", "")

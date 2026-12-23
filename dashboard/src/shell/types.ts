@@ -6,7 +6,9 @@ import type { useCatalogCache } from '@/use-catalog-cache'
 import type { useComposerReferences } from '@/use-composer-references'
 import type { usePlatform } from '@/use-platform'
 import type { useWorkspaceDnd } from '@/use-workspace-dnd'
+import type { OpenPlacement } from '@/workspace-state'
 
+export type ShellOpenPlacement = OpenPlacement | { source: 'rail'; lockedAtClick: boolean }
 export type AuthPhase = 'checking' | 'unauthenticated' | 'authenticated'
 export type SessionStartFailure = Pick<ConversationStartError, 'phase' | 'message'>
 export type ModalView = 'connect' | 'enroll' | 'machine' | 'create-project' | 'accept-invite' | 'avatar' | null

@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import type { Dispatch, DragEvent as ReactDragEvent, MutableRefObject, SetStateAction } from 'react'
 import type { ResidentAgent, Session } from '@/types'
-import { workspaceOpenLimit } from '@/workspace-state'
+import { activeWorkspace, workspaceOpenLimit } from '@/workspace-state'
 import type { OpenPlacement, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
-import type { MemorySaveTarget, WorkspaceDragSource } from './types'
+import type { MemorySaveTarget, ShellOpenPlacement, WorkspaceDragSource } from './types'
 import type { RailSharedProps } from './WorkspaceSection'
 import type { WorkspacePaneContextProps } from './WorkspacePaneContent'
 import type { SessionViewPaneProps } from './SessionViewPane'
@@ -44,6 +44,10 @@ export type UseShellViewPropsParams =
     requestAccountAction: (action: 'logout' | 'connect') => void
     memorySaveTarget: MemorySaveTarget | null
   }
+
+function railSessionPlacement(workspace: WorkspaceState): ShellOpenPlacement {
+  return { source: 'rail', lockedAtClick: Boolean(activeWorkspace(workspace).locked) }
+}
 
 export function useShellViewProps(p: UseShellViewPropsParams) {
   const {
@@ -111,8 +115,11 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     projects,
     selected,
     error: Boolean(platformError),
-    onOpen: open,
-    onOpenResidentAgent: !api.hasLegacyCredential ? (agent: ResidentAgent, placement?: OpenPlacement) => void handleOpenResidentAgent(agent, placement) : undefined,
+    onOpen: (resource, placement) => open(resource,
+      resource.kind === 'session' && !placement ? railSessionPlacement(workspaceRef.current) : placement),
+    onOpenResidentAgent: !api.hasLegacyCredential
+      ? (agent: ResidentAgent, placement?: OpenPlacement) => void handleOpenResidentAgent(agent, placement ?? railSessionPlacement(workspaceRef.current))
+      : undefined,
     onSetResidentManagement: !api.hasLegacyCredential ? handleSetResidentManagement : undefined,
     onCreateResidentAgent: !api.hasLegacyCredential ? handleOpenCreateResidentAgent : undefined,
     onEditResidentAgent: !api.hasLegacyCredential ? handleOpenEditResidentAgent : undefined,
@@ -133,7 +140,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     onConnect: () => requestAccountAction('connect'),
     onLogout: () => requestAccountAction('logout'),
   }), [
-    remote, startWorkspaceDrag, api, machines, allSessions, residentAgents,
+    remote, workspaceRef, startWorkspaceDrag, api, machines, allSessions, residentAgents,
     unreadSessionIds, projects, selected, platformError, open,
     handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent, handleSetResidentManagement,
     setRolloverAgentTarget, handleToggleResidentAgentEnabled, setDeleteAgentTarget,

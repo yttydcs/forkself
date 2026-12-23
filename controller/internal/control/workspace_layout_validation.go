@@ -141,7 +141,14 @@ func parseLayoutPatch(raw []byte) (layoutPatch, error) {
 				id := layoutID(tab["id"])
 				root, hasRoot := tab["root"]
 				focus, hasFocus := tab["focusedPaneId"]
-				if id == "" || seen[id] || len(tab) != 3 || !hasRoot || !hasFocus || (root == nil) != (focus == nil) {
+				fields := 3
+				if locked, present := tab["locked"]; present {
+					if _, ok := locked.(bool); !ok {
+						return p, invalidLayout("Use a boolean for the tab lock or omit it.")
+					}
+					fields++
+				}
+				if id == "" || seen[id] || len(tab) != fields || !hasRoot || !hasFocus || (root == nil) != (focus == nil) {
 					return p, invalidLayout("Each tab needs a unique ID, root and focused pane.")
 				}
 				seen[id] = true

@@ -738,11 +738,17 @@
   padding: 6px 6px 6px 10px;
 }
 .workspace-tab.tab-active > [role=tab] { font-weight: 600 }
-.workspace-tab .tab-close { width: 22px; height: 22px; min-height: 22px; padding: 0; opacity: 0.45; border-radius: 4px }
+.workspace-tab :is(.tab-lock, .tab-close) { flex-shrink: 0; width: 22px; height: 22px; min-height: 22px; padding: 0; opacity: 0.45; border-radius: 4px }
+.workspace-tab .tab-lock[aria-pressed=true] { opacity: 1; color: var(--foreground) }
+@media (hover: hover) and (pointer: fine) {
+  .workspace-tab:not(:hover):not(:focus-within) .tab-lock[aria-pressed=false] { opacity: 0; pointer-events: none }
+}
+.workspace-tab:hover .tab-lock,
+.workspace-tab:focus-within .tab-lock,
 .workspace-tab:hover .tab-close,
 .workspace-tab:focus-within .tab-close,
 .workspace-tab.tab-active .tab-close { opacity: 0.85 }
-.workspace-tab .tab-close:hover { opacity: 1; background: var(--secondary) }
+.workspace-tab :is(.tab-lock, .tab-close):hover { opacity: 1; background: var(--secondary) }
 .workspace-tab.tab-drop-before { box-shadow: inset 2px 0 0 var(--foreground) }
 .workspace-add { align-self: center; width: 28px; min-height: 28px; height: 28px }
 .workspace-move-mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px; font-size: 12px; color: var(--muted-foreground); background: var(--surface-subtle) }
@@ -4426,9 +4432,9 @@
   }
   .composer-stop-button { min-height: var(--composer-control-height); height: var(--composer-control-height) }
   .workspace-tabs { height: 48px; min-height: 48px }
-  .workspace-tab { padding-right: 0 }
+  .workspace-tab { min-width: 144px; padding-right: 0 }
   .workspace-tab > [role=tab] { min-height: 40px }
-  .workspace-tab .tab-close { width: 40px; min-width: 40px; height: 40px; min-height: 40px }
+  .workspace-tab :is(.tab-lock, .tab-close) { width: 40px; min-width: 40px; height: 40px; min-height: 40px }
   .action-menu-item, .mobile-pane-picker select { min-height: 40px }
   .native-id { min-width: 40px; min-height: 40px }
   .composer textarea, .composer-input, .composer-highlight-backdrop { font-size: 16px }

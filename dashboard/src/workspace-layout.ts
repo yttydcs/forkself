@@ -83,8 +83,9 @@ function checkResource(value: unknown) {
 }
 
 function checkTab(raw: unknown, ids: Set<string>) {
-  const tab = record(raw, ['id', 'root', 'focusedPaneId'])
+  const tab = record(raw, ['id', 'root', 'focusedPaneId', 'locked'])
   uniqueId(tab.id, ids)
+  if ('locked' in tab) requireLayout(typeof tab.locked === 'boolean', '工作区标签锁定状态无效。')
   let leaves = 0
   let focused = false
   function visit(value: unknown, depth: number) {
@@ -199,7 +200,7 @@ function shareWorkspace(previous: WorkspaceState | null, next: WorkspaceState): 
     const prior = byId.get(tab.id)
     if (prior === tab) return tab
     const root = tab.root && reuse(tab.root)
-    if (prior && prior.root === root && prior.focusedPaneId === tab.focusedPaneId) return prior
+    if (prior && prior.root === root && prior.focusedPaneId === tab.focusedPaneId && prior.locked === tab.locked) return prior
     return root === tab.root ? tab : { ...tab, root }
   })
   const sameTabs = previous.tabs.length === tabs.length && tabs.every((tab, i) => tab === previous.tabs[i])
@@ -438,8 +439,13 @@ export function rebaseWorkspace(base: WorkspaceState, local: WorkspaceState, rem
   for (const tab of local.tabs) {
     const old = prior.get(tab.id)
     const other = incoming.get(tab.id)
+    // Merge a tab lock independently of moves and focus changes within that tab.
+    const locked = old && other && Boolean(tab.locked) === Boolean(old.locked) ? other.locked : tab.locked
+    const mergedTab = (root: LayoutNode | null, focusedPaneId: string | null): WorkspaceTab =>
+      root === tab.root && focusedPaneId === tab.focusedPaneId && locked === tab.locked
+        ? tab : { id: tab.id, root, focusedPaneId, ...(locked !== undefined && { locked }) }
     if (tab === other || conflicts.has(tab.id)) {
-      kept.set(tab.id, tab)
+      kept.set(tab.id, mergedTab(tab.root, tab.focusedPaneId))
       continue
     }
     if (!old || !other) {
@@ -453,7 +459,7 @@ export function rebaseWorkspace(base: WorkspaceState, local: WorkspaceState, rem
     const preferred = localFocus ? tab.focusedPaneId : other.focusedPaneId
     const fallback = localFocus ? other.focusedPaneId : tab.focusedPaneId
     const focusedPaneId = panes.find(p => p.id === preferred)?.id ?? panes.find(p => p.id === fallback)?.id ?? panes[0]?.id ?? null
-    kept.set(tab.id, root === tab.root && focusedPaneId === tab.focusedPaneId ? tab : { id: tab.id, root, focusedPaneId })
+    kept.set(tab.id, mergedTab(root, focusedPaneId))
   }
   for (const tab of remote.tabs) {
     if (!prior.has(tab.id) && !kept.has(tab.id) && !conflicts.has(tab.id)) kept.set(tab.id, tab)

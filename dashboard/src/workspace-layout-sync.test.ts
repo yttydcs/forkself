@@ -3,7 +3,7 @@ import { ApiError } from './api'
 import { applyLayoutDelta, nextLayoutWrite } from './workspace-layout'
 import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
 import { startWorkspaceSync } from './workspace-layout-sync'
-import { closeTab, createWorkspaceState, openResource } from './workspace-state'
+import { closeTab, createWorkspaceState, openResource, setWorkspaceTabLocked } from './workspace-state'
 import type { WorkspaceState } from './workspace-state'
 
 function fakeServer(layout: WorkspaceState | null) {
@@ -52,6 +52,37 @@ afterEach(() => {
 })
 
 describe('account workspace synchronization', () => {
+  it('restores a lock after reload and syncs unlock without replacing the split or echoing a write', async () => {
+    const initial = openResource(createWorkspaceState(), { kind: 'session', sessionId: 'test' }, 'right')
+    const server = fakeServer(initial)
+    const a = connect(server)
+    await tick()
+    const id = initial.activeTabId
+    a.edit(setWorkspaceTabLocked(a.current(), id, true))
+    await tick(500)
+    const b = connect(server)
+    await tick()
+    expect(b.current().tabs[0].locked).toBe(true)
+    b.edit(setWorkspaceTabLocked(b.current(), id, false))
+    await tick(500)
+    a.reconcile(server.snapshot().revision)
+    await tick(500)
+    expect(a.current()).toStrictEqual(initial)
+    expect(a.current().tabs[0].root).toBe(initial.tabs[0].root)
+    expect(server.saveWorkspaceLayout).toHaveBeenCalledTimes(2)
+  })
+
+  it('retains a lock set during initial load on a blank tab or a matching session', async () => {
+    for (const blank of [true, false]) {
+      const resource = { kind: 'session', sessionId: 'test' } as const
+      const server = fakeServer(openResource(createWorkspaceState(), resource))
+      const a = connect(server, String(blank), blank ? createWorkspaceState() : openResource(createWorkspaceState(), resource))
+      a.edit(setWorkspaceTabLocked(a.current(), a.current().activeTabId, true))
+      await tick(500)
+      expect(server.snapshot().layout?.tabs.map(t => t.locked)).toEqual(blank ? [undefined, true] : [true])
+    }
+  })
+
   it('selects an explicitly opened session in the saved layout without duplicating it', async () => {
     const resource = { kind: 'session', sessionId: 'requested' } as const
     const initial = openResource(createWorkspaceState(), resource)

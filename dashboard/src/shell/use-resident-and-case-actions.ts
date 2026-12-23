@@ -13,11 +13,13 @@ import { currentResidentSession } from '@/resident-agent-helpers'
 import type { ResidentAgentSubmitOptions } from '@/resident-agent-modal'
 import { bootstrapProjectResidentTeam } from '@/resident-agent-bootstrap'
 import { errorMessage } from '@/use-platform'
-import type { OpenPlacement, Resource } from '@/workspace-state'
-import type { PlatformRefreshFn, ResidentAgentModalState } from './types'
+import { activeWorkspace, focusedSessionId, workspaceOpenLimit } from '@/workspace-state'
+import type { Resource, WorkspaceState } from '@/workspace-state'
+import type { PlatformRefreshFn, ResidentAgentModalState, ShellOpenPlacement } from './types'
 
 type ToastLike = {
   success: (message: string) => void
+  warning: (message: string) => void
   error: (message: string) => void
 }
 
@@ -33,7 +35,8 @@ export type UseResidentAndCaseActionsParams = {
   refreshProjects: () => Promise<void>
   refreshResidentAgents: () => Promise<void>
   ensureOwnerDevicesRef: MutableRefObject<(force?: boolean) => void>
-  openRef: MutableRefObject<(resource: Resource, placement?: OpenPlacement) => void>
+  workspaceRef: MutableRefObject<WorkspaceState>
+  openRef: MutableRefObject<(resource: Resource, placement?: ShellOpenPlacement) => void>
   toast: ToastLike
 }
 
@@ -49,6 +52,7 @@ export function useResidentAndCaseActions({
   refreshProjects,
   refreshResidentAgents,
   ensureOwnerDevicesRef,
+  workspaceRef,
   openRef,
   toast,
 }: UseResidentAndCaseActionsParams) {
@@ -56,7 +60,7 @@ export function useResidentAndCaseActions({
   const [deletingAgent, setDeletingAgent] = useState(false)
 
   const handleOpenResidentAgent = useCallback(
-    async (agent: ResidentAgent, placement?: OpenPlacement) => {
+    async (agent: ResidentAgent, placement?: ShellOpenPlacement) => {
       const liveMatched = [...allSessions]
         .filter((item) => !item.archivedAt && item.residentAgentId === agent.id)
         .sort((a, b) => ((b.residentEpoch ?? 0) - (a.residentEpoch ?? 0)) || b.updatedAt.localeCompare(a.updatedAt))[0]
@@ -67,6 +71,19 @@ export function useResidentAndCaseActions({
       if (existing) {
         openRef.current({ kind: 'session', sessionId: existing.id }, placement)
         return
+      }
+      // ensure may create a session. Check capacity before that side effect, then route
+      // against the latest workspace again when the response arrives.
+      if (placement === 'tab' || (typeof placement === 'object' && placement.lockedAtClick)) {
+        const limit = workspaceOpenLimit(workspaceRef.current, 'tab')
+        if (limit) {
+          if (placement !== 'tab' && agent.activeSessionId && agent.activeSessionId === focusedSessionId(activeWorkspace(workspaceRef.current))) {
+            openRef.current({ kind: 'session', sessionId: agent.activeSessionId }, placement)
+          } else {
+            toast.warning(limit)
+          }
+          return
+        }
       }
       try {
         const res = await api.ensureResidentAgentSession(agent.id)
@@ -84,7 +101,7 @@ export function useResidentAndCaseActions({
         toast.error(`无法打开分身的对话：${errorMessage(caught)}`)
       }
     },
-    [allSessions, api, openRef, refreshProjects, setResidentAgents, toast, updatePlatformSession],
+    [allSessions, api, openRef, refreshProjects, setResidentAgents, toast, updatePlatformSession, workspaceRef],
   )
 
   const handleSetResidentManagement = useCallback(async (sessionId: string, enabled: boolean) => {

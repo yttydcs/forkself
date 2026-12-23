@@ -19,6 +19,30 @@ const target = { kind: 'Deployment', namespace: 'uat', name: 'api', uid: 'uid', 
 const kube: Resource = { kind: 'kubernetes', deviceId: 'device_1', namespace: target.namespace, target }
 
 describe('workspace layout snapshots', () => {
+  it('validates locks and merges them independently of splits and remote closes', () => {
+    const locked = { ...a, locked: true }
+    const edited = { ...a, root: split(25, a.root!, pane(26)) }
+    const both = { ...edited, locked: true }
+    for (const [base, change, other, merged] of [[a, locked, edited, both], [locked, a, both, edited]]) {
+      expect(rebaseWorkspace(workspace(base), workspace(change), workspace(other))).toStrictEqual(workspace(merged))
+      expect(rebaseWorkspace(workspace(base), workspace(other), workspace(change))).toStrictEqual(workspace(merged))
+    }
+    expect(rebaseWorkspace(workspace(a, b), workspace(locked, b), workspace(b))).toEqual(workspace(b))
+    const delta = { revision: 2, order: [a.id], activeTabId: a.id }
+    for (const value of [true, false]) {
+      const tab = { ...a, locked: value }
+      expect(parseLayoutSnapshot(snapshot(tab))).toEqual(snapshot(tab))
+      const applied = applyLayoutDelta(snapshot(a), { ...delta, tabs: [structuredClone(tab)] })
+      expect(applied.layout?.tabs[0].locked).toBe(value)
+      expect(applied.layout?.tabs[0].root).toBe(a.root)
+    }
+    for (const locked of [null, 'true', 1, [], {}]) {
+      const tabs = [{ ...a, locked }]
+      expect(() => parseLayoutSnapshot({ revision: 1, layout: { activeTabId: a.id, tabs } })).toThrow()
+      expect(() => applyLayoutDelta(snapshot(a), { ...delta, tabs })).toThrow()
+    }
+  })
+
   it('retains every supported view, optional context, empty tabs and split focus', () => {
     const resources: Resource[] = [
       { kind: 'new', projectId: 'p', machineId: 'm', workspaceId: 'w', cwd: '/work/app', harnessId: 'codex',

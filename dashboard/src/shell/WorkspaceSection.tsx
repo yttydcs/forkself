@@ -16,6 +16,7 @@ import {
   remoteResourceKey,
   reorderTabs,
   resizeSplit,
+  setWorkspaceTabLocked,
   WORKSPACE_PANE_LIMIT_MESSAGE,
   WORKSPACE_TAB_LIMIT_MESSAGE,
 } from '@/workspace-state'
@@ -162,6 +163,10 @@ export const WorkspaceSection = memo(function WorkspaceSection({
     (tabId: string) => setWorkspace((current) => activateTab(current, tabId)),
     [setWorkspace],
   )
+  const handleLockTab = useCallback(
+    (tabId: string, locked: boolean) => setWorkspace((current) => setWorkspaceTabLocked(current, tabId, locked)),
+    [setWorkspace],
+  )
   const handleReorderTabs = useCallback(
     (tabId: string, nextIdx: number) => setWorkspace((current) => reorderTabs(current, tabId, nextIdx)),
     [setWorkspace],
@@ -218,6 +223,7 @@ export const WorkspaceSection = memo(function WorkspaceSection({
           remoteViewList={remoteViewList}
           onOpenMobileRail={onOpenMobileRail}
           onActivateTab={handleActivateTab}
+          onLockTab={handleLockTab}
           onReorderTabs={handleReorderTabs}
           onRequestLayoutClose={onRequestLayoutClose}
           onOpen={onOpen}

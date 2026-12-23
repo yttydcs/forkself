@@ -150,6 +150,34 @@ async function waitForWorkspace() {
 }
 
 describe('live conversation-first workspace', () => {
+  it('opens a sidebar session in a fresh tab without changing the locked split or its focus', async () => {
+    const other = { ...session, id: 'other', title: '对照会话' }
+    const first = openResource(createWorkspaceState(), { kind: 'session', sessionId: session.id })
+    const layout = openResource(first, { kind: 'session', sessionId: other.id }, 'right')
+    const fetcher = setup({ sessions: [session, other], layout: { revision: 9, layout } })
+    const original = await screen.findByRole('tab', { name: session.title })
+    const rail = within(screen.getByRole('complementary', { name: '工作区导航' }))
+    const tabs = within(screen.getByRole('tablist', { name: '工作区标签' }))
+    const lock = tabs.getByRole('button', { name: /锁定工作区标签/ })
+    fireEvent.click(lock)
+    fireEvent.click(rail.getByRole('button', { name: other.title }))
+    expect(tabs.getAllByRole('tab')).toHaveLength(1)
+    fireEvent.click(rail.getByRole('button', { name: session.title }))
+    const [firstTab, opened] = tabs.getAllByRole('tab')
+    expect(firstTab).toBe(original)
+    expect(tabs.getByRole('tab', { selected: true })).toBe(opened)
+    expect(opened.textContent).toBe(session.title)
+    expect(tabs.getAllByRole('button', { pressed: true })).toEqual([lock])
+    const writes = () => fetcher.mock.calls.filter(([url, init]) => url.endsWith('/workspace-layout') && init?.method === 'POST')
+      .flatMap(([, init]) => JSON.parse(String(init?.body)).tabs ?? [])
+    await waitFor(() => expect(writes()).toContainEqual({ ...layout.tabs[0], locked: true }))
+    fireEvent.click(original)
+    fireEvent.click(lock)
+    fireEvent.click(rail.getByRole('button', { name: session.title }))
+    expect(tabs.getAllByRole('tab')).toHaveLength(2)
+    expect(tabs.getByRole('tab', { selected: true })).toBe(original)
+  })
+
   it('restores focus to the saved split without the last mounted composer publishing a new focus', async () => {
     const single = createWorkspaceState()
     const split = openResource(single, { kind: 'new' }, 'right')

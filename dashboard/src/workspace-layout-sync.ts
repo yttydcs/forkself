@@ -1,7 +1,7 @@
 import { ApiError, type PlatformApi } from './api'
 import { nextLayoutWrite, parseLayoutSnapshot, rebaseWorkspace } from './workspace-layout'
 import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
-import { findSessionView, focusView, hasExplicitNewContext, MAX_WORKSPACE_TABS, panesOf } from './workspace-state'
+import { findSessionView, focusView, hasExplicitNewContext, MAX_WORKSPACE_TABS, panesOf, setWorkspaceTabLocked } from './workspace-state'
 import type { Pane, WorkspaceState, WorkspaceTab } from './workspace-state'
 
 type Transport = Pick<PlatformApi, 'getWorkspaceLayout' | 'saveWorkspaceLayout'>
@@ -15,7 +15,7 @@ type Client = {
 }
 
 function initialBlank(tab: WorkspaceTab) {
-  return tab.root?.type === 'pane' && tab.root.resource.kind === 'new' && !hasExplicitNewContext(tab.root.resource)
+  return !tab.locked && tab.root?.type === 'pane' && tab.root.resource.kind === 'new' && !hasExplicitNewContext(tab.root.resource)
 }
 
 // The first GET may finish after a user has already opened something.
@@ -23,7 +23,11 @@ function joinFirstLayout(initial: WorkspaceState, local: WorkspaceState, remote:
   const first = local.tabs[0].root
   if (local.tabs.length === 1 && first?.type === 'pane' && first.resource.kind === 'session') {
     const found = findSessionView(remote, first.resource.sessionId)
-    if (found) return focusView(remote, found.tabId, found.paneId)
+    if (found) {
+      const focused = focusView(remote, found.tabId, found.paneId)
+      const locked = Boolean(local.tabs[0].locked)
+      return locked === Boolean(initial.tabs[0].locked) ? focused : setWorkspaceTabLocked(focused, found.tabId, locked)
+    }
   }
   const known = new Set(remote.tabs.map(tab => tab.id))
   const extras = local.tabs.filter(tab => !known.has(tab.id) &&

@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -50,6 +51,34 @@ func TestWorkspaceLayoutResources(t *testing.T) {
 	} {
 		if _, err := parseLayoutPatch(wrap(resource)); err == nil {
 			t.Errorf("accepted invalid resource %.80s", resource)
+		}
+	}
+}
+
+func TestWorkspaceLayoutTabLock(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	patch := func(fields string) (layoutPatch, error) {
+		return parseLayoutPatch(fmt.Appendf(nil, `{"revision":1,"tabs":[{"id":%q,"root":null,"focusedPaneId":null%s}]}`, id, fields))
+	}
+	for fields, want := range map[string]any{``: nil, `,"locked":true`: true, `,"locked":false`: false} {
+		p, err := patch(fields)
+		if err != nil || p.tabs[id] == nil {
+			t.Fatalf("failed to parse %s: %v", fields, err)
+		}
+		var tab map[string]any
+		if err := json.Unmarshal([]byte(p.tabs[id].content), &tab); err != nil {
+			t.Fatal(err)
+		}
+		if got, present := tab["locked"]; present != (want != nil) || got != want {
+			t.Errorf("failed to preserve %s in %s", fields, p.tabs[id].content)
+		}
+	}
+	for _, fields := range []string{
+		`,"locked":null`, `,"locked":"true"`, `,"locked":1`, `,"locked":{}`, `,"locked":[]`,
+		`,"locked":true,"locked":false`, `,"Locked":true`, `,"locked":false,"draft":"private"`,
+	} {
+		if _, err := patch(fields); err == nil {
+			t.Errorf("accepted invalid lock %s", fields)
 		}
 	}
 }

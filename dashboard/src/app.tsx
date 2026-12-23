@@ -32,7 +32,7 @@ import {
   createWorkspaceState,
   panesOf,
 } from './workspace-state'
-import type { OpenPlacement, PendingLayoutClose, Resource } from './workspace-state'
+import type { PendingLayoutClose, Resource } from './workspace-state'
 import { buildAccountViewScope, parsePopoutLaunchParams } from './workspace-window-sync'
 import type { ParsedPopoutLaunch } from './workspace-window-sync'
 import { readPendingEmailActionToken } from './shell/types'
@@ -43,6 +43,7 @@ import type {
   ModalView,
   ResidentAgentModalState,
   SharedOpenStatus,
+  ShellOpenPlacement,
 } from './shell/types'
 import { useProjectListSync, useShellProjectData } from './shell/use-shell-auth-and-data'
 import { useSessionActions } from './shell/use-session-actions'
@@ -138,7 +139,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const unsavedWorkRef = useRef(false)
   const explicitWindowCloseRef = useRef(false)
   const clearMovingPaneIfRemovedRef = useRef<(removed: ReadonlySet<string>) => void>(() => {})
-  const openRef = useRef<(resource: Resource, placement?: OpenPlacement) => void>(() => {})
+  const openRef = useRef<(resource: Resource, placement?: ShellOpenPlacement) => void>(() => {})
   const exitPopoutToWorkspaceRef = useRef<(sessionId?: string) => void>(() => {})
   const ensureOwnerDevicesRef = useRef<(force?: boolean) => void>(() => {})
 
@@ -297,6 +298,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     allSessions,
     residentAgents,
     setResidentAgents,
+    workspaceRef,
     setResidentAgentModal,
     updatePlatformSession,
     refreshPlatform,

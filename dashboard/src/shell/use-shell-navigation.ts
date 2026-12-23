@@ -26,6 +26,7 @@ import {
   findTableView,
   findWorkView,
   focusView,
+  focusedSessionId,
   hasExplicitNewContext,
   isWorkView,
   openAttachmentPane,
@@ -38,7 +39,7 @@ import {
   workspaceOpenLimit,
 } from '@/workspace-state'
 import type { OpenPlacement, Pane, PendingLayoutClose, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
-import type { ModalView, PlatformRefreshFn } from './types'
+import type { ModalView, PlatformRefreshFn, ShellOpenPlacement } from './types'
 
 type ToastLike = {
   success: (message: string) => void
@@ -519,7 +520,19 @@ export function useWorkspaceRouting({
   }, [newComposeRef, newDraftsRef, submittingPaneLocksRef])
 
   const open = useCallback(
-    (resource: Resource, placement?: OpenPlacement, sourcePaneId?: string): void | false => {
+    (resource: Resource, request?: ShellOpenPlacement, sourcePaneId?: string): void | false => {
+      let placement = typeof request === 'object' ? undefined : request
+      if (typeof request === 'object' && resource.kind === 'session') {
+        // Resolving a resident session can span a tab switch. Protect both ends of the click.
+        const active = activeWorkspace(workspaceRef.current)
+        if (request.lockedAtClick || active.locked) {
+          if (focusedSessionId(active) === resource.sessionId) {
+            selectSection('workspace')
+            return
+          }
+          placement = 'tab'
+        }
+      }
       if (resource.kind === 'attachment' && sourcePaneId) {
         const limit = attachmentPaneLimit(workspaceRef.current, resource.sessionId)
         if (limit) {

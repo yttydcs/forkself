@@ -36,7 +36,7 @@ import type { NewConversationSnapshot } from '@/new-conversation'
 import { KubernetesPane } from '@/kubernetes-workspace'
 import { Notice } from '@/ui'
 import { replacePaneResource } from '@/workspace-state'
-import type { OpenPlacement, Pane, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
+import type { Pane, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
 import {
   MemorySplitPane,
   ProjectView,
@@ -53,6 +53,7 @@ import type {
   PlatformRefreshFn,
   RunInspectFn,
   SharedOpenStatus,
+  ShellOpenPlacement,
 } from './types'
 import { SessionViewPane } from './SessionViewPane'
 import { SessionAttachmentPane } from './SessionAttachmentPane'
@@ -132,7 +133,7 @@ export type WorkspacePaneContextProps = {
   setTableFocusTarget: Dispatch<SetStateAction<TableFocusTarget | null>>
   setMemoryFocusTarget: Dispatch<SetStateAction<MemoryFocusTarget | null>>
   setScriptsFocusTarget: Dispatch<SetStateAction<ScriptsFocusTarget | null>>
-  open: (resource: Resource, placement?: OpenPlacement) => void
+  open: (resource: Resource, placement?: ShellOpenPlacement) => void
   openOrFocusSplitTable: (tableId: string, label?: string) => void
   openHarnesses: (params?: { machineId?: string; harnessId?: string; projectId?: string; cwd?: string; modelId?: string }) => void
   popoutRemote: (resource: RemoteResource) => void
@@ -140,7 +141,7 @@ export type WorkspacePaneContextProps = {
   reconnectRemoteTerminal: (paneId: string, session: ExternalSession) => Promise<void>
   startFromPane: (paneId: string, originResource: Resource, input: StartConversationInput, message: MessageInput) => Promise<boolean>
   resumeOnlyFromPane: (paneId: string, originResource: Resource, input: OpenSession) => Promise<boolean>
-  handleOpenResidentAgent: (agent: ResidentAgent, placement?: OpenPlacement) => Promise<void>
+  handleOpenResidentAgent: (agent: ResidentAgent, placement?: ShellOpenPlacement) => Promise<void>
   handleOpenCreateResidentAgent: (params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }) => void
   handleOpenEditResidentAgent: (agent: ResidentAgent) => void
   setRolloverAgentTarget: Dispatch<SetStateAction<ResidentAgent | null>>
