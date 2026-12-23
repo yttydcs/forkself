@@ -33,7 +33,8 @@ func Register(r api.Registrar, store func() *messaging.Store, execute Execute) {
 		"GET /api/v1/messages/email-actions/{token}", "POST /api/v1/messages/email-actions/{token}",
 		"GET /api/v1/messages/identity-bindings", "POST /api/v1/messages/identity-bindings",
 		"POST /api/v1/messages/identity-bindings/{id}/delete", "POST /api/v1/messages/identity-bindings/challenge",
-		"POST /api/v1/sessions/{id}/emit-event", "POST /api/v1/sessions/{id}/messages/emit", "POST /api/v1/sessions/{id}/messages/answer", "POST /api/v1/sessions/{id}/messages/escalate",
+		"POST /api/v1/sessions/{id}/emit-event", "POST /api/v1/sessions/{id}/messages/emit", "POST /api/v1/sessions/{id}/messages/ask",
+		"POST /api/v1/sessions/{id}/messages/answer", "POST /api/v1/sessions/{id}/messages/escalate",
 		"GET /api/v1/messages/interactions", "POST /api/v1/messages/interactions/{id}/respond",
 	} {
 		r.HandleHTTP(pattern, func(w http.ResponseWriter, req *http.Request) {

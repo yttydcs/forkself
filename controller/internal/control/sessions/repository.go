@@ -228,13 +228,12 @@ func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error
 	if meta.TurnStarted && s.Status == "running" {
 		meta.PendingQuestion = s.pendingQuestion
 	}
-	if !terminal(s.Status) && s.ArchivedAt == nil {
+	if !terminal(s.Status) && s.ArchivedAt == nil && (!s.nativeQuestionOpen() || s.nativeQuestionActive()) {
 		meta.OpenHarnessQuestion = s.openHarnessQuestion
 	} else if s.openHarnessQuestion != "" {
 		// Some exits (including failed command recovery) have no Node
 		// status event. Close only the request from this execution.
-		if err := queueMessageChange(ctx, tx, s, "cancel_"+s.openHarnessQuestion, "harness_question_canceled",
-			map[string]any{"requestId": s.openHarnessQuestion}, now); err != nil {
+		if err := cancelOpenQuestion(ctx, tx, &s, now); err != nil {
 			return err
 		}
 	}
@@ -244,7 +243,7 @@ func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error
 		}
 	}
 	_, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET status=$2,last_seq=$3,last_result_seq=$4,
-        meta=(CASE WHEN harness_id='antigravity' THEN meta - 'pendingHarnessQuestion' - 'openHarnessQuestion' ELSE meta END) || $5::jsonb
+        meta=(meta - 'pendingHarnessQuestion' - 'openHarnessQuestion') || $5::jsonb
         || jsonb_build_object('session',$5::jsonb->'session' || jsonb_build_object('archiveUpdatedAt',$6::timestamptz)),
         archive_updated_at=$6,archived_at=$7,version=version+1,updated_at=$8,execution_epoch=$9,
         runtime_token_hash=CASE WHEN $2 IN ('closed','error','interrupted') THEN NULL ELSE runtime_token_hash END WHERE id=$1`,

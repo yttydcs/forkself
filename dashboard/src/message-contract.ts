@@ -590,9 +590,10 @@ export function isConfigurationRequest(item: Pick<MessageInteraction, 'requestRe
   return item.configurationRequest === true || item.requestRef?.startsWith('cfg_') === true
 }
 
-export type RespondInteractionInput = {
-  optionId?: string
-  answerText?: string
+export type QuestionReply = { answerText: string } | { questionAnswers: string[][] }
+export type InteractionReply = QuestionReply | { optionId: string }
+
+export type RespondInteractionInput = InteractionReply & {
   idempotencyKey?: string
   via?: 'web'
 }

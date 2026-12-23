@@ -867,6 +867,26 @@ func (r *Runtime) execute(c Command) error {
 			return nil
 		}
 		return err
+	case "question_answer":
+		if err := payloadKeys(c.Payload, "requestId", "answers"); err != nil {
+			return err
+		}
+		s, err := r.session(c.SessionID)
+		if err != nil {
+			return err
+		}
+		handler, ok := s.adapter.(interface {
+			AnswerQuestion(context.Context, string, [][]string) error
+		})
+		if !ok {
+			return errors.New("Harness has no supported question interface")
+		}
+		raw, err := json.Marshal(c.Payload["answers"])
+		var answers [][]string
+		if err != nil || json.Unmarshal(raw, &answers) != nil {
+			return errors.New("question answers must be arrays of strings")
+		}
+		return handler.AnswerQuestion(r.ctx, stringValue(c.Payload, "requestId"), answers)
 	case "permission":
 		if err := payloadKeys(c.Payload, "requestId", "optionId"); err != nil {
 			return err
@@ -1282,7 +1302,11 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			}
 			return adapter, err
 		case "codex-app-server":
-			return NewCodex(profile, cwd, emit)
+			adapter, err := NewCodex(profile, cwd, emit)
+			if err == nil && r.client != nil {
+				adapter.(*Codex).nativeQuestions = r.client.nativeQuestions
+			}
+			return adapter, err
 		case "pi-rpc":
 			return NewPi(profile, cwd, emit)
 		}
@@ -1742,7 +1766,7 @@ func (r *Runtime) emit(sessionID, kind, text string, data map[string]any) error 
 	}
 	r.mu.Lock()
 	if s := r.sessions[sessionID]; s != nil {
-		if s.busy && (kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_call" || kind == "tool_result" || kind == "permission_request" || kind == "permission_resolved") {
+		if s.busy && (kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_call" || kind == "tool_result" || kind == "permission_request" || kind == "permission_resolved" || kind == "question_request") {
 			s.turnHadProgress = true
 		}
 		if kind == "error" && (classifyAccountFailure(errors.New(s.lastErrorEvent), "", false) == nil || classifyAccountFailure(errors.New(text), "", false) != nil) {

@@ -337,13 +337,14 @@ func (h *Handler) commands(r *http.Request, n fleet.Node, _ []byte) (int, any, e
 }
 
 type commandBatch struct {
-	Commands   []json.RawMessage `json:"commands"`
-	TokenUsage bool              `json:"tokenUsage"`
-	size       int
+	Commands        []json.RawMessage `json:"commands"`
+	TokenUsage      bool              `json:"tokenUsage"`
+	NativeQuestions bool              `json:"nativeQuestions"`
+	size            int
 }
 
 func newCommandBatch() commandBatch {
-	return commandBatch{Commands: []json.RawMessage{}, TokenUsage: true, size: len(`{"commands":[],"tokenUsage":true}`)}
+	return commandBatch{Commands: []json.RawMessage{}, TokenUsage: true, NativeQuestions: true, size: len(`{"commands":[],"tokenUsage":true,"nativeQuestions":true}`)}
 }
 
 func (b *commandBatch) add(c sessions.Command) (bool, error) {

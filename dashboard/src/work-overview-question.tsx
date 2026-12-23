@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { MessageCircleQuestion } from 'lucide-react'
 import type { PlatformApi } from './api'
-import type { MessageInteraction } from './message-contract'
+import type { MessageInteraction, QuestionReply } from './message-contract'
 import { QuestionDialog } from './question-dialog'
 import { QuestionHistory, QuestionTime, useQuestionClock } from './question-time'
-import { formatQuestionReply, isQuestion, parseQuestions } from './session-question'
+import { isNativeQuestion, isQuestion, parseQuestions, questionReply } from './session-question'
 import { useToast } from './toast'
 import type { Project } from './types'
 import { Button, Modal, Notice, SegmentedControl } from './ui'
@@ -19,7 +19,7 @@ type QuestionPage = { items: MessageInteraction[]; total: number; human: number;
 type Filter = 'human' | 'all'
 
 function title(item: MessageInteraction) {
-  const questions = item.harnessQuestion && parseQuestions(item.details)
+  const questions = item.harnessQuestion && parseQuestions(item)
   return questions ? questions[0].question + (questions.length > 1 ? ` 等 ${questions.length} 题` : '') : item.title
 }
 
@@ -50,7 +50,7 @@ function PendingQuestion({ api, ownerId, projects, projectId, trigger }: Omit<Pr
   const projectScope = JSON.stringify([...projectNames.keys()])
   const first = page?.items.find(item => item.caseStage === 'human') ?? page?.items[0]
   const item = editing ?? first
-  const questions = editing?.harnessQuestion ? parseQuestions(editing.details) : null
+  const questions = editing?.harnessQuestion ? parseQuestions(editing) : null
 
   async function load(signal: AbortSignal, humanOnly = false, before?: string): Promise<QuestionPage> {
     const result = await api.listMessageInteractions({
@@ -148,8 +148,8 @@ function PendingQuestion({ api, ownerId, projects, projectId, trigger }: Omit<Pr
     }))
   }
 
-  async function reply(question: MessageInteraction, answerText: string) {
-    if (busy || !answerText || editing?.id !== question.id) return false
+  async function reply(question: MessageInteraction, input: QuestionReply) {
+    if (busy || editing?.id !== question.id || ('answerText' in input && !input.answerText)) return false
     if (api.currentUser?.id !== ownerId || !isQuestion(question, ownerId)) {
       toast.warning('该问题已不可回复，请查看最新状态。')
       setEditing(undefined)
@@ -157,7 +157,7 @@ function PendingQuestion({ api, ownerId, projects, projectId, trigger }: Omit<Pr
     }
     setBusy(true)
     try {
-      const result = await api.respondMessageInteraction(question.id, { answerText, via: 'web' })
+      const result = await api.respondMessageInteraction(question.id, { ...input, via: 'web' })
       if (result.outcome === 'won') {
         toast.success('已回复')
         setDraft({ id: '', text: '' })
@@ -179,10 +179,14 @@ function PendingQuestion({ api, ownerId, projects, projectId, trigger }: Omit<Pr
 
   function submitText(event: FormEvent, question: MessageInteraction) {
     event.preventDefault()
-    void reply(question, draft.text.trim()).catch(error => toast.error(errorMessage(error)))
+    void reply(question, { answerText: draft.text.trim() }).catch(error => toast.error(errorMessage(error)))
   }
 
   function startReply(question: MessageInteraction) {
+    if (isNativeQuestion(question) && !parseQuestions(question)) {
+      toast.warning('问题格式无效，请刷新后重试。')
+      return
+    }
     if (draft.id !== question.id) setDraft({ id: question.id, text: '' })
     setFilter(undefined)
     setEditing(question)
@@ -219,7 +223,7 @@ function PendingQuestion({ api, ownerId, projects, projectId, trigger }: Omit<Pr
     {filter && <QuestionList key={filter + ':' + page.cursor} filter={filter} onFilter={setFilter} close={() => setFilter(undefined)}
       firstPage={page} context={context} load={load} select={startReply} />}
     {editing && (questions ? <QuestionDialog key={editing.id} questions={questions} context={info}
-      onClose={() => setEditing(undefined)} onSubmit={async answers => reply(editing, formatQuestionReply(questions, answers))} />
+      onClose={() => setEditing(undefined)} onSubmit={answers => reply(editing, questionReply(editing, questions, answers))} />
       : <Modal title="回复问题" close={() => setEditing(undefined)} preventClose={busy}>
         <form className="form work-question-form" onSubmit={event => submitText(event, editing)}>
           {info}

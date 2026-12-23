@@ -18,6 +18,7 @@ type ResponseIdentity struct {
 }
 type ResponseSubmission struct {
 	Interaction                                  MessageInteraction
+	QuestionAnswers                              [][]string
 	UserID, OptionID, Text, AnswerText, Key, Via string
 	At                                           time.Time
 }
@@ -144,13 +145,14 @@ func (s *Store) Interactions(ctx context.Context, a Actor, r Request, decorate f
 		}
 		interactionID := r.ID
 		var in struct {
-			AnswerText     string `json:"answerText"`
-			OptionID       string `json:"optionId"`
-			IdempotencyKey string `json:"idempotencyKey"`
-			Via            string `json:"via"`
+			AnswerText      string     `json:"answerText"`
+			QuestionAnswers [][]string `json:"questionAnswers"`
+			OptionID        string     `json:"optionId"`
+			IdempotencyKey  string     `json:"idempotencyKey"`
+			Via             string     `json:"via"`
 		}
 		if err := s.control.Decode(raw, &in); err != nil {
-			return 0, nil, err
+			return 0, nil, invalid("Provide a valid response object. questionAnswers must be an array of string arrays.")
 		}
 		idemKey := strings.TrimSpace(in.IdempotencyKey)
 		if idemKey == "" {
@@ -164,12 +166,16 @@ func (s *Store) Interactions(ctx context.Context, a Actor, r Request, decorate f
 			return 0, nil, invalid("Unsupported response via channel.")
 		}
 
-		return s.Respond(ctx, ResponseIdentity{UserID: a.UserID}, interactionID, in.OptionID, strings.TrimSpace(in.AnswerText), idemKey, via)
+		return s.respond(ctx, ResponseIdentity{UserID: a.UserID}, interactionID, in.OptionID, strings.TrimSpace(in.AnswerText), idemKey, via, in.QuestionAnswers)
 	}
 	return 0, nil, missing()
 }
 
 func (s *Store) Respond(ctx context.Context, a ResponseIdentity, id, optionID, answerText, idemKey, via string) (int, any, error) {
+	return s.respond(ctx, a, id, optionID, answerText, idemKey, via, nil)
+}
+
+func (s *Store) respond(ctx context.Context, a ResponseIdentity, id, optionID, answerText, idemKey, via string, questionAnswers [][]string) (int, any, error) {
 	if !safeID(id) || optionID != "" && !safeID(optionID) || !bounded(answerText, 8000) || !bounded(idemKey, 256) {
 		return 0, nil, invalid("Provide a valid interaction, optionId and idempotency key.")
 	}
@@ -184,6 +190,16 @@ func (s *Store) Respond(ctx context.Context, a ResponseIdentity, id, optionID, a
 				return 0, nil, err
 			}
 			return 0, nil, problem(403, "SESSION_OWNER_REQUIRED", "Only the session owner or an authorized route approver can respond to this request.")
+		}
+		answers := questionAnswers
+		if answers != nil && (via != "web" || answerText != "" || optionID != "" || item.NativeQuestionID() == "") {
+			return 0, nil, invalid("Use questionAnswers only for an active native question, without optionId or answerText.")
+		}
+		if item.NativeQuestionID() != "" {
+			answers, answerText, err = nativeQuestionAnswers(item, answers, answerText)
+			if err != nil {
+				return 0, nil, err
+			}
 		}
 		var selected *contract.PermissionOption
 		for i := range item.Options {
@@ -291,7 +307,7 @@ func (s *Store) Respond(ctx context.Context, a ResponseIdentity, id, optionID, a
 				answer = fmt.Sprintf("%s: %s", item.Title, selected.Name)
 			}
 		}
-		submit, err := session.Submit(ResponseSubmission{Interaction: item, UserID: a.UserID, OptionID: optionID, Text: answer, AnswerText: answerText, Key: idemKey, Via: via, At: now})
+		submit, err := session.Submit(ResponseSubmission{Interaction: item, QuestionAnswers: answers, UserID: a.UserID, OptionID: optionID, Text: answer, AnswerText: answerText, Key: idemKey, Via: via, At: now})
 		if err != nil {
 			return 0, nil, err
 		}

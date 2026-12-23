@@ -855,13 +855,16 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     expect(() => parseMessageInteraction({ ...question, caseStage: 'invalid' })).toThrow(/Case 处理阶段/)
   })
 
-  it('opens the structured form from the inbox without displaying internal routing data', async () => {
+  it.each([
+    { kind: 'legacy', nativeRequestId: undefined, expected: { answerText: '1. 优先交付？\n[2] 桌面端' } },
+    { kind: 'native', nativeRequestId: 'req_1', expected: { questionAnswers: [['桌面端']] } },
+  ])('opens the $kind question form in the inbox without displaying internal routing data', async ({ nativeRequestId, expected }) => {
     const api = makeApi()
     stubEmptyDefaults(api)
     const question = parseMessageInteraction({
       ...sampleInteraction, id: 'intr_ask', requestRef: 'ask_123', caseStage: 'parent_session',
       harnessQuestion: true, title: '提问', summary: '交付内容', options: [],
-      details: { questions: [{ question: '优先交付？', options: ['网页', '桌面端'] }], parentSessionId: 'private-sid' },
+      details: { nativeRequestId, questions: [{ question: '优先交付？', options: ['网页', '桌面端'] }], parentSessionId: 'private-sid' },
     })
     const list = vi.spyOn(api, 'listMessageInteractions').mockResolvedValue({ openCount: 1, interactions: [question] })
     const reply = vi.spyOn(api, 'respondMessageInteraction').mockImplementation(async () => {
@@ -876,7 +879,7 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     fireEvent.click(screen.getByRole('radio', { name: '桌面端' }))
     fireEvent.click(screen.getByText('提交回答'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(reply).toHaveBeenCalledWith('intr_ask', expect.objectContaining({ via: 'web', answerText: '1. 优先交付？\n[2] 桌面端' }))
+    expect(reply).toHaveBeenCalledExactlyOnceWith('intr_ask', { via: 'web', ...expected, idempotencyKey: expect.any(String) })
     expect(screen.getAllByText(/已由 父会话 回复/).length).toBeGreaterThan(0)
   })
 

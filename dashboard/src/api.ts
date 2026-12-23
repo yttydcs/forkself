@@ -3908,8 +3908,9 @@ export class PlatformApi {
     return this.request(
       `/messages/interactions/${encodeURIComponent(id)}/respond`,
       {
-        ...(input.optionId ? { optionId: input.optionId } : {}),
-        ...(input.answerText !== undefined ? { answerText: input.answerText } : {}),
+        ...('optionId' in input ? { optionId: input.optionId }
+          : 'questionAnswers' in input ? { questionAnswers: input.questionAnswers }
+            : { answerText: input.answerText }),
         ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
         via: input.via ?? 'web',
       },

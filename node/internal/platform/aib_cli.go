@@ -34,6 +34,10 @@ const aibAutomationGuidance = `      Use only the injected Session credential, n
 const aibHelp = `forkself — ForkSelf project runtime
 Usage:
   forkself status [--format compact|json]
+  forkself ask --text QUESTION [--option LABEL]... [--multiple]
+  forkself ask --file PATH|- [--format compact|json]
+      Ask from the current session, with or without a Case. End the turn once queued.
+      The answer comes back to this session. Use the permission flow for authorization.
   forkself usage summary|sessions|cases|tasks|models|days|residents [--project ID|current] [--case CASE_ID]
       [--since 7d|RFC3339] [--until RFC3339] [--sort tokens|duration] [--limit N] [--offset N] [--format compact|json]
       Defaults to FORKSELF_PROJECT_ID and the last 7 days. Use up to 93 days. Tasks sort by elapsed duration only.
@@ -448,6 +452,9 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	}
 	domain := args[0]
 	args = args[1:]
+	if domain == "ask" {
+		return runAIBAsk(ctx, args, in, out)
+	}
 	if domain == "workspace" {
 		return runAIBWorkspace(ctx, args, out)
 	}

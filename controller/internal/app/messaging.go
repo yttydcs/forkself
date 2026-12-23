@@ -235,6 +235,26 @@ func (m *messagePorts) request(h *controlhttp.Handler, req *http.Request, patter
 		})
 	case strings.Contains(pattern, "/channels"):
 		return m.store.Channels(ctx, a, input)
+	case pattern == "POST /api/v1/sessions/{id}/messages/ask":
+		if runtimeSecret == "" || source.ID != input.ID {
+			return 0, nil, messagingDenied()
+		}
+		if !api.ValidUUIDKey(input.Key) {
+			return 0, nil, contract.NewProblem(400, "INVALID_REQUEST", "Provide a UUID Idempotency-Key.")
+		}
+		var raw map[string]any
+		if err := api.DecodeJSON(body, &raw); err != nil {
+			return 0, nil, contract.NewProblem(400, "INVALID_REQUEST", "Provide one JSON object with a questions array.")
+		}
+		ref, err := m.app.control.Sessions.AskQuestion(ctx, runtimeSecret, input.ID, input.Key, raw, m.config.Now())
+		if err != nil {
+			return 0, nil, err
+		}
+		pgutil.AfterCommit(ctx, func() {
+			m.store.OutboxDirty.Store(true)
+			m.store.SignalOutbox()
+		})
+		return http.StatusAccepted, map[string]any{"requestId": ref, "queued": true}, nil
 	case pattern == "POST /api/v1/sessions/{id}/messages/answer" || pattern == "POST /api/v1/sessions/{id}/messages/escalate":
 		if runtimeSecret == "" || source.ID != input.ID || source.CaseExecution != nil ||
 			source.AutomationScopes != nil && !slices.Contains(*source.AutomationScopes, "sessions") {
@@ -811,20 +831,22 @@ func (m *messagePorts) submitInteraction(ctx context.Context, in messaging.Respo
 					return err
 				}
 			}
-			_, out, err := m.app.control.Sessions.EnqueueInboxTx(ctx, tx, item.SubjectID, "interaction_"+item.ID, entry, in.At)
-			if err != nil {
-				return err
-			}
-			changes = out
-			if item.IsHarnessQuestion() {
-				if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET meta=meta-'openHarnessQuestion'
- WHERE id=$1 AND owner_id=$2 AND meta->>'openHarnessQuestion'=$3`, item.SubjectID, item.OwnerID, item.RequestRef); err != nil {
+			if requestID := item.NativeQuestionID(); requestID != "" {
+				cmd, out, err := m.app.control.Sessions.AnswerNativeQuestionTx(ctx, tx, item.SubjectID, requestID, in.QuestionAnswers, in.At)
+				if err != nil {
 					return err
 				}
-				if item.CaseOwnerReply {
-					if err := m.notifyQuestionResolved(ctx, tx, item, id.CaseOwnerSessionID, in.At); err != nil {
-						return err
-					}
+				result.CommandID, changes = cmd.ID, out
+			} else {
+				_, out, err := m.app.control.Sessions.EnqueueInboxTx(ctx, tx, item.SubjectID, "interaction_"+item.ID, entry, in.At)
+				if err != nil {
+					return err
+				}
+				changes = out
+			}
+			if item.IsHarnessQuestion() && item.CaseOwnerReply {
+				if err := m.notifyQuestionResolved(ctx, tx, item, id.CaseOwnerSessionID, in.At); err != nil {
+					return err
 				}
 			}
 		} else {

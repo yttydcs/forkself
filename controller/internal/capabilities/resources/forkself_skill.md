@@ -21,6 +21,18 @@ Run `forkself memory scopes` to find available IDs and check `canWrite` before s
 Personal memory (`--global`) is unavailable to project and Case sessions. Ordinary personal sessions can read it. Only a personal router explicitly authorized by its owner can maintain it. Never switch credentials to bypass a denied scope.
 Never store passwords, tokens or private keys in memory, prompts or logs.
 
+## Ask for a decision
+When a ForkSelf session needs a decision, prefer `forkself ask`. It works with or without a Case. Send each question once. If the harness already opened a question, wait for its answer. A plain list in chat creates no selectable card.
+
+- Use `forkself ask --text "Which build should we test?" --option "Stable" --option "Preview"`. Add `--multiple` to allow several choices or omit the options for a free-text answer.
+- For related questions, use `forkself ask --file questions.json` or `--file -` for stdin. Example JSON follows.
+
+```json
+{"questions":[{"question":"Which targets?","options":["Desktop","Mobile"],"is_multi_select":true},{"question":"Any constraints?","options":[]}]}
+```
+
+On `queued: true`, end the turn. ForkSelf routes the question and delivers the answer to this session. Do not poll or repeat the request. If the outcome is uncertain, check the pending questions first. Never request secrets. Use the permission flow for authorization. A question answer grants no privileges.
+
 ## Read referenced sessions and memories efficiently
 - `<referenced_resources>` already inlines active memory `content` (when `<= 4 KiB`) and referenced session `latestTurn` + `totalTurns`. Do not run `forkself memory read` or `forkself session read` redundantly if the inlined preview already answers the user's question (unless `latestTurn.truncated` is `true` or earlier turns are needed).
 - `forkself session read <id>` defaults to `--view turns` (latest 10 purified turns: each turn's user prompt + final assistant conclusion, with intermediate commentary and tool calls stripped).
@@ -110,7 +122,7 @@ Honor live project roles, directory boundaries and device confirmation requireme
 
 - 先用 `forkself case list --limit 25` 分页查看当前项目。用 `forkself case summary CASE_ID` 看进度，`forkself case focus CASE_ID --view mine` 看个人待办，负责人用 `--view ready` 看可分派任务，按 next 传 `--after TASK_ID` 翻页。用 `forkself task show TASK_ID --case CASE_ID` 看当前成果和复查，小型事项可用 `forkself case work CASE_ID` 查看完整历史。用 `forkself case budget` 读取用户和项目并发预算。用户和项目预算只能在 Dashboard 中调整。负责人可用 `forkself case configure CASE_ID --priority P1 --max-sessions 2` 设置单个 Case 的优先级与并发上限。个人全局和项目默认不限并发（0），新 Case 默认最多并发 5 个会话。任一层设置为 0 表示该层不限，其他层的限制仍然生效。
 - 共享会话可先后处理多个 Case。每次收到通知后，从通知中取得 Case ID，读取最新工作视图，再给任务和复查命令显式传入 `--case CASE_ID`。不要假定共享会话设置了 `FORKSELF_CASE_ID`。遇到已暂停、已取消或改派的工作应停止执行。
-- 业务问题用 `forkself case ask CASE_ID --text "问题"` 提交给 Case 负责人。只有当前接手的会话可以用通知中的交互 ID 执行 `forkself case answer intr_ID --text "答复"`，或在无法决策时用 `forkself case escalate intr_ID --text "原因"` 主动上报。仅在主动上报或当前层级缺席、失效时，问题才按 Case 负责人、项目总控、用户本人的顺序转交。不要定时催办或重复提问。
+- 指定由某个 Case 负责人处理的纯文本业务问题，用 `forkself case ask CASE_ID --text "问题"` 提交。只有当前接手的会话可以用通知中的交互 ID 执行 `forkself case answer intr_ID --text "答复"`，或在无法决策时用 `forkself case escalate intr_ID --text "原因"` 主动上报。仅在主动上报或当前层级缺席、失效时，问题才按 Case 负责人、项目总控、用户本人的顺序转交。不要定时催办或重复提问。
 - 权限请求必须由用户本人处理，不能代批。用户已绑定飞书时，平台按 3 秒规则提醒本人。
 - 若 `forkself session start` 返回 `queued: true`，表示子会话已排队。阅读 `hint`，结束当前回合以释放并发名额，不要轮询或重复创建。默认开启 watch，`watching: true` 时子会话结束或需要授权会唤醒原会话。若未开启且需要结果，先执行 `forkself session watch CHILD_ID`。
 - 用 `forkself case create --title TEXT --objective-file PATH` 建立事项。按需用 `forkself case join CASE_ID` 加入，或用 `forkself case add-session CASE_ID --session ID` 添加已有会话。

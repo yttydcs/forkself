@@ -53,6 +53,7 @@ func prepareEvents(in Ingest) ([]proposedEvent, error) {
 		}
 		switch e.Type {
 		case "status", "native_session", "capabilities", "context_usage", "token_usage", "permission_request", "permission_resolved",
+			"question_request", "question_canceled",
 			"worktree_ready", "worktree_not_needed", "error", "assistant_delta", "assistant_message", "tool_call", "tool_result", "user_message", "notice", "file_delivery", "file_delivery_link":
 		default:
 			return nil, invalid("Unknown session event type.")
@@ -239,10 +240,8 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
             VALUES($1,$2,$3,$4,$5)`, s.ID, s.LastSeq, e.EventID, candidate.hash, pgutil.SanitizeJSONB(raw)); err != nil {
 			return AppendResult{}, err
 		}
-		if s.HarnessID == "antigravity" {
-			if err := projectHarnessQuestion(ctx, tx, s, e, priorStatus, priorTurnStarted, now); err != nil {
-				return AppendResult{}, err
-			}
+		if err := projectHarnessQuestion(ctx, tx, s, e, priorStatus, priorTurnStarted, now); err != nil {
+			return AppendResult{}, err
 		}
 		if err := projectMessageEvent(ctx, tx, *s, e, priorStatus, priorTurnStarted, now); err != nil {
 			return AppendResult{}, err

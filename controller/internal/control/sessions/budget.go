@@ -34,6 +34,21 @@ type CaseUsage struct {
 	QueueReason string `json:"queueReason,omitempty"`
 }
 
+// A blocking tool can occupy the only slot a same-owner, same-project
+// responder would need to answer it. Ignore all unrelated running turns:
+// temporary contention must never change the question's handler.
+func NativeQuestionHoldsOnlySlot(ctx context.Context, tx pgx.Tx, requester, workID string) (bool, error) {
+	var blocked bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+ SELECT FROM aib_cp_session_slots s WHERE s.id=$1 AND (
+    EXISTS (SELECT FROM aib_cp_effective_budgets(s.owner_id,s.project_id) b
+      WHERE b.max_sessions=1 OR (s.background_turn AND b.max_sessions-b.foreground_reserve=1))
+    OR ($2<>'' AND s.work_case_id=$2 AND EXISTS (SELECT FROM aib_cp_work_schedule w
+      WHERE w.case_id=$2 AND w.session_id=s.id AND w.max_sessions=1))
+ ))`, requester, workID).Scan(&blocked)
+	return blocked, err
+}
+
 // A project budget spans all members. A personal budget spans all projects.
 func (r *Repository) SetBudgetTx(ctx context.Context, tx pgx.Tx, owner, project string, b Budget) error {
 	return saveBudgetTx(ctx, tx, owner, project, &b)

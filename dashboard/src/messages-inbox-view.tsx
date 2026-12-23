@@ -11,12 +11,12 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import type { PlatformApi } from './api'
-import type { InteractionOption, MessageInteraction, MessageScope } from './message-contract'
+import type { InteractionOption, InteractionReply, MessageInteraction, MessageScope } from './message-contract'
 import { interactionStatusLabels, interactionViaLabels, isConfigurationRequest } from './message-contract'
 import { formatScopeBadge } from './messages-icons'
 import { QuestionDialog } from './question-dialog'
 import { QuestionTime } from './question-time'
-import { configurationOptions, formatQuestionReply, isQuestion, parseQuestions, questionResponder } from './session-question'
+import { configurationOptions, isQuestion, parseQuestions, questionReply, questionResponder } from './session-question'
 import { useToast } from './toast'
 import type { Project } from './types'
 import { Notice, Tooltip, time } from './ui'
@@ -103,7 +103,7 @@ export function MessagesInboxView({
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({})
   const [questionId, setQuestionId] = useState<string>()
   const editing = interactions.find(item => item.id === questionId && item.harnessQuestion && isQuestion(item, api.currentUser?.id ?? ''))
-  const questions = editing && parseQuestions(editing.details)
+  const questions = editing && parseQuestions(editing)
   const requestSeqRef = useRef(0)
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
@@ -199,13 +199,13 @@ export function MessagesInboxView({
 
   async function submitResponse(
     interaction: MessageInteraction,
-    payload: { optionId?: string; answerText?: string },
+    payload: InteractionReply,
     label: string,
     key: string,
   ) {
     if (busyKey) return false
     if (isConfigurationRequest(interaction) &&
-      (api.hasLegacyCredential || payload.answerText !== undefined ||
+      (api.hasLegacyCredential || !('optionId' in payload) ||
         !configurationOptions(interaction, api.currentUser?.id ?? '')?.some(option => option.id === payload.optionId))) {
       toast.warning('当前无法确认此授权申请。')
       return false
@@ -227,7 +227,7 @@ export function MessagesInboxView({
       setInteractions((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
 
       if (res.outcome === 'won') {
-        if (payload.answerText !== undefined) {
+        if ('answerText' in payload) {
           setAnswerDrafts((prev) => {
             const next = { ...prev }
             delete next[interaction.id]
@@ -270,7 +270,7 @@ export function MessagesInboxView({
     <>
       {active && editing && questions && <QuestionDialog key={editing.id} questions={questions}
         context={<QuestionTime item={editing} />} onClose={() => setQuestionId(undefined)}
-        onSubmit={answers => submitResponse(editing, { answerText: formatQuestionReply(questions, answers) }, '回复', editing.id + ':text')} />}
+        onSubmit={answers => submitResponse(editing, questionReply(editing, questions, answers), '回复', editing.id + ':text')} />}
       <header className="messages-toolbar">
         <div className="messages-toolbar-left">
           {onOpenDrawer ? (
@@ -456,7 +456,7 @@ export function MessagesInboxView({
                       <div className="msg-inbox-actions-bar">
                         <QuestionTime item={item} />
                         <UIButton size="sm" onClick={() => setQuestionId(item.id)}
-                          disabled={Boolean(busyKey) || !isQuestion(item, api.currentUser?.id ?? '') || !parseQuestions(item.details)}>
+                          disabled={Boolean(busyKey) || !isQuestion(item, api.currentUser?.id ?? '') || !parseQuestions(item)}>
                           {item.caseStage === 'human' ? '回答问题' : '我来回答'}
                         </UIButton>
                       </div>

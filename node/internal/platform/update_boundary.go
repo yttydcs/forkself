@@ -70,6 +70,9 @@ func (r *Runtime) beginNodeSwitch(update selfUpdatePayload) error {
 			if checker, ok := s.adapter.(interface{ HasPendingPermissions() bool }); ok && checker.HasPendingPermissions() {
 				return fmt.Errorf("busy: session %s is waiting for approval", id)
 			}
+			if checker, ok := s.adapter.(interface{ HasPendingQuestion() bool }); ok && checker.HasPendingQuestion() {
+				return fmt.Errorf("busy: session %s is waiting for a native question answer", id)
+			}
 			if s.busy {
 				if s.turnStartCommandID == "" {
 					return fmt.Errorf("busy: session %s has not accepted its prompt", id)

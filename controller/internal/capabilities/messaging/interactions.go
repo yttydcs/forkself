@@ -161,9 +161,15 @@ func LoadMessageInteraction(ctx context.Context, db pgutil.DB, id string) (Messa
 }
 
 func UpdateMessageInteraction(ctx context.Context, db pgutil.DB, id, status string, res InteractionResolution) error {
+	// Expiry can close a question without any submitted answer. Release only
+	// its own marker, never the one belonging to a newer question.
 	_, err := db.Exec(ctx, `WITH changed AS (
  UPDATE aib_interactions SET status=$2,resolution=$3,version=version+1,updated_at=$4
- WHERE id=$1 AND status='open' RETURNING id
+ WHERE id=$1 AND status='open' RETURNING id,subject_id,subject_kind,owner_id,request_ref,event_type,interaction_kind
+ ), released AS (
+ UPDATE aib_cp_sessions s SET meta=s.meta-'openHarnessQuestion' FROM changed i
+ WHERE i.subject_kind='session' AND i.interaction_kind='agent' AND i.event_type='agent.question'
+ AND left(i.request_ref,4)='ask_' AND s.id=i.subject_id AND s.owner_id=i.owner_id AND s.meta->>'openHarnessQuestion'=i.request_ref
  ) UPDATE aib_channel_sends SET card_retry_at=$4 WHERE op IN ('send','reply') AND provider_message_id<>'' AND provider_app_id<>''
  AND interaction_id IN (SELECT id FROM changed)`, id, status, res, res.ResolvedAt)
 	return err

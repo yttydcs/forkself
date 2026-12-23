@@ -63,7 +63,7 @@ func machineCommand(kind string) bool {
 
 func sessionCommand(kind string) bool {
 	switch kind {
-	case "open", "message", "interrupt", "close", "reclaim", "permission_reply", "permission", "steer", "set_auto_approve":
+	case "open", "message", "interrupt", "close", "reclaim", "permission_reply", "permission", "question_answer", "steer", "set_auto_approve":
 		return true
 	}
 	return false

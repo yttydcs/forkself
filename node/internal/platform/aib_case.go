@@ -435,7 +435,7 @@ func (cmd *caseCommand) execute(ctx context.Context, domain, format string, out 
 	}
 	prefix := ""
 	if strings.HasPrefix(cmd.path, "/sessions/") {
-		if !strings.HasPrefix(cred.Token, "asess_") {
+		if !cred.isSession() {
 			return errors.New("a session runtime credential is required")
 		}
 	} else if strings.HasPrefix(cred.Token, "asess_") {

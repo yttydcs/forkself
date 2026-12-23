@@ -38,6 +38,20 @@ describe('optional result sequence compatibility', () => {
   })
 })
 
+describe('native question answers', () => {
+  it('preserves answer boundaries without adding a formatted reply or permission choice', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({
+      outcome: 'won', interaction: { id: 'intr_native', status: 'resolved', createdAt: '2026-12-22T00:00:00Z' },
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example')
+    const questionAnswers = [['预发布环境'], ['桌面、手机\n保留截图']]
+    await expect(api.respondMessageInteraction('intr_native', { questionAnswers })).resolves.toMatchObject({ outcome: 'won' })
+    expect(fetcher.mock.calls[0][0]).toBe('https://controller.example/api/v1/messages/interactions/intr_native/respond')
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ questionAnswers, via: 'web' })
+  })
+})
+
 describe('session attachment metadata', () => {
   const attachment = { assetId: 'asset_1', name: '报告.md', mediaType: 'text/markdown', size: 0, previewable: false }
   it('sends only the reply identity, file name and optional parent and checks returned file names', async () => {

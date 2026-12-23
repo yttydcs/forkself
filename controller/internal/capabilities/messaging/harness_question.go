@@ -17,6 +17,58 @@ func (item MessageInteraction) IsHarnessQuestion() bool {
 		item.SubjectKind == "session" && strings.HasPrefix(item.RequestRef, "ask_")
 }
 
+func (item MessageInteraction) NativeQuestionID() string {
+	id, _ := item.Details["nativeRequestId"].(string)
+	if item.IsHarnessQuestion() && strings.HasPrefix(id, "codex-question-") && item.RequestRef == "ask_"+id {
+		return id
+	}
+	return ""
+}
+
+// Native answers are positional. Preserve each field (including line breaks)
+// through transport and derive a stable representation for response receipts.
+func nativeQuestionAnswers(item MessageInteraction, answers [][]string, text string) ([][]string, string, error) {
+	questions, _ := item.Details["questions"].([]any)
+	n := len(questions)
+	if n == 0 || n > 16 {
+		return nil, "", invalid("The native question is incomplete.")
+	}
+	if answers == nil {
+		lines := []string{text}
+		if n > 1 {
+			lines = strings.Split(text, "\n")
+		}
+		if len(lines) == n {
+			answers = make([][]string, n)
+			for i, line := range lines {
+				answers[i] = []string{strings.TrimSpace(line)}
+			}
+		}
+	}
+	if len(answers) != n {
+		return nil, "", invalid("Answer each question in order, one answer per question.")
+	}
+	values := make([]string, n)
+	for i, group := range answers {
+		if len(group) != 1 || !bounded(group[0], 8000) || strings.TrimSpace(group[0]) == "" {
+			return nil, "", invalid("Provide exactly one non-empty answer per native question.")
+		}
+		values[i] = group[0]
+	}
+	text = values[0]
+	if n > 1 {
+		data, err := json.Marshal(values)
+		if err != nil {
+			return nil, "", err
+		}
+		text = string(data)
+	}
+	if !bounded(text, 8000) {
+		return nil, "", invalid("The combined answer is too long.")
+	}
+	return answers, text, nil
+}
+
 // Record only actual responsibility changes. Delivery attempts and reminders
 // must not restart the recipient's clock.
 func RecordQuestionHandoff(ctx context.Context, tx pgx.Tx, item MessageInteraction, at time.Time) error {

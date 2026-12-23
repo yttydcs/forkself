@@ -47,7 +47,7 @@ func (t *replyFiles) observe(e Event) {
 		if !t.overflow {
 			t.text = append(t.text, e.Text...)
 		}
-	case "tool_call", "tool_result", "user_message", "permission_request", "error":
+	case "tool_call", "tool_result", "user_message", "permission_request", "question_request", "error":
 		t.reset()
 	}
 }

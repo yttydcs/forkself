@@ -16,10 +16,11 @@ import (
 )
 
 type Client struct {
-	base       string
-	store      *Store
-	http       *http.Client
-	tokenUsage *atomic.Bool // Shared by shallow copies with scoped HTTP timeouts.
+	base            string
+	store           *Store
+	http            *http.Client
+	tokenUsage      *atomic.Bool // Shared by shallow copies with scoped HTTP timeouts.
+	nativeQuestions *atomic.Bool
 }
 type ControllerError struct {
 	Status  int
@@ -79,7 +80,7 @@ func permanentControllerError(err error) bool {
 
 func NewClient(base string, s *Store) *Client {
 	return &Client{
-		base: base + "/api/v1", store: s, tokenUsage: new(atomic.Bool),
+		base: base + "/api/v1", store: s, tokenUsage: new(atomic.Bool), nativeQuestions: new(atomic.Bool),
 		http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("controller redirects are refused") }},
 	}
 }
@@ -177,12 +178,14 @@ func (c *Client) Heartbeat(ctx context.Context, payload any) error {
 func (c *Client) Commands(ctx context.Context) ([]Command, error) {
 	id, token := c.store.Credentials()
 	var result struct {
-		Commands   []Command `json:"commands"`
-		TokenUsage bool      `json:"tokenUsage"`
+		Commands        []Command `json:"commands"`
+		TokenUsage      bool      `json:"tokenUsage"`
+		NativeQuestions bool      `json:"nativeQuestions"`
 	}
 	err := c.request(ctx, http.MethodGet, "/machines/"+id+"/commands", token, nil, &result)
 	if err == nil {
 		c.tokenUsage.Store(result.TokenUsage)
+		c.nativeQuestions.Store(result.NativeQuestions)
 	}
 	return result.Commands, err
 }

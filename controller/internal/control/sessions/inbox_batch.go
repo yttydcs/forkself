@@ -101,7 +101,7 @@ func (e InboxEntry) notification(s Session) (PreparedMessage, error) {
 		data["senderName"] = e.SenderName
 	case e.Kind == "message" && e.Source == "resident":
 		data["residentAgentId"] = s.ResidentID
-	case s.HarnessID == "antigravity" && strings.HasPrefix(e.Source, "interaction:"):
+	case strings.HasPrefix(e.Source, "interaction:"):
 		// Preserve the reply's origin. The Node's plain echo would look like
 		// a new human turn and could dismiss a more recent question.
 		data["notification"], data["senderName"] = true, "平台通知"

@@ -1,5 +1,5 @@
 import type { QuestionItem } from './question-dialog'
-import { isConfigurationRequest, type MessageInteraction } from './message-contract'
+import { isConfigurationRequest, type MessageInteraction, type QuestionReply } from './message-contract'
 
 export const questionStages = { parent_session: '父会话', case_owner: 'Case 负责人', project_coordinator: '项目总控', human: '用户' }
 
@@ -19,8 +19,14 @@ function validText(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 4096 && value.trim().length > 0
 }
 
-export function parseQuestions(input: unknown): QuestionItem[] | null {
+export function isNativeQuestion(item: MessageInteraction) {
+  return item.harnessQuestion === true && typeof item.details.nativeRequestId === 'string'
+}
+
+export function parseQuestions(interaction: MessageInteraction): QuestionItem[] | null {
+  const input = interaction.details
   if (!isObject(input) || !Array.isArray(input.questions) || !input.questions.length || input.questions.length > 16) return null
+  const native = isNativeQuestion(interaction)
   const questions: QuestionItem[] = []
   for (const item of input.questions) {
     if (!isObject(item) || !validText(item.question) ||
@@ -29,7 +35,7 @@ export function parseQuestions(input: unknown): QuestionItem[] | null {
     if (!Array.isArray(options) || options.length > 32 || !options.every(validText) ||
       new Set(options.map(option => option.trim())).size !== options.length) return null
     if (item.multiple !== undefined && typeof item.multiple !== 'boolean') return null
-    questions.push({ question: item.question, options, multiple: item.multiple === true || item.is_multi_select === true })
+    questions.push({ question: item.question, options, multiple: !native && (item.multiple === true || item.is_multi_select === true) })
   }
   return questions
 }
@@ -66,7 +72,14 @@ export function isQuestion(item: MessageInteraction, ownerId: string) {
   return (harness || work) && item.caseStage && canReply(item, ownerId) && item.options.length === 0
 }
 
-export function formatQuestionReply(questions: QuestionItem[], answers: string[][]) {
+export function questionReply(item: MessageInteraction, questions: QuestionItem[], answers: string[][]): QuestionReply {
+  if (isNativeQuestion(item)) {
+    if (answers.length !== questions.length || answers.some(values => values.length !== 1 || !values[0]?.trim())) {
+      throw new Error('请为每道题选择一个选项或填写一条回答。')
+    }
+    return { questionAnswers: answers }
+  }
+  if (!item.harnessQuestion) return { answerText: answers[0][0].trim() }
   const reply = questions.map((item, index) => {
     const choices = answers[index].map(value => {
       const number = item.options.indexOf(value) + 1
@@ -75,5 +88,5 @@ export function formatQuestionReply(questions: QuestionItem[], answers: string[]
     return `${index + 1}. ${item.question}\n${choices.join('、')}`
   }).join('\n\n')
   if (Array.from(reply).length > 8000) throw new Error('回答超过 8,000 字，请精简后再提交。')
-  return reply
+  return { answerText: reply }
 }

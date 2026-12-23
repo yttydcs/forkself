@@ -128,11 +128,14 @@ describe('work overview questions', () => {
     expect(reply).not.toHaveBeenCalled()
   })
 
-  it('filters pending questions, permits taking over a personal question and refreshes other views', async () => {
+  it.each([
+    { kind: 'legacy', nativeRequestId: undefined, expected: { answerText: '1. 发布到哪？\n[1] 本机' } },
+    { kind: 'native', nativeRequestId: 'req_1', expected: { questionAnswers: [['本机']] } },
+  ])('filters pending questions, takes over a $kind personal question and refreshes other views', async ({ nativeRequestId, expected }) => {
     const question = parseMessageInteraction({
       ...item, id: 'ask1', scope: 'personal', projectId: undefined, workCaseId: undefined,
       requestRef: 'ask_1', caseStage: 'parent_session', harnessQuestion: true, title: '选择区域',
-      details: { questions: [{ question: '发布到哪？', multiple: false, options: ['本机', '远程'] }] },
+      details: { nativeRequestId, questions: [{ question: '发布到哪？', multiple: false, options: ['本机', '远程'] }] },
     })
     const { list, reply, view } = fixture([question, item])
     const refresh = vi.fn()
@@ -151,10 +154,21 @@ describe('work overview questions', () => {
       list.mockResolvedValue({ interactions: [item], openCount: 1, humanCount: 1 })
       fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
       await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
-      expect(reply).toHaveBeenCalledExactlyOnceWith(question.id, { via: 'web', answerText: '1. 发布到哪？\n[1] 本机' })
+      expect(reply).toHaveBeenCalledExactlyOnceWith(question.id, { via: 'web', ...expected })
     } finally {
       window.removeEventListener('forkself:questions-changed', refresh)
     }
+  })
+
+  it('does not fall back to a text answer for a malformed native question', async () => {
+    const { reply, view } = fixture([{
+      ...item, requestRef: 'ask_1', harnessQuestion: true, details: { nativeRequestId: 'req_1', questions: [] },
+    }])
+    render(view())
+    fireEvent.click(await screen.findByRole('button', { name: '回复' }))
+    expect(screen.getByText('问题格式无效，请刷新后重试。')).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(reply).not.toHaveBeenCalled()
   })
 
   it('uses server counts and follows the cursor for older owner questions', async () => {

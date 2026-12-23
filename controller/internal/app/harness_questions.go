@@ -69,6 +69,12 @@ func (m *messagePorts) enqueueQuestionParent(ctx context.Context, tx pgx.Tx, ite
 	if !item.IsHarnessQuestion() || !item.CaseOwnerReply || item.CaseStage != "parent_session" {
 		return false, nil
 	}
+	if item.NativeQuestionID() != "" {
+		blocked, err := sessions.NativeQuestionHoldsOnlySlot(ctx, tx, item.SubjectID, "")
+		if err != nil || blocked {
+			return false, err
+		}
+	}
 	var target string
 	err := tx.QueryRow(ctx, `SELECT p.id FROM aib_interactions i CROSS JOIN LATERAL (`+questionAncestors+`
  AND CASE WHEN $2 THEN c.path[2]=i.details->>'parentSessionId'

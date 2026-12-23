@@ -158,6 +158,44 @@ describe('session questions', () => {
     expect(reply).toHaveBeenCalledExactlyOnceWith('intr_a', { via: 'web', answerText: '1. 测试环境？\n[2] 预发布环境' })
   })
 
+  it('answers native questions in order, with one raw choice or custom value per question', async () => {
+    const native = parseMessageInteraction({
+      ...question, details: { nativeRequestId: 'req_42', questions: [
+        { question: '测试环境？', options: ['开发环境', '预发布环境'], multiple: true },
+        { question: '测试范围？', options: ['注册', '登录'] },
+        { question: '补充说明？', options: [] },
+      ] },
+    })
+    expect(native.details.nativeRequestId).toBe('req_42')
+    const { reply, view } = fixture([native])
+    render(view())
+    fireEvent.click(await screen.findByRole('radio', { name: '开发环境' }))
+    fireEvent.click(screen.getByRole('radio', { name: '预发布环境' }))
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
+    fireEvent.click(screen.getByRole('radio', { name: '注册' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '自定义回答' }), { target: { value: '  首次登录  ' } })
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '提交回答' }).disabled).toBe(true)
+    fireEvent.change(screen.getByRole('textbox', { name: '自定义回答' }), { target: { value: '桌面、手机\n保留截图' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '回答问题' })).toBeNull())
+    expect(reply).toHaveBeenCalledExactlyOnceWith('intr_a', {
+      questionAnswers: [['预发布环境'], ['首次登录'], ['桌面、手机\n保留截图']], via: 'web',
+    })
+  })
+
+  it('keeps Case answers in plain text even if the details include a native request ID', async () => {
+    const { reply, view } = fixture([{
+      ...question, scope: 'project', projectId: 'p1', workCaseId: 'case_1', requestRef: 'agentmsg_1',
+      harnessQuestion: false, details: { nativeRequestId: 'req_1' },
+    }])
+    render(view())
+    fireEvent.change(await screen.findByRole('textbox', { name: '自定义回答' }), { target: { value: '  先测试  ' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '回答问题' })).toBeNull())
+    expect(reply).toHaveBeenCalledExactlyOnceWith('intr_a', { answerText: '先测试', via: 'web' })
+  })
+
   it('keeps the active step, choices and notes across collapse and live updates', async () => {
     const multi = { ...question, details: { questions: [
       { question: '测试环境？', options: ['开发环境', '预发布环境'], multiple: false },

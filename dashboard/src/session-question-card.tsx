@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { PlatformApi } from './api'
-import type { InteractionOption, MessageInteraction } from './message-contract'
+import type { InteractionOption, InteractionReply, MessageInteraction } from './message-contract'
 import { QuestionForm, type QuestionItem } from './question-dialog'
 import { QuestionTime } from './question-time'
-import { configurationOptions, formatQuestionReply, isQuestion, parseQuestions } from './session-question'
+import { configurationOptions, isQuestion, parseQuestions, questionReply } from './session-question'
 import { useToast } from './toast'
 import { Button, Notice } from './ui'
 import { errorMessage } from './use-platform'
@@ -17,7 +17,7 @@ function promptFor(item: MessageInteraction, owner: string): Prompt | undefined 
   const options = configurationOptions(item, owner)
   if (options) return { item, kind: 'configuration', options }
   if (!isQuestion(item, owner)) return
-  const questions = item.harnessQuestion ? parseQuestions(item.details) :
+  const questions = item.harnessQuestion ? parseQuestions(item) :
     [{ question: item.summary || item.title, options: [], multiple: false }]
   if (questions) return { item, kind: 'question', questions }
 }
@@ -115,7 +115,7 @@ export function SessionQuestionCard({ api, sessionId, focused }: Props) {
     setEditing(next.id)
   }, [focused, editing, next])
 
-  async function submit(current: MessageInteraction, input: { answerText: string } | { optionId: string }) {
+  async function submit(current: MessageInteraction, input: InteractionReply) {
     if (!owner || owner !== api.currentUser?.id || api.hasLegacyCredential || current.subjectId !== sessionId) return false
     let success = '已回复'
     if ('optionId' in input) {
@@ -155,9 +155,7 @@ export function SessionQuestionCard({ api, sessionId, focused }: Props) {
           ? <ConfigurationDecision item={item} options={prompt.options} collapsed={collapsed} onClose={close}
             onSubmit={optionId => submit(item, { optionId })} />
           : <QuestionForm inline collapsed={collapsed} questions={prompt.questions} context={<QuestionTime item={item} />}
-            onClose={close} onSubmit={answers => submit(item, {
-              answerText: item.harnessQuestion ? formatQuestionReply(prompt.questions, answers) : answers[0][0].trim(),
-            })} />}
+            onClose={close} onSubmit={answers => submit(item, questionReply(item, prompt.questions, answers))} />}
       </div>
     })}
   </div>

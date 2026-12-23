@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,10 @@ type Codex struct {
 	earlyTurns      map[string]error
 	usage           codexTokenMeter
 	permissions     map[string]codexPermission
+	nativeQuestions *atomic.Bool
+	questions       map[string]*codexQuestion
+	questionIDs     map[any]bool
+	questionsClosed bool
 	requestSequence uint64
 	closed          bool
 	failure         error
@@ -339,6 +344,8 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 	c.turnDone = done
 	c.turnID = ""
 	c.earlyTurns = map[string]error{}
+	c.questionIDs = nil
+	c.questionsClosed = false
 	c.usage.pending = nil
 	w, id := c.wire, c.nativeID
 	if selected == nil {
@@ -350,12 +357,15 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 	c.mu.Unlock()
 	cleanup := func() {
 		c.mu.Lock()
+		var canceled *codexQuestion
 		if c.turnDone == done {
+			canceled = c.endQuestionsLocked()
 			c.turnDone = nil
 			c.turnID = ""
 			c.permissions = map[string]codexPermission{}
 		}
 		c.mu.Unlock()
+		c.cancelQuestion(canceled)
 	}
 	submitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	requestedModel := modelID
@@ -456,6 +466,7 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 	}
 	c.turnID = turnID
 	early, completed := c.earlyTurns[turnID]
+	question := c.activateQuestionLocked(completed)
 	c.usage.model = actual.ModelID
 	if c.usage.model == "" {
 		c.usage.model = c.options.ModelID
@@ -468,6 +479,9 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 	}
 	c.usage.pending = nil
 	c.mu.Unlock()
+	if question != nil {
+		c.publishQuestion(question)
+	}
 	for _, data := range earlyUsage {
 		if err := c.publish("token_usage", "", data); err != nil {
 			early, completed = err, true
@@ -531,6 +545,15 @@ func (c *Codex) Interrupt(ctx context.Context) error {
 		return errors.New("Codex turn is still starting; retry interrupt shortly")
 	}
 	_, err := w.Call(ctx, "turn/interrupt", map[string]any{"threadId": id, "turnId": turnID})
+	if err == nil {
+		c.mu.Lock()
+		var canceled *codexQuestion
+		if c.turnDone == done {
+			canceled = c.endQuestionsLocked()
+		}
+		c.mu.Unlock()
+		c.cancelQuestion(canceled)
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -596,7 +619,9 @@ func (c *Codex) Close() error {
 	c.mu.Lock()
 	c.closed = true
 	w := c.wire
+	canceled := c.endQuestionsLocked()
 	c.mu.Unlock()
+	c.cancelQuestion(canceled)
 	if w != nil {
 		return w.Close()
 	}
@@ -624,10 +649,12 @@ func (c *Codex) onExit(err error) {
 	c.mu.Lock()
 	closed := c.closed
 	done := c.turnDone
+	canceled := c.endQuestionsLocked()
 	if !closed {
 		c.failure = fmt.Errorf("Codex process exited: %w", err)
 	}
 	c.mu.Unlock()
+	c.cancelQuestion(canceled)
 	if done != nil {
 		select {
 		case done <- fmt.Errorf("Codex process exited before turn completion: %w", err):
@@ -650,6 +677,10 @@ func (c *Codex) onMessage(message map[string]any) {
 		return
 	}
 	if id, request := message["id"]; request && method != "" {
+		if method == "item/tool/requestUserInput" {
+			c.requestUserInput(id, params)
+			return
+		}
 		if method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" {
 			c.approval(id, params, false)
 			return
@@ -721,6 +752,7 @@ func (c *Codex) onMessage(message map[string]any) {
 		}
 		c.mu.Lock()
 		done := c.turnDone
+		var canceled *codexQuestion
 		if done != nil {
 			if c.turnID == "" {
 				// Only the turn/start RPC reply identifies the submitted turn.
@@ -729,13 +761,20 @@ func (c *Codex) onMessage(message map[string]any) {
 					c.earlyTurns[turnID] = err
 				}
 			} else if c.turnID == turnID {
-				select {
-				case done <- err:
-				default:
-				}
+				canceled = c.endQuestionsLocked()
+			} else {
+				done = nil
 			}
 		}
+		finished := done != nil && c.turnID != ""
 		c.mu.Unlock()
+		c.cancelQuestion(canceled)
+		if finished {
+			select {
+			case done <- err:
+			default:
+			}
+		}
 	case "item/agentMessage/delta":
 		_ = c.publish("assistant_delta", stringValue(params, "delta"), nil)
 	case "item/started", "item/completed":
@@ -766,16 +805,30 @@ func (c *Codex) onMessage(message map[string]any) {
 			}
 		}
 	case "serverRequest/resolved":
-		resolvedID := fmt.Sprint(params["requestId"])
+		resolvedID := params["requestId"]
+		if !validCodexRequestID(resolvedID) {
+			return
+		}
 		c.mu.Lock()
+		var canceled *codexQuestion
+		if stringValue(params, "threadId") == c.nativeID {
+			for turnID, q := range c.questions {
+				if q.rpcID == resolvedID {
+					canceled = q
+					delete(c.questions, turnID)
+					break
+				}
+			}
+		}
 		var keys []string
 		for key, pending := range c.permissions {
-			if fmt.Sprint(pending.id) == resolvedID {
+			if pending.id == resolvedID {
 				keys = append(keys, key)
 				delete(c.permissions, key)
 			}
 		}
 		c.mu.Unlock()
+		c.cancelQuestion(canceled)
 		for _, key := range keys {
 			_ = c.publish("permission_resolved", "", map[string]any{"requestId": key})
 		}
