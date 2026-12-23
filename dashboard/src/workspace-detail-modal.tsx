@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  FileDiff,
   Folder,
   GitBranch,
   GitMerge,
   LoaderCircle,
   MessageSquarePlus,
   PanelRightOpen,
-  RefreshCw,
   Send,
   Trash2,
 } from 'lucide-react'
 import { ApiError } from './api'
 import { summarizeDirectoryLabel } from './composer-helpers'
-import { parseUnifiedDiffSections } from './git-diff-modal'
 import { HarnessIcon } from './harness-icon'
 import { SessionActivity } from './session-activity'
 import { terminalStatuses } from './session-state'
@@ -65,22 +62,6 @@ function isKnownSessionStatus(value: string): value is SessionStatus {
   return value in statusNames
 }
 
-function nonGitStatusTone(status: string): string {
-  const lower = status.trim().toLowerCase()
-  if (lower.startsWith('a') || lower.includes('add') || lower === 'untracked' || lower === '??') return 'is-added'
-  if (lower.startsWith('d') || lower.includes('del') || lower.includes('rem')) return 'is-deleted'
-  return 'is-modified'
-}
-
-function nonGitStatusShort(status: string): string {
-  const lower = status.trim().toLowerCase()
-  if (lower.startsWith('a') || lower.includes('add')) return 'A'
-  if (lower.startsWith('d') || lower.includes('del') || lower.includes('rem')) return 'D'
-  if (lower.startsWith('r') || lower.includes('ren')) return 'R'
-  if (lower === 'untracked' || lower === '??') return '?'
-  return 'M'
-}
-
 export function buildAgentMergeConflictPrompt(
   workspace: Workspace,
   reasonCode: 'MERGE_CONFLICT' | 'ORIGIN_DIRTY',
@@ -108,12 +89,12 @@ export function buildAgentMergeConflictPrompt(
   ].filter(Boolean).join('\n\n')
 }
 
-export function buildAgentMergeOrPushPrompt(workspace: Workspace, diff?: WorkspaceDiffResponse | null): string {
+export function buildAgentMergeOrPushPrompt(workspace: Workspace): string {
   const targetDesc = workspace.kind === 'branch'
     ? `分支工作区「${workspace.name}」（分支 \`${workspace.branchName || '当前分支'}\`，派生自 ${workspace.originPath ? `\`${workspace.originPath}\`` : '主工作区'}）`
     : `主工作区「${workspace.name}」（路径 \`${workspace.path}\`）`
-  const repoHint = diff?.repos?.length
-    ? `当前检测到 ${diff.repos.length} 个 Git 仓库：${diff.repos.map((r) => (r.relPath === '.' ? '根仓库' : r.relPath)).join('、')}。`
+  const repoHint = workspace.repos?.length
+    ? `当前检测到 ${workspace.repos.length} 个 Git 仓库：${workspace.repos.map((r) => (r.relPath === '.' ? '根仓库' : r.relPath)).join('、')}。`
     : ''
   if (workspace.kind === 'branch') {
     return [
@@ -158,11 +139,6 @@ function WorkspaceDetailModalInner({
 }: WorkspaceDetailModalProps) {
   const toast = useToast()
   const [workspace, setWorkspace] = useState<Workspace>(initialWorkspace)
-  const [diff, setDiff] = useState<WorkspaceDiffResponse | null>(null)
-  const [loadingDiff, setLoadingDiff] = useState(Boolean(loadDiff && online))
-  const [diffError, setDiffError] = useState<string | null>(null)
-  const [selectedRepo, setSelectedRepo] = useState<string | null>(null)
-
   const [mergeBusy, setMergeBusy] = useState(false)
   const [mergeError, setMergeError] = useState<string | null>(null)
   const [mergeConflict, setMergeConflict] = useState<{
@@ -180,10 +156,8 @@ function WorkspaceDetailModalInner({
   const [agentBusy, setAgentBusy] = useState(false)
 
   const aliveRef = useRef(true)
-  const diffAbortRef = useRef<AbortController | null>(null)
+  const mergeCheckRef = useRef<AbortController | null>(null)
   const wsAbortRef = useRef<AbortController | null>(null)
-  const loadDiffRef = useRef(loadDiff)
-  loadDiffRef.current = loadDiff
   const loadWorkspaceRef = useRef(loadWorkspace)
   loadWorkspaceRef.current = loadWorkspace
 
@@ -195,7 +169,7 @@ function WorkspaceDetailModalInner({
     aliveRef.current = true
     return () => {
       aliveRef.current = false
-      diffAbortRef.current?.abort()
+      mergeCheckRef.current?.abort()
       wsAbortRef.current?.abort()
     }
   }, [])
@@ -217,40 +191,9 @@ function WorkspaceDetailModalInner({
       })
   }, [initialWorkspace.id])
 
-  const fetchDiff = useCallback(() => {
-    const loader = loadDiffRef.current
-    if (!loader || !online) {
-      setLoadingDiff(false)
-      return
-    }
-    diffAbortRef.current?.abort()
-    const controller = new AbortController()
-    diffAbortRef.current = controller
-    setLoadingDiff(true)
-    setDiffError(null)
-    void loader(initialWorkspace.id, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted || !aliveRef.current) return
-        setDiff(result)
-        setSelectedRepo((current) => {
-          if (result.repos.length <= 1) return result.repos[0]?.relPath ?? null
-          if (current && result.repos.some((r) => r.relPath === current)) return current
-          return null
-        })
-      })
-      .catch((caught) => {
-        if (controller.signal.aborted || !aliveRef.current) return
-        setDiffError(errorMessage(caught))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && aliveRef.current) setLoadingDiff(false)
-      })
-  }, [initialWorkspace.id, online])
-
   useEffect(() => {
     fetchWorkspaceDetail()
-    fetchDiff()
-  }, [fetchWorkspaceDetail, fetchDiff])
+  }, [fetchWorkspaceDetail])
 
   const collaborativeSessions = useMemo<WorkspaceSessionRef[]>(() => {
     const byId = new Map<string, WorkspaceSessionRef>()
@@ -294,31 +237,11 @@ function WorkspaceDetailModalInner({
   )
   const activeNonTerminalCount = deleteConflict && deleteConflict !== 'dirty' ? deleteConflict.count : displayedActiveCount
 
-  const visibleRepos = useMemo(() => {
-    if (!diff?.repos?.length) return []
-    if (!selectedRepo) return diff.repos
-    return diff.repos.filter((repo) => repo.relPath === selectedRepo)
-  }, [diff?.repos, selectedRepo])
-
-  const combinedDiffSections = useMemo(() => {
-    const sections = []
-    for (const repo of visibleRepos) {
-      const raw = repo.diff?.trim()
-      if (!raw) continue
-      const prefixed = visibleRepos.length > 1 && repo.relPath !== '.'
-        ? `# Repository: ${repo.relPath}\n${raw}`
-        : raw
-      sections.push(...parseUnifiedDiffSections(prefixed))
-    }
-    return sections
-  }, [visibleRepos])
-
   const currentBranchText = useMemo(() => {
     if (workspace.branchName) return workspace.branchName
-    if (diff?.repos?.length === 1 && diff.repos[0].branch) return diff.repos[0].branch
     if (workspace.repos?.length === 1 && workspace.repos[0].branch) return workspace.repos[0].branch
     return ''
-  }, [workspace.branchName, workspace.repos, diff?.repos])
+  }, [workspace.branchName, workspace.repos])
 
   const lineageText = useMemo(() => {
     const parts: string[] = []
@@ -334,6 +257,11 @@ function WorkspaceDetailModalInner({
     setMergeError(null)
     setMergeConflict(null)
     try {
+      // Check for files outside Git only when merging, using the current workspace state.
+      const controller = new AbortController()
+      mergeCheckRef.current = controller
+      const diff = await loadDiff?.(workspace.id, controller.signal)
+      if (controller.signal.aborted) return
       const result = await onMergeBack(workspace.id, {
         strategy: 'merge',
         includeNonGit: Boolean(diff?.nonGitChanges?.length),
@@ -341,7 +269,6 @@ function WorkspaceDetailModalInner({
       if (!aliveRef.current) return
       if (result.merged) {
         toast.success(`已安全合并回源工作区（${result.repos.length > 0 ? `${result.repos.length} 个仓库` : '已完成同步'}）。`)
-        fetchDiff()
         fetchWorkspaceDetail()
       } else {
         setMergeError('合并未完成，请检查各仓库状态后重试。')
@@ -359,6 +286,7 @@ function WorkspaceDetailModalInner({
         setMergeError(errorMessage(caught))
       }
     } finally {
+      mergeCheckRef.current = null
       if (aliveRef.current) setMergeBusy(false)
     }
   }
@@ -514,143 +442,6 @@ function WorkspaceDetailModalInner({
             )}
           </section>
 
-          {/* Multi-repo & non-Git Diff section */}
-          <section className="workspace-detail-section" aria-label="变更与 Diff">
-            <div className="workspace-detail-section-head">
-              <h3>变更与 Diff</h3>
-              <div className="workspace-detail-section-tools">
-                {loadDiff ? (
-                  <Button
-                    variant="quiet"
-                    size="sm"
-                    disabled={loadingDiff || !online || busy}
-                    onClick={fetchDiff}
-                  >
-                    <RefreshCw size={13} className={loadingDiff ? 'is-spinning' : undefined} aria-hidden="true" />
-                    刷新
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-
-            {!online ? (
-              <Notice tone="warning">所在机器当前离线，暂无法读取实时工作区变更。</Notice>
-            ) : diffError ? (
-              <Notice tone="error">
-                <span>{diffError}</span>
-                <Button variant="quiet" size="sm" onClick={fetchDiff}>重试</Button>
-              </Notice>
-            ) : loadingDiff && !diff ? (
-              <div className="git-diff-empty" role="status">
-                <RefreshCw size={18} className="is-spinning" aria-hidden="true" />
-                <p>正在扫描工作区仓库与文件变更…</p>
-              </div>
-            ) : diff ? (
-              <>
-                {diff.truncated ? (
-                  <Notice tone="info">差异内容已达到展示上限，后续内容已截断。</Notice>
-                ) : null}
-
-                {diff.repos.length > 1 ? (
-                  <div className="workspace-repo-tabs" role="tablist" aria-label="工作区仓库切换">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedRepo === null}
-                      className={`workspace-repo-tab${selectedRepo === null ? ' is-active' : ''}`}
-                      onClick={() => setSelectedRepo(null)}
-                    >
-                      <span>全部仓库</span>
-                    </button>
-                    {diff.repos.map((repo) => {
-                      const active = selectedRepo === repo.relPath
-                      const label = repo.relPath === '.' ? '根目录' : repo.relPath
-                      return (
-                        <button
-                          key={repo.relPath}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          className={`workspace-repo-tab mono${active ? ' is-active' : ''}`}
-                          onClick={() => setSelectedRepo(repo.relPath)}
-                        >
-                          {repo.dirty ? <span className="workspace-repo-dirty-dot" aria-label="有未提交改动" /> : null}
-                          <span>{label}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : null}
-
-                {visibleRepos.length > 0 ? (
-                  <div className="workspace-repo-meta-strip">
-                    {visibleRepos.map((repo) => {
-                      const label = repo.relPath === '.' ? '根仓库' : repo.relPath
-                      return (
-                        <span key={repo.relPath} className="mono">
-                          {visibleRepos.length > 1 ? `${label}: ` : ''}
-                          {repo.branch || 'HEAD'}
-                          {repo.baseBranch ? ` ← ${repo.baseBranch}` : ''}
-                          {repo.ahead ? ` ↑${repo.ahead}` : ''}
-                          {repo.behind ? ` ↓${repo.behind}` : ''}
-                          {repo.stat ? (
-                            <span className="workspace-diff-stat" style={{ display: 'block', whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono)' }}>
-                              {repo.stat}
-                            </span>
-                          ) : null}
-                        </span>
-                      )
-                    })}
-                  </div>
-                ) : null}
-
-                {combinedDiffSections.length > 0 ? (
-                  <div className="git-diff-viewer" role="region" aria-label="工作区差异内容">
-                    <pre className="git-diff-code mono">
-                      {combinedDiffSections.flatMap((section, sectionIdx) =>
-                        section.lines.map((line, lineIdx) => (
-                          <span key={`${sectionIdx}-${lineIdx}`} className={`git-diff-line is-${line.kind}`}>
-                            {line.text || ' '}
-                          </span>
-                        )),
-                      )}
-                    </pre>
-                  </div>
-                ) : diff.nonGitChanges.length === 0 ? (
-                  <div className="git-diff-empty">
-                    <FileDiff size={18} aria-hidden="true" />
-                    <p>
-                      {selectedRepo
-                        ? '所选仓库暂无可显示的差异。'
-                        : diff.hasGit
-                          ? diff.clean ? '当前工作区干净，无未提交改动。' : '工作区存在改动，暂无可显示的差异。'
-                          : '当前工作区无 Git 仓库，相对基线无文件变更。'}
-                    </p>
-                  </div>
-                ) : null}
-
-                {diff.nonGitChanges.length > 0 ? (
-                  <div className="workspace-detail-section" aria-label="非 Git 文件变更">
-                    <div className="workspace-detail-section-head">
-                      <h3>非 Git 文件变更</h3>
-                    </div>
-                    <div className="workspace-nongit-list" role="list">
-                      {diff.nonGitChanges.map((item) => (
-                        <div key={item.relPath} className="workspace-nongit-row" role="listitem">
-                          <span className={`git-diff-file-status ${nonGitStatusTone(item.status)}`}>
-                            {nonGitStatusShort(item.status)}
-                          </span>
-                          <span className="workspace-nongit-path mono">{item.relPath}</span>
-                          <span className="workspace-session-meta">{item.status}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </>
-            ) : null}
-          </section>
-
           {/* Merge conflict / origin dirty guidance */}
           {mergeConflict ? (
             <Notice tone="warning" className="workspace-conflict-box">
@@ -760,7 +551,7 @@ function WorkspaceDetailModalInner({
                   variant="quiet"
                   size="sm"
                   disabled={busy}
-                  onClick={() => void handleAskAgent(buildAgentMergeOrPushPrompt(workspace, diff))}
+                  onClick={() => void handleAskAgent(buildAgentMergeOrPushPrompt(workspace))}
                 >
                   <Send size={13} aria-hidden="true" />
                   让 Agent 合并 / 推送

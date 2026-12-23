@@ -142,34 +142,13 @@ const branchSession: Session = {
   updatedAt: '2026-12-08T01:00:00Z',
 }
 
-const multiRepoDiff: WorkspaceDiffResponse = {
+const branchDiff: WorkspaceDiffResponse = {
   workspaceId: branchWorkspace.id,
   path: branchWorkspace.path,
   originPath: branchWorkspace.originPath,
   hasGit: true,
   clean: false,
-  repos: [
-    {
-      relPath: 'repo/controller',
-      branch: 'ws/feat-workspace',
-      baseBranch: 'main',
-      ahead: 1,
-      behind: 0,
-      dirty: true,
-      stat: ' a.ts | 12 ++++++++++++\n b.ts |  1 -',
-      diff: 'diff --git a/handler.go b/handler.go\n@@ -1,2 +1,3 @@\n+func handleWorkspace() {}',
-    },
-    {
-      relPath: 'repo/dashboard',
-      branch: 'ws/feat-workspace',
-      baseBranch: 'main',
-      ahead: 2,
-      behind: 0,
-      dirty: false,
-      stat: '1 file changed, 8 insertions(+)',
-      diff: 'diff --git a/picker.tsx b/picker.tsx\n@@ -1,2 +1,3 @@\n+export function WorkspacePicker() {}',
-    },
-  ],
+  repos: [],
   nonGitChanges: [
     { relPath: 'docs/plan.md', status: 'modified' },
   ],
@@ -347,9 +326,9 @@ describe('WorkspacePicker and create/derive modals', () => {
 })
 
 describe('Conversation workspace header and WorkspaceDetailModal', () => {
-  it('opens WorkspaceDetailModal from Conversation header, switches multi-repo diff, lists collaborative sessions, handles 409 MERGE_CONFLICT with 1-click Agent handoff, and deletes branch workspace', async () => {
+  it('lists collaborative sessions without requesting a diff, checks non-Git files on merge and handles conflicts', async () => {
     const onLoadWorkspace = vi.fn().mockResolvedValue(branchWorkspace)
-    const onLoadWorkspaceDiff = vi.fn().mockResolvedValue(multiRepoDiff)
+    const onLoadWorkspaceDiff = vi.fn().mockResolvedValue(branchDiff)
     const onMergeBackWorkspace = vi.fn().mockRejectedValue(
       new ApiError('合并遇到冲突，已自动中止并保持源工作区干净。', 409, 'MERGE_CONFLICT', {
         relPath: 'repo/controller', files: ['handler.go'],
@@ -406,20 +385,15 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
     expect(within(dialog).getByText('当前会话')).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: '在此工作区新开会话' })).toBeTruthy()
 
-    // Multi-repo switcher & non-Git changes
-    await within(dialog).findByText('docs/plan.md')
-    const stat = dialog.querySelector('.workspace-diff-stat')
-    expect(getComputedStyle(stat!).whiteSpace).toBe('pre-wrap')
-    expect(getComputedStyle(stat!).fontFamily).toBe('var(--font-mono)')
-    expect(stat?.textContent).toBe(' a.ts | 12 ++++++++++++\n b.ts |  1 -')
-    expect(within(dialog).getByRole('tab', { name: '全部仓库' })).toBeTruthy()
-    fireEvent.click(within(dialog).getByRole('tab', { name: /repo\/dashboard/ }))
-    expect(dialog.querySelector('.git-diff-code')?.textContent).toContain('export function WorkspacePicker()')
-    expect(dialog.querySelector('.git-diff-code')?.textContent).not.toContain('handleWorkspace')
+    expect(onLoadWorkspaceDiff).not.toHaveBeenCalled()
+    expect(within(dialog).queryByText('变更与 Diff')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: '刷新' })).toBeNull()
 
     // Safe merge-back -> 409 MERGE_CONFLICT -> shows conflict repo/files & 1-click "让 Agent 处理合并"
     fireEvent.click(within(dialog).getByRole('button', { name: '安全合并回源' }))
     await within(dialog).findByText('合并回源存在冲突，源工作区已保持干净')
+    expect(onLoadWorkspaceDiff).toHaveBeenCalledExactlyOnceWith(branchWorkspace.id, expect.any(AbortSignal))
+    expect(onMergeBackWorkspace).toHaveBeenCalledExactlyOnceWith(branchWorkspace.id, { strategy: 'merge', includeNonGit: true })
     expect(within(dialog).getByText(/repo\/controller：handler\.go/)).toBeTruthy()
 
     fireEvent.click(within(dialog).getByRole('button', { name: '删除分支工作区' }))
@@ -441,6 +415,42 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
         }),
       ),
     )
+  })
+
+  it('keeps the session code viewer separate from workspace details', async () => {
+    const onLoadWorkspaceDiff = vi.fn()
+    const onLoadDiff = vi.fn().mockResolvedValue({
+      cwd: branchWorkspace.path, isGitRepo: true, worktree: false, files: [], diff: '', truncated: false,
+    })
+    render(
+      <Conversation
+        session={branchSession}
+        machine={nodeMachine}
+        workspace={branchWorkspace}
+        events={[]}
+        eventError={null}
+        busy={false}
+        onAction={vi.fn()}
+        onSendMessage={vi.fn()}
+        onMachine={vi.fn()}
+        onLoadDiff={onLoadDiff}
+        onLoadWorkspaceDiff={onLoadWorkspaceDiff}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
+    await screen.findByRole('dialog', { name: /代码变更/ })
+    expect(onLoadDiff).toHaveBeenCalledOnce()
+    expect(onLoadWorkspaceDiff).not.toHaveBeenCalled()
+  })
+
+  it('stops before merging if the non-Git file check fails', async () => {
+    const onMergeBack = vi.fn()
+    const loadDiff = vi.fn().mockRejectedValue(new Error('无法检查工作区文件'))
+    render(<WorkspaceDetailModal workspace={branchWorkspace} loadDiff={loadDiff} onMergeBack={onMergeBack} close={vi.fn()} />)
+    expect(loadDiff).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '安全合并回源' }))
+    await screen.findByText('无法检查工作区文件')
+    expect(onMergeBack).not.toHaveBeenCalled()
   })
 
   it('retries dirty workspace deletion with force only after confirmation', async () => {
@@ -473,7 +483,7 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
         workspace={branchWorkspace}
         currentSession={branchSession}
         machine={nodeMachine}
-        loadDiff={vi.fn().mockResolvedValue({ ...multiRepoDiff, repos: [], nonGitChanges: [], clean: true })}
+        loadDiff={vi.fn().mockResolvedValue({ ...branchDiff, repos: [], nonGitChanges: [], clean: true })}
         onMergeBack={onMergeBack}
         onDeleteWorkspace={vi.fn()}
         onAskAgent={onAskAgent}
@@ -490,20 +500,24 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
     )
     branchView.unmount()
 
-    // Main workspace hides "安全合并回源" and "删除分支工作区"
+    const loadDiff = vi.fn()
+    const askAgent = vi.fn().mockResolvedValue(true)
     render(
       <WorkspaceDetailModal
-        workspace={mainWorkspace}
+        workspace={{ ...mainWorkspace, repos: [{ relPath: 'web', branch: 'stable' }] }}
         machine={nodeMachine}
-        loadDiff={vi.fn().mockResolvedValue({ workspaceId: mainWorkspace.id, path: mainWorkspace.path, hasGit: true, clean: true, repos: [], nonGitChanges: [] })}
+        loadDiff={loadDiff}
         onMergeBack={vi.fn()}
         onDeleteWorkspace={vi.fn()}
-        onAskAgent={vi.fn()}
+        onAskAgent={askAgent}
         close={vi.fn()}
       />,
     )
     expect(screen.queryByRole('button', { name: '删除分支工作区' })).toBeNull()
     expect(screen.queryByRole('button', { name: '安全合并回源' })).toBeNull()
-    expect(screen.getByRole('button', { name: '让 Agent 合并 / 推送' })).toBeTruthy()
+    expect(screen.getByText('stable')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '让 Agent 合并 / 推送' }))
+    await waitFor(() => expect(askAgent).toHaveBeenCalledWith(expect.stringContaining('web')))
+    expect(loadDiff).not.toHaveBeenCalled()
   })
 })
