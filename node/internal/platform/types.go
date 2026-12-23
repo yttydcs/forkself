@@ -61,6 +61,9 @@ type Command struct {
 	Type      string         `json:"type"`
 	Payload   map[string]any `json:"payload"`
 	CreatedAt string         `json:"createdAt"`
+
+	RequireModel      bool `json:"requireModel,omitempty"`
+	ResumeAfterUpdate bool `json:"resumeAfterUpdate,omitempty"`
 }
 
 func stringValue(m map[string]any, key string) string { v, _ := m[key].(string); return v }

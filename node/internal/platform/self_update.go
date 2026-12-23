@@ -49,12 +49,14 @@ func localSelfUpdateMode() string {
 }
 
 type selfUpdatePayload struct {
-	version   string
-	platform  string
-	checksum  string
-	signature string
-	size      int64
-	guardIdle bool
+	version           string
+	platform          string
+	checksum          string
+	signature         string
+	size              int64
+	guardIdle         bool
+	resumeAfterUpdate bool
+	commandID         string
 }
 
 func parseSelfUpdate(payload map[string]any) (selfUpdatePayload, error) {
@@ -189,7 +191,7 @@ func (r *Runtime) runSelfUpdate(c Command) {
 		r.completeSelfUpdate(c, "", errors.New("self-update is disabled or running inside a container"))
 		return
 	}
-	update, err := parseSelfUpdate(c.Payload)
+	update, err := parseUpdateCommand(c)
 	if err != nil {
 		r.completeSelfUpdate(c, "", err)
 		return
@@ -247,7 +249,7 @@ func (r *Runtime) installNodeUpdate(ctx context.Context, exe string, update self
 		return err
 	}
 	r.mu.Lock()
-	busy := r.updating || update.guardIdle && r.nodeUpdateBusy()
+	busy := r.updating || update.guardIdle && !update.resumeAfterUpdate && r.nodeUpdateBusy()
 	r.mu.Unlock()
 	if busy {
 		return errors.New("busy: Node update or active work is in progress")
@@ -279,14 +281,10 @@ func (r *Runtime) installNodeUpdate(ctx context.Context, exe string, update self
 		return err
 	}
 
-	r.mu.Lock()
-	if r.updating || update.guardIdle && r.nodeUpdateBusy() {
-		r.mu.Unlock()
-		return errors.New("busy: Node update or active work is in progress")
+	if err := r.beginNodeSwitch(update); err != nil {
+		return err
 	}
-	r.updating = true
-	r.mu.Unlock()
-	if err := replaceNodeExecutable(exe, tmp); err != nil {
+	if err := installNodeCandidate(exe, tmp, update); err != nil {
 		r.mu.Lock()
 		r.updating = false
 		r.mu.Unlock()
@@ -332,25 +330,9 @@ func removeNodeUpdateFile(path string) error {
 	return nil
 }
 
-// CleanNodeUpdateBackup runs only when the Node service starts.
-func CleanNodeUpdateBackup() error {
-	if runtime.GOOS != "windows" {
-		return nil
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	exe, err = evalNodeSymlinks(exe)
-	if err != nil {
-		return err
-	}
-	return removeNodeUpdateFile(exe + ".old")
-}
-
 func replaceNodeExecutable(exe, tmp string) error {
 	if runtime.GOOS == "windows" {
-		backup := exe + ".old"
+		backup := updateBackupPath(exe)
 		if err := removeNodeUpdateFile(backup); err != nil {
 			return err
 		}
@@ -370,7 +352,7 @@ func replaceNodeExecutable(exe, tmp string) error {
 		return fmt.Errorf("back up running Node executable: %w", err)
 	}
 	defer os.Remove(backup)
-	if err := os.Rename(backup, exe+".bak"); err != nil {
+	if err := os.Rename(backup, updateBackupPath(exe)); err != nil {
 		return fmt.Errorf("save Node executable backup: %w", err)
 	}
 	return os.Rename(tmp, exe)

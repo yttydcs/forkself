@@ -15,12 +15,31 @@ import (
 var aibRouteKey = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,120}$`)
 
 func runAIBEvent(ctx context.Context, domain, action string, args []string, in io.Reader, out io.Writer) error {
+	if domain == "message" && (action == "capabilities" || action == "reply") {
+		return runAIBMessageReply(ctx, action, args, in, out)
+	}
 	fs := flag.NewFlagSet("forkself "+domain+" "+action, flag.ContinueOnError)
 	fs.SetOutput(out)
+	switch domain + " " + action {
+	case "message channels", "event sources", "event deliveries":
+		fs.Usage = func() {
+			io.WriteString(out, "Usage: "+fs.Name()+" [flags]\nSession diagnostics require messages.inspect for the current scope. This does not grant permission to send.\n")
+			if action == "deliveries" {
+				io.WriteString(out, "A successful inbox delivery does not imply a reply. quotedReplyStatus=not_recorded means that no matching quoted reply was logged.\n")
+				io.WriteString(out, "Use --replyable with messages.reply to list the eventId, channelId, receivedAt and sequence of messages this session can quote.\n")
+			}
+			fs.PrintDefaults()
+		}
+	case "message send":
+		fs.Usage = func() {
+			io.WriteString(out, "Usage: "+fs.Name()+" CHANNEL_ID [flags]\nDirect sends require messages.send. For an incoming conversation use forkself message reply (messages.reply). The legacy --reply-to-event flag accepts --text only.\n")
+			fs.PrintDefaults()
+		}
+	}
 	format := fs.String("format", "compact", "compact or json output")
 	var id, project, name, description, summary, sender, eventType, dedup, payload, kind, target, options, keyword, text, subject, to, source, event, subscription string
-	var title, routeKey, severity string
-	var personal, disabled bool
+	var title, routeKey, severity, replyEvent string
+	var personal, disabled, replyable bool
 	var limit int
 	switch domain + " " + action {
 	case "event route":
@@ -60,11 +79,19 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 		fs.StringVar(&payload, "payload-file", "", "JSON payload file or - for stdin")
 		fs.StringVar(&dedup, "dedup-key", "", "stable deduplication key for retries")
 	case "event deliveries":
+		fs.BoolVar(&replyable, "replyable", false, "list verified replies for this session, optionally with --limit")
 		fs.StringVar(&source, "source", "", "filter by source ID")
 		fs.StringVar(&event, "event", "", "filter by event ID")
 		fs.StringVar(&subscription, "subscription", "", "filter by subscription ID")
 		fs.IntVar(&limit, "limit", 50, "maximum results")
 	case "message send":
+		fs.Func("reply-to-event", "quote an inbound event from forkself event deliveries --replyable", func(value string) error {
+			if replyEvent != "" || !aibScriptID(value, "evt_") {
+				return errors.New("provide one valid event ID")
+			}
+			replyEvent = value
+			return nil
+		})
 		fs.StringVar(&text, "text", "", "message content")
 		fs.StringVar(&subject, "title", "", "message subject")
 		fs.StringVar(&to, "to", "", "recipient")
@@ -171,6 +198,12 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 		}
 		path = "/event-deliveries"
 		query.Set("limit", strconv.Itoa(limit))
+		if replyable {
+			if source != "" || event != "" || subscription != "" {
+				return errors.New("use --replyable with an optional --limit only")
+			}
+			query.Set("replyable", "true")
+		}
 		if source != "" {
 			query.Set("sourceId", source)
 		}
@@ -187,7 +220,14 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 		if strings.TrimSpace(text) == "" && payload == "" {
 			return errors.New("--text or --payload-file is required")
 		}
-		body["text"], body["subject"], body["to"] = text, subject, to
+		if replyEvent != "" {
+			if subject != "" || to != "" || payload != "" {
+				return errors.New("use --reply-to-event with --text only; the platform selects the recipient")
+			}
+			body["text"], body["replyToEventId"] = text, replyEvent
+		} else {
+			body["text"], body["subject"], body["to"] = text, subject, to
+		}
 	}
 	if prefix != "" && !aibScriptID(id, prefix) {
 		return errors.New("a valid " + prefix + " ID is required")
@@ -224,6 +264,9 @@ func runAIBEvent(ctx context.Context, domain, action string, args []string, in i
 	credentials, err := loadAIBCredentials()
 	if err != nil {
 		return err
+	}
+	if (replyable || replyEvent != "") && !credentials.isSession() {
+		return errors.New("replying requires a Session credential")
 	}
 	client, err := newAIBClient(credentials)
 	if err != nil {

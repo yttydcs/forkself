@@ -134,6 +134,10 @@ func inspectACP(ctx context.Context, profile HarnessConfig, cwd string, request 
 	}
 	defer func() { err = errors.Join(err, adapter.Close()) }()
 	if _, _, err := adapter.Open(ctx, request.NativeSessionID); err != nil {
+		var startup *acpStartupError
+		if errors.As(err, &startup) && errors.Is(err, context.DeadlineExceeded) {
+			return result, &acpStartupError{phase: startup.phase, cause: context.DeadlineExceeded}
+		}
 		return result, errors.New("ACP native history could not be loaded")
 	}
 	mu.Lock()
@@ -351,7 +355,7 @@ func (a *ACP) configureSession(ctx context.Context, modelID string, selected map
 
 func (a *ACP) configureWithFallback(ctx context.Context, modelID string, selected map[string]string) error {
 	err := a.applySessionConfig(ctx, modelID, selected, true)
-	if modelID == "" || !modelUnavailable(err) {
+	if a.options.RequireModel || modelID == "" || !modelUnavailable(err) {
 		return err
 	}
 	return a.applyDefaultModel(ctx, modelID)
@@ -486,7 +490,7 @@ func (a *ACP) applySessionConfig(ctx context.Context, modelID string, selected m
 		actual := currentCatalogModel(a.models)
 		a.mu.Unlock()
 		if expected != "" && actual != expected {
-			err = errors.New("ACP changed the native model while applying its configuration")
+			err = a.options.unconfirmedModel("ACP changed the native model while applying its configuration")
 		}
 	}
 	if err == nil {
@@ -605,7 +609,7 @@ func (a *ACP) setModel(ctx context.Context, modelID string, reselect bool) error
 		return unavailableModel("selected model was not advertised by this ACP session")
 	}
 	if configID == "" {
-		return errors.New("ACP does not support public model selection in this session")
+		return a.options.unconfirmedModel("ACP does not support public model selection in this session")
 	}
 	response, err := a.wire.Call(ctx, "session/set_config_option", map[string]any{"sessionId": id, "configId": configID, "value": modelID})
 	if err != nil {
@@ -622,7 +626,7 @@ func (a *ACP) setModel(ctx context.Context, modelID string, reselect bool) error
 			return nil
 		}
 	}
-	return errors.New("ACP did not confirm the selected model in its configuration response")
+	return a.options.unconfirmedModel("ACP did not confirm the selected model in its configuration response")
 }
 
 func (a *ACP) StartMessage(ctx context.Context, text, modelID string, skillIDs []string) (<-chan error, error) {

@@ -50,6 +50,7 @@ type diskState struct {
 	ControllerURL      string                       `json:"controllerUrl"`
 	MachineID          string                       `json:"machineId"`
 	NodeToken          string                       `json:"nodeToken"`
+	ConfirmedInstance  string                       `json:"confirmedInstance,omitempty"`
 	Commands           map[string]CommandRecord     `json:"commands"`
 	Outbox             []Outgoing                   `json:"outbox"`
 	ActiveSessions     map[string]bool              `json:"activeSessionIds"`
@@ -168,6 +169,9 @@ func OpenStore(path, controller string) (*Store, error) {
 		}
 		if (loaded.MachineID == "") != (loaded.NodeToken == "") {
 			return nil, errors.New("node state contains partial enrollment credentials")
+		}
+		if loaded.ConfirmedInstance != "" && (loaded.MachineID == "" || !safeID.MatchString(loaded.ConfirmedInstance)) {
+			return nil, errors.New("invalid confirmed Node instance")
 		}
 		if loaded.MachineID != "" && !safeID.MatchString(loaded.MachineID) {
 			return nil, errors.New("node state has an invalid machine identity")
@@ -407,6 +411,27 @@ func (s *Store) Credentials() (string, string) {
 	defer s.mu.Unlock()
 	return s.data.MachineID, s.data.NodeToken
 }
+func (s *Store) confirmedInstance() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.ConfirmedInstance
+}
+
+func (s *Store) confirmInstance(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.ConfirmedInstance == id {
+		return nil
+	}
+	previous := s.data.ConfirmedInstance
+	s.data.ConfirmedInstance = id
+	if err := s.saveLocked(); err != nil {
+		s.data.ConfirmedInstance = previous
+		return err
+	}
+	return nil
+}
+
 func (s *Store) Enroll(id, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

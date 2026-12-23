@@ -229,21 +229,14 @@ func deliverAIBFile(ctx context.Context, source, name, format string, out io.Wri
 		return errors.New("use --name with a safe filename up to 180 bytes, without paths or control characters")
 	}
 	credentials, ok := injectedAIBCredentials()
-	if !ok || runtimeEnvValue("RUN_ID") != "" || runtimeEnvValue("SCRIPT_RUN_ID") != "" || runtimeEnvValue("RUNTIME_RELAY_KEY") == "" && !strings.HasPrefix(credentials.Token, "asess_") {
+	if !ok || !credentials.isSession() {
 		return errors.New("file deliver requires an active ForkSelf session")
 	}
 	client, err := newAIBClient(credentials)
 	if err != nil {
 		return err
 	}
-	local, err := filepath.Abs(source)
-	if err != nil {
-		return err
-	}
-	if filepath.Separator == '\\' && (len(filepath.VolumeName(local)) != 2 || strings.Contains(local[2:], ":")) {
-		return errors.New("file deliver requires a local drive path without alternate data streams")
-	}
-	content, _, err := readCheckedFile(local, "attachment", 64<<20)
+	content, err := readSessionAttachment(source, 64<<20)
 	if err != nil {
 		return err
 	}
@@ -257,6 +250,18 @@ func deliverAIBFile(ctx context.Context, source, name, format string, out io.Wri
 	}
 	_, err = fmt.Fprintf(out, "Attached to this chat: %s  %d  %s  %s\n", att.AssetID, att.Size, aibTerminalText(att.MediaType), att.Name)
 	return err
+}
+
+func readSessionAttachment(source string, limit int64) ([]byte, error) {
+	local, err := filepath.Abs(source)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Separator == '\\' && (len(filepath.VolumeName(local)) != 2 || strings.Contains(local[2:], ":")) {
+		return nil, errors.New("use a local drive path without alternate data streams")
+	}
+	content, _, err := readCheckedFile(local, "attachment", limit)
+	return content, err
 }
 
 func (client *aibClient) deliverFile(ctx context.Context, name string, content []byte, sourceEventID string) (MessageAttachment, json.RawMessage, error) {

@@ -96,6 +96,7 @@ type SessionOptions struct {
 	AutoApprove      bool
 	ResetAutoApprove bool
 	ModelID          string
+	RequireModel     bool
 	ProjectID        string
 	ConfigOptions    map[string]string
 	SuppressReplay   bool

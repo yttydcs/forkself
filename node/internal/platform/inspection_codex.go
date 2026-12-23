@@ -338,7 +338,7 @@ func (c *Codex) codexModelOptions(ctx context.Context, modelID string, selected 
 		return effectiveModel, options, dropped, nil
 	}
 	if len(models) == 0 {
-		return "", nil, nil, errors.New("Codex did not advertise model choices")
+		return "", nil, nil, c.options.unconfirmedModel("Codex did not advertise model choices")
 	}
 	return "", nil, nil, unavailableModel("selected model is not present in the native model catalog")
 }

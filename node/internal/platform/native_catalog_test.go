@@ -300,6 +300,10 @@ func TestNativeCatalogPeer(t *testing.T) {
 			}
 		case "session/set_config_option":
 			if stringValue(params, "configId") == "model" {
+				if strings.HasSuffix(mode, "acp-mismatch") {
+					data = settings()
+					break
+				}
 				if blockRestore && stringValue(params, "value") == "small" {
 					send(map[string]any{"jsonrpc": "2.0", "id": req["id"], "error": map[string]any{"code": -32000, "message": "fixture blocked restore"}})
 					continue

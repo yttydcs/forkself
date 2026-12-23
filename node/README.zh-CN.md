@@ -141,7 +141,8 @@ $env:FORKSELF_ENROLLMENT_TOKEN = [System.Net.NetworkCredential]::new('', $enroll
 ## 核心工程亮点
 
 - **断网续传与幂等命令执行**：命令在执行前先持久化落盘，防止重连重复触发 prompt；事件与结果经持久化 Outbox 至少一次投递，网络波动时本地 Agent 子进程继续运行不中断。
-- **操作系统级进程树清理**：Windows 使用 `Job Object (KILL_ON_JOB_CLOSE)` 托管子进程与 `.cmd` 派生树，Linux 使用独立进程组，节点退出时不遗留孤儿进程。
+- **重启后接续工作**　独立 Node 启动时先补交上次的事件和回执，确认上线后再接新命令。对于已开始且支持原生恢复的会话，Controller 最多发送一次接续提示。模型需要先核对现场，平台不会重放结果未知的命令。参见[在任务执行期间更新 Node](../docs/quickstart.zh-CN.md#在任务执行期间更新-node)。
+- **子进程清理**　Windows 使用 `Job Object (KILL_ON_JOB_CLOSE)` 托管子进程。Linux 在正常退出时清理进程组。请配置服务管理器在进程被强制终止时清理残留进程，再重新启动 Node。
 - **路径边界与符号链接校验**：所有会话与项目 `scopeCwd` 均解析真实规范路径并校验位于配置的 `roots` 之下，拒绝 UNC 与设备路径。
 - **个人资源与 Skills/MCP 安全同步**：参见 [RESOURCE_SYNC.md](RESOURCE_SYNC.md)，支持哈希校验、备份与显式回滚，Skills/MCP 配置同步从不改写本地 CLI 登录凭据（多机号池凭据同步仅在显式启用账号托管时生效）。
 - **OTA 自更新与签名诚实性**：`binary` 模式自更新在替换前强制校验体积、SHA-256 与最小环境 `--version` 自检；支持下载前离线 Ed25519 验签（编译期 `ReleasePublicKeyHex` 优先于 `FORKSELF_OTA_PUBLIC_KEY`，`FORKSELF_REQUIRE_SIGNED_OTA=true` 在未配有效公钥时 fail-closed），且心跳 `signedSelfUpdate` 仅在实际配置有效公钥时上报 `true`。

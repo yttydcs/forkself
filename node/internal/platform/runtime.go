@@ -32,6 +32,7 @@ type ownedSession struct {
 
 	caseID             string
 	execution          caseExecution
+	requiredModel      string
 	catalogOpenID      string
 	observationMu      sync.Mutex
 	observationHash    [32]byte
@@ -44,6 +45,7 @@ type ownedSession struct {
 	archiveVendor      string
 	allowEmptyPi       bool
 	turnHadProgress    bool
+	turnStartCommandID string
 	turnCtx            context.Context
 	turnCancel         context.CancelFunc
 	turnFinished       chan struct{}
@@ -68,6 +70,8 @@ type ownedSession struct {
 type Runtime struct {
 	updateMode          string
 	updating            bool
+	updateTrial         *nodeUpdateTrial
+	admissionMu         sync.Mutex // Orders durable command registration against the update boundary.
 	stopForUpdate       context.CancelFunc
 	quotaGeneration     map[string]string
 	observations        map[string]Event
@@ -256,6 +260,14 @@ func (r *Runtime) Run(ctx context.Context) error {
 			return err
 		}
 	}
+	// A new heartbeat transfers ownership. Publish the previous instance's
+	// final events and recovery receipts first, before polling any new work.
+	if err := r.drainOutbox(ctx); err != nil || ctx.Err() != nil {
+		return err
+	}
+	if err := r.awaitHeartbeat(ctx); err != nil || ctx.Err() != nil {
+		return err
+	}
 	// Transient transport failures never cancel owned subprocess contexts.
 	r.wg.Add(4)
 	go func() { defer r.wg.Done(); r.heartbeatLoop(ctx) }()
@@ -275,7 +287,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 			return err
 		default:
 		}
-		if r.store.outboxFull() {
+		r.mu.Lock()
+		restarting := r.updating
+		r.mu.Unlock()
+		if restarting || r.store.outboxFull() {
 			if !wait(ctx, delay) {
 				return nil
 			}
@@ -305,18 +320,39 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 }
 func (r *Runtime) heartbeatLoop(ctx context.Context) {
-	for {
-		if err := r.client.Heartbeat(ctx, r.heartbeatPayload()); err != nil && ctx.Err() == nil {
-			if permanentControllerError(err) {
-				r.fail(fmt.Errorf("controller rejected Node heartbeat; pending data is retained: %w", err))
-				return
-			}
-			slog.Warn("heartbeat failed; owned Harnesses retained", "error", err)
-		}
-		if !wait(ctx, time.Duration(r.cfg.HeartbeatIntervalMS)*time.Millisecond) {
+	for wait(ctx, time.Duration(r.cfg.HeartbeatIntervalMS)*time.Millisecond) {
+		if err := r.awaitHeartbeat(ctx); err != nil {
+			r.fail(err)
 			return
 		}
 	}
+}
+func (r *Runtime) awaitHeartbeat(ctx context.Context) error {
+	for ctx.Err() == nil {
+		err := r.client.Heartbeat(ctx, r.heartbeatPayload())
+		if err == nil {
+			if err := r.store.confirmInstance(r.instance); err != nil {
+				return fmt.Errorf("persist confirmed Node instance: %w", err)
+			}
+			if r.updateTrial != nil {
+				if err := r.updateTrial.settle(false); err != nil {
+					slog.Warn("could not confirm Node update", "error", err)
+				} else {
+					r.updateTrial = nil
+				}
+			}
+			return nil
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if permanentControllerError(err) {
+			return fmt.Errorf("controller rejected Node heartbeat; pending data is retained: %w", err)
+		}
+		slog.Warn("heartbeat failed; owned Harnesses retained", "error", err)
+		wait(ctx, time.Duration(r.cfg.HeartbeatIntervalMS)*time.Millisecond)
+	}
+	return nil
 }
 func (r *Runtime) idleSessionLoop(ctx context.Context) {
 	for wait(ctx, 30*time.Second) {
@@ -334,6 +370,10 @@ func (r *Runtime) reclaimIdleSessions(now time.Time) error {
 	r.lifecycleMu.Lock()
 	defer r.lifecycleMu.Unlock()
 	r.mu.Lock()
+	if r.updating {
+		r.mu.Unlock()
+		return nil
+	}
 	expired := make(map[string]*ownedSession)
 	for id, s := range r.sessions {
 		if s.ready && !s.busy && !s.closed && s.caps.Resume && s.nativeSessionID != "" && now.Sub(s.lastActive) >= timeout {
@@ -380,29 +420,42 @@ func (r *Runtime) hibernate(id string, s *ownedSession, allowArchiveFailure bool
 	return closeErr, errors.Join(stateErr, emitErr)
 }
 func (r *Runtime) outboxLoop(ctx context.Context) {
-	delay := 100 * time.Millisecond
 	for {
-		sent, err := r.client.FlushOne(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if permanentControllerError(err) {
-				r.fail(fmt.Errorf("controller permanently rejected durable outbox data; entries are retained. Check matching contract versions/credentials and restart after fixing: %w", err))
-				return
-			}
-			slog.Warn("durable outbox delivery deferred", "error", err)
-			delay = min(delay*2, 10*time.Second)
-		} else {
-			delay = 100 * time.Millisecond
+		if err := r.drainOutbox(ctx); err != nil {
+			r.fail(err)
+			return
 		}
-		if sent {
-			continue
-		}
-		if !wait(ctx, delay) {
+		if !wait(ctx, 100*time.Millisecond) {
 			return
 		}
 	}
+}
+
+func (r *Runtime) drainOutbox(ctx context.Context) error {
+	delay := 100 * time.Millisecond
+	for ctx.Err() == nil {
+		sent, err := r.client.FlushOne(ctx)
+		if err == nil {
+			if !sent {
+				return nil
+			}
+			delay = 100 * time.Millisecond
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if sent {
+			return fmt.Errorf("could not persist durable outbox acknowledgement: %w", err)
+		}
+		if permanentControllerError(err) {
+			return fmt.Errorf("controller permanently rejected durable outbox data; entries are retained. Check matching contract versions/credentials and restart after fixing: %w", err)
+		}
+		slog.Warn("durable outbox delivery deferred", "error", err)
+		wait(ctx, delay)
+		delay = min(delay*2, 10*time.Second)
+	}
+	return nil
 }
 func wait(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
@@ -425,7 +478,7 @@ func (r *Runtime) dispatch(c Command) error {
 	}
 	raw, _ := json.Marshal(c)
 	hash := sha256.Sum256(raw)
-	fresh, err := r.store.Begin(c, hex.EncodeToString(hash[:]))
+	fresh, err := r.beginCommand(c, hex.EncodeToString(hash[:]))
 	if err != nil {
 		return err
 	}
@@ -618,7 +671,13 @@ func (r *Runtime) sessionWorker(key string, queue chan Command) {
 					r.mu.Lock()
 					s := r.sessions[c.SessionID]
 					owned := s != nil && !s.closed
+					restarting := r.ctx.Err() != nil && (r.updating || errors.Is(err, context.Canceled))
 					r.mu.Unlock()
+					if restarting {
+						// Leave the durable command open. Startup reports the interrupted
+						// session before settling its unknown outcome.
+						return
+					}
 					r.completeCommandWithConfig(c, err, owned, confirmed)
 				}(c)
 			} else if c.Type == "open" {
@@ -1011,6 +1070,9 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	if err := validateModelID(modelID); err != nil {
 		return err
 	}
+	if c.RequireModel && modelID == "" {
+		return errors.New("requireModel needs an explicit modelId")
+	}
 	configOptions, err := decodeConfigOptions(c.Payload["configOptions"])
 	if err != nil {
 		return err
@@ -1116,6 +1178,9 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
 	s := &ownedSession{execution: execution, caseID: stringValue(c.Payload, "caseId"), sessionGrounding: grounding, archiveMode: archiveMode, catalogOpenID: c.ID, persistArchive: boolValue(c.Payload, "persistArchive"), archiveVendor: accountVendor(profile), autoApprove: boolValue(c.Payload, "autoApprove"), cancel: cancel, ctx: ctx, harnessID: profile.ID, cwd: cwd, projectID: projectID, catalogSnapshot: r.catalogSnapshot(profile)}
+	if c.RequireModel {
+		s.requiredModel = modelID
+	}
 	s.deliveryCredentials = aibCredentials{Endpoint: profile.runtimeEnv["FORKSELF_RUNTIME_ENDPOINT"], Token: profile.runtimeEnv["FORKSELF_SESSION_TOKEN"]}
 	if profile.runtimeEnv["FORKSELF_SESSION_TOKEN"] != "" {
 		s.sessionGrounding = strings.TrimSpace(delegationGuidance + "\n\n" + grounding)
@@ -1235,9 +1300,10 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		}
 		return context.Canceled
 	}
+	options := SessionOptions{AutoApprove: s.autoApprove, ResetAutoApprove: boolValue(c.Payload, "resetAutoApprove"), ModelID: modelID, RequireModel: c.RequireModel, ProjectID: projectID, ConfigOptions: configOptions, SuppressReplay: suppressReplay}
 	if err == nil {
 		if advanced, ok := adapter.(advancedAdapter); ok {
-			err = advanced.Configure(SessionOptions{AutoApprove: s.autoApprove, ResetAutoApprove: boolValue(c.Payload, "resetAutoApprove"), ModelID: modelID, ProjectID: projectID, ConfigOptions: configOptions, SuppressReplay: suppressReplay})
+			err = advanced.Configure(options)
 		} else if modelID != "" || len(configOptions) > 0 {
 			err = errors.New("Harness does not support model selection")
 		}
@@ -1247,12 +1313,13 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		var caps Capabilities
 		openCtx, openCancel := context.WithTimeout(ctx, startupTimeout)
 		native, caps, err = s.adapter.Open(openCtx, resume)
-		if err != nil && resume != "" && boolValue(c.Payload, "restoreArchive") && classifyAccountFailure(err, "", false) == nil && openCtx.Err() == nil {
+		if err != nil && resume != "" && boolValue(c.Payload, "restoreArchive") && !(c.RequireModel && modelUnavailable(err)) && classifyAccountFailure(err, "", false) == nil && openCtx.Err() == nil {
 			_ = s.adapter.Close()
 			adapter, err = newAdapter()
 			if err == nil {
 				if advanced, ok := adapter.(advancedAdapter); ok {
-					err = advanced.Configure(SessionOptions{AutoApprove: s.autoApprove, ResetAutoApprove: boolValue(c.Payload, "resetAutoApprove"), ModelID: modelID, ProjectID: projectID, ConfigOptions: configOptions, SuppressReplay: true})
+					options.SuppressReplay = true
+					err = advanced.Configure(options)
 				}
 			}
 			if err == nil {
@@ -1307,6 +1374,9 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		}
 	}
 	if err != nil {
+		if c.RequireModel && modelUnavailable(err) {
+			err = requiredModelError(modelID, err)
+		}
 		r.mu.Lock()
 		err = accountError(err, s.lastErrorEvent, false)
 		r.mu.Unlock()
@@ -1407,6 +1477,12 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		return nil, errors.New("Node is restarting for an update")
 	}
 	var promptInput PromptInput
+	// Delegation sends its first prompt through the inbox, with no modelId.
+	// Retain the required selection across unconfigured turns as well.
+	requireModel := s.requiredModel != ""
+	if requireModel && modelID == "" {
+		modelID = s.requiredModel
+	}
 	grounding := s.sessionGrounding
 	if s.busy {
 		grounding = ""
@@ -1485,6 +1561,9 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	}
 	r.mu.Unlock()
 	finish := func(err error) error {
+		r.mu.Lock()
+		s.turnStartCommandID = ""
+		r.mu.Unlock()
 		r.finishReplyFiles(turnCtx, c.SessionID, s, err)
 		r.mu.Lock()
 		attempt := s.interrupt
@@ -1514,11 +1593,16 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		} else if err == nil || interrupted {
 			s.lastErrorEvent = ""
 		}
+		if requireModel && err == nil {
+			s.requiredModel = modelID
+		}
 		s.busy = false
 		s.turnFinished = nil
 		s.turnCtx, s.turnCancel = nil, nil
 		s.lastActive = time.Now()
-		closed := s.closed || s.processExited
+		// Parent cancellation can finish the native turn before shutdown
+		// marks this adapter closed. It is not a user interrupt or an idle turn.
+		closed := s.closed || s.processExited || r.ctx != nil && r.ctx.Err() != nil
 		r.mu.Unlock()
 		if !closed && classifyAccountFailure(err, "", false) == nil {
 			// The Controller projects the turn outcome from idle before the
@@ -1543,9 +1627,6 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 			return nil, finish(err)
 		}
 	}
-	if err := r.emit(c.SessionID, "status", "", map[string]any{"status": "running"}); err != nil {
-		return nil, finish(err)
-	}
 	var future <-chan error
 	if advanced, ok := s.adapter.(promptInputAdapter); ok {
 		future, err = advanced.StartInput(s.ctx, promptInput)
@@ -1566,15 +1647,29 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 	} else {
 		future, err = s.adapter.StartPrompt(s.ctx, promptInput.Text)
 	}
-	consumeGrounding := func() {
-		if grounding != "" {
-			r.mu.Lock()
-			s.sessionGrounding = ""
-			r.mu.Unlock()
+	accepted := false
+	acceptPrompt := func() error {
+		// A crash before native acceptance must not make a prompt eligible
+		// for automatic recovery. A fallback still belongs to the same turn.
+		if accepted {
+			return nil
 		}
+		if err := r.emit(c.SessionID, "status", "", map[string]any{"status": "running"}); err != nil {
+			return err
+		}
+		accepted = true
+		r.mu.Lock()
+		s.turnStartCommandID = c.ID
+		if grounding != "" {
+			s.sessionGrounding = ""
+		}
+		r.mu.Unlock()
+		return nil
 	}
 	if err == nil {
-		consumeGrounding()
+		if err := acceptPrompt(); err != nil {
+			return nil, finish(err)
+		}
 	}
 	recordFallback := func() bool {
 		if r.reportModelFallback(c.SessionID, s, confirmed) {
@@ -1601,7 +1696,9 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		fallbackUsed = true
 		next, err := adapter.retryDefaultInput(turnCtx, promptInput)
 		if err == nil {
-			consumeGrounding()
+			if err := acceptPrompt(); err != nil {
+				return nil, err
+			}
 			recordFallback()
 		}
 		return next, err
@@ -1619,6 +1716,10 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 			err = <-future
 		}
 		if modelUnavailable(err) {
+			if requireModel {
+				done <- finish(r.retireUnknownConfiguration(c.SessionID, s, requiredModelError(modelID, err)))
+				return
+			}
 			var again <-chan error
 			again, err = retry(err)
 			if err == nil && again != nil {

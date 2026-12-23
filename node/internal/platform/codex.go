@@ -103,7 +103,7 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	requestedModel := c.options.ModelID
 	permissionMode := c.options.ConfigOptions[codexPermissionMode]
 	effective, choices, dropped, err := c.turnConfig(ctx, requestedModel, c.options.ConfigOptions)
-	fallback := requestedModel != "" && modelUnavailable(err)
+	fallback := !c.options.RequireModel && requestedModel != "" && modelUnavailable(err)
 	if err != nil && !fallback {
 		return fail(err)
 	}
@@ -145,7 +145,7 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	}
 	applyEffort()
 	result, err := w.Call(ctx, method, params)
-	if err != nil && !fallback && modelUnavailable(err) {
+	if err != nil && !c.options.RequireModel && !fallback && modelUnavailable(err) {
 		if requestedModel == "" {
 			models, listErr := readCodexModels(ctx, w)
 			if listErr != nil {
@@ -167,6 +167,9 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 		return fail(err)
 	}
 	thread := objectValue(result, "thread")
+	if c.options.RequireModel && stringValue(result, "model") != requestedModel {
+		return fail(unavailableModel("Codex did not confirm the requested model"))
+	}
 	if fallback || len(dropped) > 0 {
 		actualModel := stringValue(result, "model")
 		if actualModel == "" || (c.options.ModelID != "" && actualModel != c.options.ModelID) || (effective != "" && !fallback && actualModel != effective) {
@@ -263,7 +266,7 @@ func (c *Codex) StartConfiguredMessage(ctx context.Context, text, modelID string
 	return c.StartInput(ctx, PromptInput{Text: text, ModelID: modelID, SkillIDs: skillIDs, ConfigOptions: selected})
 }
 func (c *Codex) StartInput(ctx context.Context, prompt PromptInput) (<-chan error, error) {
-	return c.startInput(ctx, prompt, true, nil)
+	return c.startInput(ctx, prompt, !c.options.RequireModel, nil)
 }
 
 func (c *Codex) retryDefaultInput(ctx context.Context, prompt PromptInput) (<-chan error, error) {
@@ -427,6 +430,10 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 		return nil, errors.New("Codex did not return the active turn ID")
 	}
 	actual := codexEffectiveConfig(effective, permissionMode, result)
+	if c.options.RequireModel && modelID != "" && actual.ModelID != modelID {
+		cleanup()
+		return nil, unavailableModel("Codex reported a different model for this turn")
+	}
 	if confirmation != nil {
 		*confirmation = actual
 	}

@@ -27,7 +27,7 @@ func startupPeer(t *testing.T, mode string) HarnessConfig {
 
 func TestHarnessStartupPeer(t *testing.T) {
 	mode := os.Args[len(os.Args)-1]
-	if mode != "startup-peer-slow" && mode != "startup-peer-catalog" {
+	if mode != "startup-peer-slow" && mode != "startup-peer-catalog" && mode != "startup-peer-replay" && mode != "startup-peer-stalled" {
 		return
 	}
 	marker, err := os.OpenFile(".startup-peer-launched", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
@@ -54,6 +54,23 @@ func TestHarnessStartupPeer(t *testing.T) {
 			result = map[string]any{"sessionId": "startup-native", "configOptions": []any{map[string]any{"id": "model", "category": "model", "type": "select", "currentValue": "peer-small", "options": []any{map[string]any{"name": "Small", "value": "peer-small"}}}}, "availableCommands": []any{map[string]any{"name": "review", "description": "Explicit test command"}}}
 		case "session/list":
 			result = map[string]any{"sessions": []any{}}
+			if mode == "startup-peer-replay" {
+				result["sessions"] = []any{map[string]any{"sessionId": "private-native-id", "cwd": stringValue(objectValue(request, "params"), "cwd")}}
+			}
+		case "session/load":
+			if mode == "startup-peer-replay" {
+				_, _ = os.Stderr.WriteString("private-native-diagnostic")
+				for _, id := range []string{"private-native-id", "unrelated-id", "private-native-id"} {
+					_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+						"sessionId": id, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "private-text"}},
+					}})
+				}
+				_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": "permission", "method": "session/request_permission", "params": map[string]any{
+					"sessionId": "private-native-id", "options": []any{map[string]any{"optionId": "deny", "name": "Deny", "kind": "reject_once"}},
+				}})
+			}
+			// Withhold the load response until the caller closes the pipe.
+			continue
 		default:
 			os.Exit(4)
 		}
@@ -129,6 +146,46 @@ func TestACPSlowStartupUsesOnlyItsConfiguredBudgetAndHonorsCaller(t *testing.T) 
 				}
 			} else if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("startup deadline lost: %v", err)
+			} else if !strings.Contains(err.Error(), "initialize=") || strings.Contains(err.Error(), "login") {
+				t.Fatalf("unexpected initialization diagnostic: %v", err)
+			}
+		})
+	}
+}
+
+func TestACPLoadTimeoutDiagnostics(t *testing.T) {
+	for _, replay := range []bool{false, true} {
+		mode, counts := "startup-peer-stalled", "updates=0, permissions=0"
+		if replay {
+			mode, counts = "startup-peer-replay", "updates=2, permissions=1"
+		}
+		t.Run(mode, func(t *testing.T) {
+			profile := startupPeer(t, mode)
+			profile.StartupTimeoutSeconds = 1
+			cwd := t.TempDir()
+			var err error
+			if replay {
+				_, err = inspectACP(t.Context(), profile, cwd, InspectionRequest{Kind: "native_session", NativeSessionID: "private-native-id", Limit: 10})
+			} else {
+				adapter, openErr := NewACP(profile, cwd, newNativeSink().emit)
+				if openErr != nil {
+					t.Fatal(openErr)
+				}
+				defer adapter.Close()
+				_, _, err = adapter.Open(t.Context(), "private-native-id")
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected load deadline, got %v", err)
+			}
+			for _, part := range []string{"ACP session/load failed", "startup=", "initialize=", "load=", counts, "context deadline exceeded"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Fatalf("missing %q in %v", part, err)
+				}
+			}
+			for _, secret := range []string{cwd, "private-", "login"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("unexpected detail in %v", err)
+				}
 			}
 		})
 	}

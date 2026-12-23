@@ -55,16 +55,9 @@ func run() error {
 	if configPath == "" || statePath == "" {
 		return fmt.Errorf("set FORKSELF_NODE_CONFIG and FORKSELF_NODE_STATE to separate local JSON configuration/private state paths")
 	}
-	cfg, err := platform.LoadConfig(configPath)
-	if err != nil {
-		return err
-	}
 	platform.BuildVersion, platform.BuildChannel = buildVersion, buildChannel
 	platform.BuildCommit, platform.BuildTime = buildCommit, buildTime
-	if err := platform.CleanNodeUpdateBackup(); err != nil {
-		slog.Warn("clean previous Node executable", "error", err)
-	}
-	node, err := platform.NewRuntime(cfg, statePath)
+	node, err := platform.NewServiceRuntime(configPath, statePath)
 	if err != nil {
 		return err
 	}

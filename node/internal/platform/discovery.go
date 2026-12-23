@@ -25,6 +25,11 @@ func resolveExecutable(command string, automatic bool) (string, error) {
 			return filepath.Abs(path)
 		}
 	}
+	if strings.EqualFold(command, "codex") || strings.EqualFold(command, "codex.exe") {
+		if path, lookupErr := packagedCodex(); !errors.Is(lookupErr, exec.ErrNotFound) {
+			return path, lookupErr
+		}
+	}
 	return "", err
 }
 

@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -10,6 +11,17 @@ import (
 )
 
 var errModelUnavailable = errors.New("model unavailable")
+
+func requiredModelError(id string, cause error) error {
+	return fmt.Errorf("委派指定的模型 %q 不可用，未切换至其他模型。请核对目标设备的模型 ID 或账号权限。%w", id, cause)
+}
+
+func (o SessionOptions) unconfirmedModel(message string) error {
+	if o.RequireModel {
+		return unavailableModel(message)
+	}
+	return errors.New(message)
+}
 
 func unavailableModel(message string) error {
 	return &modelUnavailableError{message}

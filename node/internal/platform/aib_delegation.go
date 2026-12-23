@@ -51,7 +51,7 @@ func runAIBSessionM2(ctx context.Context, action string, args []string, in io.Re
 	switch action {
 	case "targets":
 		f.Func("machine", "filter by machine ID or unique name", aibMachineSelector(&machine))
-		f.StringVar(&inspect, "inspect", "", "filter to machines with this available Harness")
+		f.StringVar(&inspect, "inspect", "", "show matching machines and cached models for this Harness")
 	case "start":
 		f.StringVar(&harness, "harness", "", "required Harness ID")
 		f.StringVar(&prompt, "prompt", "", "initial prompt (choose prompt or prompt-file)")

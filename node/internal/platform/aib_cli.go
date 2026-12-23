@@ -20,6 +20,17 @@ import (
 	"unicode/utf8"
 )
 
+const aibAutomationGuidance = `      Use only the injected Session credential, never a PAT. Request one capability at a time.
+      automation_config (default) enables route discovery and previews. Preview the exact route before requesting it. Never default to the whole channel.
+      messages.inspect reads scoped channels, sources and delivery diagnostics. It cannot send messages.
+      messages.reply allows replying to an event received here. messages.send allows direct sends. messages.route allows direct route creation.
+      platform.inspect enables discover --system after a site administrator grants access.
+      platform.settings changes system settings. platform.devices manages Node releases and updates.
+      platform.admin grants all listed capabilities, including delegation to other sessions and residents owned by this administrator.
+      Requesting or receiving access does not publish a route. If status=pending, read hint and end this turn.
+      The user's decision returns to this session. Do not poll or repeat the request.
+`
+
 const aibHelp = `forkself — ForkSelf project runtime
 Usage:
   forkself status [--format compact|json]
@@ -91,7 +102,17 @@ Usage:
   Manage and submit read the current version automatically. Task submit generates a
   request key and retries a lost response once without changing the task version.
   forkself automation discover [--project ID | --personal | --system] [--kind KIND] [--cursor CURSOR] [--limit N]
-  forkself automation validate|dry-run|apply --file JSON_OR_STDIN
+      With permission, use --kind channels|event_sources|residents|message_routes to identify route resources.
+  forkself automation permissions
+  forkself automation request-access [--capability NAME] [--duration hour|always] [--reason TEXT]
+  forkself automation grants
+  forkself automation grant --session ID|--resident ID --capability NAME --duration hour|always
+  forkself automation revoke --session ID|--resident ID --capability NAME
+  forkself automation settings|releases
+  forkself automation settings-update|update-batch|release-sync --file JSON_OR_STDIN
+  forkself automation route-preview --source ID --resident ID [--chat-id oc_...]
+  forkself automation route-request --source ID --resident ID [--chat-id oc_...] [--reason TEXT]
+` + aibAutomationGuidance + `  forkself automation validate|dry-run|apply --file JSON_OR_STDIN
   forkself automation rollback --target-version N --expected-version M [--project ID | --personal | --system]
   forkself skill list
   forkself skill pull SLUG_OR_ID [--dest DIR]
@@ -137,10 +158,14 @@ Usage:
   forkself event route --key KEY --title TEXT --summary TEXT [--severity warning|error|critical] [--details-file PATH]
   forkself event read EVENT_ID
   forkself event subscribe SOURCE_ID --target-kind KIND --target ID [--config-file PATH]
-  forkself event deliveries [--source ID] [--event ID] [--subscription ID]
+  forkself event deliveries [--source ID] [--event ID] [--subscription ID] [--replyable]
   forkself event replay DELIVERY_ID
   forkself message channels [--project ID | --personal]
+  forkself message capabilities [--event EVENT_ID]
+  forkself message reply [--event EVENT_ID] (--text TEXT | --markdown TEXT | --image PATH | --file PATH | --content JSON_OR_STDIN | --native JSON_OR_STDIN --provider PROVIDER)
+      Use - for JSON on stdin. The verified inbound event selects the conversation. An explicit reply replaces the automatic final answer.
   forkself message send CHANNEL_ID --text TEXT [--title SUBJECT] [--to RECIPIENT] [--payload-file PATH]
+  forkself message send CHANNEL_ID --reply-to-event EVENT_ID --text TEXT
   forkself device list
   forkself device query ID [--kind namespaces|workloads|pods|services|nodes] [--namespace NS] [--limit N] [--path /api/...]
   forkself device logs ID [--namespace NS --pod POD --container C | --path /var/log/...] [--tail 200]
@@ -244,6 +269,11 @@ func injectedAIBCredentials() (aibCredentials, bool) {
 		return aibCredentials{Endpoint: endpoint, Token: token}, true
 	}
 	return aibCredentials{}, false
+}
+
+func (c aibCredentials) isSession() bool {
+	return runtimeEnvValue("RUN_ID") == "" && runtimeEnvValue("SCRIPT_RUN_ID") == "" &&
+		(strings.HasPrefix(c.Token, "asess_") || runtimeEnvValue("RUNTIME_RELAY_KEY") != "")
 }
 
 func loadAIBCredentials() (aibCredentials, error) {

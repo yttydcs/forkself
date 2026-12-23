@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 )
 
@@ -43,6 +44,15 @@ type acpPermission struct {
 	ordered   []acpPermissionOption
 }
 type acpPermissionOption struct{ nativeOptionID, kind string }
+
+// History inspection can expose the phase timings without exposing native diagnostics.
+type acpStartupError struct {
+	phase string
+	cause error
+}
+
+func (e *acpStartupError) Error() string { return e.phase + ": " + e.cause.Error() }
+func (e *acpStartupError) Unwrap() error { return e.cause }
 
 type ACP struct {
 	historicalModel string
@@ -91,8 +101,22 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
+	started := time.Now()
 	ready := make(chan struct{})
-	w, err := StartWire(a.profile, a.cwd, func(m map[string]any) { <-ready; a.receive(m) }, func(err error) {
+	var loading atomic.Bool
+	var updates, permissions atomic.Uint64
+	w, err := StartWire(a.profile, a.cwd, func(m map[string]any) {
+		<-ready
+		if loading.Load() && stringValue(objectValue(m, "params"), "sessionId") == resume {
+			switch stringValue(m, "method") {
+			case "session/update":
+				updates.Add(1)
+			case "session/request_permission":
+				permissions.Add(1)
+			}
+		}
+		a.receive(m)
+	}, func(err error) {
 		if !a.closing.Load() && classifyAccountFailure(err, "", false) == nil {
 			_ = a.emit("error", "Harness process exited; native conversation may be resumable.", map[string]any{"reason": "harness_exited"})
 			_ = a.emit("status", "", map[string]any{"status": "interrupted", "reason": "harness_exited"})
@@ -107,10 +131,13 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 		"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false,
 		"session": map[string]any{"tokenUsage": map[string]any{}},
 	}
+	initStart := time.Now()
 	initialized, err := w.Call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": clientCaps, "clientInfo": map[string]any{"name": "forkself-node", "version": "1"}})
+	initElapsed := time.Since(initStart)
 	if err != nil {
 		_ = a.Close()
-		return "", Capabilities{}, fmt.Errorf("ACP initialization (check local CLI startup, ACP flag and login): %w", err)
+		phase := fmt.Sprintf("ACP initialization failed (startup=%dms, initialize=%dms)", initStart.Sub(started).Milliseconds(), initElapsed.Milliseconds())
+		return "", Capabilities{}, &acpStartupError{phase: phase, cause: err}
 	}
 	if version, ok := initialized["protocolVersion"].(float64); !ok || version != 1 {
 		_ = a.Close()
@@ -137,11 +164,18 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 		a.mu.Lock()
 		a.nativeID = resume
 		a.mu.Unlock()
+		loading.Store(true)
 	}
+	sessionStart := time.Now()
 	result, err := w.Call(ctx, method, params)
+	loading.Store(false)
 	if err != nil {
+		phase := fmt.Sprintf("ACP %s failed (startup=%dms, initialize=%dms, %s=%dms", method, initStart.Sub(started).Milliseconds(), initElapsed.Milliseconds(), strings.TrimPrefix(method, "session/"), time.Since(sessionStart).Milliseconds())
+		if resume != "" {
+			phase += fmt.Sprintf(", updates=%d, permissions=%d", updates.Load(), permissions.Load())
+		}
 		_ = a.Close()
-		return "", caps, fmt.Errorf("ACP %s failed; check native login and session availability: %w", method, err)
+		return "", caps, &acpStartupError{phase: phase + ")", cause: err}
 	}
 	if resume == "" {
 		a.mu.Lock()

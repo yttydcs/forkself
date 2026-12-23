@@ -109,6 +109,13 @@ func (c *Client) requestJSON(ctx context.Context, method, path, token string, da
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+token)
+	// Enrollment and heartbeats establish the instance. Legacy stores without
+	// an instance still replay against the Controller's last known identity.
+	if strings.HasPrefix(path, "/machines/") && path != "/machines/enroll" && !strings.HasSuffix(path, "/heartbeat") {
+		if instance := c.store.confirmedInstance(); instance != "" {
+			r.Header.Set("X-AIBuilder-Node-Instance", instance)
+		}
+	}
 	resp, err := c.http.Do(r)
 	if err != nil {
 		return errors.New("controller connection failed; local Harnesses remain owned and running")

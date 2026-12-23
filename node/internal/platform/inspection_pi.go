@@ -317,7 +317,7 @@ func (p *Pi) configureSession(ctx context.Context, modelID string, selected map[
 
 func (p *Pi) configureWithFallback(ctx context.Context, modelID string, selected map[string]string) error {
 	err := p.applySessionConfig(ctx, modelID, selected, true)
-	if modelID == "" || !modelUnavailable(err) {
+	if p.options.RequireModel || modelID == "" || !modelUnavailable(err) {
 		return err
 	}
 	return p.applyDefaultModel(ctx, modelID)
@@ -516,7 +516,7 @@ func (p *Pi) selectModel(ctx context.Context, modelID string) error {
 	params, ok := native[modelID]
 	if !ok {
 		if len(native) == 0 {
-			return errors.New("Pi did not advertise model choices")
+			return p.options.unconfirmedModel("Pi did not advertise model choices")
 		}
 		return unavailableModel("selected model was not advertised by Pi")
 	}
@@ -525,7 +525,7 @@ func (p *Pi) selectModel(ctx context.Context, modelID string) error {
 		return err
 	}
 	if stringValue(selected, "provider") != stringValue(params, "provider") || stringValue(selected, "id") != stringValue(params, "modelId") {
-		return errors.New("Pi did not confirm the selected model")
+		return p.options.unconfirmedModel("Pi did not confirm the selected model")
 	}
 	return nil
 }
@@ -540,6 +540,17 @@ func (p *Pi) StartInput(ctx context.Context, input PromptInput) (<-chan error, e
 	modelID, skillIDs, selected := input.ModelID, input.SkillIDs, input.ConfigOptions
 	if len(skillIDs) != 0 {
 		return nil, errors.New("Pi skills use native /skill:name text commands, not Codex skill references")
+	}
+	// Re-selecting an active Pi model can reset the effort chosen at open.
+	if p.options.RequireModel && modelID != "" && len(selected) == 0 {
+		state, err := p.call(ctx, "get_state", nil)
+		if err != nil {
+			return nil, err
+		}
+		model := objectValue(state, "model")
+		if stringValue(model, "provider")+"/"+stringValue(model, "id") == modelID {
+			modelID = ""
+		}
 	}
 	if err := p.configureWithFallback(ctx, modelID, selected); err != nil {
 		return nil, err
