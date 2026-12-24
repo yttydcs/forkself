@@ -1,9 +1,22 @@
-import type { Harness, InvitationRole, Machine, MessageReference, ProjectRole, RepoManifest, Token, WorkspaceProbeDetail, WorkspaceProbeEntry } from './types'
+import type { ComposerAttachmentItem, Harness, InvitationRole, Machine, MessageAttachment, MessageReference, ProjectRole, RepoManifest, Token, WorkspaceProbeDetail, WorkspaceProbeEntry } from './types'
+import { deliveredPreview } from './attachment-preview'
 import { validCloudSkillSlug, type CloudSkillSummary } from './cloud-skill-contract'
 import type { DeviceType } from './device-resource-contract'
 
 export const MAX_ATTACHMENTS = 8
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+export function restoreComposerAttachment(file: MessageAttachment, localId: string, projectId: string | undefined, previewUrl: string): ComposerAttachmentItem {
+  return {
+    localId, projectId, assetId: file.assetId,
+    name: file.name || '附件',
+    mediaType: file.mediaType || 'application/octet-stream',
+    size: file.size ?? 0,
+    previewable: file.previewable,
+    status: 'ready',
+    previewUrl: deliveredPreview(file) === 'image' ? previewUrl : undefined,
+  }
+}
 
 export const roleLabels: Record<ProjectRole, string> = {
   owner: '创建者',

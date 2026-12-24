@@ -229,7 +229,7 @@ function ModelCanvas({ src, mime, alt, review }: Props) {
     {scene && <PreviewNavigator label="模型工具" percent={Math.round(view.zoom * 100) + '%'}
       min={view.zoom <= .25} max={view.zoom >= 8} original={view.zoom === 1}
       compact={size.width < 295 || size.height < 310}
-      onOriginal={fit} fit={{ active: view.zoom === 1, apply: fit }}
+      onOriginal={fit}
       onRotate={() => setView(prev => orbit(prev, Math.PI / 2, 0))}
       onReset={() => setView(home)}
       onZoom={direction => setView(prev => zoomBy(prev, direction > 0 ? 1.25 : .8))}

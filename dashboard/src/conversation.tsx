@@ -12,7 +12,7 @@ import { boardCaseStatusLabels, type BoardCase } from './case-board-contract'
 import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
-import { buildSkillHighlightIndex, canCreateProjectSession, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
+import { buildSkillHighlightIndex, canCreateProjectSession, isDirectoryWithinRoots, MAX_ATTACHMENTS, restoreComposerAttachment, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import { catalogAutoRefreshSignal } from './catalog-status'
 import type { EnsureCatalogFn, EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { GitDiffModal } from './git-diff-modal'
@@ -21,8 +21,9 @@ import { WorkspaceDetailModal } from './workspace-detail-modal'
 export { WorkspaceDetailModal } from './workspace-detail-modal'
 import type { ComposerReferenceOption } from './composer-helpers'
 import { UserAvatar, isSafeAvatarUrl } from './user-avatar'
-import { sessionAttachmentUrl } from './api'
+import { platformAssetUrl, sessionAttachmentUrl } from './api'
 import type { PlatformApi } from './api'
+import type { ComposerReview, ReviewCitation } from './review-citation'
 import type { MemoryItemDetail, MemoryScopeInfo } from './memory-contract'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
@@ -44,7 +45,7 @@ import { Button, DiscardConfirmDialog, Modal, Notice, PresenceDot, Status, statu
 import { canAutoResumeSession, isBusySession, isCapacityBlockingSession, latestErrorSequence, sessionArchiveAction, terminalStatuses } from './session-state'
 import { diagnosticCopyText, eventDiagnostic, presentDiagnostic } from './diagnostics'
 import type { Diagnostic } from './diagnostics'
-import { Composer } from './composer'
+import { Composer, type ComposerAttachmentDraft } from './composer'
 import { HarnessIcon } from './harness-icon'
 import { harnessLabel } from './harness-label'
 import { DeviceIcon } from './device-icon'
@@ -272,6 +273,7 @@ type QueuedFollowup = {
   id: string
   envelopeId?: string
   text: string
+  attachments?: MessageAttachment[]
   scheduledOnly?: boolean
   submittedAtRevision?: number
 }
@@ -285,9 +287,10 @@ function steerNotice(mode: SteerMode) {
 
 function mergeInbox(items: SessionInboxItem[], current: QueuedFollowup[], revision: number) {
   const ids = new Set(items.map(item => item.id))
+  const knownFiles = new Map(current.map(item => [item.id, item.attachments]))
   return [
-    ...items.map(({ id, text, source, kind, scheduledOnly }) => ({
-      id, envelopeId: id, text,
+    ...items.map(({ id, text, source, kind, scheduledOnly, attachments }) => ({
+      id, envelopeId: id, text, attachments: attachments ?? knownFiles.get(id),
       scheduledOnly: scheduledOnly === true || source === 'work_case' || kind === 'project_request'
         || (kind === 'message' && (source === 'resident' || source === 'timer')),
     })),
@@ -296,10 +299,12 @@ function mergeInbox(items: SessionInboxItem[], current: QueuedFollowup[], revisi
   ]
 }
 
-function QueueDock({ items, disabled, nativeSteer, onMove, onSteer, onCancel }: {
+function QueueDock({ items, disabled, nativeSteer, onMove, onSteer, onCancel, resolveUrl, onPreview }: {
   items: QueuedFollowup[]
   disabled: boolean
   nativeSteer: boolean
+  resolveUrl: (assetId: string, preview: boolean) => string
+  onPreview: (attachment: MessageAttachment) => void
   onMove?: (from: number, to: number) => void
   onSteer?: (item: QueuedFollowup) => void
   onCancel?: (item: QueuedFollowup, edit: boolean) => void
@@ -355,7 +360,22 @@ function QueueDock({ items, disabled, nativeSteer, onMove, onSteer, onCancel }: 
             onDragEnd={endDrag}
           >
             <GripVertical size={14} aria-hidden="true" />
-            <span className="composer-queue-text" title={item.text}>{item.text || '[附件]'}</span>
+            {item.attachments?.length ? (
+              <span className="composer-queue-files">
+                {item.attachments.map(file => {
+                  const preview = deliveredPreview(file)
+                  const name = file.name || '附件'
+                  return preview ? (
+                    <button type="button" key={file.assetId} title={name} aria-label={`预览排队附件 ${name}`} onClick={() => onPreview(file)}>
+                      {preview === 'image'
+                        ? <img alt="" src={resolveUrl(file.assetId, true)} loading="lazy" draggable={false} />
+                        : <FileText size={15} />}
+                    </button>
+                  ) : <FileText key={file.assetId} size={15} aria-label={name} />
+                })}
+              </span>
+            ) : null}
+            <span className="composer-queue-text" title={item.text}>{item.text || item.attachments?.map(file => file.name || '附件').join('、') || '[附件]'}</span>
             {item.envelopeId && (
               <div className="composer-queue-actions">
                 {onSteer && !item.scheduledOnly && (
@@ -367,7 +387,7 @@ function QueueDock({ items, disabled, nativeSteer, onMove, onSteer, onCancel }: 
                 )}
                 {onCancel && !item.scheduledOnly && (
                   <>
-                    <button type="button" disabled={disabled || !item.text} aria-label="返回编辑" title="返回编辑" onClick={() => onCancel(item, true)}>
+                    <button type="button" disabled={disabled || (!item.text && !item.attachments?.length)} aria-label="返回编辑" title="返回编辑" onClick={() => onCancel(item, true)}>
                       <Pencil size={13} />
                     </button>
                     <button type="button" disabled={disabled} aria-label="撤回排队消息" title="撤回排队消息" onClick={() => onCancel(item, false)}>
@@ -1785,7 +1805,7 @@ type ConversationProps = {
   startupError?: string | null
   actionError?: string | null
   onAction: (action: 'messages' | 'interrupt' | 'permissions' | 'close', payload?: object) => Promise<boolean>
-  onSendMessage?: (payload: MessageInput) => Promise<SendMessageResult | null>
+  onSendMessage?: (payload: MessageInput, entries?: readonly ReviewCitation[]) => Promise<SendMessageResult | null>
   allowSteer?: boolean
   onLoadSessionInbox?: () => Promise<SessionInboxItem[]>
   onReorderQueuedMessages?: (ids: string[]) => Promise<SessionInboxItem[]>
@@ -1815,6 +1835,7 @@ type ConversationProps = {
   onDelete?: () => void
   onReadThrough?: (sequence: number) => void
   draft?: string
+  review?: ComposerReview
   onDraftChange?: Dispatch<SetStateAction<string>>
   tokens?: readonly Token[]
   inspectLoading?: boolean
@@ -2181,6 +2202,7 @@ function ConversationInner({
   onDelete,
   onReadThrough,
   draft,
+  review,
   onDraftChange,
   tokens = noTokens,
   inspectLoading = false,
@@ -2503,7 +2525,7 @@ function ConversationInner({
     }
   }, [events, historyReady, nearBottom, eventError, onReadThrough])
 
-  async function send(inputPayload: MessageInput): Promise<boolean> {
+  async function send(inputPayload: MessageInput, entries?: readonly ReviewCitation[]): Promise<boolean> {
     const submittedText = text
     const steer = allowSteer && canQueue && inputPayload.steer
     const isQueueSubmit = !steer && inputPayload.queueIfBusy && canQueue
@@ -2521,10 +2543,9 @@ function ConversationInner({
       ...(isQueueSubmit ? { queueIfBusy: true } : {}),
       ...(session.autoApprove ? { autoApprove: true } : {}),
     }
-    const queueLabelText = body.text || (body.attachments?.length ? `[附件] ${body.attachments.map((att) => att.name || '文件').join('、')}` : '')
     try {
       if (onSendMessage) {
-        const result = await onSendMessage(body)
+        const result = entries?.length ? await onSendMessage(body, entries) : await onSendMessage(body)
         if (result) {
           setText((current) => current === submittedText ? '' : current)
           if (result.mode) toast.success(steerNotice(result.mode))
@@ -2535,7 +2556,8 @@ function ConversationInner({
               {
                 id: result.envelopeId || `local-${Date.now()}-${current.length}`,
                 envelopeId: result.envelopeId,
-                text: queueLabelText,
+                text: body.text,
+                attachments: result.queuedAttachments ?? body.attachments,
                 submittedAtRevision,
               },
             ])
@@ -2548,7 +2570,7 @@ function ConversationInner({
         if (isQueueSubmit) {
           setQueuedItems((current) => [
             ...current,
-            { id: `local-${Date.now()}-${current.length}`, text: queueLabelText },
+            { id: `local-${Date.now()}-${current.length}`, text: body.text, attachments: body.attachments },
           ])
         }
         return true
@@ -2573,9 +2595,20 @@ function ConversationInner({
     }
   }
 
-  function actOnQueued(item: QueuedFollowup, action: 'steer' | 'edit' | 'cancel') {
+  function actOnQueued(item: QueuedFollowup, action: 'steer' | 'edit' | 'cancel', draft: ComposerAttachmentDraft) {
     const id = item.envelopeId
     if (!id) return
+    const restored = action === 'edit' ? item.attachments?.map(file => restoreComposerAttachment(
+      file, `queue-${id}-${file.assetId}`, session.projectId || undefined, resolvePlatformAssetUrl(file.assetId, true),
+    )) : undefined
+    const appendFiles = (current: ComposerAttachmentItem[]) => [
+      ...current,
+      ...(restored ?? []).filter(file => !current.some(existing => existing.assetId === file.assetId)),
+    ]
+    if (restored?.length && appendFiles(draft.items).length > MAX_ATTACHMENTS) {
+      toast.error(`合并后将超过 ${MAX_ATTACHMENTS} 个附件，请先移除草稿中的部分附件。排队消息已保留。`)
+      return
+    }
     void updateQueue(async () => {
       if (action === 'steer') {
         if (!onSteerQueuedMessage) return
@@ -2584,7 +2617,8 @@ function ConversationInner({
       } else if (!await onCancelQueuedMessage?.(id)) return
       setQueuedItems(current => current.filter(entry => entry.id !== id))
       if (action === 'edit') {
-        setText(current => current ? `${current}\n\n${item.text}` : item.text)
+        if (item.text) setText(current => current ? `${current}\n\n${item.text}` : item.text)
+        if (restored?.length) draft.update(appendFiles)
         requestAnimationFrame(() => {
           const input = document.getElementById(messageInputId) as HTMLTextAreaElement | null
           input?.focus()
@@ -2839,8 +2873,7 @@ function ConversationInner({
   }, [readOnly, handleOpenResourceItem, renderedEntries, openAttachment])
 
   const resolvePlatformAssetUrl = useCallback((assetId: string, preview: boolean) => {
-    const base = (apiOrigin ?? '').replace(/\/+$/, '')
-    return `${base}/api/v1/assets/${encodeURIComponent(assetId)}/content${preview ? '?preview=1' : ''}`
+    return platformAssetUrl(apiOrigin ?? '', assetId, preview)
   }, [apiOrigin])
 
   const resourceCardCallbacks = useMemo(() => ({
@@ -3413,22 +3446,25 @@ function ConversationInner({
             label="会话消息"
             value={text}
             onChange={(next) => setText(next)}
-            onSubmit={send}
+            review={review}
+            onSubmit={payload => send(payload, review?.entries)}
             placeholder={placeholder}
             disabled={ownerRequired || readOnly || (!online && !canDraftOffline) || !session.capabilities.prompt || showRecovery || session.status === 'closing'}
             canSend={canSend}
             canQueue={canQueue}
             steerMode={allowSteer ? (session.capabilities.steer ? 'steer' : 'interrupt_and_send') : undefined}
-            queueDock={!readOnly && queuedItems.length > 0 && (
+            queueDock={!readOnly && queuedItems.length > 0 ? draft => (
               <QueueDock
                 items={queuedItems}
+                resolveUrl={resolvePlatformAssetUrl}
+                onPreview={file => setPreviewAttachment({ ...file, platformAsset: true })}
                 disabled={Boolean(accountHeld) || queuePending || !online || effectiveBusy}
                 nativeSteer={session.capabilities.steer}
                 onMove={onReorderQueuedMessages && queuedItems.every(item => item.envelopeId) ? reorderQueued : undefined}
-                onSteer={onSteerQueuedMessage && (item => actOnQueued(item, 'steer'))}
-                onCancel={onCancelQueuedMessage && ((item, edit) => actOnQueued(item, edit ? 'edit' : 'cancel'))}
+                onSteer={onSteerQueuedMessage && (item => actOnQueued(item, 'steer', draft))}
+                onCancel={onCancelQueuedMessage && ((item, edit) => actOnQueued(item, edit ? 'edit' : 'cancel', draft))}
               />
-            )}
+            ) : undefined}
             active={showInterrupt}
             canInterrupt={canInterrupt}
             onInterrupt={() => void onAction('interrupt')}

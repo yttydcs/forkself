@@ -51,7 +51,7 @@ function keepMounted(tab: WorkspaceTab, ctx: WorkspacePaneContextProps): boolean
     }
     if (resource.kind === 'session') {
       const sid = resource.sessionId
-      return Boolean(shared.busyBySession[sid] || shared.sessionDrafts[sid] || shared.sessionAttachments[sid]?.length)
+      return Boolean(shared.busyBySession[sid] || shared.sessionDrafts[sid] || shared.reviewDrafts?.[sid]?.length || shared.sessionAttachments[sid]?.length)
     }
     if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') {
       return ctx.remote.sessions.some(s => s.id === resource.sessionId && !['closed', 'lost', 'failed'].includes(s.status))

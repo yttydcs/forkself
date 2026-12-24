@@ -357,7 +357,7 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
           onPan={offset => setView(prev => bounded({ ...prev, ...offset }))} />}
         min={scale <= minZoom} max={scale >= maxZoom} original={view.zoom === 1}
         onZoom={direction => setView(prev => step(prev, direction))} onOriginal={originalSize}
-        fit={{ active: isFit, apply: reset }} onRotate={rotate}
+        onRotate={rotate}
         onReset={() => setView(prev => ({ ...prev, ...fit, rotation: 0 }))} />
     </div>
   )

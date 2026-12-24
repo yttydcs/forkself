@@ -111,6 +111,7 @@
   flex: none;
 }
 .review-bar-popover-head strong { flex: 1; font-weight: 600 }
+.review-bar .review-bar-reference-all { font-size: var(--text-sm); color: var(--review-ink) }
 .review-bar-popover.is-single { width: min(304px, 100%) }
 .review-bar-popover.is-single .review-bar-popover-head {
   position: absolute;
@@ -300,6 +301,8 @@
   .review-bar-author { width: 45px }
 }
 @container review-bar (width < 275px) {
+  .review-bar-popover-head:has(.review-bar-reference-all) strong { display: none }
+  .review-bar .review-bar-reference-all { margin-right: auto; padding-inline: 0 }
   .review-bar-author { width: 40px; padding-inline: 4px }
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -583,9 +583,7 @@ export function AttachmentPane({ title, children, actions, leadingAction, close 
 
 export type AttachmentPreviewProps = {
   imageReview?: ImageReviewOverlay
-  previewActions?: ReactNode
   reviewBar?: ReactNode
-  reviewing?: boolean
   hideDownload?: boolean
   previewImage?: (source: string, name: string, signal: AbortSignal) => Promise<string>
   attachment: MessageAttachment
@@ -600,7 +598,7 @@ export function AttachmentPreview(props: AttachmentPreviewProps) {
   return <AttachmentViewer key={previewUrl} {...props} previewUrl={previewUrl} />
 }
 
-function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, imageReview, previewActions, reviewBar, reviewing, hideDownload, ...pane }: AttachmentPreviewProps & { previewUrl: string }) {
+function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, imageReview, reviewBar, hideDownload, ...pane }: AttachmentPreviewProps & { previewUrl: string }) {
   const { assetId, name } = attachment
   const [broken, setBroken] = useState(false)
   const [showSource, setShowSource] = useState(false)
@@ -618,25 +616,25 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, im
   const format = useMemo(() => typeof content === 'string' ? formatPreview(preview, content) : undefined, [preview, content])
   const meta = formatMeta(attachment, true)
   const toggleFormat = format && !format.notice && (
-    <Button variant="quiet" size="sm" aria-label={showSource ? '查看排版' : '查看原文'}
+    <Button variant="quiet" size="sm" className="icon-button" aria-label={showSource ? '查看排版' : '查看原文'}
       title={showSource ? '查看排版' : '查看原文'} onClick={() => setShowSource(value => !value)}>
-      {reviewing ? (showSource ? <Eye size={14} /> : <FileCode size={14} />) : showSource ? '查看排版' : '查看原文'}
+      {showSource ? <Eye size={14} /> : <FileCode size={14} />}
     </Button>
   )
   const download = !hideDownload && <a
-    className={`button button-sm attachment-preview-download ${reviewing ? 'button-quiet icon-button' : 'button-default'}`}
+    className="button button-sm button-quiet icon-button attachment-preview-download"
     aria-label={image ? '下载原图' : '下载文件'}
     title={image ? '下载原图' : '下载文件'}
     href={resolveUrl(assetId, false)}
     download={name || assetId}
   >
     <Download size={14} aria-hidden="true" />
-    {!reviewing && <span>下载</span>}
   </a>
 
   return (
     <AttachmentPane title={title} {...pane} actions={<>
-      {reviewing && (toggleFormat || download) && <div className="attachment-review-tools">{toggleFormat}{download}</div>}
+      {!reviewBar && meta && <span className="attachment-preview-meta">{meta}</span>}
+      {(toggleFormat || download) && <div className="attachment-preview-tools">{toggleFormat}{download}</div>}
       {pane.actions}
     </>}>
       <div className={`attachment-preview-stage${isDocument ? ' is-document' : image || preview === 'model' ? ' is-spatial' : ''}`}>
@@ -662,14 +660,6 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, im
         )}
       </div>
       {reviewBar}
-      {!reviewing && <div className="attachment-preview-actions">
-        {meta ? <span className="attachment-preview-meta">{meta}</span> : null}
-        <div className="attachment-preview-actions-group">
-          {previewActions}
-          {toggleFormat}
-          {download}
-        </div>
-      </div>}
     </AttachmentPane>
   )
 }

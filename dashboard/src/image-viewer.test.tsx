@@ -292,6 +292,7 @@ describe('image minimap', () => {
 
   it('pans in rotated image coordinates and resets rotation, position and zoom together', () => {
     const { img } = preview(1000, 800)
+    expect(screen.queryByRole('button', { name: '适应窗口' })).toBeNull()
     fireEvent.click(tool('顺时针旋转'))
     fireEvent.click(tool('原始大小'))
     expectMapWindow(12.5, 30, 75, 40)
@@ -304,14 +305,14 @@ describe('image minimap', () => {
     fireEvent.click(tool('重置视图'))
     expect(img.style.transform).toContain('translate(0px, 0px) rotate(0deg)')
     expect(percent()).toBe('50%')
-    expect(tool('适应窗口').getAttribute('aria-pressed')).toBe('true')
+    expect(tool('查看原始大小').getAttribute('aria-pressed')).toBe('false')
     expectMapWindow(0, 0, 100, 100)
   })
 })
 
 describe('full image preview', () => {
   it('fits a large image, steps back to the exact fit, and handles rotation and resizing', () => {
-    const { img, resize } = preview()
+    const { img, viewport, resize } = preview()
     resize(480, 400)
     expect(percent()).toBe('40%')
     fireEvent.click(tool('放大'))
@@ -324,7 +325,8 @@ describe('full image preview', () => {
     fireEvent.click(tool('原始大小'))
     resize(600, 720)
     expect(percent()).toBe('100%')
-    fireEvent.click(tool('适应窗口'))
+    fireEvent.keyDown(viewport, { key: '0' })
+    expect(img.style.transform).toContain('rotate(90deg)')
     expect(percent()).toBe('60%')
   })
 
@@ -358,7 +360,7 @@ describe('full image preview', () => {
     expect(img.style.transform).toContain('translate(700px, 500px)')
     expect(fireEvent.keyDown(viewport, { key: 'ArrowRight' })).toBe(false)
     expect(img.style.transform).toContain('translate(652px, 500px)')
-    fireEvent.click(tool('适应窗口'))
+    fireEvent.click(tool('重置视图'))
     expect(img.style.transform).toContain('translate(0px, 0px)')
     expect(fireEvent.keyDown(viewport, { key: 'ArrowRight' })).toBe(true)
     fireEvent.pointerDown(viewport, { pointerId: 2, button: 0 })
@@ -375,9 +377,10 @@ describe('full image preview', () => {
     fireEvent.pointerMove(viewport, { pointerId: 1, clientX: 1400, clientY: -800 })
     fireEvent.pointerUp(viewport, { pointerId: 1 })
     expect(img.style.transform).toContain('translate(350px, -210px)')
-    expect(tool('适应窗口').getAttribute('aria-pressed')).toBe('false')
-    fireEvent.click(tool('适应窗口'))
+    expect(viewport.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(img)
     expect(img.style.transform).toContain('translate(0px, 0px)')
+    expect(viewport.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('zooms with two pointers and releases cancelled contacts', () => {
@@ -401,7 +404,7 @@ describe('full image preview', () => {
     expect(disconnect).toHaveBeenCalledOnce()
     expect(screen.queryByRole('button', { name: '图片小地图' })).toBeNull()
     expect(fireEvent.wheel(viewport, { deltaY: -100 })).toBe(true)
-    expect(tool('适应窗口').getAttribute('aria-pressed')).toBe('true')
+    expect(tool('查看原始大小').getAttribute('aria-pressed')).toBe('false')
     const image = screen.getByRole('img', { name: '另一张' })
     expect(image.style.transform).toContain('rotate(0deg)')
     fireEvent.error(image)

@@ -269,29 +269,32 @@ func (r *Repository) EnqueueMessageTx(ctx context.Context, tx pgx.Tx, previous S
 }
 
 type InboxItem struct {
-	ScheduledOnly   bool      `json:"scheduledOnly,omitempty"`
-	ID              string    `json:"id"`
-	Kind            string    `json:"kind"`
-	Text            string    `json:"text"`
-	Source          string    `json:"source"`
-	SenderName      string    `json:"senderName"`
-	SenderSessionID string    `json:"senderSessionId,omitempty"`
-	CreatedAt       time.Time `json:"createdAt"`
+	Attachments     []Attachment `json:"attachments,omitempty"`
+	ScheduledOnly   bool         `json:"scheduledOnly,omitempty"`
+	ID              string       `json:"id"`
+	Kind            string       `json:"kind"`
+	Text            string       `json:"text"`
+	Source          string       `json:"source"`
+	SenderName      string       `json:"senderName"`
+	SenderSessionID string       `json:"senderSessionId,omitempty"`
+	CreatedAt       time.Time    `json:"createdAt"`
 }
 
-func (r *Repository) InboxItemsTx(ctx context.Context, tx pgx.Tx, id string) ([]InboxItem, error) {
+func (r *Repository) InboxItemsTx(ctx context.Context, tx pgx.Tx, id, owner string) ([]InboxItem, error) {
 	rows, err := tx.Query(ctx, `SELECT id,record->>'kind',record->>'text',coalesce(record->>'source',''),
 		coalesce(record->>'senderName',''),coalesce(record->>'senderSessionId',''),(record->>'createdAt')::timestamptz,
-        record?'attributes',record?'expiresAt'
+        record?'attributes',record?'expiresAt',
+        CASE WHEN record->>'source'='web' AND record->>'kind'='message' AND record->>'senderUserId'=$2
+             THEN record#>'{message,attachments}' END
 		FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL
-		ORDER BY (record->>'resumeAfterAccountFailure' IS DISTINCT FROM 'true'),ord`, id)
+		ORDER BY (record->>'resumeAfterAccountFailure' IS DISTINCT FROM 'true'),ord`, id, owner)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (InboxItem, error) {
 		var item InboxItem
 		var attrs, expires bool
-		err := row.Scan(&item.ID, &item.Kind, &item.Text, &item.Source, &item.SenderName, &item.SenderSessionID, &item.CreatedAt, &attrs, &expires)
+		err := row.Scan(&item.ID, &item.Kind, &item.Text, &item.Source, &item.SenderName, &item.SenderSessionID, &item.CreatedAt, &attrs, &expires, &item.Attachments)
 		item.ScheduledOnly = scheduledOnly(item.Source, item.Kind, attrs, expires)
 		return item, err
 	})

@@ -29,13 +29,45 @@ func (h *Handler) inboxHTTP(w http.ResponseWriter, req *http.Request, raw []byte
 		}
 		return err
 	}
+	list := func(ctx context.Context, tx pgx.Tx) ([]sessions.InboxItem, error) {
+		items, err := repo.InboxItemsTx(ctx, tx, id, user)
+		if err != nil {
+			return nil, err
+		}
+		// Earlier API clients queued IDs without metadata. Resolve just those
+		// against the same session scope, without fetching any file contents.
+		var session sessions.Session
+		for _, item := range items {
+			for i, file := range item.Attachments {
+				if file.Name != "" && file.MediaType != "" {
+					continue
+				}
+				if session.ID == "" {
+					session, err = repo.OwnedTx(ctx, tx, user, id)
+					if err != nil {
+						return nil, err
+					}
+				}
+				resolved, err := h.resolveAttachments(ctx, user, session.ProjectID, []sessions.Attachment{file})
+				var missing *contract.Problem
+				if errors.As(err, &missing) && missing.Status == 404 {
+					continue // Keep an unavailable file's ID so the user can still remove it.
+				}
+				if err != nil {
+					return nil, err
+				}
+				item.Attachments[i] = resolved[0]
+			}
+		}
+		return items, nil
+	}
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
 		var items []sessions.InboxItem
-		err := pgutil.Transact(ctx, h.mutation.Pool, func(tx pgx.Tx) error {
+		err := pgutil.WithTransaction(ctx, h.mutation.Pool, func(ctx context.Context, tx pgx.Tx) error {
 			if err := authorize(ctx, tx); err != nil {
 				return err
 			}
-			items, err = repo.InboxItemsTx(ctx, tx, id)
+			items, err = list(ctx, tx)
 			return err
 		})
 		respond(w, 200, map[string]any{"items": items}, err)
@@ -60,7 +92,7 @@ func (h *Handler) inboxHTTP(w http.ResponseWriter, req *http.Request, raw []byte
 			if err := repo.OrderInboxTx(ctx, tx, id, in.EnvelopeIDs); err != nil {
 				return 0, nil, err
 			}
-			items, err := repo.InboxItemsTx(ctx, tx, id)
+			items, err := list(ctx, tx)
 			if err == nil {
 				h.changed(r, "session", id)
 			}
@@ -90,7 +122,7 @@ func (h *Handler) inboxHTTP(w http.ResponseWriter, req *http.Request, raw []byte
 					sender, staged = entry.SenderUserID, &in
 					return sessions.PreparedMessage{}, prefetch
 				}
-				return h.assembleMessage(ctx, current, m, entry.SenderUserID, entry.SenderName, in)
+				return h.assembleMessage(ctx, current, m, entry.SenderUserID, entry.SenderName, &in)
 			})
 		if err != nil {
 			return 0, nil, err

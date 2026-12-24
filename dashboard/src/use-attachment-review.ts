@@ -4,7 +4,7 @@ import type { ReviewData, ReviewNote, ReviewTarget } from './attachment-review-c
 import { errorMessage } from './use-platform'
 
 // An in-flight refresh must never replace a newer mutation or a revocation.
-export function useAttachmentReview(api: PlatformApi, target: ReviewTarget, active: boolean, initial?: ReviewData) {
+export function useAttachmentReview(api: PlatformApi, target: ReviewTarget, initial?: ReviewData) {
   const [data, setData] = useState(initial)
   const [error, setError] = useState('')
   const pending = useRef<AbortController | null>(null)
@@ -46,7 +46,7 @@ export function useAttachmentReview(api: PlatformApi, target: ReviewTarget, acti
 
   const disabled = !!error && !data
   useEffect(() => {
-    if (!active || disabled) return
+    if (disabled) return
     refresh()
     function ifVisible() {
       if (!document.hidden && !pending.current) refresh()
@@ -58,6 +58,6 @@ export function useAttachmentReview(api: PlatformApi, target: ReviewTarget, acti
       document.removeEventListener('visibilitychange', ifVisible)
       pending.current?.abort()
     }
-  }, [active, disabled, refresh])
+  }, [disabled, refresh])
   return { data, error, refresh, save, fail }
 }

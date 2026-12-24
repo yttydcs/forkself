@@ -1,7 +1,10 @@
 package app
 
 import (
+	"encoding/base64"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -30,6 +33,7 @@ func TestAppPostgresInboxManagement(t *testing.T) {
 		t.Helper()
 		node.request("POST", base+"/sessions/"+id+"/events", `{"events":[`+body+`]}`, token, "", 200)
 	}
+	asset := owner.account("/api/v1/assets", `{"name":"notes.txt","contentBase64":"bm90ZXM="}`, 201)["asset"].(map[string]any)["id"].(string)
 	check := func(out map[string]any, want ...string) {
 		t.Helper()
 		items, ok := out["items"].([]any)
@@ -39,7 +43,16 @@ func TestAppPostgresInboxManagement(t *testing.T) {
 		var got []string
 		for _, raw := range items {
 			item := raw.(map[string]any)
-			if len(item) != 6 || item["senderName"] == nil || item["createdAt"] == nil || item["text"] == nil || item["kind"] == nil || item["source"] == nil {
+			fields := 6
+			if item["text"] == "one" {
+				fields++
+				files := item["attachments"].([]any)
+				file := files[0].(map[string]any)
+				if len(files) != 1 || file["assetId"] != asset || file["name"] != "notes.txt" || file["size"] != float64(5) {
+					t.Fatal(item)
+				}
+			}
+			if len(item) != fields || item["senderName"] == nil || item["createdAt"] == nil || item["text"] == nil || item["kind"] == nil || item["source"] == nil {
 				t.Fatal(item)
 			}
 			got = append(got, item["id"].(string))
@@ -62,7 +75,36 @@ func TestAppPostgresInboxManagement(t *testing.T) {
 		t.Helper()
 		return owner.account(route+"/messages", fmt.Sprintf(`{"text":%q,"queueIfBusy":true}`, text), 202)["envelopeId"].(string)
 	}
-	asset := owner.account("/api/v1/assets", `{"name":"notes.txt","contentBase64":"bm90ZXM="}`, 201)["asset"].(map[string]any)["id"].(string)
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	image := owner.account("/api/v1/assets", fmt.Sprintf(`{"name":"queue.png","sessionId":%q,"contentBase64":%q}`, id, png), 201)["asset"].(map[string]any)["id"].(string)
+	for i, text := range []string{"", "edited"} {
+		env := owner.account(route+"/messages", fmt.Sprintf(`{"text":%q,"queueIfBusy":true,"attachments":[{"assetId":%q,"name":"untrusted.jpg"}]}`, text, image), 202)["envelopeId"].(string)
+		if i == 0 {
+			// Reproduce an existing, ID-only envelope from before metadata was persisted.
+			_, err := a.state.Exec(t.Context(), `UPDATE aib_cp_session_inbox SET record=jsonb_set(record,
+				'{message,attachments,0}',jsonb_build_object('assetId',$2::text)) WHERE id=$1`, env, image)
+			require(t, err)
+		}
+		_, snapshot := owner.request("GET", inbox, "", "", "", 200)
+		item := snapshot["items"].([]any)[0].(map[string]any)
+		file := item["attachments"].([]any)[0].(map[string]any)
+		if item["id"] != env || item["text"] != text || file["assetId"] != image || file["name"] != "queue.png" || file["mediaType"] != "image/png" || file["previewable"] != true {
+			t.Fatal(item)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), "GET", owner.url+"/api/v1/assets/"+image+"/content?preview=1", nil)
+		require(t, err)
+		req.AddCookie(owner.cookie)
+		res, err := http.DefaultClient.Do(req)
+		require(t, err)
+		data, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		require(t, err)
+		if res.StatusCode != 200 || base64.StdEncoding.EncodeToString(data) != png {
+			t.Fatalf("queued image preview failed (%d)", res.StatusCode)
+		}
+		owner.request("DELETE", inbox+"/"+env, "{}", "", fmt.Sprintf("ca0c141c-24af-4336-80ad-%012d", i), 200)
+		list()
+	}
 	skill := owner.account("/api/v1/cloud-skills", `{"slug":"queue-check","name":"Queue Check","files":[{"path":"SKILL.md","content":"# Check"}]}`, 201)["skill"].(map[string]any)["id"].(string)
 	first := owner.account(route+"/messages", fmt.Sprintf(`{"text":"one","queueIfBusy":true,"attachments":[{"assetId":%q}],"cloudSkillIds":[%q],"references":[{"kind":"file","id":"notes.txt"}]}`, asset, skill), 202)["envelopeId"].(string)
 	second, third := enqueue("two"), enqueue("three")

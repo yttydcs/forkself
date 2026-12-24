@@ -150,16 +150,14 @@ export function QuestionForm({ questions, context, onClose, onSubmit, inline = f
       }
     }}>
       <div className="question-inline-header">
-        <div className="question-inline-heading">
-          <h3 id={group}>{item.question}</h3>
-          {questions.length > 1 && <span className="question-progress">{step + 1} / {questions.length}</span>}
-          {item.multiple && <span className="question-progress">多选</span>}
-        </div>
         {context}
+        {questions.length > 1 && <span className="question-progress">{step + 1} / {questions.length}</span>}
+        {item.multiple && <span className="question-progress">多选</span>}
         <Button size="sm" variant="quiet" aria-label="收起问题" disabled={submitting} onClick={onClose}>
           收起
         </Button>
       </div>
+      <h3 className="question-inline-heading" id={group}>{item.question}</h3>
       {controls}
     </section>
   }

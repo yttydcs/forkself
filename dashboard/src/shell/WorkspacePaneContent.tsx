@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import type { PlatformApi } from '@/api'
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '@/composer-helpers'
+import { mergeCitations } from '@/review-citation'
 import type {
   CreateWorkspaceInput,
   Machine,
@@ -217,23 +217,13 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             onSnapshot: session.archivedAt ? undefined : file => {
               open({ kind: 'attachment', sessionId: session.id, assetId: file.assetId }, 'right')
             },
-            onDraft: session.archivedAt ? undefined : (text, file) => {
-              const { setSessionDrafts, sessionAttachmentsRef, setSessionAttachments } = sessionViewSharedProps
+            onDraft: session.archivedAt ? undefined : entries => {
               const id = session.id
-              const current = sessionAttachmentsRef.current[id] ?? []
-              if (file && !current.some(item => item.assetId === file.assetId)) {
-                if (current.length >= MAX_ATTACHMENTS) throw new Error('请先移除一个附件，为截图留出位置。')
-                if (!file.name || !file.mediaType || !file.size || file.size > MAX_ATTACHMENT_BYTES) {
-                  throw new Error('无法附加这张截图，请检查文件大小和格式。')
-                }
-                const item = {
-                  localId: 'review-' + file.assetId, projectId: session.projectId, assetId: file.assetId,
-                  name: file.name, mediaType: file.mediaType, size: file.size, status: 'ready' as const, previewable: file.previewable,
-                }
-                setSessionAttachments(prev => ({ ...prev, [id]: [...(prev[id] ?? []), item] }))
-              }
-              setSessionDrafts(prev => ({ ...prev, [id]: [prev[id], text].filter(Boolean).join('\n\n') }))
-              toast.success(file ? '标注和截图已加入会话草稿' : '标注已加入会话草稿')
+              sessionViewSharedProps.setReviewDrafts(prev => {
+                const merged = mergeCitations(prev[id] ?? [], entries)
+                return merged === prev[id] ? prev : { ...prev, [id]: merged }
+              })
+              toast.success('标注已引用到原会话，等待发送')
             },
           } : undefined}
         active={tabActive && section === 'workspace' && !accountLocked}

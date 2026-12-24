@@ -336,6 +336,19 @@ describe('Controller boundary', () => {
     await expect(api.sessionGrants()).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: '临时授权到期时间无效。' })
   })
 
+  it('requires a project and a pinned version for project script capabilities', async () => {
+    const script = { id: 'scripts.run:scr_0123456789abcdef0123456789abcdef:1', projectId: 'p1', name: '运行脚本', description: '项目脚本', platform: false }
+    const inventory = { subjects: [], capabilities: [script], grants: [] }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url.endsWith('/auth/me') ? auth : inventory)))
+    const api = new PlatformApi()
+    await api.me()
+    expect(await api.sessionGrants()).toEqual(inventory)
+    for (const change of [{ projectId: '' }, { platform: true }, { id: script.id.replace(/:1$/, ':0') }]) {
+      inventory.capabilities = [{ ...script, ...change }]
+      await expect(api.sessionGrants()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    }
+  })
+
   it('reads session presets and delegated grants without accepting a mislabelled platform capability', async () => {
     const target = { kind: 'session', id: 'session1' }
     const inventory = {

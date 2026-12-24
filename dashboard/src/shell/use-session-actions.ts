@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
-import { ApiError, ConversationStartError } from '@/api'
+import { ApiError, ConversationStartError, platformAssetUrl } from '@/api'
 import type { PlatformApi } from '@/api'
+import type { ReviewCitation } from '@/review-citation'
 import type {
   ComposerAttachmentItem,
   MessageInput,
@@ -12,7 +13,7 @@ import type {
   StartConversationInput,
   User,
 } from '@/types'
-import { canCreateProjectSession } from '@/composer-helpers'
+import { canCreateProjectSession, restoreComposerAttachment } from '@/composer-helpers'
 import { sessionArchiveAction } from '@/session-state'
 import type { NewConversationSnapshot } from '@/new-conversation'
 import { errorMessage } from '@/use-platform'
@@ -98,6 +99,7 @@ export function useSessionActions({
   const [submittingPanes, setSubmittingPanes] = useState<Record<string, boolean>>({})
   const [paneSubmitErrors, setPaneSubmitErrors] = useState<Record<string, string>>({})
   const [sessionDrafts, setSessionDrafts] = useState<Record<string, string>>({})
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewCitation[]>>({})
   const [sessionAttachments, setSessionAttachments] = useState<Record<string, ComposerAttachmentItem[]>>({})
   const [sessionModels, setSessionModels] = useState<Record<string, SessionModelChoice>>({})
   const [sessionNativeChoices, setSessionNativeChoices] = useState<
@@ -385,16 +387,9 @@ export function useSessionActions({
       const buildRecoveredAttachments = (): ComposerAttachmentItem[] => {
         if (!message.attachments?.length) return submittedAttachmentSnapshot
         const byAssetId = new Map(submittedAttachmentSnapshot.map(att => [att.assetId, att]))
-        return message.attachments.map((att, idx) => byAssetId.get(att.assetId) ?? {
-          localId: `att-recover-${Date.now()}-${idx}`,
-          projectId: input.projectId,
-          assetId: att.assetId,
-          name: att.name || '附件',
-          mediaType: att.mediaType || 'application/octet-stream',
-          size: att.size ?? 0,
-          previewable: att.previewable ?? att.mediaType?.startsWith('image/'),
-          status: 'ready' as const,
-        })
+        return message.attachments.map((att, idx) => byAssetId.get(att.assetId) ?? restoreComposerAttachment(
+          att, `att-recover-${Date.now()}-${idx}`, input.projectId, platformAssetUrl(api.origin, att.assetId, true),
+        ))
       }
       const signal = identityAbortRef.current.signal
       const isOriginPane = () =>
@@ -815,6 +810,7 @@ export function useSessionActions({
     setSubmittingPanes({})
     setPaneSubmitErrors({})
     setSessionDrafts({})
+    setReviewDrafts({})
     setSessionAttachments({})
     setSessionModels({})
     setSessionNativeChoices({})
@@ -834,6 +830,7 @@ export function useSessionActions({
     newComposeByPane, setNewComposeByPane, newComposeRef,
     submittingPanes, paneSubmitErrors,
     sessionDrafts, setSessionDrafts, sessionDraftsRef,
+    reviewDrafts, setReviewDrafts,
     sessionAttachments, setSessionAttachments, sessionAttachmentsRef,
     sessionModels, setSessionModels,
     sessionNativeChoices, setSessionNativeChoices,

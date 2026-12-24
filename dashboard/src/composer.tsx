@@ -9,6 +9,8 @@ import { describeCatalogStatus, describeModelSettingsStatus, hasModelSettingsFai
 import type { EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { WORKSPACE_DRAG_MIME } from './workspace-window-sync'
 import { ModelPicker } from './model-picker'
+import { ComposerReviewChips } from './composer-review-chips'
+import { formatReviewMessage, type ComposerReview } from './review-citation'
 import type { ModelPickerNativeOption } from './model-picker'
 import { ContextUsageIndicator } from './context-usage-indicator'
 import { HarnessIcon } from './harness-icon'
@@ -47,18 +49,24 @@ export function fitComposer(input: HTMLTextAreaElement) {
   }
 }
 
+export type ComposerAttachmentDraft = {
+  items: ComposerAttachmentItem[]
+  update: (updater: (current: ComposerAttachmentItem[]) => ComposerAttachmentItem[]) => void
+}
+
 type ComposerProps = {
   id?: string
   label?: string
   value: string
   onChange: (next: string) => void
   onSubmit: (input: MessageInput) => boolean | void | Promise<boolean | void>
+  review?: ComposerReview
   placeholder: string
   disabled?: boolean
   canSend: boolean
   canQueue?: boolean
   steerMode?: 'steer' | 'interrupt_and_send'
-  queueDock?: ReactNode
+  queueDock?: (draft: ComposerAttachmentDraft) => ReactNode
   queueLabel?: string
   active?: boolean
   canInterrupt?: boolean
@@ -226,6 +234,7 @@ export function Composer({
   value,
   onChange,
   onSubmit,
+  review,
   placeholder,
   disabled = false,
   canSend,
@@ -577,7 +586,7 @@ export function Composer({
     () => effectiveAttachments.some((item) => item.status === 'uploading'),
     [effectiveAttachments],
   )
-  const hasSubmittableContent = value.trim().length > 0 || readyAttachments.length > 0
+  const hasSubmittableContent = value.trim().length > 0 || readyAttachments.length > 0 || Boolean(review?.entries.length)
   const attachmentsReadyToSubmit = readyAttachments.length === effectiveAttachments.length
     && readyAttachments.every(item => item.projectId === attachmentProjectId)
 
@@ -857,7 +866,7 @@ export function Composer({
     }))
     const shouldSteer = queueAllowed && steer && steerMode
     const payload: MessageInput = {
-      text: value.trim(),
+      text: review ? formatReviewMessage(value.trim(), review.entries) : value.trim(),
       ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
       ...(skillIds.length ? { skillIds } : {}),
       ...(cloudSkillIds.length ? { cloudSkillIds } : {}),
@@ -978,7 +987,7 @@ export function Composer({
 
   return (
     <div className="composer-shell">
-      {queueDock}
+      {queueDock?.({ items: effectiveAttachments, update: updateAttachments })}
       <form
         ref={formRef}
         className={`composer${fileDragOver ? ' is-file-drag-over' : ''}`}
@@ -1067,6 +1076,7 @@ export function Composer({
             ) : null}
           </div>
         ) : null}
+        {review && <ComposerReviewChips {...review} disabled={disabled} />}
         <div className="composer-input-stage">
           {hasHighlights ? (
             <div ref={backdropRef} className="composer-highlight-backdrop" aria-hidden="true">

@@ -51,11 +51,13 @@ type messageInput struct {
 	QueueIfBusy   bool                  `json:"queueIfBusy"`
 }
 
-func (h *Handler) assembleMessage(ctx context.Context, session sessions.Session, m fleet.Machine, sender, name string, in messageInput) (sessions.PreparedMessage, error) {
+func (h *Handler) assembleMessage(ctx context.Context, session sessions.Session, m fleet.Machine, sender, name string, in *messageInput) (sessions.PreparedMessage, error) {
 	attachments, err := h.resolveAttachments(ctx, sender, session.ProjectID, in.Attachments)
 	if err != nil {
 		return sessions.PreparedMessage{}, err
 	}
+	// An inbox edit needs authoritative file metadata even when the sender supplied IDs only.
+	in.Attachments = attachments
 	reference, err := h.MessageReferences(ctx, session, sender, in.References)
 	if err != nil {
 		return sessions.PreparedMessage{}, err
@@ -121,7 +123,7 @@ func (h *Handler) PrepareInboxMessage(ctx context.Context, session sessions.Sess
 	if err != nil {
 		return sessions.PreparedMessage{}, err
 	}
-	return h.assembleMessage(ctx, session, m, entry.SenderUserID, entry.SenderName, in)
+	return h.assembleMessage(ctx, session, m, entry.SenderUserID, entry.SenderName, &in)
 }
 
 func validateMessage(in messageInput) error {
@@ -258,7 +260,7 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 	if err != nil {
 		return 0, nil, err
 	}
-	message, err := h.assembleMessage(ctx, session, m, user, senderName, in)
+	message, err := h.assembleMessage(ctx, session, m, user, senderName, &in)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -284,6 +286,12 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 	}
 	if updating || session.AccountFailureHold || steer || reopening || stopped || waking || waitingWorker || queue {
 		receipt := digest([]byte(user + "\n" + r.Header.Get("Idempotency-Key")))
+		if len(in.Attachments) > 0 {
+			raw, err = json.Marshal(in)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
 		inbox := sessions.InboxEntry{Kind: "message", Text: in.Text, SenderUserID: user, SenderShareID: share, SenderName: senderName, Source: "web", Message: raw, ResumeAfterAccountFailure: session.AccountFailureHold}
 		if steer {
 			cmd, envelope, changes, err := h.Control.Sessions.SteerMessageTx(ctx, tx, session, receipt, inbox, message, h.now())

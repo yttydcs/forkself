@@ -637,6 +637,7 @@ export type HandoffFromData = {
 }
 export type SessionInboxItem = {
   id: string
+  attachments?: MessageAttachment[]
   scheduledOnly?: boolean
   kind: string
   text: string
@@ -646,6 +647,7 @@ export type SessionInboxItem = {
 }
 
 export type SendMessageResult = {
+  queuedAttachments?: MessageAttachment[]
   mode?: 'steer' | 'interrupt_and_send'
   commandId?: string
   queued?: boolean

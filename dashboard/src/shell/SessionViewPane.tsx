@@ -2,6 +2,8 @@ import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo,
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
+import type { ReviewCitation } from '@/review-citation'
+import { withReviewImages } from '@/review-message'
 import type {
   ComposerAttachmentItem,
   Machine,
@@ -78,6 +80,8 @@ export type SessionViewPaneProps = {
   setSessionStartErrors: Dispatch<SetStateAction<Record<string, SessionStartFailure>>>
   sessionDrafts: Record<string, string>
   setSessionDrafts: Dispatch<SetStateAction<Record<string, string>>>
+  reviewDrafts: Record<string, ReviewCitation[]>
+  setReviewDrafts: Dispatch<SetStateAction<Record<string, ReviewCitation[]>>>
   sessionAttachments: Record<string, ComposerAttachmentItem[]>
   setSessionAttachments: Dispatch<SetStateAction<Record<string, ComposerAttachmentItem[]>>>
   sessionAttachmentsRef: MutableRefObject<Record<string, ComposerAttachmentItem[]>>
@@ -134,9 +138,10 @@ function PaneDragHandle() {
 const paneActions = <PaneActions />
 const paneDragHandle = <PaneDragHandle />
 
-type SessionBodyProps = Omit<SessionViewPaneProps, 'eventsBySession' | 'sessionDrafts' | 'sessionModels' | 'hidden'> & {
+type SessionBodyProps = Omit<SessionViewPaneProps, 'eventsBySession' | 'sessionDrafts' | 'reviewDrafts' | 'sessionModels' | 'hidden'> & {
   events: SessionEvent[]
   draft: string
+  citations?: readonly ReviewCitation[]
   model?: SessionModelChoice
 }
 
@@ -161,7 +166,7 @@ function usePresentedEvents(events: SessionEvent[], hidden: boolean) {
 // Keep freshly created layout controls and other sessions' streams outside
 // the memoized body. They can still update their own consumers independently.
 export function SessionViewPane({
-  actions, dragHandle, eventsBySession, sessionDrafts, sessionModels, hidden = false, ...props
+  actions, dragHandle, eventsBySession, sessionDrafts, reviewDrafts, sessionModels, hidden = false, ...props
 }: SessionViewPaneProps) {
   const { id } = props.session
   const events = usePresentedEvents(eventsBySession[id] ?? emptyEvents,
@@ -175,6 +180,7 @@ export function SessionViewPane({
           dragHandle={dragHandle ? paneDragHandle : undefined}
           events={events}
           draft={sessionDrafts[id] ?? ''}
+          citations={reviewDrafts?.[id]}
           model={sessionModels[id]}
         />
       </PaneControls.Provider>
@@ -214,6 +220,8 @@ const SessionBody = memo(function SessionBody({
   setSessionStartErrors,
   draft,
   setSessionDrafts,
+  citations,
+  setReviewDrafts,
   sessionAttachments,
   setSessionAttachments,
   sessionAttachmentsRef,
@@ -326,6 +334,20 @@ const SessionBody = memo(function SessionBody({
   const shareReady = !isCollaboratorShare || shareOpenStatus === 'ready'
   const shareViewToken = isCollaboratorShare ? api.getShareViewToken(session.id) : undefined
   const isSessionOwner = !api.hasLegacyCredential && (!session.ownerId || session.ownerId === activeUser?.id)
+  function removeCitations(entries: readonly ReviewCitation[]) {
+    // Only clear the objects in the submitted snapshot. A new draft may already exist in another pane.
+    const removing = new Set(entries)
+    setReviewDrafts(current => {
+      const active = current[session.id]
+      if (!active) return current
+      const remaining = active.filter(entry => !removing.has(entry))
+      if (remaining.length === active.length) return current
+      const next = { ...current }
+      if (remaining.length) next[session.id] = remaining
+      else delete next[session.id]
+      return next
+    })
+  }
   const readOnly = api.hasLegacyCredential
     ? false
     : session.sharedAccess
@@ -441,6 +463,10 @@ const SessionBody = memo(function SessionBody({
             startupError={startError?.phase === 'open' ? startError.message : null}
             actionError={sessionErrors[session.id] ?? (startError?.phase === 'message' ? startError.message : null)}
             draft={draft}
+            review={citations?.length && isSessionOwner && !session.sharedAccess ? {
+              entries: citations, onRemove: entry => removeCitations([entry]),
+              onOpen: paneId && !isPopoutMode ? openAttachment : undefined,
+            } : undefined}
             onDraftChange={(update) => setSessionDrafts((current) => ({
               ...current,
               [session.id]: typeof update === 'function' ? update(current[session.id] ?? '') : update,
@@ -500,7 +526,7 @@ const SessionBody = memo(function SessionBody({
                 await api.action(session.id, action, payload)
               })
             }}
-            onSendMessage={async (payload) => {
+            onSendMessage={async (payload, entries) => {
               setSessionStartErrors((current) => {
                 if (!(session.id in current)) return current
                 const next = { ...current }
@@ -509,7 +535,19 @@ const SessionBody = memo(function SessionBody({
               })
               let result: SendMessageResult | null = null
               const ok = await runSession(session.id, async () => {
-                result = await api.sendMessage(session.id, payload)
+                if (entries?.length) {
+                  if (!isSessionOwner || session.sharedAccess || session.archivedAt || session.residentScope === 'system') {
+                    throw new Error('只有会话所有者可以发送标注。')
+                  }
+                  const identity = api.identityKey
+                  const message = await withReviewImages(api, session.id, session.projectId, payload, entries)
+                  if (identity !== api.identityKey) throw new Error('账号已更换，未发送标注。')
+                  result = await api.sendMessage(session.id, message)
+                  if (result.queued) result = { ...result, queuedAttachments: message.attachments }
+                  removeCitations(entries)
+                } else {
+                  result = await api.sendMessage(session.id, payload)
+                }
               })
               return ok ? result : null
             }}

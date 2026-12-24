@@ -323,6 +323,11 @@ export function normalizeOrigin(value: string): string {
 
 export const zipIndexType = 'application/vnd.forkself.zip-index+json'
 
+export function platformAssetUrl(origin: string, assetId: string, preview = false): string {
+  const base = origin.replace(/\/+$/, '')
+  return `${base}/api/v1/assets/${encodeURIComponent(assetId)}/content${preview ? '?preview=1' : ''}`
+}
+
 export function sessionAttachmentUrl(origin: string, sessionId: string, assetId: string, preview = false, viewToken?: string): string {
   const base = origin.replace(/\/+$/, '')
   const params = new URLSearchParams()
@@ -863,6 +868,12 @@ function parseSessionInbox(value: unknown): SessionInboxItem[] {
     const item = object(entry, '排队消息')
     return {
       id: identifier(item.id, '信箱 ID'),
+      ...(item.attachments === undefined ? {} : { attachments: array(item.attachments, '排队附件').map(value => {
+        const file = object(value, '排队附件')
+        // Older envelopes from API clients may contain only the asset ID.
+        if (!file.name || !file.mediaType) return { assetId: identifier(file.assetId, '附件 ID') }
+        return parseSessionFile(file)
+      }) }),
       ...(item.scheduledOnly === undefined ? {} : { scheduledOnly: boolean(item.scheduledOnly, '仅允许调度投递') }),
       kind: string(item.kind, '消息类型'),
       text: string(item.text, '消息内容'),

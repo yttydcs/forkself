@@ -56,7 +56,9 @@ describe('session questions', () => {
     rerender(view())
     await screen.findByRole('region', { name: '配置授权' })
     expect(document.activeElement).toBe(composer)
-    expect(screen.getByRole('heading', { name: configuration.title })).toBeTruthy()
+    const heading = screen.getByRole('heading', { name: configuration.title })
+    expect(heading.closest('.question-inline-header')).toBeNull()
+    expect(screen.getByRole('button', { name: '收起授权申请' }).closest('.question-inline-header')).toBeTruthy()
     expect(screen.getByText(configuration.summary)).toBeTruthy()
     expect(screen.getByText('<b>查询已有消息渠道</b>')).toBeTruthy()
     expect(screen.queryByText('private')).toBeNull()
@@ -194,6 +196,30 @@ describe('session questions', () => {
     fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: '回答问题' })).toBeNull())
     expect(reply).toHaveBeenCalledExactlyOnceWith('intr_a', { answerText: '先测试', via: 'web' })
+  })
+
+  it('keeps long question text independent of timing, progress and collapse controls', async () => {
+    const title = '确认切换以下配置后，哪些界面需要重新检查？\n' + 'theme.component.navigation.'.repeat(5)
+    const { view, reply } = fixture([{ ...question, details: { questions: [
+      { question: title, options: ['首页', '设置'], multiple: true },
+      { question: '如何验收？', options: [], multiple: false },
+    ] } }])
+    render(view())
+    const heading = await screen.findByRole('heading', { name: /确认切换以下配置/ })
+    const header = screen.getByRole('button', { name: '收起问题' }).closest('.question-inline-header')
+    expect(header).toBeTruthy()
+    expect(header?.contains(heading)).toBe(false)
+    expect(header?.contains(screen.getByText('1 / 2'))).toBe(true)
+    expect(header?.contains(screen.getByText('多选'))).toBe(true)
+    const timing = screen.getByText(/等你回答 · 累计/)
+    expect(header?.contains(timing)).toBe(true)
+    expect(screen.getByRole('group', { name: /确认切换以下配置/ }).getAttribute('aria-labelledby')).toBe(heading.id)
+    fireEvent.click(screen.getByRole('checkbox', { name: '设置' }))
+    fireEvent.click(timing)
+    expect(timing.closest('details')?.open).toBe(true)
+    expect(screen.getByRole('checkbox', { name: '设置', checked: true })).toBeTruthy()
+    expect(heading.textContent).toBe(title)
+    expect(reply).not.toHaveBeenCalled()
   })
 
   it('keeps the active step, choices and notes across collapse and live updates', async () => {

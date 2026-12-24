@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { MessageSquarePlus, RefreshCw, X } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { ApiError, PlatformApi, newReviewGuest } from './api'
 import type { ReviewData, ReviewOwner, ReviewRegion, ReviewTarget } from './attachment-review-contract'
 import { mediaTypeOf } from './attachment-preview'
 import { AttachmentPreview, deliveredPreview, type AttachmentPreviewProps } from './conversation-attachments'
+import type { ReviewCitation } from './review-citation'
 import { ReviewInvites } from './review-invites'
 import { ReviewNotes, type NoteView } from './review-notes'
 import { ReviewSnapshotButton } from './review-snapshot'
@@ -16,7 +17,7 @@ import './attachment-review.css'
 
 export type ReviewActions = {
   projectId?: string
-  onDraft?: (text: string, file?: MessageAttachment) => void
+  onDraft?: (entries: ReviewCitation[]) => void
   onSnapshot?: (file: MessageAttachment) => void
 }
 
@@ -29,17 +30,17 @@ type OwnerPreview = AttachmentPreviewProps & ReviewActions & {
 export function ReviewableAttachment({ api, target, snapshot, projectId, onDraft, onSnapshot, ...preview }: OwnerPreview) {
   const { sessionId, assetId } = target
   const owner = useMemo(() => ({ sessionId, assetId }), [sessionId, assetId])
-  const [open, setOpen] = useState(!!snapshot)
   const [sharing, setSharing] = useState(false)
-  const review = useAttachmentReview(api, owner, open || sharing, snapshot)
+  const review = useAttachmentReview(api, owner, snapshot)
   const closeShare = () => setSharing(false)
   const actions = <div className="conversation-actions">
     <ShareButton subject="预览" shared={!!review.data?.invites.length} onClick={() => setSharing(true)} />
     {preview.actions}
   </div>
   return <>
-    <Surface api={api} target={owner} review={review} preview={{ ...preview, actions }} open={open} setOpen={setOpen}
-      projectId={projectId} onSnapshot={onSnapshot} onDraft={onDraft && (text => onDraft(text, snapshot?.file))} />
+    <Surface api={api} target={owner} review={review} preview={{ ...preview, actions }}
+      projectId={projectId} onSnapshot={onSnapshot}
+      onDraft={snapshot && onDraft ? entries => onDraft(entries.map(entry => ({ ...entry, includeOriginal: true }))) : onDraft} />
     {sharing && <ReviewInvites api={api} target={owner} projectId={projectId} invites={review.data?.invites ?? []}
       loading={!review.data} error={review.error} refresh={review.refresh} close={closeShare} />}
   </>
@@ -86,7 +87,7 @@ function ProjectReview({ api, target }: GuestProps) {
 }
 
 function GuestPreview({ api, target }: GuestProps) {
-  const review = useAttachmentReview(api, target, true)
+  const review = useAttachmentReview(api, target)
   const { data, error, refresh } = review
   const [url, setUrl] = useState('')
   const [fileError, setFileError] = useState('')
@@ -112,7 +113,7 @@ function GuestPreview({ api, target }: GuestProps) {
   const problem = !data ? error : !kind ? '此文件暂不支持在线预览。' : fileError
   return <main className="review-page">
     {data && kind && url && !problem
-      ? <Surface api={api} target={target} review={review} open preview={{
+      ? <Surface api={api} target={target} review={review} preview={{
         attachment: data.file, resolveUrl: () => url, hideDownload: true,
         actions: <span className="review-access">{data.permission === 'comment' ? '可标注' : '仅查看'}</span>,
       }}/>
@@ -130,11 +131,9 @@ type SurfaceProps = ReviewActions & {
   target: ReviewTarget
   review: ReturnType<typeof useAttachmentReview>
   preview: AttachmentPreviewProps
-  open: boolean
-  setOpen?: (open: boolean) => void
 }
 
-function Surface({ api, target, review, preview, open, setOpen, onDraft, onSnapshot, projectId }: SurfaceProps) {
+function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId }: SurfaceProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [placing, setPlacing] = useState(false)
   const [region, setRegion] = useState<ReviewRegion>()
@@ -154,32 +153,20 @@ function Surface({ api, target, review, preview, open, setOpen, onDraft, onSnaps
     if (!range || !stage?.contains(range.anchorNode) || !stage.contains(range.focusNode)) return ''
     return range.toString().trim()
   }
-  function closeBar() {
-    setNoteView(null)
-    setPlacing(false)
-    setOpen?.(false)
-  }
   const snapshotButton = owner && !spatial && onSnapshot && <ReviewSnapshotButton api={api} sessionId={target.sessionId} projectId={projectId}
     web={web} sourceName={preview.attachment.name} onReady={onSnapshot} />
-  const actions = owner && <>
-    {snapshotButton}
-    <Button size="sm" variant="quiet" aria-label={web ? '标注源码' : '标注'} title={web ? '标注源码' : '标注'} onClick={() => setOpen?.(true)}>
-      <MessageSquarePlus size={15}/><span>{web ? '标注源码' : '标注'}</span>
-    </Button>
-  </>
-  const bar = (open || data) && <div className="review-dock" hidden={!open}>
+  const bar = <div className="review-dock">
     <div className="review-dock-body">
       {error && <div className="review-dock-status">
         <Notice tone="error">{error}</Notice>
         <Button size="sm" variant="quiet" aria-label="重试加载标注" onClick={refresh}><RefreshCw size={14}/></Button>
-        {!data && owner && <Button size="sm" variant="quiet" aria-label="关闭标注" onClick={closeBar}><X size={14}/></Button>}
       </div>}
       {!data && !error && <div className="review-dock-status" role="status">正在加载标注…</div>}
       {data && <ReviewNotes api={api} target={target} data={data} selection={selection} select={select}
-        snapshotButton={web && snapshotButton}
+        snapshotButton={snapshotButton} web={web}
         view={noteView} setView={setNoteView}
         region={region} changeRegion={setRegion} placing={placing} setPlacing={setPlacing}
-        getQuote={getQuote} save={save} fail={fail} onDraft={onDraft} refresh={refresh} onClose={owner ? closeBar : undefined} />}
+        getQuote={getQuote} save={save} fail={fail} onDraft={onDraft} refresh={refresh} />}
     </div>
   </div>
   return <div ref={ref} className="review-host" onKeyDownCapture={event => {
@@ -189,9 +176,8 @@ function Surface({ api, target, review, preview, open, setOpen, onDraft, onSnaps
     if (event.key.toLowerCase() === 'c' && (owner || data?.permission === 'comment')) {
       event.preventDefault()
       event.stopPropagation()
-      setOpen?.(true)
       setNoteView(null)
-      setPlacing(!open || !placing)
+      setPlacing(!placing)
     } else if (event.key === 'Escape' && (placing || noteView) &&
       !(event.target instanceof Element && event.target.closest('.review-bar'))) {
       event.preventDefault()
@@ -200,8 +186,8 @@ function Surface({ api, target, review, preview, open, setOpen, onDraft, onSnaps
       setNoteView(null)
     }
   }}>
-    <AttachmentPreview {...preview} previewActions={actions} reviewBar={bar} reviewing={open}
-      imageReview={open && spatial && data ? {
+    <AttachmentPreview {...preview} reviewBar={bar}
+      imageReview={spatial && data ? {
         dismissNote: noteView ? () => setNoteView(null) : undefined,
         pins: region ? [...pins, { ...region, number: data.notes.length + 1, id: temporaryPin }] : pins,
         selectedId: noteView === 'single' ? selection : region ? temporaryPin : undefined, placing,

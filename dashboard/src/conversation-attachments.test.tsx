@@ -84,7 +84,10 @@ describe('attachment preview pane', () => {
     expect(pre.querySelector('.tok-type')).toBeTruthy()
     expect(pre.querySelector('.tok-string')?.textContent).toBe('"live"')
     expect(pre.querySelector('.tok-number')?.textContent).toBe('42')
-    expect(screen.getByRole('link', { name: '下载文件' }).getAttribute('href')).toBe(download)
+    const link = screen.getByRole('link', { name: '下载文件' })
+    expect(link.getAttribute('href')).toBe(download)
+    expect(link.closest('.conversation-heading')).toBeTruthy()
+    expect(view.container.querySelector('.attachment-preview-actions')).toBeNull()
   })
 
   it.each([
@@ -186,7 +189,7 @@ it('only enables the 3D viewer for a bounded model recognized by the controller'
 it('floats the annotation bar over images and lazy models without covering document or video controls', () => {
   const attachment = { ...file, name: 'part.glb', mediaType: 'model/gltf-binary' }
   const renderFile = (mediaType: string) => <AttachmentPreview attachment={{ ...attachment, mediaType, previewable: true }}
-    resolveUrl={resolveUrl} reviewing reviewBar={<div className="review-dock" />} />
+    resolveUrl={resolveUrl} reviewBar={<div className="review-dock" />} />
   const pane = render(renderFile('model/gltf-binary'))
   for (const mediaType of ['model/gltf-binary', 'model/stl', 'image/png', 'video/mp4', 'text/plain']) {
     pane.rerender(renderFile(mediaType))

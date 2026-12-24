@@ -118,6 +118,7 @@ describe('model preview', () => {
 
   it('rotates from either canvas and pinches without placing a point', async () => {
     const { button, review } = await openModel()
+    expect(screen.queryByRole('button', { name: '适应窗口' })).toBeNull()
     const mini = tool('模型小地图')
     Object.defineProperty(mini, 'setPointerCapture', { value: vi.fn() })
     const start = { pointerId: 1, clientX: 200, clientY: 150, button: 0 }

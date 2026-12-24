@@ -52,10 +52,10 @@ function ConfigurationDecision({ item, options, collapsed, onClose, onSubmit }: 
     }
   }}>
     <div className="question-inline-header">
-      <div className="question-inline-heading"><h3>{item.title}</h3></div>
       <QuestionTime item={item} />
       <Button size="sm" variant="quiet" aria-label="收起授权申请" disabled={pending} onClick={onClose}>收起</Button>
     </div>
+    <h3 className="question-inline-heading">{item.title}</h3>
     <div className="session-configuration-details">
       <p>{item.summary}</p>
       {typeof reason === 'string' && reason.trim() && <p>会话说明 · <bdi>{reason}</bdi></p>}

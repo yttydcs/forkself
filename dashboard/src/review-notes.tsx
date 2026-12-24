@@ -15,6 +15,7 @@ import {
 import type { PlatformApi } from './api'
 import type { ReviewData, ReviewNote, ReviewRegion, ReviewTarget } from './attachment-review-contract'
 import { deliveredPreview } from './attachment-preview'
+import { reviewLocation, type ReviewCitation } from './review-citation'
 import { Button, Notice } from './ui'
 import { errorMessage } from './use-platform'
 import { useReviewCallout } from './review-callout'
@@ -37,26 +38,10 @@ type Props = {
   getQuote: () => string
   save: (note: ReviewNote) => void
   fail: (error: unknown) => void
-  onDraft?: (text: string) => void
+  onDraft?: (entries: ReviewCitation[]) => void
   refresh: () => void
   snapshotButton?: ReactNode
-  onClose?: () => void
-}
-
-function location(region: ReviewRegion) {
-  if (region.model) return '模型表面坐标（中心归一化） ' + region.model.point.map(n => n.toFixed(4)).join(', ')
-  const percent = (n: number) => (n * 100).toFixed(1) + '%'
-  const start = percent(region.x) + ', ' + percent(region.y)
-  return region.width ? '左上角 ' + start + '，宽高 ' + percent(region.width) + ' × ' + percent(region.height) : '位置 ' + start
-}
-
-function draftText(name: string, note: ReviewNote, number: number) {
-  return [
-    '关于「' + name + '」的标注 #' + number + '（' + note.author + '，仅供参考）',
-    note.region && (note.region.model ? '' : '以原图左上角为原点，') + location(note.region),
-    note.quote && '选中原文「' + note.quote + '」',
-    note.text.split('\n').map(line => '> ' + line).join('\n'),
-  ].filter(Boolean).join('\n')
+  web: boolean
 }
 
 function formatNoteTime(value: string) {
@@ -72,8 +57,8 @@ function formatFullTime(value: string) {
 }
 
 export function ReviewNotes({
-  api, target, data, selection, select, region, changeRegion, placing, setPlacing, getQuote, save, fail, onDraft, refresh, onClose,
-  view, setView, snapshotButton,
+  api, target, data, selection, select, region, changeRegion, placing, setPlacing, getQuote, save, fail, onDraft, refresh,
+  view, setView, snapshotButton, web,
 }: Props) {
   const owner = 'sessionId' in target
   const anonymous = !owner && !target.token.startsWith('arptok_')
@@ -144,6 +129,16 @@ export function ReviewNotes({
     setQuote(value)
     setError('')
     field.current?.focus()
+  }
+
+  function reference(entries: ReviewCitation[]) {
+    if (!owner || !onDraft) return
+    try {
+      onDraft(entries)
+      setError('')
+    } catch (err) {
+      setError(errorMessage(err))
+    }
   }
 
   async function mutate(note?: ReviewNote) {
@@ -240,19 +235,6 @@ export function ReviewNotes({
     </Button>
   )
 
-  const closeButton = owner && onClose ? (
-    <Button
-      variant="quiet"
-      size="sm"
-      className="review-bar-icon-btn"
-      aria-label="关闭标注"
-      title="关闭标注"
-      onClick={onClose}
-    >
-      <X size={15} aria-hidden="true" />
-    </Button>
-  ) : null
-
   return (
     <div
       ref={barRef}
@@ -267,6 +249,13 @@ export function ReviewNotes({
           <div className="review-bar-popover-head">
             {!single && <>
               <strong>全部标注</strong>
+              {owner && onDraft && data.notes.some(note => !note.resolved) && (
+                <Button variant="quiet" size="sm" className="review-bar-reference-all" disabled={busy}
+                  onClick={() => reference(data.notes.flatMap((note, index) =>
+                    note.resolved ? [] : [{ file: data.file, note, number: index + 1 }]))}>
+                  引用未解决标注
+                </Button>
+              )}
               <Button variant="quiet" size="sm" className="review-bar-icon-btn"
                 aria-label="刷新标注" title="刷新标注" onClick={refresh}>
                 <RefreshCw size={14} aria-hidden />
@@ -308,15 +297,9 @@ export function ReviewNotes({
                       {body}
                     </button>}
                   {owner && <div className="review-bar-note-actions">
-                    {onDraft && <Button size="sm" variant="quiet" onClick={() => {
-                      try {
-                        onDraft(draftText(data.file.name ?? '文件', note, index + 1))
-                        setError('')
-                      } catch (err) {
-                        setError(errorMessage(err))
-                      }
-                    }}>
-                      <CornerDownLeft size={14} aria-hidden />加入会话草稿
+                    {onDraft && <Button size="sm" variant="quiet" disabled={busy}
+                      onClick={() => reference([{ file: data.file, note, number: index + 1 }])}>
+                      <CornerDownLeft size={14} aria-hidden />引用到会话
                     </Button>}
                     <Button variant="quiet" size="sm" disabled={busy} onClick={() => void mutate(note)}>
                       {note.resolved ? <><RotateCcw size={14} aria-hidden />重开</> : <><Check size={14} aria-hidden />解决</>}
@@ -373,7 +356,7 @@ export function ReviewNotes({
           {snapshotButton}
           {region && !placing ? (
             <Button variant="quiet" size="sm" className="review-bar-compact-btn has-region"
-              aria-label="移除定位" title={'移除定位（' + location(region) + '）'}
+              aria-label="移除定位" title={'移除定位（' + reviewLocation(region) + '）'}
               disabled={busy} onClick={() => changeRegion()}>
               <MapPinOff size={14} aria-hidden="true" />
               <span className="review-bar-btn-label">{region.width ? '已框选' : '已定位'}</span>
@@ -405,7 +388,7 @@ export function ReviewNotes({
               onClick={cite}
             >
               <Quote size={14} aria-hidden="true" />
-              <span className="review-bar-btn-label">{snapshotButton ? '引用源码' : '引用选区'}</span>
+              <span className="review-bar-btn-label">{web && snapshotButton ? '引用源码' : '引用选区'}</span>
             </Button>
           ) : null}
 
@@ -454,8 +437,6 @@ export function ReviewNotes({
               <ArrowUp size={16} strokeWidth={2.2} aria-hidden />
             </Button>
           </div>
-
-          {closeButton}
         </form>
       ) : (
         <div className="review-bar-main is-readonly">
@@ -479,7 +460,6 @@ export function ReviewNotes({
               <RefreshCw size={14} aria-hidden="true" />
             </Button>
           )}
-          {closeButton}
         </div>
       )}
     </div>

@@ -512,24 +512,18 @@ audio.attachment-preview-media { max-width: 520px }
   background: var(--surface-subtle);
 }
 
-.attachment-preview-actions {
+.attachment-preview-tools {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-  margin: 0;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
+  flex: none;
+  gap: 2px;
 }
-.attachment-preview-actions-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  flex-shrink: 0;
+.attachment-preview-tools .button { width: 28px; height: 28px; min-height: 28px; padding: 0 }
+@media (pointer: coarse) {
+  .attachment-preview-tools .button { min-height: 40px; width: 36px }
+}
+@container preview (width < 600px) {
+  .attachment-preview-pane > .conversation-heading > .attachment-preview-meta { display: none }
 }
 .attachment-preview-download {
   text-decoration: none;

@@ -5,7 +5,7 @@ import { PlatformApi } from './api'
 import { Conversation, HandoffSessionModal, SaveMemoryDialog, transcript } from './conversation'
 import { SessionEventsContext } from './session-events-context'
 import { buildCodeReviewPrompt, parseUnifiedDiffSections } from './git-diff-modal'
-import type { Machine, Project, ProjectDetail, Session, SessionEvent } from './types'
+import type { ComposerAttachmentItem, Machine, Project, ProjectDetail, Session, SessionEvent } from './types'
 
 const capabilities = { prompt: true, interrupt: true, permissions: true, resume: true, steer: false }
 const machine: Machine = { id: 'machine', name: '本机', os: 'windows', arch: 'amd64', version: '1', instanceId: 'instance', capacity: 2, roots: ['C:\\Projects'], harnesses: [], lastSeen: '2026-11-27T12:00:00Z', online: true, revoked: false }
@@ -242,7 +242,7 @@ describe('assistant file deliveries', () => {
     const original = within(pane).getByRole('button', { name: '原始大小' })
     fireEvent.click(img)
     expect(original.getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(within(pane).getByRole('button', { name: '适应窗口' }))
+    fireEvent.click(within(pane).getByRole('button', { name: '重置视图' }))
     expect(original.getAttribute('aria-pressed')).toBe('false')
     expect(within(pane).getByRole('button', { name: '查看原始大小' })).toBeTruthy()
     expect(within(pane).getByRole('link', { name: '下载原图' }).getAttribute('download')).toBe('图表.png')
@@ -365,11 +365,12 @@ describe('session inbox', () => {
     id: `env_${index}`, kind: 'user_message', text, createdAt: session.createdAt,
   }))
 
-  function renderInbox(fetcher: ReturnType<typeof vi.fn>) {
+  function renderInbox(fetcher: ReturnType<typeof vi.fn>, onSendMessage = vi.fn()) {
     vi.stubGlobal('fetch', fetcher)
     const api = new PlatformApi('https://controller.example', 'token')
     render(
       <Conversation {...baseProps} session={{ ...running, queuedInboxCount: 2 }} busy={false} onAction={vi.fn()}
+        onSendMessage={onSendMessage}
         onLoadSessionInbox={() => api.listSessionInbox(session.id)}
         onReorderQueuedMessages={ids => api.reorderSessionInbox(session.id, ids)}
         onSteerQueuedMessage={id => api.steerSessionInbox(session.id, id)}
@@ -377,6 +378,125 @@ describe('session inbox', () => {
       />,
     )
   }
+
+  const queuedImage = { assetId: 'asset_q', name: 'queue.png', size: 3, mediaType: 'image/png', previewable: true }
+
+  it('previews an image-only follow-up, edits and requeues it without reuploading, and keeps withdrawal separate', async () => {
+    const onUploadAsset = vi.fn().mockResolvedValue(queuedImage)
+    const onCancelQueuedMessage = vi.fn().mockResolvedValue(true)
+    const onSendMessage = vi.fn().mockResolvedValueOnce({ queued: true, envelopeId: 'env_image' })
+      .mockResolvedValueOnce({ queued: true, envelopeId: 'env_edited' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    function WithDraft() {
+      const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>([])
+      return <Conversation {...baseProps} session={{ ...running, projectId: 'p' }} busy={false}
+        apiOrigin="https://controller.example" onAction={vi.fn()} attachments={attachments} onAttachmentsChange={setAttachments}
+        onUploadAsset={onUploadAsset} onSendMessage={onSendMessage} onCancelQueuedMessage={onCancelQueuedMessage} />
+    }
+    render(<WithDraft />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.paste(input, { clipboardData: { files: [new File(['abc'], 'queue.png', { type: 'image/png' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: '加入排队' }))
+    const preview = await screen.findByLabelText('预览排队附件 queue.png')
+    const asset = 'https://controller.example/api/v1/assets/asset_q/content'
+    expect(revoke).toHaveBeenCalledWith('blob:original')
+    expect(preview.querySelector('img')?.src).toBe(asset + '?preview=1')
+    fireEvent.click(preview)
+    const pane = screen.getByRole('region', { name: queuedImage.name })
+    expect(within(pane).getByRole('link', { name: '下载原图' }).getAttribute('href')).toBe(asset)
+    fireEvent.click(within(pane).getByLabelText('关闭预览'))
+    fireEvent.click(screen.getByLabelText('返回编辑'))
+    expect((await screen.findByAltText(queuedImage.name)).getAttribute('src')).toBe(asset + '?preview=1')
+    expect(input.value).toBe('')
+    fireEvent.change(input, { target: { value: '修改说明' } })
+    fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
+    await screen.findByText('修改说明', { selector: '.composer-queue-text' })
+    expect(onSendMessage).toHaveBeenLastCalledWith({ text: '修改说明', queueIfBusy: true, attachments: [queuedImage] })
+    expect(onUploadAsset).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByLabelText('撤回排队消息'))
+    await waitFor(() => expect(screen.queryByLabelText('排队中的消息')).toBeNull())
+    expect(onCancelQueuedMessage.mock.calls).toEqual([['env_image'], ['env_edited']])
+    expect(screen.queryByLabelText('待发送附件')).toBeNull()
+    expect(input.value).toBe('')
+  })
+
+  it('keeps attachments across inbox reload, reorder and a refused withdrawal, then restores them with the draft', async () => {
+    const files = [queuedImage, { assetId: 'file', name: 'notes.txt', mediaType: 'text/plain', size: 5, previewable: false }]
+    const queued = { ...items[0], text: '原说明', attachments: files }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items: [queued, items[1]] }))
+      .mockResolvedValueOnce(Response.json({ items: [items[1], queued] }))
+      .mockResolvedValueOnce(Response.json({ cancelled: false }))
+      .mockResolvedValueOnce(Response.json({ cancelled: true }))
+    const onSendMessage = vi.fn().mockResolvedValue({ queued: true, envelopeId: 'edited' })
+    renderInbox(fetcher, onSendMessage)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '已有草稿' } })
+    fireEvent.keyDown((await screen.findByText('原说明')).parentElement!, { key: 'ArrowDown', altKey: true })
+    const edit = () => screen.getAllByLabelText('返回编辑')[1] as HTMLButtonElement
+    await waitFor(() => expect(edit().disabled).toBe(false))
+    fireEvent.click(edit())
+    await screen.findByText(/服务未确认撤回排队消息/)
+    expect(screen.getByLabelText('预览排队附件 queue.png')).toBeTruthy()
+    expect(input.value).toBe('已有草稿')
+    expect(screen.queryByLabelText('待发送附件')).toBeNull()
+    fireEvent.click(edit())
+    await screen.findByAltText('queue.png')
+    expect(input.value).toBe('已有草稿\n\n原说明')
+    fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith({ text: '已有草稿\n\n原说明', attachments: files, queueIfBusy: true }))
+  })
+
+  it('never withdraws a message that would overflow the attachment limit when merged into the draft', async () => {
+    const cancel = vi.fn()
+    const load = vi.fn().mockResolvedValue([{ ...items[0], attachments: [queuedImage] }])
+    const attachments = Array.from({ length: 8 }, (_, i) => ({ ...queuedImage, localId: String(i), assetId: 'existing_' + i, status: 'ready' as const }))
+    render(<Conversation {...baseProps} session={running} busy={false} onAction={vi.fn()}
+      attachments={attachments} onAttachmentsChange={vi.fn()} onLoadSessionInbox={load} onCancelQueuedMessage={cancel} />)
+    fireEvent.click(await screen.findByLabelText('返回编辑'))
+    await screen.findByText(/合并后将超过 8 个附件/)
+    expect(cancel).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('排队中的消息')).toBeTruthy()
+  })
+
+  it('supports editing a legacy ID-only file without losing the rest of the inbox', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items: [{ ...items[0], text: '', attachments: [{ assetId: 'legacy' }] }, items[1]] }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+    const onSendMessage = vi.fn().mockResolvedValue(null)
+    renderInbox(fetcher, onSendMessage)
+    fireEvent.click((await screen.findAllByLabelText('返回编辑'))[0])
+    await screen.findByLabelText('移除附件 附件')
+    fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith({
+      text: '', queueIfBusy: true, attachments: [expect.objectContaining({ assetId: 'legacy' })],
+    }))
+    expect(screen.getByText('第二条')).toBeTruthy()
+    expect(screen.getByLabelText('待发送附件')).toBeTruthy()
+  })
+
+  it('restores generated attachments and merges duplicate IDs only once', async () => {
+    const generated = { ...queuedImage, assetId: 'review', name: '标注.png' }
+    const onSendMessage = vi.fn().mockResolvedValueOnce({ queued: true, envelopeId: 'env_review', queuedAttachments: [generated, queuedImage] })
+    const onUploadAsset = vi.fn().mockResolvedValue(queuedImage)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    render(<Conversation {...baseProps} session={running} busy={false} onAction={vi.fn()}
+      onSendMessage={onSendMessage} onUploadAsset={onUploadAsset} onCancelQueuedMessage={vi.fn().mockResolvedValue(true)} />)
+    const input = screen.getByLabelText('会话消息')
+    fireEvent.change(input, { target: { value: '标注说明' } })
+    fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
+    await screen.findByLabelText('预览排队附件 标注.png')
+    fireEvent.paste(input, { clipboardData: { files: [new File(['abc'], 'queue.png', { type: 'image/png' })] } })
+    await screen.findByRole('button', { name: '加入排队' })
+    fireEvent.click(screen.getByLabelText('返回编辑'))
+    await screen.findByAltText('标注.png')
+    expect(screen.getAllByAltText('queue.png')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
+    expect(onSendMessage).toHaveBeenLastCalledWith({ text: '标注说明', attachments: [queuedImage, generated], queueIfBusy: true })
+    expect(onUploadAsset).toHaveBeenCalledOnce()
+  })
 
   it.each(['resident', 'timer'])('distinguishes internal %s messages from a connector with the same name', async (source) => {
     renderInbox(vi.fn().mockResolvedValueOnce(Response.json({ items: [

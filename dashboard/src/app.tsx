@@ -282,6 +282,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     newComposeByPane, setNewComposeByPane, newComposeRef,
     submittingPanes, paneSubmitErrors,
     sessionDrafts, setSessionDrafts,
+    reviewDrafts, setReviewDrafts,
     sessionAttachments, setSessionAttachments, sessionAttachmentsRef,
     setSessionModels, sessionNativeChoices, setSessionNativeChoices,
     sessionStartErrors, setSessionStartErrors, startingSessions,
@@ -369,12 +370,13 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     ? buildAccountViewScope(api.origin, api.currentUser?.id, api.hasLegacyCredential)
     : null
   const dragAccountScope = accountViewScope ?? `local::${identityKey}`
-  const popoutDirty = configurationDirty || Object.values(newDrafts).some(Boolean) || Object.values(sessionDrafts).some(Boolean) || Object.values(sessionAttachments).some((list) => list.length > 0)
+  const hasReviewDraft = Object.values(reviewDrafts).some(list => list.length > 0)
+  const popoutDirty = configurationDirty || Object.values(newDrafts).some(Boolean) || Object.values(sessionDrafts).some(Boolean) || hasReviewDraft || Object.values(sessionAttachments).some((list) => list.length > 0)
   const hasReachableNewDraft = useMemo(
     () => !isPopoutMode && workspace.tabs.some((tab) => panesOf(tab.root).some((pane) => pane.resource.kind === 'new' && (Boolean(newDrafts[pane.id]?.trim()) || Boolean(newComposeByPane[pane.id]?.attachments?.length)))),
     [isPopoutMode, workspace.tabs, newDrafts, newComposeByPane],
   )
-  const hasUnsavedWork = remote.dirty || configurationDirty || scriptsDirty || deviceDirty || memoryDirty || memorySaveDirty || hasReachableNewDraft || Object.values(sessionDrafts).some((value) => Boolean(value.trim())) || Object.values(sessionAttachments).some((list) => list.length > 0)
+  const hasUnsavedWork = remote.dirty || configurationDirty || scriptsDirty || deviceDirty || memoryDirty || memorySaveDirty || hasReachableNewDraft || hasReviewDraft || Object.values(sessionDrafts).some((value) => Boolean(value.trim())) || Object.values(sessionAttachments).some((list) => list.length > 0)
   unsavedWorkRef.current = hasUnsavedWork
   useWorkspaceLayout({
     api: popoutLaunch.mode !== 'none' || isRemoteWindow ? null : liveApi,
@@ -391,7 +393,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       if (submittingPaneLocksRef.current.has(id)) return true
       if (resource.kind === 'new') return Boolean(newDraftsRef.current[id]?.trim() || newComposeRef.current[id]?.attachments?.length)
       if (resource.kind === 'session') {
-        return Boolean(sessionActions.sessionDraftsRef.current[resource.sessionId]?.trim() || sessionAttachmentsRef.current[resource.sessionId]?.length)
+        return Boolean(sessionActions.sessionDraftsRef.current[resource.sessionId]?.trim() || reviewDrafts[resource.sessionId]?.length || sessionAttachmentsRef.current[resource.sessionId]?.length)
       }
       return remote.dirty && (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs' || resource.kind === 'kubernetes')
     },
@@ -649,6 +651,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     unreadSessionIds: unread.unreadSessionIds, selected, startingSessions, sharedOpenState,
     optimisticShared, setOptimisticShared, sessionStartErrors, setSessionStartErrors,
     sessionDrafts, setSessionDrafts, sessionAttachments, setSessionAttachments,
+    reviewDrafts, setReviewDrafts,
     sessionAttachmentsRef, setSessionModels,
     sessionNativeChoices, setSessionNativeChoices, answered, setAnswered,
     scriptRunTitles, setScriptRunTitles, tablePaneTitles, setTablePaneTitles,
