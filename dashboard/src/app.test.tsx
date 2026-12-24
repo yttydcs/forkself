@@ -239,6 +239,34 @@ describe('live conversation-first workspace', () => {
     expect(tabs.getByRole('tab', { selected: true })).toBe(original)
   })
 
+  it('opens a sidebar project in a new tab even when its home is in a locked split', async () => {
+    const other = { ...session, id: 'other', title: '对照会话' }
+    const home = openResource(createWorkspaceState(), { kind: 'new', projectId: project.id })
+    const split = openResource(home, { kind: 'session', sessionId: session.id }, 'right')
+    const three = openResource(split, { kind: 'session', sessionId: other.id }, 'bottom')
+    const layout = renameWorkspaceTab(three, three.activeTabId, '三屏')
+    const fetcher = setup({ sessions: [session, other], layout: { revision: 9, layout: { ...layout, sidebar } } })
+    const original = await screen.findByRole('tab', { name: '三屏' })
+    const rail = within(screen.getByRole('complementary', { name: '工作区导航' }))
+    const tabs = within(screen.getByRole('tablist', { name: '工作区标签' }))
+    fireEvent.click(tabs.getByRole('button', { name: /锁定工作区标签/ }))
+    fireEvent.click(rail.getByRole('button', { name: project.name }))
+    expect(tabs.getAllByRole('tab')).toHaveLength(2)
+    expect(tabs.getByRole('tab', { selected: true })).not.toBe(original)
+    await waitFor(() => {
+      const write = fetcher.mock.calls.filter(([url, init]) => url.endsWith('/workspace-layout') && init?.method === 'POST').at(-1)
+      expect(JSON.parse(String(write?.[1]?.body ?? '{}')).tabs).toEqual([
+        { ...layout.tabs[0], locked: true },
+        expect.objectContaining({ root: expect.objectContaining({ resource: { kind: 'new', projectId: project.id } }) }),
+      ])
+    })
+    fireEvent.click(original)
+    fireEvent.click(tabs.getByRole('button', { pressed: true }))
+    fireEvent.click(rail.getByRole('button', { name: project.name }))
+    expect(tabs.getByRole('tab', { selected: true })).toBe(original)
+    expect(tabs.getAllByRole('tab')).toHaveLength(2)
+  })
+
   it('keeps the other tabs available when a restored shared split has expired', async () => {
     const shared: Session = {
       ...session, id: 'shared', title: '共享会话', ownerId: 'other-user', shared: true,

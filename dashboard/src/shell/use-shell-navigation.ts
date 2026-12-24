@@ -154,7 +154,7 @@ export function useShellNavigation({
       const skippedCount = res.skipped.length
       const failedCount = res.failed.length
       if (queuedCount > 0 && failedCount === 0) {
-        toast.success(`已向 ${queuedCount} 台落后节点下发更新任务${skippedCount > 0 ? `（跳过 ${skippedCount} 台）` : ''}。`)
+        toast.success(`已向 ${queuedCount} 台节点下发更新任务${skippedCount > 0 ? `（跳过 ${skippedCount} 台）` : ''}。`)
       } else if (queuedCount > 0 && failedCount > 0) {
         toast.info(`已排队 ${queuedCount} 台，${failedCount} 台失败${skippedCount > 0 ? `，跳过 ${skippedCount} 台` : ''}。`)
       } else if (failedCount > 0) {
@@ -518,12 +518,13 @@ export function useWorkspaceRouting({
   const open = useCallback(
     (resource: Resource, request?: ShellOpenPlacement, sourcePaneId?: string): void | false => {
       let placement = typeof request === 'object' ? undefined : request
-      if (typeof request === 'object' && resource.kind === 'session') {
+      if (typeof request === 'object' && !isWorkView(resource)) {
         // Resolving a resident session can span a tab switch. Protect both ends of the click.
         const active = activeWorkspace(workspaceRef.current)
         if (request.lockedAtClick || active.locked) {
-          if (focusedSessionId(active) === resource.sessionId) {
+          if (resource.kind === 'session' && focusedSessionId(active) === resource.sessionId) {
             selectSection('workspace')
+            setMobileRail(false)
             return
           }
           placement = 'tab'

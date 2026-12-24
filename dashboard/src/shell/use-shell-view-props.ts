@@ -47,7 +47,7 @@ export type UseShellViewPropsParams =
     memorySaveTarget: MemorySaveTarget | null
   }
 
-function railSessionPlacement(workspace: WorkspaceState): ShellOpenPlacement {
+function railPlacement(workspace: WorkspaceState): ShellOpenPlacement {
   return { source: 'rail', lockedAtClick: Boolean(activeWorkspace(workspace).locked) }
 }
 
@@ -119,10 +119,9 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     projects,
     selected,
     error: Boolean(platformError),
-    onOpen: (resource, placement) => open(resource,
-      resource.kind === 'session' && !placement ? railSessionPlacement(workspaceRef.current) : placement),
+    onOpen: (resource, placement) => open(resource, placement ?? railPlacement(workspaceRef.current)),
     onOpenResidentAgent: !api.hasLegacyCredential
-      ? (agent: ResidentAgent, placement?: OpenPlacement) => void handleOpenResidentAgent(agent, placement ?? railSessionPlacement(workspaceRef.current))
+      ? (agent: ResidentAgent, placement?: OpenPlacement) => void handleOpenResidentAgent(agent, placement ?? railPlacement(workspaceRef.current))
       : undefined,
     onSetResidentManagement: !api.hasLegacyCredential ? handleSetResidentManagement : undefined,
     onCreateResidentAgent: !api.hasLegacyCredential ? handleOpenCreateResidentAgent : undefined,
