@@ -162,6 +162,7 @@ export const ShellOverlayDialogs = memo(function ShellOverlayDialogs({
       {handoffSession && handoffTarget ? (
         <HandoffSessionModal
           key={`${identityKey}:handoff:${handoffSession.id}:${handoffTarget.upToSequence ?? ''}:${handoffTarget.initialPrompt ?? ''}`}
+          api={api}
           sourceSession={handoffSession}
           machines={machines}
           sessions={allSessions}

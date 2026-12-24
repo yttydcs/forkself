@@ -39,6 +39,7 @@ export interface WorkspaceSessionRef {
 
 export interface Workspace {
   id: string
+  logicalWorkspaceId?: string
   projectId: string
   isPersonal?: boolean
   isDefault?: boolean
@@ -261,6 +262,7 @@ export function parseWorkspace(value: unknown): Workspace {
 
   return {
     id: asIdentifier(data.id, '工作区 ID'),
+    ...(data.logicalWorkspaceId == null ? {} : { logicalWorkspaceId: asIdentifier(data.logicalWorkspaceId, '逻辑工作区 ID') }),
     projectId,
     ...(data.isPersonal === undefined ? {} : { isPersonal: asBoolean(data.isPersonal, '个人空间标识') }),
     ...(data.isDefault === undefined ? {} : { isDefault: asBoolean(data.isDefault, '默认工作区标识') }),

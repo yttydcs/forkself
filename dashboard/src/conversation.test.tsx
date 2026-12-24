@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { PlatformApi } from './api'
+import { ApiError, PlatformApi } from './api'
 import { Conversation, HandoffSessionModal, SaveMemoryDialog, transcript } from './conversation'
 import { SessionEventsContext } from './session-events-context'
 import { buildCodeReviewPrompt, parseUnifiedDiffSections } from './git-diff-modal'
-import type { ComposerAttachmentItem, Machine, Project, ProjectDetail, Session, SessionEvent } from './types'
+import type { ComposerAttachmentItem, Machine, Project, ProjectDetail, Session, SessionEvent, Workspace } from './types'
 
 const capabilities = { prompt: true, interrupt: true, permissions: true, resume: true, steer: false }
 const machine: Machine = { id: 'machine', name: '本机', os: 'windows', arch: 'amd64', version: '1', instanceId: 'instance', capacity: 2, roots: ['C:\\Projects'], harnesses: [], lastSeen: '2026-11-27T12:00:00Z', online: true, revoked: false }
@@ -1420,10 +1420,7 @@ describe('composer and header experience', () => {
     expect(allowBtn.disabled).toBe(true)
   })
 
-  it('supports HandoffSessionModal with 3-tier machine capability routing and forwards handoffFromSessionId', async () => {
-    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
-    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
-
+  function handoffFixtures() {
     const machineA: Machine = {
       ...machine,
       id: 'machine-a',
@@ -1455,20 +1452,160 @@ describe('composer and header experience', () => {
         { id: 'loc-b', projectId: project.id, machineId: machineB.id, cwd: '/srv/app/ai_builder', createdAt: session.createdAt },
       ],
     }
+    const source: Workspace = {
+      id: 'ws-a', logicalWorkspaceId: 'logical-review', projectId: project.id, machineId: machineA.id,
+      kind: 'main', name: '当前工作区', path: projectDetail.locations[0].cwd, status: 'ready',
+      createdAt: session.createdAt, updatedAt: session.updatedAt,
+    }
+    const remote: Workspace = {
+      ...source, id: 'ws-b', machineId: machineB.id, name: '审查副本', path: '/srv/app/review',
+    }
+    const alternate: Workspace = {
+      ...remote, id: 'ws-other', logicalWorkspaceId: 'logical-other', name: '备用工作区', path: '/srv/app/other',
+    }
     const sourceSession: Session = {
       ...session,
+      workspaceId: source.id,
       id: 'sess-source',
       projectId: project.id,
       machineId: machineA.id,
       harnessId: 'codex',
-      cwd: 'C:\\Projects\\ai_builder',
+      cwd: source.path,
       title: '前端架构设计',
     }
 
+    const props = { sourceSession, machines: [machineA, machineB], sessions: [sourceSession], project, projectDetail }
+    return { machineA, machineB, project, source, remote, alternate, props }
+  }
+
+  const handoffSubmit = () => screen.getByRole('button', { name: '交接并开始' }) as HTMLButtonElement
+
+  it('retries workspace loading and hands off to the original workspace on the same machine', async () => {
+    const { machineA, project, source, props } = handoffFixtures()
+    const listWorkspaces = vi.fn().mockRejectedValueOnce(new Error('工作区加载失败')).mockResolvedValue([
+      { ...source, id: 'ws-default', logicalWorkspaceId: 'logical-default', path: 'C:\\Projects\\default', isDefault: true },
+      source,
+    ])
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const onEnsureCatalog = vi.fn()
+    render(<HandoffSessionModal {...props} api={{ listWorkspaces }} onSubmit={onSubmit} onEnsureCatalog={onEnsureCatalog} close={vi.fn()} />)
+
+    const retry = await screen.findByRole('button', { name: /重试/ })
+    expect(handoffSubmit().disabled).toBe(true)
+    expect(onEnsureCatalog).not.toHaveBeenCalled()
+    fireEvent.click(retry)
+    await waitFor(() => expect(handoffSubmit().disabled).toBe(false))
+    expect(listWorkspaces).toHaveBeenCalledTimes(2)
+    expect(listWorkspaces).toHaveBeenLastCalledWith({ projectId: project.id }, expect.any(AbortSignal))
+    fireEvent.click(handoffSubmit())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ machineId: machineA.id, projectId: project.id, workspaceId: source.id, cwd: source.path }),
+      expect.any(Object),
+    ))
+  })
+
+  it.each(['missing', 'needs rebuild'])('blocks handoff and catalog inspection when the only source workspace is %s', async (state) => {
+    const { source, props } = handoffFixtures()
+    const api = { listWorkspaces: vi.fn().mockResolvedValue(state === 'missing' ? [] : [{ ...source, needsRebuild: true }]) }
+    const onSubmit = vi.fn()
+    const onEnsureCatalog = vi.fn()
+    render(<HandoffSessionModal {...props} api={api} onSubmit={onSubmit} onEnsureCatalog={onEnsureCatalog} close={vi.fn()} />)
+
+    expect(await screen.findByText(/没有可用的项目工作区/)).toBeTruthy()
+    expect(handoffSubmit().disabled).toBe(true)
+    fireEvent.submit(handoffSubmit().form!)
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(onEnsureCatalog).not.toHaveBeenCalled()
+  })
+
+  it('requires a valid explicit workspace when no ready replica exists on the handoff target', async () => {
+    const { machineB, project, source, alternate, remote, props } = handoffFixtures()
+    const listWorkspaces = vi.fn().mockResolvedValue([
+      source,
+      { ...remote, id: 'ws-building', name: '创建中', status: 'provisioning' },
+      { ...remote, id: 'ws-rebuild', name: '需重建', needsRebuild: true },
+      { ...remote, id: 'ws-foreign', name: '其他项目', projectId: 'proj-other' },
+      { ...remote, id: 'ws-personal', name: '个人工作区', isPersonal: true },
+      alternate,
+    ])
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const onEnsureCatalog = vi.fn()
+    render(<HandoffSessionModal {...props} api={{ listWorkspaces }} onSubmit={onSubmit} onEnsureCatalog={onEnsureCatalog} close={vi.fn()} />)
+    await waitFor(() => expect(handoffSubmit().disabled).toBe(false))
+    onEnsureCatalog.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /目标 Harness/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Claude ACP/ }))
+    expect(handoffSubmit().disabled).toBe(true)
+    fireEvent.submit(handoffSubmit().form!)
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(onEnsureCatalog).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /目标工作区/ }))
+    expect(screen.queryAllByRole('option', { name: /当前工作区|创建中|需重建|其他项目|个人工作区/ })).toHaveLength(0)
+    fireEvent.click(screen.getByRole('option', { name: /备用工作区/ }))
+    expect(onEnsureCatalog).toHaveBeenCalledWith(expect.objectContaining({ machineId: machineB.id, cwd: alternate.path }))
+    fireEvent.click(handoffSubmit())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ machineId: machineB.id, projectId: project.id, workspaceId: alternate.id, cwd: alternate.path }),
+      expect.any(Object),
+    ))
+  })
+
+  it('requires a choice between two replicas of the same logical handoff workspace', async () => {
+    const { source, remote, props } = handoffFixtures()
+    const second = { ...remote, id: 'ws-b-2', name: '另一份副本', path: '/srv/app/review-2' }
+    const api = { listWorkspaces: vi.fn().mockResolvedValue([source, remote, second]) }
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const projectDetail = { ...props.projectDetail, locations: [] }
+    render(<HandoffSessionModal {...props} projectDetail={projectDetail} api={api} onSubmit={onSubmit} close={vi.fn()} />)
+    await waitFor(() => expect(handoffSubmit().disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: /目标 Harness/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Claude ACP/ }))
+    expect(handoffSubmit().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /目标工作区/ }))
+    expect(screen.getByRole('option', { name: /审查副本/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('option', { name: /另一份副本/ }))
+    fireEvent.click(handoffSubmit())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ machineId: second.machineId, workspaceId: second.id, cwd: second.path }),
+      expect.any(Object),
+    ))
+  })
+
+  it('refreshes stale handoff workspaces on directory denial without resubmitting or discarding the prompt', async () => {
+    const { source, props } = handoffFixtures()
+    const api = { listWorkspaces: vi.fn().mockResolvedValueOnce([source]).mockResolvedValue([{ ...source, needsRebuild: true }]) }
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError('Use an authorized project workspace.', 403, 'PROJECT_DIRECTORY_DENIED'))
+    const close = vi.fn()
+    render(<HandoffSessionModal {...props} api={api} onSubmit={onSubmit} close={close} />)
+    await waitFor(() => expect(handoffSubmit().disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText(/^交接说明/), { target: { value: '保留我的交接说明' } })
+    fireEvent.click(handoffSubmit())
+    expect(await screen.findByText(/没有可用的项目工作区/)).toBeTruthy()
+    expect(api.listWorkspaces).toHaveBeenCalledTimes(2)
+    expect(screen.getByText(/目标工作区/).getAttribute('role')).toBe('alert')
+    expect(screen.queryByText('Use an authorized project workspace.')).toBeNull()
+    expect(screen.getByDisplayValue('保留我的交接说明')).toBeTruthy()
+    expect(handoffSubmit().disabled).toBe(true)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('routes HandoffSessionModal to the matching logical replica and disables unsupported targets', async () => {
+    const { machineA, machineB, project, source, alternate, remote, props } = handoffFixtures()
+    const rebuilding = { ...machineB, id: 'machine-rebuilding', name: '重建节点' }
+    const unrelated = { ...machineB, id: 'machine-other', name: '备用节点' }
+    const api = { listWorkspaces: vi.fn().mockResolvedValue([
+      source,
+      { ...remote, id: 'ws-rebuilding', machineId: rebuilding.id, needsRebuild: true },
+      { ...alternate, id: 'ws-unrelated', machineId: unrelated.id },
+      alternate,
+      remote,
+    ]) }
     const onSubmit = vi.fn().mockResolvedValue(true)
     const close = vi.fn()
     const inspectCache = {
-      [`${machineB.id}::claude-acp::/srv/app/ai_builder::${project.id}`]: {
+      [`${machineB.id}::claude-acp::${remote.path}::${project.id}`]: {
         loading: false,
         result: {
           kind: 'catalog' as const,
@@ -1478,14 +1615,11 @@ describe('composer and header experience', () => {
       },
     }
 
-    // Tier 1 (same machine) -> Tier 2 (cross-machine fallback when switching to Harness only on machineB)
     const view = render(
       <HandoffSessionModal
-        sourceSession={sourceSession}
-        machines={[machineA, machineB]}
-        sessions={[sourceSession]}
-        project={project}
-        projectDetail={projectDetail}
+        {...props}
+        machines={[machineA, rebuilding, unrelated, machineB]}
+        api={api}
         inspectCache={inspectCache}
         onSubmit={onSubmit}
         close={close}
@@ -1493,12 +1627,15 @@ describe('composer and header experience', () => {
     )
 
     // Initially stays on same machine (Tier 1) without cross-machine banner
+    await waitFor(() => expect(handoffSubmit().disabled).toBe(false))
     expect(screen.getByText('主力开发机')).toBeTruthy()
     expect(screen.queryByText(/将自动跨机运行/)).toBeNull()
 
-    // Switch Harness to Claude ACP (only installed on machineB) -> Tier 2 cross-machine hint appears
+    // The harness hint and actual route should agree even when other capable machines appear first.
     fireEvent.click(screen.getByRole('button', { name: /目标 Harness/ }))
-    fireEvent.click(screen.getByRole('option', { name: /Claude ACP/ }))
+    const claude = screen.getByRole('option', { name: /Claude ACP/ })
+    expect(claude.textContent).toContain(machineB.name)
+    fireEvent.click(claude)
     expect(screen.getByText(/将自动跨机运行在「远端算力节点」/)).toBeTruthy()
 
     // Pick model from cached catalog and edit prompt
@@ -1506,17 +1643,18 @@ describe('composer and header experience', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 4' }))
     fireEvent.change(screen.getByLabelText(/^交接说明/), { target: { value: '请接手实现 M2 测试用例' } })
 
-    fireEvent.click(screen.getByRole('button', { name: '交接并开始' }))
+    fireEvent.click(handoffSubmit())
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(
       {
         machineId: machineB.id,
         harnessId: 'claude-acp',
-        cwd: '/srv/app/ai_builder',
+        workspaceId: remote.id,
+        cwd: remote.path,
         title: '前端架构设计 · 交接',
         projectId: project.id,
         modelId: 'claude-sonnet-4',
         autoApprove: false,
-        handoffFromSessionId: sourceSession.id,
+        handoffFromSessionId: props.sourceSession.id,
       },
       {
         text: '请接手实现 M2 测试用例',
@@ -1528,17 +1666,15 @@ describe('composer and header experience', () => {
     // Tier 3: when all scoped machines are offline / lack the selected harness, warn honestly and disable submit
     view.rerender(
       <HandoffSessionModal
-        sourceSession={sourceSession}
+        {...props}
+        api={api}
         machines={[{ ...machineA, online: false }, { ...machineB, online: false }]}
-        sessions={[sourceSession]}
-        project={project}
-        projectDetail={projectDetail}
         onSubmit={vi.fn()}
         close={vi.fn()}
       />,
     )
     expect(screen.getByText(/没有在线机器支持所选 Harness/)).toBeTruthy()
-    expect((screen.getByRole('button', { name: '交接并开始' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(handoffSubmit().disabled).toBe(true)
   })
 })
 
@@ -1706,9 +1842,15 @@ describe('M3 Worktree badges, GitDiffModal, and 1-click review handoff', () => {
       members: [],
       locations: [{ id: 'loc-m', projectId: 'proj-m', machineId: managedMachine.id, cwd: 'C:\\Projects', mode: 'managed', createdAt: session.createdAt }],
     }
+    const managedWorkspace: Workspace = {
+      id: 'ws-managed', projectId: managedProj.id, machineId: managedMachine.id, name: '托管主工作区',
+      kind: 'main', status: 'ready', path: managedDetail.locations[0].cwd, sourceLocationId: 'loc-m',
+      createdAt: session.createdAt, updatedAt: session.updatedAt,
+    }
     render(
       <HandoffSessionModal
-        sourceSession={{ ...wtSession, projectId: 'proj-m' }}
+        api={{ listWorkspaces: vi.fn().mockResolvedValue([managedWorkspace]) }}
+        sourceSession={{ ...wtSession, projectId: managedProj.id, workspaceId: managedWorkspace.id, cwd: 'C:\\Projects\\.aib-worktrees\\sess-wt' }}
         machines={[managedMachine]}
         sessions={[wtSession]}
         project={managedProj}
@@ -1719,12 +1861,14 @@ describe('M3 Worktree badges, GitDiffModal, and 1-click review handoff', () => {
       />,
     )
     expect((screen.getByLabelText(/^交接说明/) as HTMLTextAreaElement).value).toBe('请审查本次 Worktree 变更')
+    await waitFor(() => expect((screen.getByRole('button', { name: '交接并开始' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.getByText(/原临时 Worktree 中的未提交改动不会自动带入/)).toBeTruthy()
     const wtSwitch = screen.getByRole('switch', { name: /托管仓库自动启用 Git Worktree/ }) as HTMLButtonElement
     expect(wtSwitch.getAttribute('aria-checked')).toBe('true')
     expect(wtSwitch.disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '交接并开始' }))
     await waitFor(() => expect(onHandoffSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ worktree: true, handoffFromSessionId: wtSession.id }),
+      expect.objectContaining({ workspaceId: managedWorkspace.id, cwd: managedWorkspace.path, worktree: true, handoffFromSessionId: wtSession.id }),
       { text: '请审查本次 Worktree 变更' },
     ))
   })
@@ -1969,8 +2113,10 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
       ...machine,
       harnesses: [{ id: 'codex', name: 'Codex CLI', protocol: 'codex-app-server', available: true, capabilities }],
     }
+    const listWorkspaces = vi.fn()
     render(
       <HandoffSessionModal
+        api={{ listWorkspaces }}
         sourceSession={{ ...session, autoApprove: true }}
         machines={[handoffMachine]}
         sessions={[session]}
@@ -1983,9 +2129,12 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     expect(handoffToggle.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(within(dialog).getByRole('button', { name: '交接并开始' }))
     await waitFor(() => expect(onHandoffSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ handoffFromSessionId: session.id, autoApprove: true }),
+      expect.objectContaining({ handoffFromSessionId: session.id, autoApprove: true, cwd: session.cwd }),
       expect.objectContaining({ autoApprove: true }),
     ))
+    expect(listWorkspaces).not.toHaveBeenCalled()
+    expect(onHandoffSubmit.mock.calls[0][0].projectId).toBeUndefined()
+    expect(onHandoffSubmit.mock.calls[0][0].workspaceId).toBeUndefined()
 
     // Turning off autoApprove in HandoffSessionModal explicitly sends autoApprove: false
     await waitFor(() => expect(handoffToggle.disabled).toBe(false))
@@ -2325,6 +2474,7 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     }
     const { unmount } = render(
       <HandoffSessionModal
+        api={{ listWorkspaces: vi.fn() }}
         sourceSession={session}
         machines={[handoffMachine]}
         sessions={[session]}

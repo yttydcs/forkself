@@ -22,7 +22,8 @@ import { WorkspaceDetailModal } from './workspace-detail-modal'
 export { WorkspaceDetailModal } from './workspace-detail-modal'
 import type { ComposerReferenceOption } from './composer-helpers'
 import { UserAvatar, isSafeAvatarUrl } from './user-avatar'
-import { platformAssetUrl, sessionAttachmentUrl } from './api'
+import { ApiError, platformAssetUrl, sessionAttachmentUrl } from './api'
+import { useHandoffWorkspaces } from './use-handoff-workspaces'
 import type { PlatformApi } from './api'
 import type { ComposerReview, ReviewCitation } from './review-citation'
 import type { MemoryItemDetail, MemoryScopeInfo } from './memory-contract'
@@ -3968,6 +3969,7 @@ function SaveMemoryDialogInner({ api, session, projectRole, events, initialConte
 }
 
 export type HandoffSessionModalProps = {
+  api: Pick<PlatformApi, 'listWorkspaces'>
   sourceSession: Session
   machines: readonly Machine[]
   sessions: readonly Session[]
@@ -3986,6 +3988,7 @@ export type HandoffSessionModalProps = {
 const DEFAULT_HANDOFF_PROMPT = '基于上一会话进展继续推进…'
 
 export function HandoffSessionModal({
+  api,
   sourceSession,
   machines,
   sessions,
@@ -4001,6 +4004,9 @@ export function HandoffSessionModal({
   close,
 }: HandoffSessionModalProps) {
   const [selectedHarnessId, setSelectedHarnessId] = useState(sourceSession.harnessId)
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('')
+  const workspaceList = useHandoffWorkspaces(api, sourceSession)
+  const { byMachine } = workspaceList
   const [modelId, setModelId] = useState('')
   const [worktree, setWorktree] = useState(false)
   const [autoApprove, setAutoApprove] = useState(() => Boolean(sourceSession.autoApprove))
@@ -4035,17 +4041,19 @@ export function HandoffSessionModal({
 
   const scopedMachines = useMemo(() => {
     if (sourceSession.projectId) {
-      if (projectDetail) {
-        const allowedIds = new Set(projectDetail.locations.map((loc) => loc.machineId))
-        return machines.filter((machine) => allowedIds.has(machine.id))
+      const allowedIds = new Set(projectDetail?.locations.map((loc) => loc.machineId) ?? [sourceSession.machineId])
+      const priority = (id: string) => {
+        const group = byMachine.get(id)
+        return group?.matches.length ? 0 : group ? 1 : 2
       }
-      const sourceMachine = machines.find((machine) => machine.id === sourceSession.machineId)
-      return sourceMachine ? [sourceMachine] : []
+      return machines
+        .filter((machine) => allowedIds.has(machine.id) || byMachine.has(machine.id))
+        .sort((a, b) => priority(a.id) - priority(b.id))
     }
     return currentUserId
       ? machines.filter((machine) => !machine.ownerId || machine.ownerId === currentUserId)
       : [...machines]
-  }, [sourceSession.projectId, sourceSession.machineId, projectDetail, machines, currentUserId])
+  }, [sourceSession.projectId, sourceSession.machineId, projectDetail, machines, currentUserId, byMachine])
 
   const orderedOnlineMachines = useMemo(() => {
     const online = scopedMachines.filter((machine) => machine.online && !machine.revoked)
@@ -4092,30 +4100,30 @@ export function HandoffSessionModal({
 
   const targetMachine = machineSelection.machine
   const targetHarness = targetMachine?.harnesses.find((item) => item.id === selectedHarnessId)
+  const group = targetMachine && byMachine.get(targetMachine.id)
+  const matches = group?.matches ?? []
+  const inherited = matches.length === 1 ? matches[0] : undefined
+  const ambiguous = matches.length > 1
+  const choices = ambiguous ? matches : group?.available ?? []
+  const targetWorkspace = inherited ?? choices.find((ws) => ws.id === selectedWorkspaceId)
 
   const targetCwd = useMemo(() => {
     if (!targetMachine) return ''
+    if (sourceSession.projectId) return targetWorkspace?.path ?? ''
     if (targetMachine.id === sourceSession.machineId) {
-      if (!sourceSession.projectId) {
-        return isDirectoryWithinRoots(sourceSession.cwd, targetMachine.roots, targetMachine.os)
-          ? sourceSession.cwd
-          : (targetMachine.roots[0] ?? sourceSession.cwd)
-      }
-      return sourceSession.cwd
-    }
-    if (sourceSession.projectId && projectDetail) {
-      return projectDetail.locations.find((loc) => loc.machineId === targetMachine.id)?.cwd ?? ''
+      return isDirectoryWithinRoots(sourceSession.cwd, targetMachine.roots, targetMachine.os)
+        ? sourceSession.cwd
+        : (targetMachine.roots[0] ?? sourceSession.cwd)
     }
     return targetMachine.roots[0] ?? ''
-  }, [targetMachine, sourceSession.machineId, sourceSession.cwd, sourceSession.projectId, projectDetail])
+  }, [targetMachine, sourceSession.machineId, sourceSession.cwd, sourceSession.projectId, targetWorkspace])
 
   const targetLocation = useMemo(() => {
-    if (!sourceSession.projectId || !projectDetail || !targetMachine) return undefined
-    return projectDetail.locations.find((loc) =>
-      loc.machineId === targetMachine.id &&
-      (targetCwd ? sameDirectoryPath(loc.cwd, targetCwd, targetMachine.os) : true),
-    ) ?? projectDetail.locations.find((loc) => loc.machineId === targetMachine.id)
-  }, [sourceSession.projectId, projectDetail, targetMachine, targetCwd])
+    if (!targetWorkspace || !projectDetail || !targetMachine) return undefined
+    const locations = projectDetail.locations.filter((loc) => loc.machineId === targetMachine.id)
+    return locations.find((loc) => loc.id === targetWorkspace.sourceLocationId)
+      ?? locations.find((loc) => sameDirectoryPath(loc.cwd, targetWorkspace.originPath || targetCwd, targetMachine.os))
+  }, [targetWorkspace, projectDetail, targetMachine, targetCwd])
   const isManagedTarget = targetLocation?.mode === 'managed'
   const effectiveWorktree = isManagedTarget || worktree
 
@@ -4180,7 +4188,7 @@ export function HandoffSessionModal({
           harnessId: targetHarness.id,
           cwd: targetCwd,
           title: `${sourceSession.title} · 交接`,
-          ...(sourceSession.projectId ? { projectId: sourceSession.projectId } : {}),
+          ...(targetWorkspace ? { projectId: targetWorkspace.projectId, workspaceId: targetWorkspace.id } : {}),
           ...(modelId ? { modelId } : {}),
           ...(effectiveWorktree ? { worktree: true } : {}),
           autoApprove: effectiveAutoApprove,
@@ -4195,7 +4203,15 @@ export function HandoffSessionModal({
       )
       if (ok && alive.current) close()
     } catch (caught) {
-      if (alive.current) setError(errorMessage(caught))
+      if (!alive.current) return
+      if (targetWorkspace && caught instanceof ApiError && caught.code === 'PROJECT_DIRECTORY_DENIED') {
+        setError('目标工作区或目录授权已变更，请核对刷新后的工作区再交接。')
+        setSelectedWorkspaceId('')
+        setModelId('')
+        workspaceList.reload()
+      } else {
+        setError(errorMessage(caught))
+      }
     } finally {
       submitLock.current = false
       if (alive.current) setSubmitting(false)
@@ -4247,6 +4263,7 @@ export function HandoffSessionModal({
             placeholder="暂无可用 Harness"
             onChange={(next) => {
               setSelectedHarnessId(next)
+              setSelectedWorkspaceId('')
               setModelId('')
               setError(null)
             }}
@@ -4263,7 +4280,14 @@ export function HandoffSessionModal({
           </div>
         ) : null}
 
-        {!targetMachine ? (
+        {workspaceList.loading ? (
+          <span className="field-hint" role="status">正在核对项目工作区…</span>
+        ) : workspaceList.error ? (
+          <Notice tone="error">
+            无法加载项目工作区。{workspaceList.error}
+            <Button type="button" variant="quiet" size="sm" onClick={workspaceList.reload}>重试</Button>
+          </Notice>
+        ) : !targetMachine ? (
           <Notice tone="warning">
             当前{sourceSession.projectId ? '项目' : '账户'}下没有在线机器支持所选 Harness，请选择其他可用 Harness 或等待机器上线。
           </Notice>
@@ -4271,6 +4295,28 @@ export function HandoffSessionModal({
           <Notice tone="warning">
             目标机器「{targetMachine.name}」已达到并发上限，请先结束其他进行中的会话。
           </Notice>
+        ) : sourceSession.projectId && !inherited ? (
+          choices.length ? (
+            <FormField label="目标工作区" required>
+              <SelectControl
+                label="目标工作区"
+                value={targetWorkspace?.id ?? ''}
+                options={choices.map((ws) => ({ value: ws.id, label: ws.name, description: ws.path }))}
+                placeholder={ambiguous ? '有多个对应目录，请选择' : '原工作区在此设备不可用，请选择'}
+                disabled={submitting}
+                onChange={(next) => {
+                  setSelectedWorkspaceId(next)
+                  setModelId('')
+                  setError(null)
+                }}
+              />
+            </FormField>
+          ) : (
+            <Notice tone="warning">
+              目标机器「{targetMachine.name}」没有可用的项目工作区，请先创建或修复工作区。
+              <Button type="button" variant="quiet" size="sm" onClick={workspaceList.reload}>重试</Button>
+            </Notice>
+          )
         ) : !targetCwd ? (
           <Notice tone="warning">
             目标机器「{targetMachine.name}」未绑定可用工作目录。
@@ -4327,7 +4373,7 @@ export function HandoffSessionModal({
             ) : null}
           </div>
           <span className="field-hint">
-            {isManagedTarget ? '目标节点为托管仓库，将自动派生独立 Worktree 分支。' : '可选：在新分支目录中隔离执行，避免与当前目录改动冲突。'}
+            {sourceSession.worktree && targetWorkspace ? '交接从目标工作区开始，原临时 Worktree 中的未提交改动不会自动带入。' : isManagedTarget ? '目标节点为托管仓库，将自动派生独立 Worktree 分支。' : '可选：在新分支目录中隔离执行，避免与当前目录改动冲突。'}
           </span>
         </div>
 

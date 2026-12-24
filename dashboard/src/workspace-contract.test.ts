@@ -56,6 +56,9 @@ const baseWorkspacePayload = {
 describe('workspace-contract parsers & helpers', () => {
   it('parses Workspace, diff, merge-back, and delete payloads strictly', () => {
     const ws = parseWorkspace(baseWorkspacePayload)
+    expect(ws.logicalWorkspaceId).toBeUndefined()
+    expect(parseWorkspace({ ...baseWorkspacePayload, logicalWorkspaceId: 'shared' }).logicalWorkspaceId).toBe('shared')
+    expect(() => parseWorkspace({ ...baseWorkspacePayload, logicalWorkspaceId: '  ' })).toThrow(WorkspaceContractError)
     expect(parseWorkspace({ ...baseWorkspacePayload, needsRebuild: true }).needsRebuild).toBe(true)
     expect(() => parseWorkspace({ ...baseWorkspacePayload, needsRebuild: 'true' })).toThrow(WorkspaceContractError)
     expect(ws.id).toBe(baseWorkspacePayload.id)
