@@ -157,7 +157,7 @@ export function QuestionForm({ questions, context, onClose, onSubmit, inline = f
           收起
         </Button>
       </div>
-      <h3 className="question-inline-heading" id={group}>{item.question}</h3>
+      <h3 className="question-inline-heading question-inline-prompt" id={group}>{item.question}</h3>
       {controls}
     </section>
   }

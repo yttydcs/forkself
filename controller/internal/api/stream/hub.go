@@ -118,7 +118,21 @@ func (h *Hub) replace(c *client, cursors map[string]int64, tokens map[string]str
 		h.mu.Unlock()
 		return
 	}
-	for _, sub := range c.sessions {
+	// Older clients send the whole set again as each page arrives. An
+	// identical request still means an explicit replay, including empty pages.
+	same := len(cursors) == len(c.sessions)
+	for id, sub := range c.sessions {
+		if after, ok := cursors[id]; !ok || sub.requested != after || sub.viewToken != tokens[id] {
+			same = false
+			break
+		}
+	}
+	for id, sub := range c.sessions {
+		if after, ok := cursors[id]; !same && ok && sub.viewToken == tokens[id] && sub.ctx.Err() == nil &&
+			sub.requested <= after && after <= sub.offered {
+			sub.requested = after
+			continue
+		}
 		h.removeSubscriptionLocked(sub)
 	}
 	if overview != nil {
@@ -129,8 +143,14 @@ func (h *Hub) replace(c *client, cursors map[string]int64, tokens map[string]str
 		}
 	}
 	for id, after := range cursors {
+		if c.sessions[id] != nil {
+			continue
+		}
 		ctx, cancel := context.WithCancel(c.ctx)
-		s := &subscription{client: c, ctx: ctx, cancel: cancel, id: id, viewToken: tokens[id], after: after, wake: make(chan struct{}, 1)}
+		s := &subscription{
+			client: c, ctx: ctx, cancel: cancel, id: id, viewToken: tokens[id], wake: make(chan struct{}, 1),
+			after: after, requested: after, offered: after,
+		}
 		c.sessions[id] = s
 		if h.bySession[id] == nil {
 			h.bySession[id] = map[*subscription]struct{}{}

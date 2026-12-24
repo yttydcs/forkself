@@ -14,9 +14,12 @@ type subscription struct {
 	cancel    context.CancelFunc
 	id        string
 	viewToken string
-	after     int64
+	after     int64 // subscription goroutine only
 	wake      chan struct{}
-	high      int64 // guarded by Hub.mu
+	// Guarded by Hub.mu.
+	high      int64
+	requested int64 // latest browser cursor
+	offered   int64 // last cursor offered for catch-up by hasMore
 }
 
 type sessionEvents struct {
@@ -43,6 +46,7 @@ func streamProblem(err error) *contract.Problem {
 }
 
 func (s *subscription) run() {
+	defer s.cancel()
 	initial := true
 	var expires *time.Time
 	for {
@@ -68,7 +72,7 @@ func (s *subscription) run() {
 			if page.Events == nil {
 				page.Events = []contract.Event{}
 			}
-			if !s.client.enqueue(outbound{sub: s, body: sessionEvents{"session_events", s.id, page.Events, more}}) {
+			if !s.sendPage(page, more) {
 				return
 			}
 		}
@@ -92,6 +96,44 @@ func (s *subscription) run() {
 		if !s.wait(expires) {
 			return
 		}
+	}
+}
+
+// Pace only this subscription's reader. Publishing and unrelated sessions can
+// proceed while the writer is flushing a large history page.
+func (s *subscription) sendPage(page contract.EventPage, more bool) bool {
+	ctx := s.ctx
+	if until := page.AuthorizationExpiresAt; until != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, *until)
+		defer cancel()
+		defer func() {
+			if ctx.Err() == context.DeadlineExceeded {
+				s.client.stop()
+			}
+		}()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	// A client can still be acknowledging previous pages when the final
+	// page is written. Keep the most recent hasMore cursor for those replies.
+	if more {
+		s.client.hub.mu.Lock()
+		s.offered = page.NextSequence
+		s.client.hub.mu.Unlock()
+	}
+	frame := outbound{sub: s, body: sessionEvents{"session_events", s.id, page.Events, more}, written: make(chan struct{})}
+	select {
+	case s.client.send <- frame:
+	case <-ctx.Done():
+		return false
+	}
+	select {
+	case <-frame.written:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 

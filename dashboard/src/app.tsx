@@ -646,6 +646,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     residentAgents, memoryScopes, ownerCredentials,
     availableProjectDevices, ownerAccountPools, catalogCache, ensureCatalog, runInspect,
     eventsBySession: platform.eventsBySession, eventHistoryReady: platform.eventHistoryReady,
+    earlierHistoryBySession: platform.earlierHistoryBySession,
     eventErrors: platform.eventErrors, busyBySession: platform.busyBySession,
     sessionErrors: platform.sessionErrors, platformError: platform.error,
     unreadSessionIds: unread.unreadSessionIds, selected, startingSessions, sharedOpenState,

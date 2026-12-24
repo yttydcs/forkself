@@ -404,6 +404,7 @@ describe('SessionShareModal', () => {
     fireEvent.click(screen.getByRole('option', { name: /静态快照/ }))
     expect((within(dialog).getByRole('button', { name: /^访问权限/ }) as HTMLButtonElement).disabled).toBe(true)
 
+    expect(within(dialog).getByText(/从会话开头到所选位置的全部记录，包括尚未加载的历史消息/)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: /^快照截止位置/ }))
     expect(screen.getByRole('option', { name: /#3 · 助手：分析.md/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('option', { name: /#1 · 用户：排查数据库连接超时/ }))

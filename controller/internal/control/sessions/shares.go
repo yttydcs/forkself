@@ -344,10 +344,15 @@ func redactRuntimeSenders(events []contract.Event, viewer Viewer, ownerID string
 }
 
 func (r *Repository) Events(ctx context.Context, verify VerifyViewer, id string, after int64, limit int, now time.Time) (contract.EventPage, error) {
-	if !contract.EntityID(id).Valid() || after < 0 || limit < 1 || limit > 500 {
-		return contract.EventPage{}, invalid("Invalid session event cursor or limit.")
+	page, err := r.eventPage(ctx, verify, id, after, limit, now, false)
+	return page.EventPage, err
+}
+
+func (r *Repository) eventPage(ctx context.Context, verify VerifyViewer, id string, cursor int64, limit int, now time.Time, recent bool) (RecentEventPage, error) {
+	if !contract.EntityID(id).Valid() || cursor < 0 || limit < 1 || limit > 500 {
+		return RecentEventPage{}, invalid("Invalid session event cursor or limit.")
 	}
-	var out contract.EventPage
+	var out RecentEventPage
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		viewer, err := verify(ctx, tx)
 		if err != nil {
@@ -361,30 +366,40 @@ func (r *Repository) Events(ctx context.Context, verify VerifyViewer, id string,
 		if err != nil {
 			return err
 		}
-		if after > access.through {
-			return invalid("after is beyond the visible event history.")
-		}
-		rows, err := tx.Query(ctx, `SELECT event_json FROM aib_cp_session_events
-            WHERE session_id=$1 AND sequence>$2 AND sequence<=$3 ORDER BY sequence LIMIT $4`, id, after, access.through, limit)
-		if err != nil {
-			return err
-		}
-		out.Events, err = pgx.CollectRows(rows, pgx.RowTo[contract.Event])
-		if err != nil {
-			return err
+		out.HighWater, out.AuthorizationExpiresAt = access.through, access.expires
+		if recent {
+			if cursor > access.through {
+				return invalid("before is beyond the visible event history.")
+			}
+			if err := out.readRecent(ctx, tx, s, viewer, cursor, limit); err != nil {
+				return err
+			}
+		} else {
+			if cursor > access.through {
+				return invalid("after is beyond the visible event history.")
+			}
+			out.NextSequence = cursor
+			rows, err := tx.Query(ctx, `SELECT event_json FROM aib_cp_session_events
+                WHERE session_id=$1 AND sequence>$2 AND sequence<=$3 ORDER BY sequence LIMIT $4`, id, cursor, access.through, limit)
+			if err != nil {
+				return err
+			}
+			out.Events, err = pgx.CollectRows(rows, pgx.RowTo[contract.Event])
+			if err != nil {
+				return err
+			}
 		}
 		redactRuntimeSenders(out.Events, viewer, s.OwnerID)
 		if out.Events == nil {
 			out.Events = []contract.Event{}
 		}
-		out.HighWater, out.NextSequence, out.AuthorizationExpiresAt = access.through, after, access.expires
 		if len(out.Events) > 0 {
 			out.NextSequence = out.Events[len(out.Events)-1].Sequence
 		}
 		return nil
 	})
 	if err != nil {
-		return contract.EventPage{}, err
+		return RecentEventPage{}, err
 	}
 	return out, nil
 }

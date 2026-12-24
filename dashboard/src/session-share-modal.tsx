@@ -451,7 +451,7 @@ function SessionShareModalInner({
           </div>
 
           {contentMode === 'snapshot' ? (
-            <FormField className="field-block" label="快照截止位置" hint="分享后仅展示截止到所选位置之前的对话记录。">
+            <FormField className="field-block" label="快照截止位置">
               <SelectControl
                 label="快照截止位置"
                 value={cutoffValue}
@@ -459,6 +459,7 @@ function SessionShareModalInner({
                 disabled={submitting}
                 onChange={setCutoffValue}
               />
+              <span className="form-field-hint">将分享从会话开头到所选位置的全部记录，包括尚未加载的历史消息。</span>
             </FormField>
           ) : null}
 

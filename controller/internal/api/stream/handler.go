@@ -34,6 +34,7 @@ type outbound struct {
 	sub      *subscription
 	overview bool
 	body     any
+	written  chan struct{}
 }
 
 type client struct {
@@ -159,6 +160,9 @@ func (c *client) write(recheck func(context.Context) (Actor, error)) {
 			cancel()
 			if err != nil {
 				return
+			}
+			if frame.written != nil {
+				close(frame.written)
 			}
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(c.ctx, writeTimeout)

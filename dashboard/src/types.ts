@@ -504,6 +504,7 @@ export type Session = {
   platformArchived?: boolean
   archiveUpdatedAt?: string
   lastResultSequence?: number
+  lastSequence?: number
   role?: SessionRole
   residentAgentId?: string
   residentManagement?: boolean

@@ -148,7 +148,7 @@ export class PlatformStreamClient {
       }
     }
     for (const id of this.retries.keys()) {
-      if (!Object.hasOwn(next, id)) this.clearRetry(id)
+      if (!Object.hasOwn(next, id) || shareViewTokens[id] !== this.shareViewTokens[id]) this.clearRetry(id)
     }
     this.shareViewTokens = shareViewTokens
     this.sessions = next
@@ -162,6 +162,11 @@ export class PlatformStreamClient {
     if (!sessionId || !Number.isSafeInteger(sequence) || sequence < 0) return
     if (Object.hasOwn(this.sessions, sessionId) && sequence > this.sessions[sessionId]) {
       this.sessions[sessionId] = sequence
+      // The Controller keeps streaming from this cursor. Progress is not a
+      // subscription change, even during a multi-page replay or HTTP catch-up.
+      if (this.lastSentSessions && Object.hasOwn(this.lastSentSessions, sessionId)) {
+        this.lastSentSessions[sessionId] = sequence
+      }
     }
   }
 
@@ -261,7 +266,7 @@ export class PlatformStreamClient {
 
       if (type === 'session_events') {
         const sessionId = typeof frame.sessionId === 'string' ? frame.sessionId : ''
-        if (!sessionId || !Array.isArray(frame.events)) return
+        if (!sessionId || !Object.hasOwn(this.sessions, sessionId) || !Array.isArray(frame.events)) return
         const events: SessionEvent[] = []
         let maxSequence = 0
         for (const item of frame.events) {
@@ -275,19 +280,11 @@ export class PlatformStreamClient {
           }
         }
         const hasMore = frame.hasMore === true
-        const hasSub = Object.hasOwn(this.sessions, sessionId)
-        const prevCursor = hasSub ? this.sessions[sessionId] : undefined
-        if (hasSub && maxSequence > prevCursor!) {
-          this.sessions[sessionId] = maxSequence
-          if (!hasMore && this.lastSentSessions && Object.hasOwn(this.lastSentSessions, sessionId)) {
-            this.lastSentSessions[sessionId] = maxSequence
-          }
-        }
+        this.updateCursor(sessionId, maxSequence)
         this.clearRetry(sessionId)
+        // hasMore describes the page. Resubscribing here would replace every
+        // pane's live subscription and discard pages already queued for it.
         this.options.onSessionEvents?.({ sessionId, events, hasMore })
-        if (hasMore && hasSub && maxSequence > prevCursor! && this.connected && !this.closed) {
-          this.sendSubscribe(true)
-        }
         return
       }
 

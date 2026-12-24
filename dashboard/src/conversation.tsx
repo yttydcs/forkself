@@ -1,6 +1,7 @@
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SessionEventsContext } from './session-events-context'
 import { useIncrementalTranscript } from './incremental-transcript'
+import { useEarlierHistory, type EarlierHistory } from './use-earlier-history'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
@@ -63,8 +64,11 @@ import { ToolCallGroup } from './tool-call-group'
 import { ConversationActivity } from './conversation-activity'
 import { EditableSessionTitle } from './inline-title-editor'
 import './conversation-presentation.css'
+import './conversation-history.css'
 import './conversation-work-cases.css'
 import { latestResultSequence } from './session-unread'
+
+const emptyHistory: SessionEvent[] = []
 
 export function pendingPermissions(events: SessionEvent[]): PermissionRequest[] {
   const pending = new Map<string, PermissionRequest>()
@@ -1197,9 +1201,11 @@ const sessionArtifactKindLabel: Record<ResourceActivityData['resourceKind'], str
 
 function SessionArtifactsPopover({
   items,
+  partial,
   onSelect,
 }: {
   items: readonly ResourceActivityData[]
+  partial: boolean
   onSelect: (item: ResourceActivityData) => void
 }) {
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -1252,10 +1258,10 @@ function SessionArtifactsPopover({
             >
               <div className="session-artifacts-head">
                 <span className="session-artifacts-head-title">
-                  <span>本会话产出物</span>
+                  <span>{partial ? '已加载消息中的产出物' : '本会话产出物'}</span>
                   <FieldHelpTooltip
                     label="查看产出物说明"
-                    content="自动汇总本会话委派与涉及的平台资源，点击可直接定位或打开。"
+                    content={partial ? '上翻加载更早的消息后，这里也会补充对应的产出物。' : '自动汇总本会话委派与涉及的平台资源，点击可直接定位或打开。'}
                   />
                 </span>
                 <Button
@@ -1798,6 +1804,7 @@ type ConversationProps = {
   currentUser?: User
   events: SessionEvent[]
   historyReady?: boolean
+  earlierHistory?: EarlierHistory
   eventError: string | null
   busy: boolean
   starting?: boolean
@@ -2166,6 +2173,7 @@ function ConversationInner({
   currentUser,
   events,
   historyReady = true,
+  earlierHistory,
   eventError,
   busy,
   starting = false,
@@ -2347,7 +2355,9 @@ function ConversationInner({
   const onFocusSequenceChangeRef = useRef(onFocusSequenceChange)
   onFocusSequenceChangeRef.current = onFocusSequenceChange
 
-  const items = useIncrementalTranscript(transcript, events, session.error, startupError)
+  const history = historyReady ? earlierHistory : undefined
+  const oldestSequence = history?.before ?? 0
+  const items = useIncrementalTranscript(transcript, syncingHistory ? emptyHistory : events, session.error, startupError)
   const latestAssistantObjective = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i]
@@ -2387,7 +2397,7 @@ function ConversationInner({
     if (!viewers?.length || !renderedEntries.length) return map
     for (const viewer of viewers) {
       if (isSelfViewer(viewer, currentUser?.id, selfViewerKey)) continue
-      if (!viewer.focusSequence || viewer.focusSequence <= 0) continue
+      if (!viewer.focusSequence || viewer.focusSequence <= 0 || viewer.focusSequence < oldestSequence) continue
       const match = findEntryForSequence(renderedEntries, viewer.focusSequence)
       if (!match) continue
       const list = map.get(match.item.key)
@@ -2395,7 +2405,7 @@ function ConversationInner({
       else map.set(match.item.key, [viewer])
     }
     return map
-  }, [viewers, currentUser?.id, selfViewerKey, renderedEntries])
+  }, [viewers, currentUser?.id, selfViewerKey, renderedEntries, oldestSequence])
 
   const sampleFocusSequence = useCallback(() => {
     const report = onFocusSequenceChangeRef.current
@@ -2439,7 +2449,9 @@ function ConversationInner({
     }
     if (bestSeq > 0) emit(bestSeq)
   }, [])
-  const permissions = useMemo(() => pendingPermissions(events), [events])
+  const permissions = useMemo(() => (
+    historyReady && session.status === 'waiting_permission' ? pendingPermissions(events) : []
+  ), [events, historyReady, session.status])
   const online = Boolean(machine?.online && !machine.revoked)
   const canDraftOffline = !online && !machine?.revoked && tokens.some(token => token.source === 'cloud')
   const effectiveBusy = busy || starting
@@ -2505,6 +2517,8 @@ function ConversationInner({
     if (!syncingHistory && nearBottom && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [events, syncingHistory, nearBottom, onReadThrough])
 
+  const { load: loadEarlier, onHistoryScroll, onHistoryResize } = useEarlierHistory(session.id, history, scroll, nearBottomRef, setNearBottom)
+
   useLayoutEffect(() => {
     const container = scroll.current
     const content = transcriptRef.current
@@ -2512,11 +2526,12 @@ function ConversationInner({
     // Hidden tabs, late attachments and composer resizing can change the bottom without a new event.
     const observer = new ResizeObserver(() => {
       if (nearBottomRef.current && container.clientHeight > 0) container.scrollTop = container.scrollHeight
+      else if (container.clientHeight > 0) onHistoryResize(container)
     })
     observer.observe(container)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [])
+  }, [onHistoryResize])
 
   useEffect(() => {
     const element = scroll.current
@@ -2690,6 +2705,7 @@ function ConversationInner({
   const harnessDisplay = matchedHarness ? harnessLabel(matchedHarness, machine?.harnesses ?? []) : session.harnessId
 
   const describeFocus = useCallback((focusSeq: number): string => {
+    if (focusSeq < oldestSequence) return '正在看更早的消息'
     const match = findEntryForSequence(renderedEntries, focusSeq)
     if (!match) return `正在看 #${focusSeq}`
     if (latestAnchorSeq > 0 && (focusSeq >= latestAnchorSeq || match.anchorSeq === latestAnchorSeq)) {
@@ -2708,9 +2724,17 @@ function ConversationInner({
     if (match.item.role === 'delegation') return '正在看：子会话委派'
     if (match.item.role === 'inbox') return '正在看：协作者消息'
     return `正在看 #${focusSeq}`
-  }, [renderedEntries, latestAnchorSeq, harnessDisplay])
+  }, [renderedEntries, latestAnchorSeq, harnessDisplay, oldestSequence])
 
+  const deferredJump = useRef<{ sessionId: string; targetSeq: number; before: number } | null>(null)
   const handleJumpToSequence = useCallback((targetSeq: number) => {
+    deferredJump.current = null
+    if (!Number.isSafeInteger(targetSeq) || targetSeq <= 0) return
+    if (targetSeq < oldestSequence) {
+      deferredJump.current = { sessionId: session.id, targetSeq, before: oldestSequence }
+      loadEarlier()
+      return
+    }
     const match = findEntryForSequence(renderedEntries, targetSeq)
     if (!match) return
     if (latestAnchorSeq > 0 && match.anchorSeq < latestAnchorSeq) {
@@ -2723,7 +2747,18 @@ function ConversationInner({
     window.clearTimeout(highlightTimerRef.current)
     setHighlightedKey(match.item.key)
     highlightTimerRef.current = window.setTimeout(() => setHighlightedKey(null), 1600)
-  }, [renderedEntries, latestAnchorSeq])
+  }, [renderedEntries, latestAnchorSeq, session.id, oldestSequence, loadEarlier])
+
+  useEffect(() => {
+    const jump = deferredJump.current
+    if (!jump) return
+    if (session.id !== jump.sessionId || !historyReady) {
+      deferredJump.current = null
+      return
+    }
+    // Only an explicit jump can cross multiple pages, and each must make progress.
+    if (!history?.loading && oldestSequence < jump.before) handleJumpToSequence(jump.targetSeq)
+  }, [session.id, historyReady, history?.loading, oldestSequence, handleJumpToSequence])
 
   useEffect(() => {
     if (!onRegisterPresenceActions) return
@@ -3006,6 +3041,7 @@ function ConversationInner({
           {workCases && session.projectId ? <ConversationCaseBar projectId={session.projectId} workCases={workCases} /> : null}
           <SessionArtifactsPopover
             items={sessionArtifacts}
+            partial={Boolean(history) || !historyReady}
             onSelect={handleSelectSessionArtifact}
           />
           {onShare && <ShareButton subject="会话" shared={isShared} onClick={onShare} />}
@@ -3122,6 +3158,7 @@ function ConversationInner({
           const nextNearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 100
           nearBottomRef.current = nextNearBottom
           setNearBottom(nextNearBottom)
+          onHistoryScroll(element)
           if (onFocusSequenceChangeRef.current) {
             window.clearTimeout(focusDebounceRef.current)
             focusDebounceRef.current = window.setTimeout(sampleFocusSequence, 700)
@@ -3129,9 +3166,18 @@ function ConversationInner({
         }}
       >
         <div className="transcript" ref={transcriptRef}>
+          {history && (
+            <div className="conversation-earlier" role="status">
+              {history.error && !history.loading && <span className="conversation-earlier-error">加载失败，{history.error}</span>}
+              <Button variant="quiet" size="sm" disabled={history.loading} onClick={loadEarlier}>
+                {history.loading ? '正在加载更早的消息…' : history.error ? '重试加载更早的消息' : '加载更早的消息'}
+              </Button>
+              {history.partialTurn && <span>本轮还有更早的内容</span>}
+            </div>
+          )}
           {syncingHistory ? (
             <div className="conversation-empty" role="status"><p>正在同步消息…</p></div>
-          ) : showEmptyState ? (
+          ) : showEmptyState && !history ? (
             <div className="conversation-empty">
               <div className="welcome-icon"><HarnessIcon harness={harness} size={24} /></div>
               <h3>{emptyStateHeading}</h3>
@@ -3333,7 +3379,7 @@ function ConversationInner({
       </div>
 
       {!nearBottom ? (
-        <Button className="latest-button" onClick={() => { setNearBottom(true); if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight }}>
+        <Button className="latest-button" onClick={() => { deferredJump.current = null; setNearBottom(true); if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight }}>
           <ArrowDown size={14} />回到最新
         </Button>
       ) : null}
@@ -3347,7 +3393,11 @@ function ConversationInner({
       <div className="composer-wrap">
         {actionError ? <Notice tone="error">{actionError}</Notice> : null}
         {session.status === 'waiting_permission' && !permissions.length ? (
-          <Notice tone="warning">正在等待审批，正在同步请求详情。若连接已重启，请先停止当前回合。</Notice>
+          <Notice tone="warning">
+            {history?.loading ? '正在同步审批详情…' : history ? (
+              <>正在等待审批，当前消息中没有请求详情。<Button variant="quiet" size="sm" onClick={loadEarlier}>查看更早的请求</Button></>
+            ) : '正在等待审批，正在同步请求详情。若连接已重启，请先停止当前回合。'}
+          </Notice>
         ) : null}
         {!isTerminal && configNeedsReview && !readOnly ? (
           <Notice tone="warning">

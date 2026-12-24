@@ -1,0 +1,16 @@
+.conversation-earlier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1) var(--space-2);
+  padding-bottom: var(--space-3);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.conversation-earlier-error {
+  color: var(--destructive);
+}

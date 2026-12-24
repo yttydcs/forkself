@@ -1,0 +1,139 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Conversation } from './conversation'
+import type { Session, SessionEvent } from './types'
+import type { EarlierHistory } from './use-earlier-history'
+
+const session: Session = {
+  id: 's', machineId: 'm', harnessId: 'pi', cwd: '/work', title: 'Conversation', status: 'idle',
+  capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: false },
+  createdAt: '', updatedAt: '',
+}
+const event = (sequence: number, type = 'user_message', data?: Record<string, unknown>): SessionEvent => ({
+  eventId: String(sequence), sessionId: session.id, sequence, type, text: '消息 ' + sequence, data, createdAt: '',
+})
+const props = {
+  session, events: [event(20), event(21)], eventError: null, busy: false,
+  onAction: vi.fn(), onMachine: vi.fn(), onResume: vi.fn(),
+}
+
+function earlier(): EarlierHistory {
+  return { before: 20, partialTurn: false, loading: false, load: vi.fn() }
+}
+
+function scrollTo(element: HTMLElement, top: number) {
+  element.scrollTop = top
+  fireEvent.scroll(element)
+}
+
+describe('earlier messages', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('does not drain the archive on mount, short pages, repeated top events, or after an error', () => {
+    const history = { ...earlier(), partialTurn: true }
+    const view = render(<Conversation {...props} earlierHistory={history} historyReady={false} />)
+    expect(screen.queryByText('加载更早的消息')).toBeNull()
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    Object.defineProperties(scroll, { clientHeight: { value: 500 }, scrollHeight: { value: 500 } })
+    view.rerender(<Conversation {...props} earlierHistory={history} />)
+    expect(screen.getByText('本轮还有更早的内容')).toBeTruthy()
+    scrollTo(scroll, 0)
+    expect(history.load).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('加载更早的消息'))
+    fireEvent.click(screen.getByText('加载更早的消息'))
+    expect(history.load).toHaveBeenCalledTimes(1)
+    view.rerender(<Conversation {...props} earlierHistory={{ ...history, loading: true }} />)
+    expect(screen.getByText('正在加载更早的消息…').closest('button')?.disabled).toBe(true)
+    view.rerender(<Conversation {...props} earlierHistory={{ ...history, error: '连接断开' }} />)
+    expect(screen.getByText(/连接断开/)).toBeTruthy()
+    expect(scroll.textContent).toContain('消息 20')
+    scrollTo(scroll, 100)
+    scrollTo(scroll, 0)
+    expect(history.load).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText('重试加载更早的消息'))
+    view.rerender(<Conversation {...props} earlierHistory={{ ...history, before: 10, partialTurn: false }} />)
+    scrollTo(scroll, 0)
+    expect(history.load).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('本轮还有更早的内容')).toBeNull()
+  })
+
+  it('preserves the visible row in each pane despite a live append and an in-flight scroll', () => {
+    const resize = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private notify: () => void) {}
+      observe(element: Element) { resize.set(element, this.notify) }
+      disconnect() {}
+    })
+    const history = earlier()
+    const panes = (events: SessionEvent[], earlierHistory?: EarlierHistory) => (
+      <>{['left', 'right'].map(id => <Conversation key={id} {...props} events={events} earlierHistory={earlierHistory} />)}</>
+    )
+    const view = render(panes(props.events, history))
+    const [left, right] = view.container.querySelectorAll<HTMLElement>('.conversation-scroll')
+    let inserted = 0
+    for (const scroll of [left, right]) {
+      Object.defineProperties(scroll, {
+        clientHeight: { value: 500 },
+        scrollHeight: { get: () => 1200 + inserted + (inserted ? 150 : 0) },
+      })
+      scroll.getBoundingClientRect = () => new DOMRect(0, 10, 400, 500)
+      const row = scroll.querySelector<HTMLElement>('[data-focus-seq="20"]')!
+      row.getBoundingClientRect = () => new DOMRect(0, 70 + inserted - scroll.scrollTop, 400, 400)
+      scrollTo(scroll, 200)
+    }
+    scrollTo(left, 20)
+    scrollTo(left, 0)
+    expect(history.load).toHaveBeenCalledTimes(1)
+    view.rerender(panes(props.events, { ...history, loading: true }))
+    scrollTo(right, 140)
+    inserted = 360
+    view.rerender(panes([event(1), ...props.events, event(22)]))
+    expect(left.scrollTop).toBe(360)
+    expect(right.scrollTop).toBe(500)
+    inserted = 285 // The browser replaces estimated heights after content-visibility layout.
+    for (const scroll of [left, right]) resize.get(scroll.querySelector('.transcript')!)!()
+    expect(left.scrollTop).toBe(285)
+    expect(right.scrollTop).toBe(425)
+    scrollTo(right, 240)
+    inserted = 270
+    for (const scroll of [left, right]) resize.get(scroll.querySelector('.transcript')!)!()
+    expect(left.scrollTop).toBe(270)
+    expect(right.scrollTop).toBe(240)
+    expect(history.load).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('加载更早的消息')).toBeNull()
+  })
+
+  it('honors an explicit jump to an unloaded sequence without highlighting the first visible row instead', () => {
+    const history = earlier()
+    const register = vi.fn()
+    const shared = { ...props, onRegisterPresenceActions: register }
+    const view = render(<Conversation {...shared} earlierHistory={history} />)
+    const actions = register.mock.lastCall![0]
+    expect(actions.describeFocus(8)).toBe('正在看更早的消息')
+    act(() => actions.jumpToSequence(8))
+    expect(history.load).toHaveBeenCalledTimes(1)
+    expect(view.container.querySelector('.is-presence-jump-highlight')).toBeNull()
+    view.rerender(<Conversation {...shared} events={[event(12), ...props.events]} earlierHistory={{ ...history, before: 12 }} />)
+    expect(history.load).toHaveBeenCalledTimes(2)
+    view.rerender(<Conversation {...shared} events={[event(8), event(12), ...props.events]} earlierHistory={{ ...history, before: 8 }} />)
+    expect(view.container.querySelector('.is-presence-jump-highlight')?.getAttribute('data-focus-seq')).toBe('8')
+    expect(history.load).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps historical approvals inactive and updates the scope of the artifact list', () => {
+    const history = earlier()
+    const events = [event(20, 'file_delivery', { attachments: [{ assetId: 'a1', name: '结果.md', size: 90, mediaType: 'text/plain' }] })]
+    const view = render(<Conversation {...props} events={events} earlierHistory={history} />)
+    fireEvent.click(screen.getByRole('button', { name: '产出物 (1)' }))
+    expect(screen.getByText('已加载消息中的产出物')).toBeTruthy()
+    const request = event(4, 'permission_request', { requestId: 'first', title: '旧审批', options: [{ id: 'ok', name: '同意' }] })
+    view.rerender(<Conversation {...props} events={[request, ...events]} />)
+    expect(screen.queryByText('旧审批')).toBeNull()
+    expect(screen.getByText('本会话产出物')).toBeTruthy()
+    view.rerender(<Conversation {...props} session={{ ...session, status: 'waiting_permission' }} earlierHistory={history} />)
+    fireEvent.click(screen.getByText('查看更早的请求'))
+    expect(history.load).toHaveBeenCalledTimes(1)
+    view.rerender(<Conversation {...props} session={{ ...session, status: 'waiting_permission' }} events={[request, ...events]} />)
+    expect(screen.getByText('旧审批')).toBeTruthy()
+  })
+})

@@ -55,6 +55,11 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.question-inline-prompt {
+  font-size: var(--text-body);
+  font-weight: 500;
+  line-height: var(--leading-body);
+}
 .question-progress {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

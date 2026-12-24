@@ -129,7 +129,7 @@ describe('PlatformStreamClient', () => {
     expect(api.websocketUrl('/api/v1/stream')).toBe('wss://agents.example.com/api/v1/stream')
   })
 
-  it('completes ready -> subscribe handshake, delivers session_events, and handles hasMore catch-up', () => {
+  it('subscribes once and receives the full history pushed by the Controller', () => {
     const onConnectionChange = vi.fn()
     const onSessionEvents = vi.fn()
     const client = new PlatformStreamClient('ws://127.0.0.1:24002/api/v1/stream', {
@@ -155,7 +155,7 @@ describe('PlatformStreamClient', () => {
       overview: true,
     })
 
-    // First batch with hasMore: true triggers automatic catch-up subscribe from max sequence
+    // The server sends each following page without a request from the client.
     socket.receive({
       type: 'session_events',
       sessionId: 's1',
@@ -168,12 +168,8 @@ describe('PlatformStreamClient', () => {
       events: [makeEvent('s1', 1), makeEvent('s1', 2)],
       hasMore: true,
     })
-    expect(socket.sent).toHaveLength(2)
-    expect(JSON.parse(socket.sent[1])).toEqual({
-      type: 'subscribe',
-      sessions: { s1: 2 },
-      overview: true,
-    })
+    client.setSubscriptions({ s1: 2 }, true)
+    expect(socket.sent).toHaveLength(1)
 
     // Final batch with hasMore: false advances cursor without sending another subscribe
     socket.receive({
@@ -183,11 +179,67 @@ describe('PlatformStreamClient', () => {
       hasMore: false,
     })
     expect(onSessionEvents).toHaveBeenCalledTimes(2)
-    expect(socket.sent).toHaveLength(2)
+    client.setSubscriptions({ s1: 3 }, true)
+    expect(socket.sent).toHaveLength(1)
 
     client.close()
     expect(onConnectionChange).toHaveBeenLastCalledWith(false)
     expect(client.isConnected).toBe(false)
+  })
+
+  it('keeps split replays independent across a tab change, HTTP progress and reconnect', () => {
+    const onSessionEvents = vi.fn()
+    const client = new PlatformStreamClient('ws://localhost/stream', { onSessionEvents })
+    const token = { shared: 'view-ticket' }
+    client.setSubscriptions({ a: 0, shared: 0 }, true, token)
+    const socket = MockSocket.instances[0]
+    socket.open()
+    socket.receive({ type: 'ready', protocolVersion: 1 })
+    for (let page = 0; page < 5; page++) {
+      for (const id of ['a', 'shared']) {
+        const events = Array.from({ length: 200 }, (_, i) => makeEvent(id, page * 200 + i + 1))
+        socket.receive({ type: 'session_events', sessionId: id, events, hasMore: true })
+      }
+    }
+    expect(onSessionEvents).toHaveBeenCalledTimes(10)
+    client.setSubscriptions({ shared: 1000, a: 1000 }, true, token)
+    expect(socket.sent).toHaveLength(1)
+
+    client.setSubscriptions({ shared: 1000, b: 0 }, true, token)
+    expect(JSON.parse(socket.sent[1])).toEqual({
+      type: 'subscribe', sessions: { shared: 1000, b: 0 }, shareViewTokens: token, overview: true,
+    })
+    // A page in flight for a removed pane must not repopulate its transcript.
+    socket.receive({ type: 'session_events', sessionId: 'a', events: [makeEvent('a', 1001)], hasMore: true })
+    expect(onSessionEvents).toHaveBeenCalledTimes(10)
+    socket.receive({ type: 'session_events', sessionId: 'shared', events: [makeEvent('shared', 1001)], hasMore: true })
+    socket.receive({ type: 'session_events', sessionId: 'b', events: [makeEvent('b', 1)], hasMore: false })
+    expect(socket.sent).toHaveLength(2)
+    socket.drop()
+    client.updateCursor('b', 2)
+    client.updateCursor('shared', 800)
+    vi.advanceTimersByTime(1000)
+    const resumed = MockSocket.instances[1]
+    resumed.open()
+    resumed.receive({ type: 'ready', protocolVersion: 1 })
+    expect(JSON.parse(resumed.sent[0])).toEqual({
+      type: 'subscribe', sessions: { shared: 1001, b: 2 }, shareViewTokens: token, overview: true,
+    })
+    client.close()
+  })
+
+  it('uses a new share token immediately even if the prior subscription was backing off', () => {
+    const client = new PlatformStreamClient('ws://localhost/stream')
+    client.setSubscriptions({ shared: 0 }, true, { shared: 'first' })
+    const socket = MockSocket.instances[0]
+    socket.open()
+    socket.receive({ type: 'ready', protocolVersion: 1 })
+    socket.receive({ type: 'session_error', sessionId: 'shared', status: 503 })
+    client.setSubscriptions({ shared: 0 }, true, { shared: 'second' })
+    expect(JSON.parse(socket.sent[1])).toMatchObject({ sessions: { shared: 0 }, shareViewTokens: { shared: 'second' } })
+    vi.advanceTimersByTime(2000)
+    expect(socket.sent).toHaveLength(2)
+    client.close()
   })
 
   it('sends dynamic subscription updates and deduplicates unchanged subscriptions', () => {
@@ -371,6 +423,48 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     } as unknown as PlatformApi
     return { api, machines, sessions, events }
   }
+
+  it('starts at the recent page cursor and preserves live messages during backward pagination and reconnection', async () => {
+    const recentEvents = vi.fn()
+    const mock = mockApi({ recentEvents })
+    mock.sessions.mockResolvedValue([{ id: 'a', ownerId: 'user_1', status: 'running', lastSequence: 33000 }])
+    let finish!: () => void
+    recentEvents.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ events: [makeEvent('a', 33001)], nextSequence: 33001, hasEarlier: true, partialTurn: true })
+    }))
+    const { result } = renderHook(() => usePlatform(mock.api, 'a'))
+    await act(async () => {})
+    const socket = MockSocket.instances[0]
+    await act(async () => {
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(JSON.parse(socket.sent[0]).sessions).toEqual({})
+    expect(mock.events).not.toHaveBeenCalled()
+    await act(async () => finish())
+    expect(JSON.parse(socket.sent.at(-1)!).sessions).toEqual({ a: 33001 })
+    expect(result.current.eventHistoryReady.a).toBe(true)
+    expect(result.current.earlierHistoryBySession.a.partialTurn).toBe(true)
+    recentEvents.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ events: [makeEvent('a', 33000)], nextSequence: 33000, hasEarlier: true, partialTurn: false })
+    }))
+    await act(async () => {
+      result.current.earlierHistoryBySession.a.load()
+      result.current.earlierHistoryBySession.a.load()
+    })
+    expect(recentEvents).toHaveBeenCalledTimes(2)
+    expect(recentEvents).toHaveBeenLastCalledWith('a', 33001, expect.any(AbortSignal))
+    await act(async () => {
+      socket.receive({ type: 'session_events', sessionId: 'a', events: [makeEvent('a', 33002)] })
+      await vi.advanceTimersByTimeAsync(50)
+      finish()
+    })
+    expect(result.current.events.map(event => event.sequence)).toEqual([33000, 33001, 33002])
+    expect(result.current.earlierHistoryBySession.a.before).toBe(33000)
+    await act(async () => socket.drop())
+    expect(mock.events).toHaveBeenCalledWith('a', 33002, expect.any(AbortSignal))
+  })
 
   it('suspends HTTP event polling when WS connects, stretches overview poll to 60s, and refreshes on overview_changed', async () => {
     const mock = mockApi()

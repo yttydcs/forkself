@@ -2,6 +2,7 @@ import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo,
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
+import type { EarlierHistory } from '@/use-earlier-history'
 import type { ReviewCitation } from '@/review-citation'
 import { withReviewImages } from '@/review-message'
 import type {
@@ -70,6 +71,7 @@ export type SessionViewPaneProps = {
   ensureCatalog: EnsureCatalogFn
   eventsBySession: Readonly<Record<string, SessionEvent[]>>
   eventHistoryReady: Readonly<Record<string, boolean>>
+  earlierHistoryBySession?: Readonly<Record<string, EarlierHistory>>
   eventErrors: Readonly<Record<string, string | null>>
   busyBySession: Readonly<Record<string, boolean>>
   sessionErrors: Readonly<Record<string, string | null>>
@@ -138,7 +140,8 @@ function PaneDragHandle() {
 const paneActions = <PaneActions />
 const paneDragHandle = <PaneDragHandle />
 
-type SessionBodyProps = Omit<SessionViewPaneProps, 'eventsBySession' | 'sessionDrafts' | 'reviewDrafts' | 'sessionModels' | 'hidden'> & {
+type SessionBodyProps = Omit<SessionViewPaneProps, 'eventsBySession' | 'earlierHistoryBySession' | 'sessionDrafts' | 'reviewDrafts' | 'sessionModels' | 'hidden'> & {
+  earlierHistory?: EarlierHistory
   events: SessionEvent[]
   draft: string
   citations?: readonly ReviewCitation[]
@@ -166,7 +169,7 @@ function usePresentedEvents(events: SessionEvent[], hidden: boolean) {
 // Keep freshly created layout controls and other sessions' streams outside
 // the memoized body. They can still update their own consumers independently.
 export function SessionViewPane({
-  actions, dragHandle, eventsBySession, sessionDrafts, reviewDrafts, sessionModels, hidden = false, ...props
+  actions, dragHandle, eventsBySession, earlierHistoryBySession, sessionDrafts, reviewDrafts, sessionModels, hidden = false, ...props
 }: SessionViewPaneProps) {
   const { id } = props.session
   const events = usePresentedEvents(eventsBySession[id] ?? emptyEvents,
@@ -179,6 +182,7 @@ export function SessionViewPane({
           actions={actions ? paneActions : undefined}
           dragHandle={dragHandle ? paneDragHandle : undefined}
           events={events}
+          earlierHistory={earlierHistoryBySession?.[id]}
           draft={sessionDrafts[id] ?? ''}
           citations={reviewDrafts?.[id]}
           model={sessionModels[id]}
@@ -210,6 +214,7 @@ const SessionBody = memo(function SessionBody({
   ensureCatalog,
   events,
   eventHistoryReady,
+  earlierHistory,
   eventErrors,
   busyBySession,
   sessionErrors,
@@ -449,6 +454,7 @@ const SessionBody = memo(function SessionBody({
             currentUser={activeUser ?? undefined}
             events={events}
             historyReady={Boolean(eventHistoryReady[session.id])}
+            earlierHistory={earlierHistory}
             eventError={eventErrors[session.id] ?? null}
             busy={busyBySession[session.id] ?? false}
             starting={Boolean(startingSessions[session.id])}

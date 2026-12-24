@@ -772,6 +772,8 @@ function parseSessionContextUsage(value: unknown): SessionContextUsage {
 export function parseSession(value: unknown): Session {
   const data = object(value, '会话')
   if (!sessionStatuses.includes(data.status as Session['status'])) throw new ApiError('Controller 返回了未知的会话状态。', 0, 'INVALID_RESPONSE')
+  const lastSequence = data.lastSequence === undefined ? undefined : number(data.lastSequence, '消息序号')
+  if (lastSequence !== undefined && (!Number.isSafeInteger(lastSequence) || lastSequence < 0)) throw new ApiError('Controller 返回了无效的消息序号。', 0, 'INVALID_RESPONSE')
   const lastResultSequence = data.lastResultSequence === undefined ? undefined : number(data.lastResultSequence, '结果序号')
   if (lastResultSequence !== undefined && (!Number.isSafeInteger(lastResultSequence) || lastResultSequence < 0)) throw new ApiError('Controller 返回了无效的结果序号。', 0, 'INVALID_RESPONSE')
   const role: SessionRole | undefined = data.role === undefined ? undefined : oneOf(data.role, ['', 'delegate', 'superagent'] as const, '会话角色')
@@ -799,7 +801,7 @@ export function parseSession(value: unknown): Session {
     : oneOf(data.workspaceKind, workspaceKinds, '工作区类型')
   const workspaceOriginPath = nonEmptyOptionalString(data.workspaceOriginPath, '工作区派生源路径')
   const workspaceBranch = nonEmptyOptionalString(data.workspaceBranch, '工作区分支')
-  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(accountFailureHold === undefined ? {} : { accountFailureHold }), ...(residentManagementRestricted === undefined ? {} : { residentManagementRestricted }), ...(residentManagement === undefined ? {} : { residentManagement }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), ...(caseId ? { caseId } : {}), ...(caseAttempt === undefined ? {} : { caseAttempt }), ...(caseRole === undefined ? {} : { caseRole }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(handoffUpToSequence === undefined ? {} : { handoffUpToSequence }), ...(handoffMode === undefined ? {} : { handoffMode }), ...(contextUsage === undefined ? {} : { contextUsage }), ...(workspaceId ? { workspaceId } : {}), ...(workspaceName ? { workspaceName } : {}), ...(workspaceKind ? { workspaceKind } : {}), ...(workspaceOriginPath ? { workspaceOriginPath } : {}), ...(workspaceBranch ? { workspaceBranch } : {}), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
+  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(lastSequence !== undefined ? { lastSequence } : {}), ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(accountFailureHold === undefined ? {} : { accountFailureHold }), ...(residentManagementRestricted === undefined ? {} : { residentManagementRestricted }), ...(residentManagement === undefined ? {} : { residentManagement }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), ...(caseId ? { caseId } : {}), ...(caseAttempt === undefined ? {} : { caseAttempt }), ...(caseRole === undefined ? {} : { caseRole }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(handoffUpToSequence === undefined ? {} : { handoffUpToSequence }), ...(handoffMode === undefined ? {} : { handoffMode }), ...(contextUsage === undefined ? {} : { contextUsage }), ...(workspaceId ? { workspaceId } : {}), ...(workspaceName ? { workspaceName } : {}), ...(workspaceKind ? { workspaceKind } : {}), ...(workspaceOriginPath ? { workspaceOriginPath } : {}), ...(workspaceBranch ? { workspaceBranch } : {}), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
 }
 function parsePublicShareSession(value: unknown): Session {
   const data = object(value, '公开分享会话')
@@ -854,6 +856,8 @@ function parsePresenceViewer(value: unknown): PresenceViewer {
     ...(data.focusSequence === undefined || data.focusSequence === 0 ? {} : { focusSequence: number(data.focusSequence, '查看位置序号') }),
   }
 }
+export type RecentEventPage = { events: SessionEvent[]; nextSequence: number; hasEarlier: boolean; partialTurn: boolean; pendingRequestIds?: string[] }
+
 export function parseEvent(value: unknown): SessionEvent {
   const data = object(value, '事件')
   return { eventId: string(data.eventId, '事件 ID'), sessionId: string(data.sessionId, '事件会话'), sequence: number(data.sequence, '事件序号'), type: string(data.type, '事件类型'), text: optionalString(data.text, '事件文本'), data: data.data === undefined ? undefined : object(data.data, '事件详情'), createdAt: string(data.createdAt, '事件时间') }
@@ -3170,6 +3174,30 @@ export class PlatformApi {
     }
   }
   async revoke(id: string): Promise<void> { return this.request(`/machines/${encodeURIComponent(id)}/revoke`, {}, undefined, (value) => { if (object(value, '撤销结果').ok !== true) throw new ApiError('机器撤销未被服务确认。', 0, 'INVALID_RESPONSE') }) }
+  async recentEvents(id: string, before?: number, signal?: AbortSignal): Promise<RecentEventPage | null> {
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new ApiError('无效的历史消息游标。', 0, 'INVALID_REQUEST')
+    const suffix = before === undefined ? '' : `&before=${before}`
+    const data = object(await this.request(`/sessions/${encodeURIComponent(id)}/events?recent=1${suffix}`, undefined, signal), '最近消息响应')
+    // Older controllers ignore recent=1 and return a forward page starting at zero.
+    if (data.hasEarlier === undefined && data.partialTurn === undefined) return null
+    const events = array(data.events, '事件').map(parseEvent)
+    const nextSequence = number(data.nextSequence, '事件游标')
+    const hasEarlier = boolean(data.hasEarlier, '更早消息状态')
+    const partialTurn = boolean(data.partialTurn, '消息截断状态')
+    let previous = 0
+    for (const event of events) {
+      if (event.sessionId !== id || !Number.isSafeInteger(event.sequence) || event.sequence <= previous || (before !== undefined && event.sequence >= before)) {
+        throw new ApiError('历史消息的会话或顺序不正确。', 0, 'INVALID_RESPONSE')
+      }
+      previous = event.sequence
+    }
+    if (nextSequence !== previous || (hasEarlier && !events.length) || (partialTurn && !hasEarlier)) {
+      throw new ApiError('历史消息的分页信息不正确。', 0, 'INVALID_RESPONSE')
+    }
+    const pendingRequestIds = data.pendingRequestIds === undefined ? undefined : array(data.pendingRequestIds, '待处理请求').map(id => string(id, '请求 ID'))
+    return { events, nextSequence, hasEarlier, partialTurn, ...(pendingRequestIds?.length ? { pendingRequestIds } : {}) }
+  }
+
   async events(id: string, after: number, signal?: AbortSignal): Promise<{ events: SessionEvent[]; nextSequence: number }> {
     const data = object(await this.request(`/sessions/${encodeURIComponent(id)}/events?after=${after}`, undefined, signal), '事件响应')
     const events = array(data.events, '事件').map(parseEvent)

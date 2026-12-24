@@ -27,6 +27,94 @@ beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('workspace session runtime', () => {
+  function longSessions(...ids: string[]) {
+    const mock = platform()
+    mock.sessions.mockResolvedValue(ids.map(id => ({ id, ownerId: 'u', status: 'idle', updatedAt: '2026-12-12T10:00:00Z', lastSequence: 2000 })))
+    mock.events.mockImplementation(async (_, after) => ({ events: [], nextSequence: after }))
+    const recent = vi.fn<PlatformApi['recentEvents']>()
+    Object.assign(mock.api, { currentUser: { id: 'u' }, recentEvents: recent })
+    return { ...mock, recent }
+  }
+
+  function tail(id: string, sequence: number) {
+    return { events: [event(id, sequence)], nextSequence: sequence, hasEarlier: true, partialTurn: false }
+  }
+
+  it('hydrates two foreground splits independently before background tabs and reuses their in-memory history', async () => {
+    const mock = longSessions('a', 'b', 'c')
+    const pending = deferred<ReturnType<typeof tail>>()
+    mock.recent.mockImplementation(async id => id === 'b' ? pending.promise : tail(id, 2000))
+    const { result, rerender } = renderHook(id => usePlatform(mock.api, id, ['c', 'a', 'b'], false, ['a', 'b']), { initialProps: 'a' })
+    await act(async () => {})
+    expect(mock.recent.mock.calls.map(([id]) => id)).toEqual(['a', 'b'])
+    expect(result.current.eventHistoryReady.a).toBe(true)
+    expect(mock.events.mock.calls.map(([id, after]) => [id, after])).toEqual([['a', 2000]])
+    await act(async () => pending.resolve(tail('b', 2002)))
+    expect(mock.recent.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'c'])
+    expect(mock.events).toHaveBeenCalledWith('b', 2002, expect.any(AbortSignal))
+    rerender('b')
+    rerender('a')
+    expect(mock.recent).toHaveBeenCalledTimes(3)
+    expect(result.current.events).toEqual([event('a', 2000)])
+  })
+
+  it('does not starve other sessions when a visible history request is in backoff', async () => {
+    const mock = longSessions('a', 'b')
+    mock.recent.mockRejectedValueOnce(new Error('暂时不可用')).mockResolvedValueOnce(tail('b', 2000))
+    const { result } = renderHook(() => usePlatform(mock.api, 'a', ['b'], false, ['a']))
+    await act(async () => {})
+    expect(mock.recent.mock.calls.map(([id]) => id)).toEqual(['a', 'b'])
+    expect(result.current.eventHistoryReady.b).toBe(true)
+    expect(result.current.eventError).toBe('暂时不可用')
+  })
+
+  it('retries initial failures without requesting a full replay and falls back for old controllers only', async () => {
+    const mock = longSessions('a')
+    mock.recent.mockRejectedValueOnce(new Error('网络中断')).mockResolvedValueOnce(null)
+    const { result } = renderHook(() => usePlatform(mock.api, 'a'))
+    await act(async () => {})
+    expect(result.current.eventError).toBe('网络中断')
+    expect(mock.events).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(mock.events).toHaveBeenCalledWith('a', 0, expect.any(AbortSignal))
+    await act(async () => {})
+    expect(result.current.eventHistoryReady.a).toBe(true)
+  })
+
+  it('fills only as far back as the missing pending request and keeps an older-page error separate', async () => {
+    const mock = longSessions('a')
+    mock.recent.mockResolvedValueOnce({ ...tail('a', 2000), pendingRequestIds: ['p'] })
+      .mockResolvedValueOnce({ ...tail('a', 1999), events: [{ ...event('a', 1999), type: 'permission_request', data: { requestId: 'p' } }] })
+      .mockRejectedValueOnce(new Error('读取失败'))
+      .mockRejectedValueOnce(new ApiError('已撤销', 410, 'SHARE_EXPIRED'))
+    const expired = vi.fn()
+    const { result } = renderHook(() => usePlatform(mock.api, 'a', [], false, undefined, { onShareExpired: expired }))
+    await act(async () => {})
+    expect(mock.recent).toHaveBeenCalledTimes(2)
+    expect(result.current.events.map(e => e.sequence)).toEqual([1999, 2000])
+    await act(async () => result.current.earlierHistoryBySession.a.load())
+    expect(result.current.earlierHistoryBySession.a.error).toBe('读取失败')
+    expect(result.current.eventError).toBeNull()
+    await act(async () => result.current.earlierHistoryBySession.a.load())
+    expect(expired).toHaveBeenCalledWith('a')
+    expect(result.current.events).toEqual([])
+    expect(result.current.earlierHistoryBySession.a).toBeUndefined()
+  })
+
+  it('discards an in-flight history response from a previous identity', async () => {
+    const old = longSessions('a')
+    const current = longSessions('a')
+    const pending = deferred<ReturnType<typeof tail>>()
+    old.recent.mockReturnValue(pending.promise)
+    current.recent.mockResolvedValue(tail('a', 2001))
+    const { result, rerender } = renderHook(api => usePlatform(api, 'a'), { initialProps: old.api })
+    await act(async () => {})
+    rerender(current.api)
+    await act(async () => pending.resolve(tail('a', 2000)))
+    expect(old.recent.mock.calls[0][2]?.aborted).toBe(true)
+    expect(result.current.events).toEqual([event('a', 2001)])
+  })
+
   it('only changes the transcript map when a sibling streams and preserves it across empty-page recovery', async () => {
     const mock = platform()
     mock.events.mockImplementation(async (id, after) => {

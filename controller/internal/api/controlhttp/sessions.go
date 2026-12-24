@@ -300,15 +300,28 @@ func (h *Handler) readSession(r *http.Request, a Actor, _ []byte) (int, any, err
 }
 
 func (h *Handler) sessionEvents(r *http.Request, a Actor, _ []byte) (int, any, error) {
-	after, err := queryInt(r, "after", 0)
-	if err != nil {
-		return 0, nil, err
-	}
 	limit, err := queryInt(r, "limit", 200)
 	if err != nil || limit == 0 || limit > 500 {
 		return 0, nil, invalid("limit must be between 1 and 500.")
 	}
-	page, err := h.Control.Sessions.Events(r.Context(), h.Viewer(a, r.Header.Get("X-Share-View-Token")), r.PathValue("id"), after, int(limit), h.now())
+	viewer := h.Viewer(a, r.Header.Get("X-Share-View-Token"))
+	query := r.URL.Query()
+	if query.Has("recent") || query.Has("before") {
+		if len(query["recent"]) != 1 || query.Get("recent") != "1" || query.Has("after") || len(query["limit"]) > 1 {
+			return 0, nil, invalid("Use recent=1 with an optional before sequence and no after cursor.")
+		}
+		before, err := queryInt(r, "before", 0)
+		if err != nil || query.Has("before") && (before == 0 || len(query["before"]) != 1) {
+			return 0, nil, invalid("before must be a single positive sequence.")
+		}
+		page, err := h.Control.Sessions.RecentEvents(r.Context(), viewer, r.PathValue("id"), before, int(limit), h.now())
+		return 200, page, err
+	}
+	after, err := queryInt(r, "after", 0)
+	if err != nil {
+		return 0, nil, err
+	}
+	page, err := h.Control.Sessions.Events(r.Context(), viewer, r.PathValue("id"), after, int(limit), h.now())
 	return 200, page, err
 }
 

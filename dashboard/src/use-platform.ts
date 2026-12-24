@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { planHistory, useHistoryPages, type HistoryWindow, type PublishHistory } from './use-history-pages'
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import {
@@ -49,7 +50,12 @@ export function mergeEvents(current: SessionEvent[], incoming: SessionEvent[]): 
 
 type Scope = { api: PlatformApi | null; epoch: number }
 type OverviewState = Scope & { machines: Machine[]; sessions: Session[]; error: string | null; loaded: boolean }
-type EventState = Scope & { events: Record<string, SessionEvent[]>; errors: Record<string, string | null>; ready: Record<string, boolean> }
+type EventState = Scope & {
+  events: Record<string, SessionEvent[]>
+  errors: Record<string, string | null>
+  ready: Record<string, boolean>
+  windows?: Record<string, HistoryWindow>
+}
 
 function acceptEventPage(current: EventState, id: string, incoming: SessionEvent[], complete: boolean): EventState {
   const ready = Boolean(current.ready[id]) || complete
@@ -70,7 +76,9 @@ function rejectEventPage(current: EventState, id: string, message: string, acces
   const ready = { ...current.ready }
   delete events[id]
   delete ready[id]
-  return { ...current, events, ready, errors }
+  const windows = { ...current.windows }
+  delete windows[id]
+  return { ...current, events, ready, errors, windows }
 }
 
 type ActionState = Scope & { busy: Record<string, boolean>; errors: Record<string, string | null> }
@@ -179,11 +187,17 @@ export function usePlatform(
     const priority = (id: string) => id === selectedId ? 2 : visible.has(id) ? 1 : 0
     subscribedList.sort((a, b) => priority(b) - priority(a) || (updated.get(b) ?? 0) - (updated.get(a) ?? 0))
   }
-  const streamIds = subscribedList.slice(0, MAX_STREAM_SESSIONS)
+  const inScope = eventState.api === api && eventState.epoch === epoch
+  const windows = inScope ? eventState.windows : undefined
+  const foreground = new Set(foregroundSessionIds ?? subscribedList)
+  if (selectedId) foreground.add(selectedId)
+  const { live, reads } = planHistory(subscribedList, foreground, api, overviewReady ? overview.sessions : EMPTY_SESSIONS,
+    inScope ? eventState.events : EMPTY_EVENTS_BY_SESSION, windows ?? {}, inScope ? eventState.errors : EMPTY_ERRORS_BY_SESSION)
+  const streamIds = live.slice(0, MAX_STREAM_SESSIONS)
   const streamSubscription = JSON.stringify(streamIds.map(id => [id, api?.getShareViewToken?.(id)]))
   const pollIds = JSON.stringify(wsConnected
-    ? subscribedList.filter((id, index) => index >= MAX_STREAM_SESSIONS || degradedIds.includes(id))
-    : subscribedList)
+    ? live.filter((id, index) => index >= MAX_STREAM_SESSIONS || degradedIds.includes(id))
+    : live)
   const foregroundIds = JSON.stringify([...new Set(foregroundSessionIds ?? subscribedList)].sort())
   const liveIds = JSON.stringify(overview.api === api && overview.epoch === epoch ? overview.sessions.filter(session => ['running', 'opening'].includes(session.status)).map(session => session.id).sort() : [])
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden')
@@ -695,7 +709,59 @@ export function usePlatform(
     }
   }, [api, epoch, refresh])
 
-  const eventsBySession = eventState.api === api && eventState.epoch === epoch ? eventState.events : EMPTY_EVENTS_BY_SESSION
+  const publishHistory = useCallback<PublishHistory>((id, before, result) => {
+    const runtime = eventRuntime.current
+    if (runtime.api !== api || runtime.epoch !== epoch) return
+    if ('error' in result) {
+      const error = result.error
+      const expired = error instanceof ApiError && (error.status === 410 || error.code === 'SHARE_EXPIRED' ||
+        (sharedSessionIdsRef.current.has(id) && [403, 404].includes(error.status)))
+      const accessLost = expired || (error instanceof ApiError && [401, 403, 404].includes(error.status))
+      if (accessLost) runtime.cursors.delete(id)
+      setEventState(current => {
+        if (current.api !== api || current.epoch !== epoch) return current
+        if (accessLost || before === null) return rejectEventPage(current, id, errorMessage(error), accessLost)
+        const window = current.windows?.[id]
+        if (window?.before !== before) return current
+        return { ...current, windows: { ...current.windows, [id]: { ...window, loading: false, error: errorMessage(error) } } }
+      })
+      if (expired) onShareExpiredRef.current?.(id)
+      return
+    }
+    const { page } = result
+    // The older page is independent of the live cursor. The stream may have
+    // advanced while it was loading, including deltas still awaiting a flush.
+    if (before === null && page) runtime.cursors.set(id, page.nextSequence)
+    setEventState(current => {
+      if (current.api !== api || current.epoch !== epoch) return current
+      if (!page) return acceptEventPage(current, id, [], false)
+      const previous = current.windows?.[id]
+      if (before !== null && previous?.before !== before) return current
+      const next = before === null
+        ? acceptEventPage(current, id, page.events, true)
+        : { ...current, events: { ...current.events, [id]: page.events.concat(current.events[id]) } }
+      const nextWindows = { ...current.windows }
+      if (page.hasEarlier) {
+        const missing = new Set(page.pendingRequestIds ?? previous?.pendingRequestIds)
+        for (const event of page.events) {
+          if (event.type === 'permission_request' && typeof event.data?.requestId === 'string') missing.delete(event.data.requestId)
+        }
+        nextWindows[id] = { before: page.events[0].sequence, partialTurn: page.partialTurn, loading: missing.size > 0, pendingRequestIds: [...missing] }
+      } else delete nextWindows[id]
+      return { ...next, windows: nextWindows }
+    })
+  }, [api, epoch])
+  useHistoryPages(api, epoch, paused ? '[]' : reads, publishHistory)
+  const earlierHistoryBySession = useMemo(() => Object.fromEntries(Object.entries(windows ?? {}).map(([id, window]) => [
+    id, {
+      ...window,
+      load: () => setEventState(current => {
+        if (current.api !== api || current.epoch !== epoch || current.windows?.[id] !== window || window.loading) return current
+        return { ...current, windows: { ...current.windows, [id]: { ...window, error: undefined, loading: true } } }
+      }),
+    },
+  ])), [api, epoch, windows])
+  const eventsBySession = inScope ? eventState.events : EMPTY_EVENTS_BY_SESSION
   const eventErrors = eventState.api === api && eventState.epoch === epoch ? eventState.errors : EMPTY_ERRORS_BY_SESSION
   return {
     updateMachineMetadata,
@@ -707,7 +773,8 @@ export function usePlatform(
     events: selectedId ? eventsBySession[selectedId] ?? EMPTY_EVENTS : EMPTY_EVENTS,
     eventError: selectedId ? eventErrors[selectedId] ?? null : null,
     eventsBySession,
-    eventHistoryReady: eventState.api === api && eventState.epoch === epoch ? eventState.ready : EMPTY_READY_BY_SESSION,
+    eventHistoryReady: inScope ? eventState.ready : EMPTY_READY_BY_SESSION,
+    earlierHistoryBySession,
     eventErrors,
     busyBySession: actionState.api === api && actionState.epoch === epoch ? actionState.busy : EMPTY_BUSY_BY_SESSION,
     sessionErrors: actionState.api === api && actionState.epoch === epoch ? actionState.errors : EMPTY_ERRORS_BY_SESSION,

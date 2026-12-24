@@ -541,16 +541,43 @@ export function useSessionActions({
 
   const loadChildEvents = useCallback(
     async (childSessionId: string, signal?: AbortSignal, parentSessionId?: string): Promise<SessionEvent[] | null> => {
-      if (authPhase !== 'authenticated' || !api.accountVerified) return null
-      if (parentSessionId && api.getShareViewToken(parentSessionId)) {
+      if (authPhase !== 'authenticated' || !api.accountVerified || signal?.aborted) return null
+      const parentToken = parentSessionId && api.getShareViewToken(parentSessionId)
+      if (parentSessionId && parentToken) {
         api.registerChildShareSession(childSessionId, parentSessionId)
       }
       const expectedIdentity = api.identityKey
+      const childToken = api.getShareViewToken(childSessionId)
+      const current = () => !signal?.aborted && api.accountVerified && api.identityKey === expectedIdentity &&
+        api.getShareViewToken(childSessionId) === childToken && (!parentSessionId || api.getShareViewToken(parentSessionId) === parentToken)
+      const tail = await api.recentEvents(childSessionId, undefined, signal)
+      if (!current()) return null
+      if (tail) {
+        // The delegation card needs only outstanding approvals from earlier pages.
+        const missing = new Set(tail.pendingRequestIds)
+        const olderRequests: SessionEvent[] = []
+        let page = tail
+        while (missing.size) {
+          for (const event of page.events) {
+            const id = event.data?.requestId
+            if (event.type !== 'permission_request' || typeof id !== 'string') continue
+            if (missing.delete(id) && page !== tail) olderRequests.push(event)
+          }
+          if (!missing.size || !page.hasEarlier) break
+          const earlier = await api.recentEvents(childSessionId, page.events[0].sequence, signal)
+          if (!current()) return null
+          if (!earlier) throw new Error('当前服务暂不支持向前翻页，请刷新后重试。')
+          page = earlier
+        }
+        return olderRequests.sort((a, b) => a.sequence - b.sequence).concat(tail.events)
+      }
+
+      // Controllers without recent pages only support forward cursors.
       const collected: SessionEvent[] = []
       let cursor = 0
       for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
         const page = await api.events(childSessionId, cursor, signal)
-        if (api.identityKey !== expectedIdentity || signal?.aborted) return null
+        if (!current()) return null
         collected.push(...page.events)
         cursor = page.nextSequence
         if (page.events.length < 100) break
