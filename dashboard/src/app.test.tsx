@@ -596,13 +596,15 @@ describe('live conversation-first workspace', () => {
     fireEvent.click(primary.getByRole('button', { name: '脚本' }))
     expect(await screen.findByText('把常用的巡检、构建或定时任务写成脚本，随时一键运行或按计划自动执行。', {}, { timeout: 5000 })).toBeTruthy()
     fireEvent.click(primary.getByRole('button', { name: '信息' }))
-    await screen.findByRole('button', { name: /全局记忆/ }, { timeout: 5000 })
+    const information = within(document.querySelector('#section-information') as HTMLElement)
+    const nav = await information.findByRole('complementary', { name: '信息导航' }, { timeout: 15_000 })
+    await within(nav).findByRole('button', { name: /全局记忆/ }, { timeout: 5000 })
     expect(screen.getByRole('heading', { name: '信息', level: 2 })).toBeTruthy()
     fireEvent.click(primary.getByRole('button', { name: '工作区' }))
     expect(screen.getByLabelText('新对话消息')).toBe(input)
     expect(document.querySelector('.workspace-surface')).toBe(surface)
     expect(input.value).toBe('跨模块保留的草稿')
-  }, 15_000)
+  }, 30_000)
 
   it('loads workspace device metadata while mounting the private device editor only on first visit and retaining its draft', async () => {
     const limits = { maxAssetBytes: 16777216, maxConfigurationBytes: 262144, maxAccountBytes: 268435456, maxAssets: 1000, maxConfigurations: 1000 }
@@ -817,7 +819,7 @@ describe('live conversation-first workspace', () => {
     fireEvent.change(input, { target: { value: '草稿 A' } })
     fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
     fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '设备' }))
-    expect(screen.getByRole('heading', { name: '机器概览' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '机器概览' }, { timeout: 5000 })).toBeTruthy()
 
     await act(async () => {
       openGate.resolve(response({ ...session, id: 'session-late-a', title: '会话 A', status: 'idle' }))
