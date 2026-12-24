@@ -1794,7 +1794,8 @@
   font-size: 11.5px;
   color: var(--muted-foreground);
 }
-.conversation-info-copy { min-height: 24px; padding: 2px 6px; font-size: 11.5px; gap: 4px }
+.conversation-info-directory { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px }
+.conversation-info-action { min-height: 24px; padding: 2px 6px; font-size: 11.5px; gap: 4px; white-space: nowrap }
 .conversation-popout-btn,
 .conversation-handoff-btn,
 .conversation-archive-btn { width: 28px; height: 28px; min-height: 28px }
@@ -4032,13 +4033,6 @@
   padding: 0 6px 0 0;
   flex-shrink: 0;
 }
-.conversation-diff-btn {
-  gap: 5px;
-  white-space: nowrap;
-}
-.workspace-pane-split .conversation-diff-label {
-  display: none;
-}
 
 .dialog.git-diff-modal {
   width: min(1040px, calc(100vw - 32px));
@@ -4550,7 +4544,6 @@
   .conversation-title .status:not(.status-dot-only) { font-size: 11px; padding: 1px 6px }
   .conversation-actions { gap: 2px; flex-wrap: nowrap }
   .conversation-actions > .button { padding: 4px 8px; font-size: 12px; gap: 4px }
-  .conversation-diff-label { display: none }
   .conversation-title .worktree-pill { max-width: 112px }
   .git-diff-workspace { grid-template-columns: 1fr }
   .git-diff-files { display: flex; flex-wrap: nowrap; overflow-x: auto; max-height: none }

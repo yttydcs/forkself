@@ -438,6 +438,8 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
         onLoadWorkspaceDiff={onLoadWorkspaceDiff}
       />,
     )
+    expect(screen.queryByRole('button', { name: '代码变更' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
     fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
     await screen.findByRole('dialog', { name: /代码变更/ })
     expect(onLoadDiff).toHaveBeenCalledOnce()

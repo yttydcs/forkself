@@ -972,12 +972,14 @@ describe('composer and header experience', () => {
     const popover = screen.getByRole('dialog', { name: '会话详情' })
     expect(within(popover).getByRole('img', { name: '机器在线' }).className).toContain('online')
     expect(within(popover).getByText(session.cwd)).toBeTruthy()
+    expect(within(popover).queryByRole('button', { name: '代码变更' })).toBeNull()
     fireEvent.click(within(popover).getByRole('button', { name: '核心平台' }))
     expect(onProject).toHaveBeenCalledOnce()
 
-    view.rerender(<Conversation {...baseProps} machine={{ ...machine, online: false }} session={session} busy={false} onAction={vi.fn()} />)
+    view.rerender(<Conversation {...baseProps} machine={{ ...machine, online: false }} session={session} busy={false} onAction={vi.fn()} onLoadDiff={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
     expect(within(screen.getByRole('dialog', { name: '会话详情' })).getByRole('img', { name: '机器离线' }).className).not.toContain('online')
+    expect((screen.getByRole('button', { name: '代码变更' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByLabelText('会话消息') as HTMLTextAreaElement).disabled).toBe(true)
   })
 
@@ -1630,8 +1632,12 @@ describe('M3 Worktree badges, GitDiffModal, and 1-click review handoff', () => {
     expect(screen.getByText('aib/sess-wt')).toBeTruthy()
     expect(screen.getByText('aib/sess-child-wt')).toBeTruthy()
 
-    // Open GitDiffModal from header 代码变更 button
-    fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
+    expect(screen.queryByRole('button', { name: '代码变更' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
+    const details = screen.getByRole('dialog', { name: '会话详情' })
+    expect(onLoadDiff).not.toHaveBeenCalled()
+    fireEvent.click(within(details).getByRole('button', { name: '代码变更' }))
+    expect(screen.queryByRole('dialog', { name: '会话详情' })).toBeNull()
     const diffDialog = await screen.findByRole('dialog', { name: /代码变更/ })
     await within(diffDialog).findByText('api.ts')
     expect(within(diffDialog).getByText('git-diff-modal.tsx')).toBeTruthy()
@@ -1662,6 +1668,7 @@ describe('M3 Worktree badges, GitDiffModal, and 1-click review handoff', () => {
     expect(screen.queryByRole('dialog', { name: /代码变更/ })).toBeNull()
 
     // Re-open diff modal -> second mock returns clean working tree empty state; test 刷新 too
+    fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
     fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
     const cleanDialog = await screen.findByRole('dialog', { name: /代码变更/ })
     await within(cleanDialog).findByText('当前工作目录干净，无未提交改动')
@@ -1820,6 +1827,7 @@ describe('M3 Worktree badges, GitDiffModal, and 1-click review handoff', () => {
       />,
     )
 
+    fireEvent.click(screen.getByRole('button', { name: '查看会话详情' }))
     fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
     const diffDialog = await screen.findByRole('dialog', { name: /代码变更/ })
     await within(diffDialog).findByText('foo.go')

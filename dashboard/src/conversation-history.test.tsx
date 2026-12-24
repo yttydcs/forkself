@@ -47,6 +47,66 @@ function viewport(scroll: HTMLElement, height = 500, content = 500) {
 describe('earlier messages', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
+  it.each([0.8, 1, 2, 10, 40])('keeps a reader %s pixels above the latest message through streaming and resizes', distance => {
+    let resize!: () => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private notify: () => void) {}
+      observe(element: Element) { if (element.matches('.conversation-scroll')) resize = this.notify }
+      disconnect() {}
+    })
+    const read = vi.fn()
+    const renderEvents = (events: SessionEvent[]) => <Conversation {...props} events={events} onReadThrough={read} />
+    const view = render(renderEvents([]))
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    const size = viewport(scroll, 500, 1200)
+    scroll.getClientRects = () => [new DOMRect(0, 0, 400, 500)] as unknown as DOMRectList
+    const first = [event(1), event(2, 'assistant_message')]
+    view.rerender(renderEvents(first))
+    scrollTo(scroll, 700)
+    read.mockClear()
+    scrollTo(scroll, 700 - distance)
+    view.rerender(renderEvents([...first, event(3, 'assistant_delta')]))
+    expect(scroll.scrollTop).toBe(700 - distance)
+    size.content += 80
+    act(resize)
+    view.rerender(renderEvents([...first, event(4, 'assistant_message')]))
+    expect(scroll.scrollTop).toBe(700 - distance)
+    expect(read).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: '回到最新' })).toBeTruthy()
+    scrollTo(scroll, 779.75)
+    expect(read).toHaveBeenLastCalledWith(4)
+    expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
+    size.content += 150
+    act(resize)
+    expect(scroll.scrollTop).toBe(930)
+  })
+
+  it('follows the latest through browser scroll anchoring when delayed row layout shortens the transcript', () => {
+    const view = render(<Conversation {...props} />)
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    const size = viewport(scroll, 590, 5433)
+    scrollTo(scroll, 4843)
+    size.content = 5147
+    scrollTo(scroll, 4553)
+    expect(scroll.scrollTop).toBe(4557)
+    expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
+    size.content += 82
+    view.rerender(<Conversation {...props} events={[...props.events, event(22, 'assistant_delta')]} />)
+    expect(scroll.scrollTop).toBe(4639)
+  })
+
+  it('respects native scroll motion even when a message is rendered before the scroll event', () => {
+    const view = render(<Conversation {...props} />)
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    viewport(scroll, 500, 1500)
+    scrollTo(scroll, 1000)
+    scroll.scrollTop -= 8
+    view.rerender(<Conversation {...props} events={[...props.events, event(22, 'assistant_delta')]} />)
+    expect(scroll.scrollTop).toBe(992)
+    fireEvent.click(screen.getByRole('button', { name: '回到最新' }))
+    expect(scroll.scrollTop).toBe(1000)
+  })
+
   it('fills a short first page without a click, following the newest message until there is a scroll buffer', () => {
     vi.useFakeTimers()
     const history = earlier()

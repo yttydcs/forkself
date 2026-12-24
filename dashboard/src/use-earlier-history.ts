@@ -72,11 +72,10 @@ export function useEarlierHistory(
     settling.current = null
     pending.current = { sessionId, before: history.before, position: snapshot(element) }
     if (!followBottom) {
-      nearBottom.current = false
       setNearBottom(false)
     }
     history.load()
-  }, [history, nearBottom, scroll, sessionId, setNearBottom])
+  }, [history, scroll, sessionId, setNearBottom])
 
   const load = useCallback(() => request(false), [request])
 
@@ -121,7 +120,6 @@ export function useEarlierHistory(
     }
     lastTop.current = element.scrollTop
     if (element.clientHeight > 0 && element.scrollHeight <= element.clientHeight) {
-      nearBottom.current = true
       setNearBottom(true)
     } else if (loading && before) {
       // The session may be catching up on older, still-active approval requests.

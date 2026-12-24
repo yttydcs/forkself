@@ -70,6 +70,21 @@ import { latestResultSequence } from './session-unread'
 
 const emptyHistory: SessionEvent[] = []
 
+// scrollTop can be fractional, while scrollHeight and clientHeight are rounded.
+function distanceFromBottom(element: HTMLElement) {
+  return element.scrollHeight - element.clientHeight - element.scrollTop
+}
+
+function bottomPosition(element: HTMLElement) {
+  return { top: element.scrollTop, limit: element.scrollHeight - element.clientHeight }
+}
+
+function movedUpFromBottom(element: HTMLElement, previous: ReturnType<typeof bottomPosition>) {
+  // At non-integer zoom one wheel step can be less than one CSS pixel.
+  // Compare actual offsets, except when reflow shortened the scroll range.
+  return element.scrollHeight - element.clientHeight >= previous.limit && element.scrollTop < previous.top
+}
+
 export function pendingPermissions(events: SessionEvent[]): PermissionRequest[] {
   const pending = new Map<string, PermissionRequest>()
   for (const event of events) {
@@ -1306,23 +1321,27 @@ function ConversationContextPopover({
   machine,
   projectName,
   online,
+  busy,
   harness,
   harnessDisplay,
   matchedHarnessProtocol,
   onMachine,
   onProject,
   onCopyNative,
+  onOpenDiff,
 }: {
   session: Session
   machine?: Machine
   projectName?: string
   online: boolean
+  busy: boolean
   harness: { id: string; name?: string; protocol?: string }
   harnessDisplay: string
   matchedHarnessProtocol?: string
   onMachine: () => void
   onProject?: () => void
   onCopyNative: () => void
+  onOpenDiff?: () => void
 }) {
   const popoverId = useId()
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -1477,7 +1496,22 @@ function ConversationContextPopover({
             </div>
             <div className="conversation-info-row">
               <dt>目录</dt>
-              <dd className="conversation-info-path mono">{session.cwd}</dd>
+              <dd className="conversation-info-directory">
+                <span className="conversation-info-path mono">{session.cwd}</span>
+                {onOpenDiff ? (
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    className="conversation-info-action"
+                    disabled={!online || busy}
+                    title={!online ? '机器离线，无法读取代码变更' : undefined}
+                    onClick={() => { closeAll(); onOpenDiff() }}
+                  >
+                    <FileDiff size={13} aria-hidden="true" />
+                    <span>代码变更</span>
+                  </Button>
+                ) : null}
+              </dd>
             </div>
             {session.workspaceName ? (
               <div className="conversation-info-row">
@@ -1523,7 +1557,7 @@ function ConversationContextPopover({
                   <Button
                     variant="quiet"
                     size="sm"
-                    className="conversation-info-copy"
+                    className="conversation-info-action"
                     aria-label="复制原生会话 ID"
                     title={`复制原生会话 ID：${session.nativeSessionId}`}
                     onClick={onCopyNative}
@@ -2254,7 +2288,7 @@ function ConversationInner({
   const setText = onDraftChange ?? setLocalText
   const messageInputId = useId()
   const [unknownConfirmed, setUnknownConfirmed] = useState(false)
-  const [nearBottom, setNearBottom] = useState(true)
+  const [nearBottom, updateNearBottom] = useState(true)
   const [answered, setAnswered] = useState<Set<string>>(new Set())
   const [queuePending, setQueuePending] = useState(false)
   const inboxRevision = useRef(0)
@@ -2350,8 +2384,24 @@ function ConversationInner({
   const highlightTimerRef = useRef<number | undefined>(undefined)
   const focusDebounceRef = useRef<number | undefined>(undefined)
   const lastReportedFocusRef = useRef(0)
-  const nearBottomRef = useRef(nearBottom)
-  nearBottomRef.current = nearBottom
+  const nearBottomRef = useRef(true)
+  const lastBottom = useRef<ReturnType<typeof bottomPosition> | null>(null)
+  const setNearBottom = useCallback((value: boolean) => {
+    nearBottomRef.current = value
+    if (!value) lastBottom.current = null
+    updateNearBottom(value)
+  }, [])
+  const followLatest = useCallback((element: HTMLElement) => {
+    if (!nearBottomRef.current) return
+    // A streaming update or resize can run after the browser moves the
+    // viewport but before it delivers the scroll event. Respect that motion.
+    if (lastBottom.current && movedUpFromBottom(element, lastBottom.current)) {
+      setNearBottom(false)
+      return
+    }
+    if (Math.abs(distanceFromBottom(element)) >= 1) element.scrollTop = element.scrollHeight
+    if (lastBottom.current) lastBottom.current = bottomPosition(element)
+  }, [setNearBottom])
   const onFocusSequenceChangeRef = useRef(onFocusSequenceChange)
   onFocusSequenceChangeRef.current = onFocusSequenceChange
 
@@ -2514,8 +2564,8 @@ function ConversationInner({
 
   // History can finish with an empty page. Position the first visible batch before paint.
   useLayoutEffect(() => {
-    if (!syncingHistory && nearBottom && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [events, syncingHistory, nearBottom, onReadThrough])
+    if (!syncingHistory && nearBottom && scroll.current) followLatest(scroll.current)
+  }, [events, syncingHistory, nearBottom, followLatest, onReadThrough])
 
   const { load: loadEarlier, onHistoryScroll, onHistoryResize, scrollEarlier } = useEarlierHistory(session.id, history, scroll, nearBottomRef, setNearBottom)
 
@@ -2525,18 +2575,21 @@ function ConversationInner({
     if (!container || !content || typeof ResizeObserver === 'undefined') return
     // Hidden tabs, late attachments and composer resizing can change the bottom without a new event.
     const observer = new ResizeObserver(() => {
-      if (container.clientHeight <= 0) return
-      if (nearBottomRef.current) container.scrollTop = container.scrollHeight
+      if (container.clientHeight <= 0) {
+        lastBottom.current = null
+        return
+      }
+      followLatest(container)
       onHistoryResize(container)
     })
     observer.observe(container)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [onHistoryResize])
+  }, [followLatest, onHistoryResize])
 
   useEffect(() => {
     const element = scroll.current
-    if (onReadThrough && historyReady && nearBottom && !eventError && element && element.clientHeight > 0 && element.getClientRects().length > 0 && element.scrollHeight - element.scrollTop - element.clientHeight < 100) {
+    if (onReadThrough && historyReady && nearBottom && !eventError && element && element.clientHeight > 0 && element.getClientRects().length > 0 && distanceFromBottom(element) < 1) {
       onReadThrough(latestResultSequence(events))
     }
   }, [events, historyReady, nearBottom, eventError, onReadThrough])
@@ -2739,7 +2792,6 @@ function ConversationInner({
     const match = findEntryForSequence(renderedEntries, targetSeq)
     if (!match) return
     if (latestAnchorSeq > 0 && match.anchorSeq < latestAnchorSeq) {
-      nearBottomRef.current = false
       setNearBottom(false)
     }
     const container = scroll.current
@@ -2748,7 +2800,7 @@ function ConversationInner({
     window.clearTimeout(highlightTimerRef.current)
     setHighlightedKey(match.item.key)
     highlightTimerRef.current = window.setTimeout(() => setHighlightedKey(null), 1600)
-  }, [renderedEntries, latestAnchorSeq, session.id, oldestSequence, loadEarlier])
+  }, [renderedEntries, latestAnchorSeq, session.id, oldestSequence, loadEarlier, setNearBottom])
 
   useEffect(() => {
     const jump = deferredJump.current
@@ -2999,12 +3051,14 @@ function ConversationInner({
               machine={machine}
               projectName={projectName}
               online={online}
+              busy={effectiveBusy}
               harness={harness}
               harnessDisplay={harnessDisplay}
               matchedHarnessProtocol={matchedHarness?.protocol}
               onMachine={() => onMachine()}
               onProject={onProject}
               onCopyNative={() => void copyNative()}
+              onOpenDiff={onLoadDiff ? () => setDiffTarget({ kind: 'self' }) : undefined}
             />
           ) : null}
         </div>
@@ -3056,20 +3110,6 @@ function ConversationInner({
               onClick={onPopout}
             >
               <ExternalLink size={14} />
-            </Button>
-          ) : null}
-          {onLoadDiff ? (
-            <Button
-              variant="quiet"
-              size="sm"
-              className="conversation-diff-btn"
-              aria-label="代码变更"
-              title={online ? '查看当前会话代码变更' : '机器离线，无法读取代码变更'}
-              disabled={!online || effectiveBusy}
-              onClick={() => setDiffTarget({ kind: 'self' })}
-            >
-              <FileDiff size={14} />
-              <span className="conversation-diff-label">代码变更</span>
             </Button>
           ) : null}
           {onSaveMemory ? (
@@ -3166,8 +3206,12 @@ function ConversationInner({
         }}
         onScroll={(event) => {
           const element = event.currentTarget
-          const nextNearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 100
-          nearBottomRef.current = nextNearBottom
+          const previous = lastBottom.current
+          const nextNearBottom = previous ? !movedUpFromBottom(element, previous) : distanceFromBottom(element) < 1
+          if (nextNearBottom) {
+            if (distanceFromBottom(element) >= 1) element.scrollTop = element.scrollHeight
+            lastBottom.current = bottomPosition(element)
+          }
           setNearBottom(nextNearBottom)
           onHistoryScroll(element)
           if (onFocusSequenceChangeRef.current) {
