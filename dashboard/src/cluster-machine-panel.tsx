@@ -5,6 +5,8 @@ import type { AccountPool } from './account-sync-contract'
 import { subscriptionProviderLabels } from './device-resource-contract'
 import type { SubscriptionProvider } from './device-resource-contract'
 import { HarnessIcon } from './harness-icon'
+import { resolveImageVersionBadge } from './node-update-helpers'
+import { NodeVersionLabel } from './node-version-label'
 import type { ClusterWorkerPhase, Machine } from './types'
 import { Notice, Tooltip, time } from './ui'
 
@@ -143,7 +145,10 @@ export function ClusterMachinePanel({
                 </div>
                 <div className="machine-kv-row">
                   <dt>Worker 镜像</dt>
-                  <dd className="mono">{cfg.image}</dd>
+                  <dd className="machine-info-version">
+                    <span className="mono">{cfg.image}</span>
+                    <NodeVersionLabel badge={resolveImageVersionBadge(cfg.image)} />
+                  </dd>
                 </div>
                 {envCount > 0 ? (
                   <div className="machine-kv-row">

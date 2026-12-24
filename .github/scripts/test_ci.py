@@ -29,12 +29,21 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result["controller"], "false")
         self.assertEqual(result["dashboard"], "false")
 
-    def test_push_uses_changed_components(self):
+    def test_published_push_builds_one_complete_version(self):
         with patch("ci.subprocess.check_output", return_value=b"node/file with spaces\x00") as diff:
             result = ci.plan("push", "refs/heads/main", "a" * 40, "18", {"before": "b" * 40}, publish=True)
         self.assertEqual(diff.call_args.args[0][-2:], ["b" * 40, "HEAD"])
         self.assertEqual(result["channel"], "dev")
-        self.assertEqual(json.loads(result["images"]), ["node", "worker"])
+        self.assertEqual(result["commit"], "a" * 40)
+        self.assertEqual(json.loads(result["images"]), ["controller", "dashboard", "node", "worker"])
+
+    def test_checks_stay_selective_and_docs_do_not_publish(self):
+        with patch("ci.changed_components", return_value=("dashboard",)):
+            check = ci.plan("push", "refs/heads/main", "a" * 40, "18", {}, publish=False)
+            self.assertEqual(json.loads(check["images"]), ["dashboard"])
+        with patch("ci.changed_components", return_value=()):
+            docs = ci.plan("push", "refs/heads/main", "a" * 40, "18", {}, publish=True)
+            self.assertEqual(json.loads(docs["images"]), [])
 
     def test_stable_is_a_single_product_version(self):
         result = ci.plan("push", "refs/tags/v1.2.3", "a" * 40, "7", {}, publish=True)

@@ -51,7 +51,7 @@ Publication is off by default. Protect `main` and version tags, grant Actions pa
 
 | Trigger | Published artifacts |
 | --- | --- |
-| `main` | Changed component images tagged `dev-<run>-<short-sha>` and `dev`. Node builds also publish a GitHub prerelease with the three Node binaries and `SHA256SUMS`. |
+| `main` | Any product change builds Controller, dashboard, Node and worker images from one full commit, tagged `dev-<run>-<short-sha>` and `dev`. A GitHub prerelease contains the three Node binaries and `SHA256SUMS`. Documentation-only changes skip publication. |
 | `vMAJOR.MINOR.PATCH` | All components share the tag. Images also receive `stable`. One GitHub Release contains six Go binaries, the Dashboard tarball and a single verified `SHA256SUMS`. |
 
 Each release uses a new tag. Existing GitHub release assets are never replaced. Configure the Controller's Node release source as `https://api.github.com/repos/<owner>/<repository>/releases` to follow this repository. Review the rollout mode before changing an existing installation's source. Publishing never invokes the production deployment workflow.

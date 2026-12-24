@@ -17,6 +17,7 @@ export type ToastInput = {
   message: string
   duration?: number
   action?: ToastAction
+  dismissLabel?: string
   id?: string
 }
 
@@ -36,6 +37,7 @@ type ToastEntry = {
   message: string
   duration: number
   action?: ToastAction
+  dismissLabel?: string
   revision: number
 }
 
@@ -138,6 +140,7 @@ export function ToastProvider({ children, resetKey }: { children: ReactNode; res
           tone: input.tone,
           duration,
           action: input.action,
+          dismissLabel: input.dismissLabel,
           revision: existing.revision + 1,
         }
         return [...current.filter((item) => item.id !== existing.id), updated].slice(-MAX_VISIBLE_TOASTS)
@@ -148,6 +151,7 @@ export function ToastProvider({ children, resetKey }: { children: ReactNode; res
         message: text,
         duration,
         action: input.action,
+        dismissLabel: input.dismissLabel,
         revision: 1,
       }
       return [...current, next].slice(-MAX_VISIBLE_TOASTS)
@@ -265,11 +269,12 @@ function ToastItem({ item, onDismiss }: { item: ToastEntry; onDismiss: (id: stri
       ) : null}
       <Button
         variant="quiet"
-        className="toast-close"
-        aria-label="关闭通知"
+        size={item.dismissLabel ? 'sm' : undefined}
+        className={item.dismissLabel ? 'toast-action' : 'toast-close'}
+        aria-label={item.dismissLabel || '关闭通知'}
         onClick={() => onDismiss(item.id)}
       >
-        <X size={15} aria-hidden="true" />
+        {item.dismissLabel || <X size={15} aria-hidden="true" />}
       </Button>
     </div>
   )

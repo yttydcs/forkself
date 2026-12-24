@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MachineView } from './machine-view'
-import { isMachineOtaUpgradable, resolveNodeVersionBadge } from './node-update-helpers'
+import { isMachineOtaUpgradable, otaTargetWarning, resolveImageVersionBadge, resolveNodeVersionBadge } from './node-update-helpers'
 import { Overview } from './overview'
 import type { Machine } from './types'
 
@@ -26,21 +26,29 @@ function makeMachine(overrides: Partial<Machine>): Machine {
   }
 }
 
+beforeEach(() => {
+  vi.stubEnv('VITE_APP_VERSION', 'dev-22-9f0a11c')
+  vi.stubEnv('VITE_APP_COMMIT', '9f0a11cdeadbeef')
+})
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 describe('node update badge & eligibility helpers', () => {
-  it('distinguishes up-to-date, outdated, container-managed, disabled, and legacy nodes', () => {
+  it('distinguishes a matching release from a configured update and non-OTA machines', () => {
     expect(resolveNodeVersionBadge(makeMachine({ version: 'dev-22-9f0a11c', selfUpdateMode: 'binary', selfUpdate: true }), 'dev-22-9f0a11c'))
-      .toMatchObject({ kind: 'up_to_date', label: '已是最新', canOta: false })
+      .toMatchObject({ kind: 'current', label: '与工作台一致' })
     expect(resolveNodeVersionBadge(makeMachine({ version: 'dev-21-2b4851b', selfUpdateMode: 'binary', selfUpdate: true }), 'dev-22-9f0a11c'))
-      .toMatchObject({ kind: 'outdated', label: '可升级至 dev-22-9f0a11c', canOta: true })
+      .toMatchObject({ kind: 'available', label: '可更新至 dev-22-9f0a11c' })
     expect(resolveNodeVersionBadge(makeMachine({ selfUpdateMode: 'container', selfUpdate: true }), 'dev-22-9f0a11c'))
-      .toMatchObject({ kind: 'container', label: '容器镜像托管', canOta: false })
+      .toMatchObject({ kind: 'different', detail: expect.stringContaining('由容器镜像管理') })
     expect(resolveNodeVersionBadge(makeMachine({ version: '0.9.0' }), 'dev-22-9f0a11c'))
-      .toMatchObject({ kind: 'legacy', label: '旧版节点，需先手工升级一次以接入 OTA', canOta: false })
+      .toMatchObject({ kind: 'different', detail: expect.stringContaining('未接入在线更新') })
+    expect(resolveNodeVersionBadge(makeMachine({ selfUpdateMode: 'disabled' }), 'dev-22-9f0a11c'))
+      .toMatchObject({ kind: 'different', detail: expect.stringContaining('已禁用自更新') })
 
     const outdatedOnline = makeMachine({ id: 'm-1', version: 'dev-21-2b4851b', selfUpdateMode: 'binary', selfUpdate: true, online: true })
     const outdatedOffline = makeMachine({ id: 'm-2', version: 'dev-21-2b4851b', selfUpdateMode: 'binary', selfUpdate: true, online: false })
@@ -48,6 +56,40 @@ describe('node update badge & eligibility helpers', () => {
     expect(isMachineOtaUpgradable(outdatedOnline, 'dev-22-9f0a11c')).toBe(true)
     expect(isMachineOtaUpgradable(outdatedOffline, 'dev-22-9f0a11c')).toBe(false)
     expect(isMachineOtaUpgradable(outdatedDownloading, 'dev-22-9f0a11c')).toBe(false)
+    for (const machine of [outdatedOffline, outdatedDownloading, { ...outdatedOnline, revoked: true }]) {
+      expect(resolveNodeVersionBadge(machine, 'dev-22-9f0a11c').kind).toBe('different')
+    }
+  })
+
+  it('compares releases even without admin settings and does not order unrelated build names', () => {
+    const machine = makeMachine({ version: 'dev-22-9f0a11c', selfUpdateMode: 'binary', selfUpdate: true })
+    expect(resolveNodeVersionBadge({ ...machine, nodeCommit: '9f0a11c' }).kind).toBe('current')
+    expect(resolveNodeVersionBadge({ ...machine, nodeCommit: '9f0a11c-other' })).toMatchObject({ kind: 'different', label: '构建不同' })
+    expect(resolveNodeVersionBadge({ ...machine, version: 'dev-99-newer' }).kind).toBe('different')
+    expect(resolveNodeVersionBadge({ ...machine, version: '' }, 'dev-22-9f0a11c').kind).toBe('unknown')
+    expect(isMachineOtaUpgradable({ ...machine, version: 'dev-99-newer' })).toBe(false)
+    vi.stubEnv('VITE_APP_VERSION', 'dev')
+    expect(resolveNodeVersionBadge(machine).kind).toBe('unknown')
+    expect(resolveNodeVersionBadge(machine, machine.version).label).toBe('已是目标版本')
+  })
+
+  it('does not recommend a rollback when the OTA setting references another release', () => {
+    const machine = makeMachine({ version: 'dev-22-9f0a11c', selfUpdateMode: 'binary', selfUpdate: true })
+    const target = 'dev-21-2b4851b'
+    expect(resolveNodeVersionBadge(machine, target)).toMatchObject({ kind: 'current', detail: expect.stringContaining('回退') })
+    expect(resolveNodeVersionBadge({ ...machine, version: target }, target).kind).toBe('different')
+    expect(otaTargetWarning(target)).toContain(target)
+    expect(otaTargetWarning(machine.version)).toBe('')
+    expect(isMachineOtaUpgradable(machine, target)).toBe(true) // Explicit manual switches still work.
+  })
+
+  it('compares configured image tags only and skips registries, floating tags and digest pins', () => {
+    const registry = 'registry.example.test:5000/worker'
+    expect(resolveImageVersionBadge(`${registry}:dev-22-9f0a11c`).label).toBe('镜像标签一致')
+    expect(resolveImageVersionBadge(`${registry}:dev-21-2b4851b`).label).toBe('镜像标签不同')
+    for (const suffix of ['', ':latest', '@sha256:abcd', ':dev-22-9f0a11c@sha256:abcd']) {
+      expect(resolveImageVersionBadge(registry + suffix).kind).toBe('unknown')
+    }
   })
 })
 
@@ -123,10 +165,9 @@ describe('Overview device OTA badges and single/batch update interactions', () =
       />,
     )
 
-    expect(screen.getByText('已是最新')).toBeTruthy()
-    expect(screen.getAllByText('可升级至 dev-22-9f0a11c').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText('容器镜像托管')).toBeTruthy()
-    expect(screen.getByText('旧版节点，需先手工升级一次以接入 OTA')).toBeTruthy()
+    expect(screen.getByText('与工作台一致')).toBeTruthy()
+    expect(screen.getAllByText('可更新至 dev-22-9f0a11c')).toHaveLength(2)
+    expect(screen.getAllByText('版本不同')).toHaveLength(3)
     expect(screen.getByText('9f0a11c')).toBeTruthy()
     expect(screen.getByText('2b4851b')).toBeTruthy()
     expect(screen.getAllByText(/正在下载并校验/).length).toBeGreaterThanOrEqual(1)
@@ -147,11 +188,50 @@ describe('Overview device OTA badges and single/batch update interactions', () =
     await waitFor(() => expect(onUpdateMachine).toHaveBeenCalledWith(outdated))
 
     // Batch button highlighted and includes outdated + failed (2 upgradable online binary nodes)
-    const batchBtn = screen.getByRole('button', { name: /批量更新落后节点 \(2\)/ }) as HTMLButtonElement
+    const batchBtn = screen.getByRole('button', { name: /批量更新节点 \(2\)/ }) as HTMLButtonElement
     expect(batchBtn.disabled).toBe(false)
     expect(batchBtn.className).toContain('button-primary')
     fireEvent.click(batchBtn)
     await waitFor(() => expect(onBatchUpdateMachines).toHaveBeenCalledWith(['m-outdated', 'm-failed']))
+  })
+
+  it('shows the cluster image instead of the protocol and keeps a different OTA target explicit', () => {
+    const cluster = makeMachine({
+      id: 'cluster', kind: 'kubernetes_cluster', version: 'cluster-v1',
+      clusterConfig: {
+        deviceResourceId: 'dev_k3s', namespace: 'agents', image: 'registry.example.test:5000/worker:other-build',
+        imagePullPolicy: 'IfNotPresent', controllerUrl: 'https://controller.example.test',
+        minReplicas: 0, maxReplicas: 4, idleTtlSeconds: 600, workspaceStorage: 'pvc',
+      },
+    })
+    const onUpdateMachine = vi.fn()
+    const onBatchUpdateMachines = vi.fn()
+    render(
+      <Overview
+        connected
+        machines={[upToDate, cluster]}
+        sessions={[]}
+        machineId={null}
+        currentUserId="admin-1"
+        nodeTargetVersion="another-target"
+        canManageNodeUpdate
+        onConnect={vi.fn()}
+        onEnroll={vi.fn()}
+        onCreate={vi.fn()}
+        onSession={vi.fn()}
+        onMachine={vi.fn()}
+        onUpdateMachine={onUpdateMachine}
+        onBatchUpdateMachines={onBatchUpdateMachines}
+      />,
+    )
+    expect(screen.getByText('与工作台一致')).toBeTruthy()
+    expect(screen.getByText('镜像标签不同')).toBeTruthy()
+    expect(screen.getByText('other-build')).toBeTruthy()
+    expect(screen.queryByText('cluster-v1')).toBeNull()
+    expect(screen.queryByText(/可更新至/)).toBeNull()
+    expect(screen.getByRole('button', { name: '批量切换至 another-target (1)' }).className).not.toContain('button-primary')
+    expect(onUpdateMachine).not.toHaveBeenCalled()
+    expect(onBatchUpdateMachines).not.toHaveBeenCalled()
   })
 
   it('disables batch update button when no OTA-upgradable outdated nodes exist', () => {
@@ -174,7 +254,7 @@ describe('Overview device OTA badges and single/batch update interactions', () =
       />,
     )
 
-    const batchBtn = screen.getByRole('button', { name: '批量更新落后节点' }) as HTMLButtonElement
+    const batchBtn = screen.getByRole('button', { name: '批量更新节点' }) as HTMLButtonElement
     expect(batchBtn.disabled).toBe(true)
     expect(batchBtn.className).not.toContain('button-primary')
   })
@@ -220,7 +300,7 @@ describe('MachineView detail OTA version badge and update trigger', () => {
     const panel = screen.getByRole('tabpanel', { name: '详情' })
     expect(within(panel).getByText('dev-21-2b4851b')).toBeTruthy()
     expect(within(panel).getByText('2b4851b')).toBeTruthy()
-    expect(within(panel).getByText('可升级至 dev-22-9f0a11c')).toBeTruthy()
+    expect(within(panel).getByText('可更新至 dev-22-9f0a11c')).toBeTruthy()
     expect(within(panel).getByText('节点更新失败：节点正忙，等待会话结束后重试')).toBeTruthy()
 
     const updateBtn = screen.getByRole('button', { name: '更新节点' }) as HTMLButtonElement

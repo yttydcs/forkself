@@ -12,6 +12,7 @@ import { consumeInviteFragment } from './composer-helpers'
 import { useCatalogCache } from './use-catalog-cache'
 import { useComposerReferences } from './use-composer-references'
 import { useWindowSync } from './use-window-sync'
+import { useDashboardUpdate } from './use-dashboard-update'
 import { useWorkspaceDnd } from './use-workspace-dnd'
 import { readWorkspaceFilters } from './use-workspace-filters'
 import { useWorkspaceLayout } from './use-workspace-layout'
@@ -378,6 +379,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   )
   const hasUnsavedWork = remote.dirty || configurationDirty || scriptsDirty || deviceDirty || memoryDirty || memorySaveDirty || hasReachableNewDraft || hasReviewDraft || Object.values(sessionDrafts).some((value) => Boolean(value.trim())) || Object.values(sessionAttachments).some((list) => list.length > 0)
   unsavedWorkRef.current = hasUnsavedWork
+  useDashboardUpdate(Boolean(liveApi) && !accountLocked && !isPopoutMode && !isRemoteWindow, unsavedWorkRef)
   useWorkspaceLayout({
     api: popoutLaunch.mode !== 'none' || isRemoteWindow ? null : liveApi,
     identityKey,

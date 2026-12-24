@@ -4,12 +4,16 @@ import { ArrowLeft, ArrowUpCircle, ArrowUpRight, FolderKanban, HardDrive, Pencil
 import type { PlatformApi } from './api'
 import type { AccountPool } from './account-sync-contract'
 import {
+  isMachineOtaUpgradable,
   isMachineUpdating,
+  otaTargetWarning,
+  resolveImageVersionBadge,
   resolveNodeVersionBadge,
   shortNodeCommit,
   supportsBinaryOta,
   updateStatusLabel,
 } from './node-update-helpers'
+import { NodeVersionLabel } from './node-version-label'
 import type { InspectInput, InspectResult, Machine, Operation, Project, ProjectDetail, Session } from './types'
 import type { MachineSection, Resource } from './workspace-state'
 import { resolveMachineSection } from './workspace-state'
@@ -162,6 +166,7 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
   const isK8sNode = !isCluster && Boolean(machine.k8sNodeConfig)
   const clusterReady = machine.clusterStatus?.readyReplicas ?? 0
   const versionBadge = resolveNodeVersionBadge(machine, nodeTargetVersion)
+  const targetWarning = otaTargetWarning(nodeTargetVersion)
   const shortCommit = shortNodeCommit(machine.nodeCommit)
   const binaryOtaCapable = !isCluster && !isK8sNode && supportsBinaryOta(machine) && !machine.revoked
   const serverUpdating = isMachineUpdating(machine)
@@ -174,13 +179,13 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
     online &&
     !updatingNode &&
     nodeTargetVersion &&
-    (versionBadge.kind === 'outdated' || machine.updateStatus === 'failed'),
+    (isMachineOtaUpgradable(machine, nodeTargetVersion) || machine.updateStatus === 'failed'),
   )
   const updateDisabledReason = !online
     ? '节点当前离线，无法下发更新'
     : !nodeTargetVersion
       ? '尚未在系统设置中配置目标版本'
-      : versionBadge.kind === 'up_to_date'
+      : machine.version.trim() === nodeTargetVersion.trim() && machine.updateStatus !== 'failed'
         ? '当前节点已是目标版本'
         : undefined
   const statusLabel = machine.revoked
@@ -292,7 +297,7 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
           </>
         ) : null}
         {binaryOtaCapable && canManageNodeUpdate && onUpdateMachine ? (
-          <Tooltip content={updateDisabledReason ?? `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
+          <Tooltip content={updateDisabledReason || targetWarning || `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
             <Button
               variant={canTriggerNodeUpdate ? 'default' : 'quiet'}
               size="sm"
@@ -302,7 +307,7 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
               {updatingNode
                 ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
                 : <ArrowUpCircle size={14} aria-hidden="true" />}
-              {updatingNode ? (updateStateText ?? '更新中…') : '更新节点'}
+              {updatingNode ? (updateStateText ?? '更新中…') : targetWarning ? '切换版本' : '更新节点'}
             </Button>
           </Tooltip>
         ) : null}
@@ -354,7 +359,10 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
                     <dl className="machine-kv-list">
                       <div className="machine-kv-row">
                         <dt>容器镜像</dt>
-                        <dd className="mono">{machine.k8sNodeConfig.image}（{machine.k8sNodeConfig.imagePullPolicy}）</dd>
+                        <dd className="machine-info-version">
+                          <span className="mono">{machine.k8sNodeConfig.image}（{machine.k8sNodeConfig.imagePullPolicy}）</span>
+                          <NodeVersionLabel badge={resolveImageVersionBadge(machine.k8sNodeConfig.image)} />
+                        </dd>
                       </div>
                       {machine.k8sNodeConfig.env && Object.keys(machine.k8sNodeConfig.env).length > 0 ? (
                         <div className="machine-kv-row">
@@ -389,10 +397,10 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
                     <div className="machine-kv-row">
                       <dt>Node 版本</dt>
                       <dd className="machine-info-version">
-                        <span className="mono">{machine.version || '未知版本'}</span>
+                        {machine.version ? <span className="mono">{machine.version}</span> : null}
                         {shortCommit ? <code className="machine-commit-tag mono">{shortCommit}</code> : null}
                         {machine.nodeChannel ? <span className="machine-channel-tag">{machine.nodeChannel}</span> : null}
-                        <span className={`node-version-badge node-version-badge-${versionBadge.tone}`}>{versionBadge.label}</span>
+                        <NodeVersionLabel badge={versionBadge} />
                       </dd>
                     </div>
                     <div className="machine-kv-row"><dt>最近连接</dt><dd>{time(machine.lastSeen)}</dd></div>

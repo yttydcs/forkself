@@ -55,6 +55,9 @@ def plan(event_name, ref, sha, run_number, event, publish=False):
             selected = COMPONENTS if component == "all" else (component,)
         else:
             selected = changed_components(event)
+            # Published images must all be rebuildable from the same release commit.
+            if publish and event_name == "push" and selected:
+                selected = COMPONENTS
     images = list(selected)
     if publish and event_name == "push" and "node" in images:
         images.append("worker")
@@ -63,7 +66,7 @@ def plan(event_name, ref, sha, run_number, event, publish=False):
         "images": json.dumps(images),
         "version": version,
         "channel": "stable" if stable else "dev",
-        "commit": short,
+        "commit": sha,
         "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 

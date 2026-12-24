@@ -12,7 +12,7 @@ import { FormField } from './form-controls'
 import type { DeviceResource } from './machine-view'
 import { MachineMetadataDialog } from './machine-metadata'
 import { MachineSettingsDialog } from './machine-settings'
-import { isMachineOtaUpgradable, isMachineUpdating, updateStatusLabel } from './node-update-helpers'
+import { isMachineUpdating, resolveNodeVersionBadge, updateStatusLabel } from './node-update-helpers'
 import { NavTree, NavTreeItem } from './nav-tree'
 import { RailSearch, SectionRail } from './section-rail'
 import { SelectControl } from './select-control'
@@ -491,7 +491,7 @@ function DeviceWorkspaceContent({
             const subSummary = replicaSummary ?? k8sNodeSummary
             const kindText = machine.kind === 'kubernetes_cluster' ? '弹性计划' : machine.k8sNodeConfig ? 'K8s 常用节点' : 'Node'
             const updatingLabel = isMachineUpdating(machine) ? updateStatusLabel(machine.updateStatus) : null
-            const upgradable = isMachineOtaUpgradable(machine, nodeTargetVersion)
+            const versionBadge = resolveNodeVersionBadge(machine, nodeTargetVersion)
             return (
               <NavTreeItem
                 key={row.key}
@@ -511,8 +511,10 @@ function DeviceWorkspaceContent({
                     <span className="machine-state-tag" aria-hidden="true">{status}</span>
                   ) : updatingLabel ? (
                     <span className="machine-state-tag machine-state-tag-updating" aria-hidden="true">更新中</span>
-                  ) : upgradable ? (
-                    <span className="machine-state-tag machine-state-tag-upgradable" aria-hidden="true">可升级</span>
+                  ) : versionBadge.kind === 'available' ? (
+                    <span className="machine-state-tag machine-state-tag-upgradable" aria-hidden="true">可更新</span>
+                  ) : versionBadge.kind === 'different' ? (
+                    <span className="machine-state-tag" aria-hidden="true">{versionBadge.label}</span>
                   ) : undefined
                 }
                 selected={selectedRow}

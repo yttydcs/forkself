@@ -5,13 +5,16 @@ import { ArrowUpCircle, ArrowUpRight, Folder, Link2, MessageSquare, Monitor, Plu
 import type { Harness, Machine, Session } from './types'
 import type { MachineSection } from './workspace-state'
 import {
+  imageTag,
   isMachineOtaUpgradable,
   isMachineUpdating,
+  otaTargetWarning,
   resolveNodeVersionBadge,
   shortNodeCommit,
   supportsBinaryOta,
   updateStatusLabel,
 } from './node-update-helpers'
+import { NodeVersionLabel } from './node-version-label'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { EnsureToastProvider } from './toast'
@@ -104,6 +107,8 @@ function OverviewContent({
   const [filterId, setFilterId] = useState(machineId ?? '')
   const [updatingIds, setUpdatingIds] = useState<ReadonlySet<string>>(() => new Set())
   const [batchUpdating, setBatchUpdating] = useState(false)
+  const targetWarning = otaTargetWarning(nodeTargetVersion)
+  const batchLabel = targetWarning ? `批量切换至 ${nodeTargetVersion}` : '批量更新节点'
   const activeFilter = machineId ?? filterId
   const visible = activeFilter ? machines.filter((machine) => machine.id === activeFilter) : machines
   const visibleSessions = activeFilter ? sessions.filter((session) => session.machineId === activeFilter) : sessions
@@ -190,14 +195,14 @@ function OverviewContent({
                 <Tooltip
                   content={
                     upgradableMachines.length > 0
-                      ? `将向 ${upgradableMachines.length} 台在线且支持 OTA 的落后节点下发更新${nodeTargetVersion ? `（${nodeTargetVersion}）` : ''}`
+                      ? targetWarning || `将 ${upgradableMachines.length} 台在线节点更新至 ${nodeTargetVersion}`
                       : nodeTargetVersion
-                        ? '当前没有可 OTA 升级的在线落后节点'
+                        ? '当前没有可更新至目标版本的在线节点'
                         : '请先在「配置 → 系统设置」中设置目标版本'
                   }
                 >
                   <Button
-                    variant={upgradableMachines.length > 0 ? 'primary' : 'quiet'}
+                    variant={upgradableMachines.length > 0 && !targetWarning ? 'primary' : 'quiet'}
                     size="sm"
                     disabled={upgradableMachines.length === 0 || batchUpdating}
                     onClick={() => void triggerBatchUpdate()}
@@ -208,8 +213,8 @@ function OverviewContent({
                     {batchUpdating
                       ? '正在下发批量更新…'
                       : upgradableMachines.length > 0
-                        ? `批量更新落后节点 (${upgradableMachines.length})`
-                        : '批量更新落后节点'}
+                        ? `${batchLabel} (${upgradableMachines.length})`
+                        : batchLabel}
                   </Button>
                 </Tooltip>
               ) : null}
@@ -256,7 +261,9 @@ function OverviewContent({
               const availableHarnesses = machine.harnesses.filter((harness) => harness.available)
               const replicaSummary = clusterReplicaSummary(machine)
               const versionBadge = resolveNodeVersionBadge(machine, nodeTargetVersion)
-              const shortCommit = shortNodeCommit(machine.nodeCommit)
+              const isCluster = machine.kind === 'kubernetes_cluster'
+              const version = isCluster ? imageTag(machine.clusterConfig?.image) : machine.version
+              const shortCommit = isCluster ? null : shortNodeCommit(machine.nodeCommit)
               const binaryOtaCapable = supportsBinaryOta(machine) && !machine.revoked
               const serverUpdating = isMachineUpdating(machine)
               const localUpdating = updatingIds.has(machine.id)
@@ -269,13 +276,13 @@ function OverviewContent({
                 isOnline &&
                 !updating &&
                 nodeTargetVersion &&
-                (versionBadge.kind === 'outdated' || machine.updateStatus === 'failed'),
+                (isMachineOtaUpgradable(machine, nodeTargetVersion) || machine.updateStatus === 'failed'),
               )
               const updateDisabledReason = !isOnline
                 ? '节点当前离线，无法下发更新'
                 : !nodeTargetVersion
                   ? '尚未在系统设置中配置目标版本'
-                  : versionBadge.kind === 'up_to_date'
+                  : machine.version.trim() === nodeTargetVersion.trim() && machine.updateStatus !== 'failed'
                     ? '当前节点已是目标版本'
                     : undefined
               return (
@@ -326,11 +333,9 @@ function OverviewContent({
                   </div>
 
                   <div className="machine-card-version-row">
-                    <span className="machine-version-tag mono">{machine.version || '未知版本'}</span>
+                    {version ? <span className="machine-version-tag mono">{version}</span> : null}
                     {shortCommit ? <code className="machine-commit-tag mono">{shortCommit}</code> : null}
-                    <span className={`node-version-badge node-version-badge-${versionBadge.tone}`}>
-                      {versionBadge.label}
-                    </span>
+                    <NodeVersionLabel badge={versionBadge} />
                     {serverUpdating && updateStateText ? (
                       <span className="node-version-badge node-version-badge-info" role="status">
                         <RefreshCw size={11} className="account-spin" aria-hidden="true" />
@@ -364,18 +369,18 @@ function OverviewContent({
                         </Button>
                       ) : null}
                       {canManageNodeUpdate && onUpdateMachine && binaryOtaCapable ? (
-                        <Tooltip content={updateDisabledReason ?? `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
+                        <Tooltip content={updateDisabledReason || targetWarning || `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
                           <Button
                             variant={canTriggerUpdate ? 'default' : 'quiet'}
                             size="sm"
-                            aria-label={`更新节点 ${machine.name}`}
+                            aria-label={targetWarning ? `将 ${machine.name} 切换至 ${nodeTargetVersion}` : `更新节点 ${machine.name}`}
                             disabled={!canTriggerUpdate}
                             onClick={() => void triggerMachineUpdate(machine)}
                           >
                             {updating
                               ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
                               : <ArrowUpCircle size={14} aria-hidden="true" />}
-                            {updating ? (updateStateText ?? '更新中…') : '更新节点'}
+                            {updating ? (updateStateText ?? '更新中…') : targetWarning ? '切换版本' : '更新节点'}
                           </Button>
                         </Tooltip>
                       ) : null}
