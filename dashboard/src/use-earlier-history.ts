@@ -8,7 +8,14 @@ export type EarlierHistory = {
   load: () => void
 }
 
-const topThreshold = 40
+const initialScreens = 2.25
+// A long sequence of status updates can yield pages with no visible rows.
+// Limit speculative reads until the reader asks to scroll further.
+const maxAutomaticPages = 6
+
+function closeToTop(element: HTMLElement) {
+  return element.scrollTop <= Math.min(480, element.clientHeight * 0.65)
+}
 
 function snapshot(container: HTMLElement) {
   const viewport = container.getBoundingClientRect()
@@ -52,22 +59,42 @@ export function useEarlierHistory(
   setNearBottom: (value: boolean) => void,
 ) {
   const lastTop = useRef(0)
+  const automaticPages = useRef(0)
   const pending = useRef<{ sessionId: string; before: number; position: ReturnType<typeof snapshot> } | null>(null)
   const settling = useRef<ReturnType<typeof snapshot> | null>(null)
   const before = history?.before
   const loading = history?.loading
   const error = history?.error
 
-  const load = useCallback(() => {
+  const request = useCallback((followBottom: boolean) => {
     const element = scroll.current
     if (!element || !history || history.loading || pending.current) return
     settling.current = null
     pending.current = { sessionId, before: history.before, position: snapshot(element) }
-    // Even a short first page may be expanded explicitly, while still at the bottom.
-    nearBottom.current = false
-    setNearBottom(false)
+    if (!followBottom) {
+      nearBottom.current = false
+      setNearBottom(false)
+    }
     history.load()
   }, [history, nearBottom, scroll, sessionId, setNearBottom])
+
+  const load = useCallback(() => request(false), [request])
+
+  const fill = useCallback(() => {
+    const element = scroll.current
+    if (!history || history.loading || history.error || pending.current || !element || element.clientHeight <= 0) return
+    const follow = nearBottom.current || element.scrollHeight <= element.clientHeight
+    const needsMore = follow ? element.scrollHeight < element.clientHeight * initialScreens : closeToTop(element)
+    if (!needsMore) {
+      automaticPages.current = 0
+      return
+    }
+    if (automaticPages.current >= maxAutomaticPages) return
+    automaticPages.current++
+    request(follow)
+  }, [history, nearBottom, request, scroll])
+
+  useLayoutEffect(() => { automaticPages.current = 0 }, [sessionId])
 
   useLayoutEffect(() => {
     const element = scroll.current
@@ -102,18 +129,34 @@ export function useEarlierHistory(
     }
   }, [sessionId, before, loading, error, nearBottom, scroll, setNearBottom])
 
+  // A short page may produce neither a scrollbar nor a resize. Recheck after
+  // each completed page, once the latest row or reading anchor is in position.
+  useLayoutEffect(() => {
+    if (!before || loading || error) return
+    const frame = requestAnimationFrame(fill)
+    return () => cancelAnimationFrame(frame)
+  }, [before, loading, error, fill])
+
   // content-visibility replaces estimated row heights across several frames.
   // Keep the same row pinned through those resizes until the reader moves.
   const onHistoryResize = useCallback((element: HTMLElement) => {
     const position = settling.current
-    if (!position || position.height === element.scrollHeight) return
-    if (nearBottom.current || !restore(element, position)) {
-      settling.current = null
-      return
+    if (position && position.height !== element.scrollHeight) {
+      if (nearBottom.current || !restore(element, position)) {
+        settling.current = null
+      } else {
+        position.height = element.scrollHeight
+        lastTop.current = element.scrollTop
+      }
     }
-    position.height = element.scrollHeight
-    lastTop.current = element.scrollTop
-  }, [nearBottom])
+    fill()
+  }, [nearBottom, fill])
+
+  function scrollEarlier() {
+    if (!history || loading || error || pending.current) return
+    automaticPages.current = 0
+    fill()
+  }
 
   function onHistoryScroll(element: HTMLElement) {
     const previous = lastTop.current
@@ -138,10 +181,8 @@ export function useEarlierHistory(
       }
       return
     }
-    // Only a crossing from below triggers a fetch. Mounting, short pages and
-    // the scroll event after restoring an anchor must not drain the archive.
-    if (previous > topThreshold && element.scrollTop <= topThreshold && !error) load()
+    if (element.scrollTop < previous && closeToTop(element)) scrollEarlier()
   }
 
-  return { load, onHistoryScroll, onHistoryResize }
+  return { load, onHistoryScroll, onHistoryResize, scrollEarlier }
 }

@@ -26,32 +26,152 @@ function scrollTo(element: HTMLElement, top: number) {
   fireEvent.scroll(element)
 }
 
-describe('earlier messages', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
+function frame() {
+  act(() => { vi.advanceTimersToNextFrame() })
+}
 
-  it('does not drain the archive on mount, short pages, repeated top events, or after an error', () => {
+function viewport(scroll: HTMLElement, height = 500, content = 500) {
+  const size = { height, content }
+  let top = 0
+  Object.defineProperties(scroll, {
+    clientHeight: { get: () => size.height },
+    scrollHeight: { get: () => Math.max(size.height, size.content) },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => { top = Math.max(0, Math.min(value, size.content - size.height)) },
+    },
+  })
+  return size
+}
+
+describe('earlier messages', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it('fills a short first page without a click, following the newest message until there is a scroll buffer', () => {
+    vi.useFakeTimers()
+    const history = earlier()
+    const view = render(<Conversation {...props} earlierHistory={history} historyReady={false} />)
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    const size = viewport(scroll)
+    frame()
+    expect(history.load).not.toHaveBeenCalled()
+    view.rerender(<Conversation {...props} earlierHistory={history} />)
+    frame()
+    expect(history.load).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('加载更早的消息')).toBeNull()
+    view.rerender(<Conversation {...props} earlierHistory={{ ...history, loading: true }} />)
+    frame()
+    expect(history.load).toHaveBeenCalledTimes(1)
+    size.content = 750
+    const more = [event(14), ...props.events]
+    view.rerender(<Conversation {...props} events={more} earlierHistory={{ ...history, before: 14 }} />)
+    frame()
+    expect(history.load).toHaveBeenCalledTimes(2)
+    expect(scroll.scrollTop).toBe(250)
+    size.content = 1250
+    view.rerender(<Conversation {...props} events={[event(9), ...more]} earlierHistory={{ ...history, before: 9 }} />)
+    frame()
+    expect(scroll.scrollTop).toBe(750)
+    expect(history.load).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for a visible viewport, and rechecks if the split becomes taller', () => {
+    vi.useFakeTimers()
+    let resize!: () => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private notify: () => void) {}
+      observe(element: Element) { if (element.matches('.conversation-scroll')) resize = this.notify }
+      disconnect() {}
+    })
+    const history = earlier()
+    const view = render(<Conversation {...props} earlierHistory={history} />)
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    const size = viewport(scroll, 0, 1200)
+    frame()
+    act(resize)
+    size.height = 400
+    act(resize)
+    expect(history.load).not.toHaveBeenCalled()
+    size.height = 800
+    act(resize)
+    act(resize)
+    expect(scroll.scrollTop).toBe(400)
+    expect(history.load).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts before reaching the top, chains a small prepend and stays anchored while reading', () => {
+    vi.useFakeTimers()
+    const history = earlier()
+    const view = render(<Conversation {...props} historyReady={false} />)
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    const size = viewport(scroll, 500, 1500)
+    view.rerender(<Conversation {...props} earlierHistory={history} />)
+    frame()
+    expect(history.load).not.toHaveBeenCalled()
+    scrollTo(scroll, 220)
+    expect(history.load).toHaveBeenCalledTimes(1)
+    scrollTo(scroll, 150)
+    size.content += 100
+    const more = [event(16), ...props.events]
+    view.rerender(<Conversation {...props} events={more} earlierHistory={{ ...history, before: 16 }} />)
+    expect(scroll.scrollTop).toBe(250)
+    frame()
+    expect(history.load).toHaveBeenCalledTimes(2)
+    size.content += 500
+    view.rerender(<Conversation {...props} events={[event(10), ...more]} earlierHistory={{ ...history, before: 10 }} />)
+    frame()
+    expect(scroll.scrollTop).toBe(750)
+    expect(history.load).toHaveBeenCalledTimes(2)
+  })
+
+  it('bounds automatic reads for invisible event batches and accepts a wheel or key even without a scrollbar', () => {
+    vi.useFakeTimers()
+    const history = earlier()
+    const view = render(<Conversation {...props} earlierHistory={history} />)
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    viewport(scroll)
+    frame()
+    for (let i = 1; i <= 6; i++) {
+      view.rerender(<Conversation {...props} earlierHistory={{ ...history, before: 20 - i }} />)
+      frame()
+    }
+    expect(history.load).toHaveBeenCalledTimes(6)
+    fireEvent.wheel(scroll, { deltaY: 100 })
+    expect(history.load).toHaveBeenCalledTimes(6)
+    fireEvent.wheel(scroll, { deltaY: -100 })
+    fireEvent.wheel(scroll, { deltaY: -100 })
+    expect(history.load).toHaveBeenCalledTimes(7)
+    view.rerender(<Conversation {...props} earlierHistory={{ ...history, before: 12 }} />)
+    fireEvent.keyDown(scroll, { key: 'PageUp' })
+    expect(history.load).toHaveBeenCalledTimes(8)
+  })
+
+  it('offers manual retry only after an error and never hides the existing messages', () => {
+    vi.useFakeTimers()
     const history = { ...earlier(), partialTurn: true }
     const view = render(<Conversation {...props} earlierHistory={history} historyReady={false} />)
     expect(screen.queryByText('加载更早的消息')).toBeNull()
     const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
     Object.defineProperties(scroll, { clientHeight: { value: 500 }, scrollHeight: { value: 500 } })
     view.rerender(<Conversation {...props} earlierHistory={history} />)
-    expect(screen.getByText('本轮还有更早的内容')).toBeTruthy()
+    expect(screen.queryByText('本轮还有更早的内容')).toBeNull()
+    frame()
     scrollTo(scroll, 0)
-    expect(history.load).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByText('加载更早的消息'))
-    fireEvent.click(screen.getByText('加载更早的消息'))
+    expect(screen.queryByText('加载更早的消息')).toBeNull()
     expect(history.load).toHaveBeenCalledTimes(1)
     view.rerender(<Conversation {...props} earlierHistory={{ ...history, loading: true }} />)
-    expect(screen.getByText('正在加载更早的消息…').closest('button')?.disabled).toBe(true)
+    expect(screen.getByText('正在加载更早的消息…').closest('button')).toBeNull()
     view.rerender(<Conversation {...props} earlierHistory={{ ...history, error: '连接断开' }} />)
+    frame()
+    fireEvent.wheel(scroll, { deltaY: -100 })
     expect(screen.getByText(/连接断开/)).toBeTruthy()
     expect(scroll.textContent).toContain('消息 20')
     scrollTo(scroll, 100)
     scrollTo(scroll, 0)
     expect(history.load).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByText('重试加载更早的消息'))
-    view.rerender(<Conversation {...props} earlierHistory={{ ...history, before: 10, partialTurn: false }} />)
+    view.rerender(<Conversation {...props} />)
+    frame()
     scrollTo(scroll, 0)
     expect(history.load).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('本轮还有更早的内容')).toBeNull()

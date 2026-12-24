@@ -1,3 +1,34 @@
+.conversation-earlier-loading {
+  height: 0;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.conversation-earlier-loading::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  color: var(--muted-foreground);
+  box-shadow: -8px 0, 8px 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-earlier-loading::before {
+    animation: history-pulse 700ms ease-in-out infinite alternate;
+  }
+}
+
+@keyframes history-pulse {
+  from { opacity: 0.3; }
+  to { opacity: 1; }
+}
+
 .conversation-earlier {
   display: flex;
   flex-wrap: wrap;

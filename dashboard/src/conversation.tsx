@@ -2517,7 +2517,7 @@ function ConversationInner({
     if (!syncingHistory && nearBottom && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [events, syncingHistory, nearBottom, onReadThrough])
 
-  const { load: loadEarlier, onHistoryScroll, onHistoryResize } = useEarlierHistory(session.id, history, scroll, nearBottomRef, setNearBottom)
+  const { load: loadEarlier, onHistoryScroll, onHistoryResize, scrollEarlier } = useEarlierHistory(session.id, history, scroll, nearBottomRef, setNearBottom)
 
   useLayoutEffect(() => {
     const container = scroll.current
@@ -2525,8 +2525,9 @@ function ConversationInner({
     if (!container || !content || typeof ResizeObserver === 'undefined') return
     // Hidden tabs, late attachments and composer resizing can change the bottom without a new event.
     const observer = new ResizeObserver(() => {
-      if (nearBottomRef.current && container.clientHeight > 0) container.scrollTop = container.scrollHeight
-      else if (container.clientHeight > 0) onHistoryResize(container)
+      if (container.clientHeight <= 0) return
+      if (nearBottomRef.current) container.scrollTop = container.scrollHeight
+      onHistoryResize(container)
     })
     observer.observe(container)
     observer.observe(content)
@@ -3153,6 +3154,16 @@ function ConversationInner({
       <div
         className="conversation-scroll"
         ref={scroll}
+        tabIndex={0}
+        onWheel={event => {
+          if (event.deltaY < 0 && !event.ctrlKey && event.currentTarget.scrollTop <= 0) scrollEarlier()
+        }}
+        onKeyDown={event => {
+          if (event.target === event.currentTarget && ['Home', 'PageUp', 'ArrowUp'].includes(event.key) && event.currentTarget.scrollTop <= 0) scrollEarlier()
+        }}
+        onTouchMove={event => {
+          if (event.touches.length === 1 && event.currentTarget.scrollTop <= 0) scrollEarlier()
+        }}
         onScroll={(event) => {
           const element = event.currentTarget
           const nextNearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 100
@@ -3166,15 +3177,16 @@ function ConversationInner({
         }}
       >
         <div className="transcript" ref={transcriptRef}>
-          {history && (
-            <div className="conversation-earlier" role="status">
-              {history.error && !history.loading && <span className="conversation-earlier-error">加载失败，{history.error}</span>}
-              <Button variant="quiet" size="sm" disabled={history.loading} onClick={loadEarlier}>
-                {history.loading ? '正在加载更早的消息…' : history.error ? '重试加载更早的消息' : '加载更早的消息'}
-              </Button>
-              {history.partialTurn && <span>本轮还有更早的内容</span>}
+          {history?.loading ? (
+            <div className="conversation-earlier-loading" role="status">
+              <span className="sr-only">正在加载更早的消息…</span>
             </div>
-          )}
+          ) : history?.error ? (
+            <div className="conversation-earlier" role="status">
+              <span className="conversation-earlier-error">加载失败，{history.error}</span>
+              <Button variant="quiet" size="sm" onClick={loadEarlier}>重试加载更早的消息</Button>
+            </div>
+          ) : null}
           {syncingHistory ? (
             <div className="conversation-empty" role="status"><p>正在同步消息…</p></div>
           ) : showEmptyState && !history ? (
