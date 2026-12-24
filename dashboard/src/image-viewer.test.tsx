@@ -369,6 +369,22 @@ describe('full image preview', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it.each([false, true])('pans from the blank upper margin without closing, zooming or placing a mark (placing=%s)', placing => {
+    const review = { ...overlay(), placing }
+    const { viewport, img, close } = preview(300, 200, review)
+    const start = { button: 0, pointerId: 1, clientX: 300, clientY: 45 }
+    const end = { ...start, clientX: 330, clientY: 135 }
+    fireEvent.pointerDown(viewport, start)
+    fireEvent.pointerMove(viewport, end)
+    fireEvent.pointerUp(viewport, end)
+    fireEvent.click(viewport, { ...end, detail: 1 })
+    expect(img.style.transform).toContain('translate(30px, 90px)')
+    expect(percent()).toBe('100%')
+    expect(close).not.toHaveBeenCalled()
+    expect(review.onPlace).not.toHaveBeenCalled()
+    expect(tool('标注 1').parentElement!.style.top).toBe('240px')
+  })
+
   it('lets a fitted small image move in both axes, keeping a reachable edge and a way to recenter it', () => {
     const { viewport, img } = preview(180, 100)
     fireEvent.pointerDown(img, { pointerId: 1, button: 0, clientX: 300, clientY: 200 })

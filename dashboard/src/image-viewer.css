@@ -33,6 +33,10 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+.image-viewer-viewport:has(> .image-viewer-image) {
+  overflow: clip;
+  cursor: grab;
+}
 .image-viewer-image {
   display: block;
   position: absolute;
@@ -47,6 +51,8 @@
 }
 .image-viewer-viewport:active,
 .image-viewer-viewport:active .image-viewer-image { cursor: grabbing }
+/* Composite the moving edge separately, without keeping every open preview on its own layer. */
+.image-viewer-viewport:active > .image-viewer-image { will-change: transform }
 .image-viewer-viewport.is-placing .image-viewer-image { cursor: crosshair }
 .image-review-overlay {
   position: absolute;
