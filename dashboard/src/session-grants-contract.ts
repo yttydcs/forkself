@@ -30,9 +30,14 @@ export function parseSessionGrants(raw: unknown) {
     const item = asObject(value, '权限')
     const id = asIdentifier(item.id, '权限 ID')
     const platform = asBoolean(item.platform, '平台权限标记')
+    const projectId = asOptionalString(item.projectId, '权限所属项目')?.trim()
     if (id.startsWith('platform.') && !platform) throw new SessionGrantContractError('平台权限标记不正确。')
+    if (id.startsWith('scripts.run:') && (!projectId || platform || !/^scripts\.run:scr_[0-9a-f]{32}:[1-9]\d*$/.test(id))) {
+      throw new SessionGrantContractError('脚本授权缺少有效的所属项目或版本，请刷新后重试。')
+    }
     return {
       id, name: asIdentifier(item.name, '权限名称'),
+      ...(projectId ? { projectId } : {}),
       description: asString(item.description, '权限说明'), platform,
     }
   })

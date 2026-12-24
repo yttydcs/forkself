@@ -24,6 +24,7 @@ func TestAIBSessionAdmin(t *testing.T) {
 		{"release-sync --file -", "/node-releases/sync", "POST", `{"expectedVersion":17}`},
 		{"update-batch --file -", "/machines/update-batch", "POST", `{"expectedVersion":17}`},
 		{"request-access --capability messages.send --duration always", "/runtime/automation/request-access", "POST", `{"capability":"messages.send","duration":"always"}`},
+		{"request-access --capability scripts.run:scr_0123456789abcdef0123456789abcdef:87 --duration hour", "/runtime/automation/request-access", "POST", `{"capability":"scripts.run:scr_0123456789abcdef0123456789abcdef:87","duration":"hour"}`},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +57,11 @@ func TestAIBSessionAdminRejectsInvalidRequests(t *testing.T) {
 		"grant --session s --capability platform.admin", "grant --session s --capability all --duration hour",
 		"revoke --session s --session other --capability messages.send", "revoke --session s --capability platform.admin --duration hour",
 		"settings-update", "settings --file -", "grants --project p", "permissions --session s",
+		"request-access --capability scripts.run",
+		"request-access --capability scripts.run:scr_a:1",
+		"request-access --capability scripts.run:scr_0123456789abcdef0123456789abcdef:0",
+		"request-access --capability scripts.run:scr_0123456789abcdef0123456789abcdef:9223372036854775808",
+		"grant --session ses_user --duration hour --capability scripts.run:scr_0123456789abcdef0123456789abcdef:7:all",
 	} {
 		if err := RunAIB(t.Context(), strings.Fields("automation "+cmd), nil, io.Discard); err == nil {
 			t.Error(cmd)

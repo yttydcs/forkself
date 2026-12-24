@@ -390,6 +390,9 @@ func (s *Store) Dispatch(ctx context.Context, a Actor, req Request, ledger Repla
 		if err != nil {
 			return 0, nil, err
 		}
+		if id := a.Origin.SessionID; id != "" && (run.TriggeredBySessionID != id || run.TriggeredByUser != a.UserID) {
+			return 0, nil, missing()
+		}
 		role, err := a.Access(run.Scope, run.OwnerID, run.ProjectID)
 		if err != nil {
 			return 0, nil, err
@@ -466,11 +469,17 @@ func (s *Store) Dispatch(ctx context.Context, a Actor, req Request, ledger Repla
 		if input.Branch != "" && d.ExecMode != "repo" || !validScriptBranch(input.Branch) || len(input.Input) > 256<<10 {
 			return 0, nil, invalid("Use a valid repo branch and input JSON of at most 256 KiB.")
 		}
-		if (input.Branch != "" || input.MachineID != "") && !a.Edit(d) {
-			return 0, nil, scriptForbidden()
-		}
-		if input.MachineID != "" && !a.MachineAllowed(d, input.MachineID) {
-			return 0, nil, invalid("Select a machine in the script's scope.")
+		if a.Origin.SessionID != "" {
+			if input.Branch != "" || a.AuthorizeRunTx == nil {
+				return 0, nil, scriptForbidden()
+			}
+		} else {
+			if (input.Branch != "" || input.MachineID != "") && !a.Edit(d) {
+				return 0, nil, scriptForbidden()
+			}
+			if input.MachineID != "" && !a.MachineAllowed(d, input.MachineID) {
+				return 0, nil, invalid("Select a machine in the script's scope.")
+			}
 		}
 		runKind := "manual"
 		if a.Automated || req.CLI {
@@ -486,6 +495,10 @@ func (s *Store) Dispatch(ctx context.Context, a Actor, req Request, ledger Repla
 		}
 		var run ScriptRun
 		var canceled ScriptCanceledRuns
+		receiptActor := a.UserID
+		if origin.SessionID != "" {
+			receiptActor = origin.SessionID
+		}
 		err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 			// Serialize the receipt and run against the script row, including with
 			// retries handled by a different request.
@@ -496,6 +509,13 @@ func (s *Store) Dispatch(ctx context.Context, a Actor, req Request, ledger Repla
 			if current.Version != d.Version {
 				return problem(409, "SCRIPT_CHANGED", "Reload the script before running it.")
 			}
+			if origin.SessionID != "" {
+				input.MachineID, err = a.AuthorizeRunTx(ctx, tx, current, input.MachineID)
+				if err != nil {
+					return err
+				}
+				d = current
+			}
 			now := s.now().UTC()
 			scopeJSON, err := json.Marshal(contract.IntersectModuleScopes(d.allowedScopes, origin.Scopes))
 			if err != nil {
@@ -504,7 +524,7 @@ func (s *Store) Dispatch(ctx context.Context, a Actor, req Request, ledger Repla
 			sum := sha256.Sum256(append(append(scopeJSON, 0), raw...))
 			hash := hex.EncodeToString(sum[:])
 			if key != "" {
-				prior, err := ledger.Lookup(ctx, tx, d.ID, a.UserID, key, hash, now)
+				prior, err := ledger.Lookup(ctx, tx, d.ID, receiptActor, key, hash, now)
 				if err != nil {
 					return err
 				}
@@ -517,7 +537,7 @@ func (s *Store) Dispatch(ctx context.Context, a Actor, req Request, ledger Repla
 			if err != nil || key == "" {
 				return err
 			}
-			return ledger.Record(ctx, tx, d.ID, a.UserID, key, hash, run.ID, now)
+			return ledger.Record(ctx, tx, d.ID, receiptActor, key, hash, run.ID, now)
 		})
 		if err == nil {
 			canceled.Emit(s.control.Activity)
@@ -601,7 +621,16 @@ func (s *Store) EnqueueScript(ctx context.Context, tx pgx.Tx, d ScriptDetail, in
 		return ScriptRun{}, err
 	}
 	bulk := origin.Bulk || origin.Kind == "batch" || origin.Kind == "bulk"
-	if d.ConcurrencyPolicy == "cancel_previous" {
+	if d.ConcurrencyPolicy == "cancel_previous" && origin.SessionID != "" {
+		// A grant to start this script does not authorize canceling someone else's run.
+		var busy bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM aib_script_runs WHERE script_id=$1 AND status IN ('queued','starting','running','canceling'))", d.ID).Scan(&busy); err != nil {
+			return ScriptRun{}, err
+		}
+		if busy {
+			return ScriptRun{}, conflict("Wait for the previous script run to finish. Sessions cannot replace existing runs.")
+		}
+	} else if d.ConcurrencyPolicy == "cancel_previous" {
 		where := "script_id=$2"
 		if bulk {
 			where += " AND " + scriptRunBulkPredicate

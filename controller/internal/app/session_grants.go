@@ -20,18 +20,19 @@ type sessionCapability struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Platform    bool   `json:"platform"`
+	ProjectID   string `json:"projectId,omitempty"`
 }
 
 var capabilityCatalog = []sessionCapability{
-	{"automation_config", "自动化配置", "查看当前范围的资源清单、预演和提交配置草案。发布和接入消息仍需确认。", false},
-	{"messages.inspect", "消息投递诊断", "查看当前范围的消息渠道、事件源、投递状态和发送错误摘要，不含消息正文和密钥。", false},
-	{"messages.reply", "回复收到的消息", "可引用回复本会话收到的飞书消息。开启自动引用回复的路由会回传最终答复，不能另选收件人。", false},
-	{"messages.send", "主动发送消息", "可使用当前范围的渠道直接向指定收件人发送消息。", false},
-	{"messages.route", "接入消息", "可将当前范围的事件源持续转交给分身，无需逐次确认。", false},
-	{"platform.inspect", "平台资源清单", "查看系统级自动化资源清单。仅平台管理员可授予，不包含其他项目或个人数据。", true},
-	{"platform.settings", "系统设置", "可修改全站 Node 更新策略、发布源、目标版本和默认镜像，可能触发自动更新。", true},
-	{"platform.devices", "设备与版本管理", "可同步、上传和删除 Node 版本，修改设备标签并批量更新设备。", true},
-	{"platform.admin", "全部平台权限", "包含此处全部权限，可修改系统设置、更新设备、对外发送消息，并可将权限继续授予你名下的其他会话或分身。撤销或缩短授权将同时撤销其下级授权。", true},
+	{"automation_config", "自动化配置", "查看当前范围的资源清单、预演和提交配置草案。发布和接入消息仍需确认。", false, ""},
+	{"messages.inspect", "消息投递诊断", "查看当前范围的消息渠道、事件源、投递状态和发送错误摘要，不含消息正文和密钥。", false, ""},
+	{"messages.reply", "回复收到的消息", "可引用回复本会话收到的飞书消息。开启自动引用回复的路由会回传最终答复，不能另选收件人。", false, ""},
+	{"messages.send", "主动发送消息", "可使用当前范围的渠道直接向指定收件人发送消息。", false, ""},
+	{"messages.route", "接入消息", "可将当前范围的事件源持续转交给分身，无需逐次确认。", false, ""},
+	{"platform.inspect", "平台资源清单", "查看系统级自动化资源清单。仅平台管理员可授予，不包含其他项目或个人数据。", true, ""},
+	{"platform.settings", "系统设置", "可修改全站 Node 更新策略、发布源、目标版本和默认镜像，可能触发自动更新。", true, ""},
+	{"platform.devices", "设备与版本管理", "可同步、上传和删除 Node 版本，修改设备标签并批量更新设备。", true, ""},
+	{"platform.admin", "全部平台权限", "包含此处全部权限，可修改系统设置、更新设备、对外发送消息，并可将权限继续授予你名下的其他会话或分身。撤销或缩短授权将同时撤销其下级授权。", true, ""},
 }
 
 func findCapability(id string) (sessionCapability, bool) {
@@ -39,6 +40,9 @@ func findCapability(id string) (sessionCapability, bool) {
 		if c.ID == id {
 			return c, true
 		}
+	}
+	if scriptRunKey.MatchString(id) {
+		return sessionCapability{ID: id, Name: "运行指定版本的项目脚本", Description: id}, true
 	}
 	return sessionCapability{}, false
 }
@@ -146,6 +150,16 @@ func saveSessionGrant(ctx context.Context, tx pgx.Tx, owner string, t grantSubje
 func editGrant(ctx context.Context, tx pgx.Tx, owner string, t grantSubject, capability, mode string, at time.Time, requester, issuer *sessions.Session) error {
 	if err := canGrantCapability(ctx, tx, owner, capability); err != nil {
 		return err
+	}
+	if scriptRunKey.MatchString(capability) {
+		if issuer != nil && (!sessionScriptsEligible(*issuer) || issuer.ProjectID != t.ProjectID) {
+			return messagingDenied()
+		}
+		if mode != "revoke" {
+			if _, err := currentScriptCapability(ctx, tx, owner, t.ProjectID, capability); err != nil {
+				return err
+			}
+		}
 	}
 	if err := pgutil.LockTransactionKey(ctx, tx, "session-grants", owner); err != nil {
 		return err
@@ -286,7 +300,7 @@ func (m *messagePorts) registerSessionGrants(h *controlhttp.Handler, r api.Regis
 				}
 				if method == "GET" {
 					var err error
-					out, err = m.grantInventory(ctx, tx, owner, admin, now)
+					out, err = m.grantInventory(ctx, tx, owner, admin, now, issuer)
 					return err
 				}
 				t := grantSubject{Kind: change.Kind, ID: change.ID}

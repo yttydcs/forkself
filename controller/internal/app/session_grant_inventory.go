@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
 )
 
 // A delegated grant is usable only while every link back to an administrator's
@@ -30,12 +31,23 @@ const liveGrantsSQL = `WITH RECURSIVE eligible AS (
  WHERE p.subject_kind='session' OR EXISTS (SELECT FROM aib_cp_resident_agents a WHERE a.id=p.subject_id AND a.record->>'enabled'='true')
  ) `
 
-func (m *messagePorts) grantInventory(ctx context.Context, tx pgx.Tx, owner string, admin bool, now time.Time) (any, error) {
+func (m *messagePorts) grantInventory(ctx context.Context, tx pgx.Tx, owner string, admin bool, now time.Time, issuer *sessions.Session) (any, error) {
 	caps := make([]sessionCapability, 0, len(capabilityCatalog))
 	for _, c := range capabilityCatalog {
 		if !c.Platform || admin {
 			caps = append(caps, c)
 		}
+	}
+	if issuer == nil || sessionScriptsEligible(*issuer) {
+		project := ""
+		if issuer != nil {
+			project = issuer.ProjectID
+		}
+		scriptCaps, err := projectScriptCapabilities(ctx, tx, owner, project)
+		if err != nil {
+			return nil, err
+		}
+		caps = append(caps, scriptCaps...)
 	}
 	rows, err := tx.Query(ctx, `SELECT kind,id,coalesce(nullif(name,''),id),project_id FROM (
  SELECT 'session' AS kind,id,meta#>>'{session,title}' AS name,project_id,updated_at
@@ -75,9 +87,12 @@ func (m *messagePorts) grantInventory(ctx context.Context, tx pgx.Tx, owner stri
 		visible[[2]string{t.Kind, t.ID}] = true
 	}
 	grants := make([]sessionGrant, 0, len(list))
+	visibleCaps := make(map[string]bool, len(caps))
+	for _, c := range caps {
+		visibleCaps[c.ID] = true
+	}
 	for _, g := range list {
-		cap, ok := findCapability(g.Capability)
-		if ok && (!cap.Platform || admin) && visible[[2]string{g.Kind, g.ID}] {
+		if visibleCaps[g.Capability] && visible[[2]string{g.Kind, g.ID}] {
 			grants = append(grants, g)
 		}
 	}

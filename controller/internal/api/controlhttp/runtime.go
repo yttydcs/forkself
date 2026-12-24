@@ -65,6 +65,7 @@ func (h *Handler) registerRuntime(r api.Registrar) {
 		respond(w, 200, map[string]any{"projects": projects, "memoryScopes": []string{"global"}}, err)
 	})
 	r.HandleHTTP("GET /api/v1/runtime/sessions/{id}/read", h.runtimeRead)
+	r.HandleHTTP("GET /api/v1/runtime/annotations", h.runtimeAnnotations)
 	r.Handle("POST /api/v1/runtime/sessions/{id}/wait", controlJSON, h.runtimeWait)
 	for _, action := range []string{"send", "answer", "cancel", "watch"} {
 		r.Handle("POST /api/v1/runtime/sessions/{id}/"+action, controlJSON, h.runtimeAction(action))

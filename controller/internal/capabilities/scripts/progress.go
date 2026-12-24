@@ -3,6 +3,7 @@ package scripts
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -237,7 +238,10 @@ func (s *Store) decodeScriptProgress(run ScriptRun, raw []byte) (scriptProgressU
 	return update, nil
 }
 
-func (s *Store) UpdateScriptProgress(ctx context.Context, id string, raw []byte) (int, any, error) {
+func (s *Store) UpdateScriptProgress(ctx context.Context, id, secret string, raw []byte) (int, any, error) {
+	if !ValidScriptID(id, "srun_") || !strings.HasPrefix(secret, TokenPrefix+id+".") {
+		return 0, nil, memoryUnauthorized()
+	}
 	var run ScriptRun
 	err := pgx.BeginFunc(ctx, s.pg, func(tx pgx.Tx) error {
 		var err error
@@ -246,8 +250,21 @@ func (s *Store) UpdateScriptProgress(ctx context.Context, id string, raw []byte)
 			return err
 		}
 		now := s.now().UTC()
-		if (run.Status != "starting" && run.Status != "running") || run.Deadline == nil || !now.Before(*run.Deadline) {
+		if !hmac.Equal([]byte(secret), []byte(s.ScriptToken(run))) || !run.payloadSent ||
+			(run.Status != "starting" && run.Status != "running") || run.Deadline == nil || !now.Before(*run.Deadline) {
 			return memoryUnauthorized()
+		}
+		var active bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_machines WHERE id=$1 AND instance_id=$2 AND NOT revoked FOR SHARE)`, run.WorkerMachineID, run.Instance).Scan(&active); err != nil {
+			return err
+		}
+		if !active {
+			return memoryUnauthorized()
+		}
+		if run.binding != nil {
+			if err := currentCase(ctx, tx, run); err != nil {
+				return err
+			}
 		}
 		update, err := s.decodeScriptProgress(run, raw)
 		if err != nil {

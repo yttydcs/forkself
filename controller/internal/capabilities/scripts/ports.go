@@ -27,6 +27,7 @@ type Actor struct {
 	Scopes                   []string
 	Write, Delete, Automated bool
 	Origin                   Origin
+	AuthorizeRunTx           func(context.Context, pgx.Tx, ScriptDetail, string) (string, error)
 	Access                   func(scope, owner, project string) (string, error)
 	Edit                     func(ScriptDetail) bool
 	MachineAllowed           func(ScriptDetail, string) bool

@@ -61,6 +61,19 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 	runtime := ext.runtime()
 	scriptshttp.Register(r, scriptshttp.Control{
 		Dispatch: func(req *http.Request, input scripts.Request) (int, any, error) {
+			if len(req.Header.Values("Authorization")) > 1 {
+				return 0, nil, contract.NewProblem(401, "UNAUTHORIZED", "Use a single authorization credential.")
+			}
+			secret, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+			if bearer && strings.HasPrefix(secret, scripts.TokenPrefix) {
+				if input.Action != "progress" {
+					return 0, nil, contract.NewProblem(403, "RUNTIME_SCOPE_DENIED", "Script credentials can only report progress for their own run.")
+				}
+				return sc.UpdateScriptProgress(req.Context(), input.RunID, secret, input.Body)
+			}
+			if bearer && strings.HasPrefix(secret, "asess_") {
+				return ext.sessionScript(req.Context(), secret, input, runtime)
+			}
 			actor, t, err := modulePAT(req, h, "scripts")
 			if err != nil {
 				return 0, nil, err
@@ -199,6 +212,9 @@ func (s scriptNode) runtime() scripts.Runtime {
 	ctx := context.Background()
 	return scripts.Runtime{
 		Authorized: func(run scripts.ScriptRun) bool {
+			if run.TriggeredBySessionID != "" && !s.sessionScriptStillGranted(ctx, run) {
+				return false
+			}
 			if _, err := a.control.Identity.User(ctx, run.TriggeredByUser); err != nil {
 				return false
 			}

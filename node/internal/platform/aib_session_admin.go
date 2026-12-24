@@ -5,6 +5,8 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -22,12 +24,19 @@ var sessionAdminCommands = map[string]sessionAdminCommand{
 	"update-batch":    {"POST", "/machines/update-batch"},
 }
 
+var scriptRunCapability = regexp.MustCompile(`^scripts\.run:scr_[0-9a-f]{32}:([1-9][0-9]*)$`)
+
 func validSessionCapability(value string) bool {
 	switch value {
 	case "automation_config", "messages.inspect", "messages.reply", "messages.send", "messages.route", "platform.inspect", "platform.settings", "platform.devices", "platform.admin":
 		return true
 	}
-	return false
+	m := scriptRunCapability.FindStringSubmatch(value)
+	if m == nil {
+		return false
+	}
+	_, err := strconv.ParseInt(m[1], 10, 64)
+	return err == nil
 }
 
 func runSessionAdmin(ctx context.Context, action string, op sessionAdminCommand, args []string, in io.Reader, out io.Writer) error {

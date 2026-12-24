@@ -160,6 +160,16 @@ func (m *messagePorts) requestSessionConfiguration(ctx context.Context, tx pgx.T
 		if !ok {
 			return nil, contract.NewProblem(400, "INVALID_ARGUMENT", "Unknown capability.")
 		}
+		if scriptRunKey.MatchString(cap.ID) {
+			if !sessionScriptsEligible(s) {
+				return nil, messagingDenied()
+			}
+			var err error
+			cap, err = currentScriptCapability(ctx, tx, s.OwnerID, s.ProjectID, cap.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
 		details.Capability, details.Duration = cap.ID, in.Duration
 		title = "允许" + cap.Name + "吗？"
 		if cap.Platform {

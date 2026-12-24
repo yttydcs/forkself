@@ -139,6 +139,19 @@ describe('session permissions', () => {
     expect(screen.getByRole('dialog').textContent).toContain('在对话中批准 1 小时只对当时的会话生效')
   })
 
+  it('only offers scripts from the selected subject’s project', async () => {
+    const { api, props } = fixture()
+    const script = { id: 'scripts.run:scr_0123456789abcdef0123456789abcdef:1', projectId: 'p1', name: '运行校验脚本', description: '仅此版本', platform: false }
+    vi.spyOn(api, 'sessionGrants').mockResolvedValue({
+      ...inventory, subjects: [resident],
+      capabilities: [script, { ...script, id: script.id.replace('scr_0', 'scr_a'), name: '其他项目脚本', projectId: 'p2' }],
+    })
+    render(<ConfigurationWorkspace {...props} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: '会话权限' }))
+    expect(await screen.findByText(script.name)).toBeTruthy()
+    expect(screen.queryByText('其他项目脚本')).toBeNull()
+  })
+
   it('confirms a temporary grant to the selected session and refreshes its expiry without exposing platform actions', async () => {
     const { api, props } = fixture()
     const get = vi.spyOn(api, 'sessionGrants').mockResolvedValueOnce(inventory).mockResolvedValue({

@@ -63,7 +63,15 @@ func (m *messagePorts) registerSessionPermissions(r api.Registrar) {
 				grants["automation_config"] = nil
 			}
 			full, all := grants["platform.admin"]
-			for _, cap := range capabilityCatalog {
+			catalog := capabilityCatalog
+			if sessionScriptsEligible(s) {
+				scriptCaps, err := projectScriptCapabilities(ctx, tx, s.OwnerID, s.ProjectID)
+				if err != nil {
+					return err
+				}
+				catalog = append(catalog[:len(catalog):len(catalog)], scriptCaps...)
+			}
+			for _, cap := range catalog {
 				if cap.Platform && !admin {
 					continue
 				}

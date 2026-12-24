@@ -136,7 +136,8 @@ export function SessionGrantsPanel({ api, projects, active, isAdmin, onOpenNavig
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(2_147_000_000, Math.max(0, next - Date.now()) + 1))
     return () => window.clearTimeout(timer)
   }, [active, grants])
-  const capabilities = subject?.revokeOnly ? [] : data?.capabilities.filter(item => !item.platform || canGrantPlatform) ?? []
+  const capabilities = subject?.revokeOnly ? [] : data?.capabilities.filter(item =>
+    (!item.platform || canGrantPlatform) && (!item.projectId || item.projectId === subject?.projectId)) ?? []
   const target = capabilities.find(item => item.id === pending?.capability)
   const presetGrant = (id: string) => grants.find(item => item.source !== 'grant' && item.capability === id)
   const directGrant = (id: string) => grants.find(item => item.source === 'grant' && item.capability === id)
