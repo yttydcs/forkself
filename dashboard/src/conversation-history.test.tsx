@@ -44,6 +44,54 @@ function viewport(scroll: HTMLElement, height = 500, content = 500) {
   return size
 }
 
+describe('diagnostics across history pages', () => {
+  const raw = JSON.stringify({ additionalDetails: null, codexErrorInfo: 'other', message: 'workspace routing discovery failed', misalignment: null })
+  const error = 'Codex: ' + raw
+
+  it('shows a previous Codex failure only at its original position once the older page loads', () => {
+    const active = { ...session, status: 'running' as const, error }
+    const recent = [event(20, 'status', { status: 'running' }), event(21), event(22, 'assistant_delta')]
+    const view = render(<Conversation {...props} session={active} events={recent} earlierHistory={earlier()} />)
+    expect(view.container.querySelector('.diagnostic-card')).toBeNull()
+
+    const previous = [
+      { ...event(1, 'error'), text: raw },
+      event(2, 'status', { status: 'idle', turnFailed: true }),
+      { ...event(3, 'error'), text: error },
+    ]
+    view.rerender(<Conversation {...props} session={active} events={[...previous, ...recent]} />)
+    const [card, message] = view.container.querySelectorAll('.diagnostic-card, .message-user')
+    expect(view.container.querySelectorAll('.diagnostic-card')).toHaveLength(1)
+    expect(card.querySelector('pre')?.textContent).toContain('事件 1')
+    expect(card.querySelector('pre')?.textContent).toContain('事件 3')
+    expect(message.textContent).toContain('消息 21')
+  })
+
+  it.each(['waiting_permission', 'idle', 'closed'] as const)('does not append a stale snapshot to a %s session', status => {
+    const view = render(<Conversation {...props} session={{ ...session, status, error }} earlierHistory={earlier()} />)
+    expect(view.container.querySelector('.diagnostic-card')).toBeNull()
+  })
+
+  it('keeps current failures even when the error event is unavailable', () => {
+    const view = render(<Conversation {...props} session={{ ...session, status: 'error', error }} earlierHistory={earlier()} />)
+    expect(view.container.querySelector('.diagnostic-details pre')?.textContent).toContain('workspace routing discovery failed')
+    const failed = [event(20), event(21, 'status', { status: 'idle', turnFailed: true })]
+    view.rerender(<Conversation {...props} session={{ ...session, error }} events={failed} earlierHistory={earlier()} />)
+    expect(view.container.querySelector('.diagnostic-details pre')?.textContent).toContain('workspace routing discovery failed')
+    view.rerender(<Conversation {...props} session={{ ...session, error }} events={[...failed, event(22)]} earlierHistory={earlier()} />)
+    expect(view.container.querySelector('.diagnostic-card')).toBeNull()
+  })
+
+  it('waits for complete empty history before using an idle session-only failure', () => {
+    const view = render(<Conversation {...props} session={{ ...session, error }} events={[]} historyReady={false} />)
+    expect(view.container.querySelector('.diagnostic-card')).toBeNull()
+    view.rerender(<Conversation {...props} session={{ ...session, error }} events={[]} earlierHistory={earlier()} />)
+    expect(view.container.querySelector('.diagnostic-card')).toBeNull()
+    view.rerender(<Conversation {...props} session={{ ...session, error }} events={[]} />)
+    expect(view.container.querySelectorAll('.diagnostic-card')).toHaveLength(1)
+  })
+})
+
 describe('earlier messages', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 

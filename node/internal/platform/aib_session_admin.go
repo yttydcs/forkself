@@ -24,14 +24,14 @@ var sessionAdminCommands = map[string]sessionAdminCommand{
 	"update-batch":    {"POST", "/machines/update-batch"},
 }
 
-var scriptRunCapability = regexp.MustCompile(`^scripts\.run:scr_[0-9a-f]{32}:([1-9][0-9]*)$`)
+var scriptCapability = regexp.MustCompile(`^scripts\.(?:run|cancel):scr_[0-9a-f]{32}:([1-9][0-9]*)$`)
 
 func validSessionCapability(value string) bool {
 	switch value {
 	case "automation_config", "messages.inspect", "messages.reply", "messages.send", "messages.route", "platform.inspect", "platform.settings", "platform.devices", "platform.admin":
 		return true
 	}
-	m := scriptRunCapability.FindStringSubmatch(value)
+	m := scriptCapability.FindStringSubmatch(value)
 	if m == nil {
 		return false
 	}

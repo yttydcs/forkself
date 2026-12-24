@@ -409,7 +409,19 @@ func (s *Store) Dispatch(ctx context.Context, a Actor, req Request, ledger Repla
 				return 0, nil, err
 			}
 			var canceled ScriptCanceledRuns
-			err = s.CancelScripts(ctx, db, &canceled, "id=$2", "canceled", run.ID)
+			if a.Origin.SessionID != "" {
+				if a.AuthorizeCancelTx == nil {
+					return 0, nil, scriptForbidden()
+				}
+				err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+					if err := a.AuthorizeCancelTx(ctx, tx, run); err != nil {
+						return err
+					}
+					return s.CancelScripts(ctx, tx, &canceled, "id=$2 AND triggered_by_session_id=$3 AND triggered_by_user=$4", "canceled", run.ID, a.Origin.SessionID, a.UserID)
+				})
+			} else {
+				err = s.CancelScripts(ctx, db, &canceled, "id=$2", "canceled", run.ID)
+			}
 			if err == nil {
 				canceled.Emit(s.control.Activity)
 				run, err = LoadRun(ctx, db, run.ID, false)

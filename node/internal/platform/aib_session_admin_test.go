@@ -25,6 +25,7 @@ func TestAIBSessionAdmin(t *testing.T) {
 		{"update-batch --file -", "/machines/update-batch", "POST", `{"expectedVersion":17}`},
 		{"request-access --capability messages.send --duration always", "/runtime/automation/request-access", "POST", `{"capability":"messages.send","duration":"always"}`},
 		{"request-access --capability scripts.run:scr_0123456789abcdef0123456789abcdef:87 --duration hour", "/runtime/automation/request-access", "POST", `{"capability":"scripts.run:scr_0123456789abcdef0123456789abcdef:87","duration":"hour"}`},
+		{"request-access --capability scripts.cancel:scr_0123456789abcdef0123456789abcdef:87 --duration hour", "/runtime/automation/request-access", "POST", `{"capability":"scripts.cancel:scr_0123456789abcdef0123456789abcdef:87","duration":"hour"}`},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +59,9 @@ func TestAIBSessionAdminRejectsInvalidRequests(t *testing.T) {
 		"revoke --session s --session other --capability messages.send", "revoke --session s --capability platform.admin --duration hour",
 		"settings-update", "settings --file -", "grants --project p", "permissions --session s",
 		"request-access --capability scripts.run",
+		"request-access --capability scripts.cancel",
+		"request-access --capability scripts.cancel:scr_0123456789abcdef0123456789abcdef:0",
+		"request-access --capability scripts.cancel:scr_0123456789abcdef0123456789abcdef:9223372036854775808",
 		"request-access --capability scripts.run:scr_a:1",
 		"request-access --capability scripts.run:scr_0123456789abcdef0123456789abcdef:0",
 		"request-access --capability scripts.run:scr_0123456789abcdef0123456789abcdef:9223372036854775808",

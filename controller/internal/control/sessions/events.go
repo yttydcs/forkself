@@ -290,12 +290,15 @@ func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingE
 				return false, nil
 			}
 		}
+		// Dispatch may already show running. Only the Node's first running
+		// report starts a new turn; repeated reports must keep its errors.
+		clearError := status == "running" && !s.turnStarted && s.Error != ""
 		if status == "running" {
-			s.turnStarted = true
 			var waiting bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_session_permissions WHERE session_id=$1)`, s.ID).Scan(&waiting); err != nil {
 				return false, err
 			}
+			s.turnStarted = true
 			if waiting {
 				status = "waiting_permission"
 			}
@@ -340,7 +343,10 @@ func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingE
 		}
 		hibernated, _ := e.Data["hibernated"].(bool)
 		hibernated = hibernated && status == "idle"
-		changed := s.Status != status || s.Hibernated != hibernated
+		changed := clearError || s.Status != status || s.Hibernated != hibernated
+		if clearError {
+			s.Error = ""
+		}
 		s.Status, s.Hibernated = status, hibernated
 		return changed, nil
 	case "context_usage":

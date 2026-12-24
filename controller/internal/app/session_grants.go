@@ -41,7 +41,10 @@ func findCapability(id string) (sessionCapability, bool) {
 			return c, true
 		}
 	}
-	if scriptRunKey.MatchString(id) {
+	if parts := scriptGrantKey.FindStringSubmatch(id); parts != nil {
+		if parts[1] == "cancel" {
+			return sessionCapability{ID: id, Name: "取消自己发起的指定版本脚本运行", Description: id}, true
+		}
 		return sessionCapability{ID: id, Name: "运行指定版本的项目脚本", Description: id}, true
 	}
 	return sessionCapability{}, false
@@ -151,7 +154,7 @@ func editGrant(ctx context.Context, tx pgx.Tx, owner string, t grantSubject, cap
 	if err := canGrantCapability(ctx, tx, owner, capability); err != nil {
 		return err
 	}
-	if scriptRunKey.MatchString(capability) {
+	if scriptGrantKey.MatchString(capability) {
 		if issuer != nil && (!sessionScriptsEligible(*issuer) || issuer.ProjectID != t.ProjectID) {
 			return messagingDenied()
 		}

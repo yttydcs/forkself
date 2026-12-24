@@ -12,10 +12,14 @@ import (
 
 // The capability itself pins the execution definition. A changed script needs
 // a separate approval, even if an old approval card is still open.
-var scriptRunKey = regexp.MustCompile(`^scripts\.run:(scr_[a-f0-9]{32}):[1-9][0-9]{0,18}$`)
+var scriptGrantKey = regexp.MustCompile(`^scripts\.(run|cancel):(scr_[a-f0-9]{32}):[1-9][0-9]{0,18}$`)
 
 func scriptRunCapability(id string, version int64) string {
 	return fmt.Sprintf("scripts.run:%s:%d", id, version)
+}
+
+func scriptCancelCapability(id string, version int64) string {
+	return fmt.Sprintf("scripts.cancel:%s:%d", id, version)
 }
 
 // Script metadata is an allowlist shared by Session discovery and approvals.
@@ -46,7 +50,7 @@ func projectScripts(ctx context.Context, db pgutil.DB, user, project, id string,
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectScript])
 }
 
-func (d projectScript) capability() sessionCapability {
+func (d projectScript) runCapability() sessionCapability {
 	target := "执行设备固定为 " + d.MachineID + "。"
 	if d.MachineID == "" {
 		target = "可在你名下已接入此项目的脚本设备中选择执行机，默认使用会话所在设备。"
@@ -62,33 +66,45 @@ func (d projectScript) capability() sessionCapability {
 	}
 }
 
+func (d projectScript) cancelCapability() sessionCapability {
+	return sessionCapability{
+		ID:          scriptCancelCapability(d.ID, d.Version),
+		Name:        fmt.Sprintf("取消「%s」v%d 的运行", d.Name, d.Version),
+		Description: d.ID + "。仅可取消当前会话自己发起的本版本运行。不会授予启动脚本的权限，也不会撤销脚本已经产生的更改。",
+		ProjectID:   d.ProjectID,
+	}
+}
+
 func projectScriptCapabilities(ctx context.Context, tx pgx.Tx, user, project string) ([]sessionCapability, error) {
 	items, err := projectScripts(ctx, tx, user, project, "", true)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]sessionCapability, 0, len(items))
+	out := make([]sessionCapability, 0, 2*len(items))
 	for _, d := range items {
-		if c := d.capability(); scriptRunKey.MatchString(c.ID) {
-			out = append(out, c)
+		if c := d.runCapability(); scriptGrantKey.MatchString(c.ID) {
+			out = append(out, c, d.cancelCapability())
 		}
 	}
 	return out, nil
 }
 
 func currentScriptCapability(ctx context.Context, tx pgx.Tx, user, project, capability string) (sessionCapability, error) {
-	parts := scriptRunKey.FindStringSubmatch(capability)
+	parts := scriptGrantKey.FindStringSubmatch(capability)
 	if project == "" || parts == nil {
 		return sessionCapability{}, messagingDenied()
 	}
-	items, err := projectScripts(ctx, tx, user, project, parts[1], true)
+	items, err := projectScripts(ctx, tx, user, project, parts[2], true)
 	if err != nil {
 		return sessionCapability{}, err
 	}
 	if len(items) != 1 {
 		return sessionCapability{}, messagingDenied()
 	}
-	current := items[0].capability()
+	current := items[0].runCapability()
+	if parts[1] == "cancel" {
+		current = items[0].cancelCapability()
+	}
 	if capability != current.ID {
 		return sessionCapability{}, contract.NewProblem(409, "SCRIPT_CHANGED", "Reload the script and request access to its current version.")
 	}

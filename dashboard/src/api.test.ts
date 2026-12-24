@@ -336,8 +336,8 @@ describe('Controller boundary', () => {
     await expect(api.sessionGrants()).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: '临时授权到期时间无效。' })
   })
 
-  it('requires a project and a pinned version for project script capabilities', async () => {
-    const script = { id: 'scripts.run:scr_0123456789abcdef0123456789abcdef:1', projectId: 'p1', name: '运行脚本', description: '项目脚本', platform: false }
+  it.each(['run', 'cancel'])('requires a project and a pinned version for scripts.%s', async action => {
+    const script = { id: `scripts.${action}:scr_0123456789abcdef0123456789abcdef:1`, projectId: 'p1', name: '脚本权限', description: '项目脚本', platform: false }
     const inventory = { subjects: [], capabilities: [script], grants: [] }
     vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url.endsWith('/auth/me') ? auth : inventory)))
     const api = new PlatformApi()

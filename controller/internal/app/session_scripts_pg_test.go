@@ -59,6 +59,7 @@ func TestSessionScriptExecutionLimitsPG(t *testing.T) {
 	_, one := node.request("POST", p, place(machine), token, replayKey, 201)
 	_, two := node.request("POST", p, place(machine), other, replayKey, 201)
 	_, three := owner.request("POST", p, place(machine), "", replayKey, 201)
+	_, pending := node.request("POST", p, place(machine), token, "", 201)
 	uid := func(out map[string]any) string { return out["run"].(map[string]any)["id"].(string) }
 	if uid(one) == uid(two) || uid(three) == uid(two) || uid(three) == uid(one) {
 		t.Fatal("receipt crossed Session or account boundary")
@@ -78,6 +79,19 @@ func TestSessionScriptExecutionLimitsPG(t *testing.T) {
 		t.Fatal("queued job survived grant revocation")
 	}
 	node.request("GET", "/api/v1/script-runs/"+uid(three), "", token, "", 404)
+	cancelPath := func(run map[string]any) string { return "/api/v1/script-runs/" + uid(run) + "/cancel" }
+	cancelCap := scriptCancelCapability(fixed, 1)
+	_, denied := node.request("POST", cancelPath(one), "{}", token, "", 403)
+	if !strings.Contains(fmt.Sprint(denied), "CONFIGURATION_APPROVAL_REQUIRED") || !strings.Contains(fmt.Sprint(denied), cancelCap) {
+		t.Fatal(denied)
+	}
+	put(sid, cancelCap, "hour")
+	node.request("POST", cancelPath(two), "{}", token, "", 404)
+	node.request("POST", cancelPath(three), "{}", token, "", 404)
+	node.request("POST", cancelPath(auto), "{}", token, "", 403)
+	put(sid, cancelCap, "revoke")
+	node.request("POST", cancelPath(one), "{}", token, "", 403)
+	put(sid, cancelCap, "hour")
 	cancel := create(machine, "cancel_previous")
 	id := uid(owner.account(root+"/"+cancel+"/run", "{}", 201))
 	put(sid, scriptRunCapability(cancel, 1), "hour")
@@ -90,11 +104,29 @@ func TestSessionScriptExecutionLimitsPG(t *testing.T) {
 	_, err = app.state.Exec(ctx, `UPDATE aib_cp_session_capabilities SET expires_at=now()-interval '1 second' WHERE subject_id=$1`, sid)
 	require(t, err)
 	node.request("POST", p, "{}", token, "", 403)
+	node.request("POST", cancelPath(one), "{}", token, "", 403)
+	put(sid, cancelCap, "hour")
+	node.request("POST", p, "{}", token, "", 403)
+	for _, run := range []map[string]any{one, two, three, pending} {
+		state, err := scripts.LoadRun(ctx, app.data, uid(run), false)
+		require(t, err)
+		if state.Status != "queued" && state.Status != "starting" {
+			t.Fatal("denied cancellation changed a run", state.Status)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		_, result := node.request("POST", cancelPath(pending), "{}", token, "", 200)
+		if result["run"].(map[string]any)["status"] != "canceled" {
+			t.Fatal("queued run not canceled", result)
+		}
+	}
 	put(sid, fixedCap, "always")
+	put(otherID, cancelCap, "hour")
 	_, err = app.state.Exec(ctx, `UPDATE aib_cp_project_members SET role='viewer' WHERE project_id=$1`, project)
 	require(t, err)
 	node.request("GET", root+"/"+fixed, "", token, "", 200)
 	node.request("POST", p, "{}", token, "", 403)
+	node.request("POST", cancelPath(two), "{}", other, "", 403)
 }
 
 func TestSessionScriptRuntimePG(t *testing.T) {
@@ -117,6 +149,7 @@ func TestSessionScriptRuntimePG(t *testing.T) {
 	personal := create("Private", "")
 	path := scripts + "/" + id
 	capability := "scripts.run:" + id + ":1"
+	cancelCapability := "scripts.cancel:" + id + ":1"
 	put := func(cap, mode string, status int) {
 		t.Helper()
 		owner.request("PUT", grants, fmt.Sprintf(`{"kind":"session","id":%q,"capability":%q,"mode":%q}`, session, cap, mode), "", "", status)
@@ -125,7 +158,7 @@ func TestSessionScriptRuntimePG(t *testing.T) {
 		t.Helper()
 		_, out := node.request("GET", path, "", token, "", 200)
 		permissions := out["permissions"].(map[string]any)
-		if permissions["runCapability"] != capability || permissions["canRun"] != granted || permissions["canEdit"] != false {
+		if permissions["runCapability"] != capability || permissions["cancelCapability"] != cancelCapability || permissions["canRun"] != granted || permissions["canEdit"] != false {
 			t.Fatal(out)
 		}
 		for _, field := range []string{"source_marker", "SECRET_VALUE", "PRIVATE_VALUE", "envVars", "code:"} {
@@ -154,6 +187,7 @@ func TestSessionScriptRuntimePG(t *testing.T) {
 		node.request("GET", scripts+"/"+forbidden, "", token, "", 404)
 		node.request("POST", scripts+"/"+forbidden+"/run", "{}", token, "", 404)
 		put(scriptRunCapability(forbidden, 1), "hour", 403)
+		put(scriptCancelCapability(forbidden, 1), "hour", 403)
 		node.request("POST", ask, fmt.Sprintf(`{"capability":%q}`, scriptRunCapability(forbidden, 1)), token, "", 403)
 	}
 	_, deny := node.request("POST", path+"/run", "{}", token, "", 403)
@@ -161,6 +195,8 @@ func TestSessionScriptRuntimePG(t *testing.T) {
 		t.Fatal(deny)
 	}
 	node.request("POST", ask, `{"capability":"scripts.run"}`, token, "", 400)
+	node.request("POST", ask, `{"capability":"scripts.cancel"}`, token, "", 400)
+	put(scriptCancelCapability(id, 2), "hour", 409)
 	_, proposal := node.request("POST", ask, fmt.Sprintf(`{"capability":%q,"duration":"hour","reason":"Check"}`, capability), token, "", 200)
 	interaction := proposal["interactionId"].(string)
 	var summary string
@@ -213,6 +249,7 @@ func TestSessionScriptRuntimePG(t *testing.T) {
 	node.request("POST", progress, update, runToken+"invalid", "", 401)
 	node.request("POST", "/api/v1/script-runs/srun_other/progress", update, runToken, "", 401)
 	node.request("GET", runPath+"/logs", "", runToken, "", 403)
+	node.request("POST", runPath+"/cancel", "{}", runToken, "", 403)
 	node.request("POST", path+"/run", "{}", runToken, "", 403)
 	_, state := node.request("POST", progress, update, runToken, "", 200)
 	if state["progress"].(map[string]any)["percent"] != 36.0 || strings.Contains(fmt.Sprint(state), "secret_marker") {
@@ -239,6 +276,33 @@ func TestSessionScriptRuntimePG(t *testing.T) {
 	node.request("GET", runPath+"/logs", "", other, "", 404)
 	node.request("GET", "/api/v1/script-runs", "", token, "", 403)
 	node.request("POST", runPath+"/cancel", "{}", token, "", 403)
+	_, proposal = node.request("POST", ask, fmt.Sprintf(`{"capability":%q,"duration":"hour","reason":"Stop my own run"}`, cancelCapability), token, "", 200)
+	interaction = proposal["interactionId"].(string)
+	require(t, app.state.QueryRow(ctx, "SELECT summary FROM aib_interactions WHERE id=$1", interaction).Scan(&summary))
+	if !strings.Contains(summary, "自己发起") || !strings.Contains(summary, id) {
+		t.Fatal(summary)
+	}
+	node.request("POST", runPath+"/cancel", "{}", token, "", 403)
+	owner.account("/api/v1/messages/interactions/"+interaction+"/respond", `{"optionId":"allow","via":"web"}`, 200)
+	_, unchanged := node.request("POST", runPath+"/cancel", "{}", token, "", 200)
+	if unchanged["run"].(map[string]any)["status"] != "succeeded" {
+		t.Fatal("cancel rewrote terminal state")
+	}
+	_, active := node.request("POST", path+"/run", input, token, "", 201)
+	activeID := active["run"].(map[string]any)["id"].(string)
+	activeResource := "/script-runs/" + activeID
+	if waitNodeCommand(t, node, base, worker, "script_start")["payload"].(map[string]any)["runId"] != activeID {
+		t.Fatal("expected second run")
+	}
+	node.request("GET", base+activeResource+"/payload", "", worker, "", 200)
+	node.request("POST", base+activeResource+"/events", `{"seq":1,"type":"started","instanceId":"test-instance"}`, worker, "", 200)
+	_, stopping := node.request("POST", "/api/v1"+activeResource+"/cancel", "{}", token, "", 200)
+	if stopping["run"].(map[string]any)["status"] != "canceling" {
+		t.Fatal("running script should wait for device confirmation", stopping)
+	}
+	if waitNodeCommand(t, node, base, worker, "script_cancel")["payload"].(map[string]any)["runId"] != activeID {
+		t.Fatal("cancellation reached the wrong run")
+	}
 	node.request("POST", runPath+"/progress", "{}", token, "", 403)
 	put(capability, "revoke", 200)
 	show(false)
@@ -248,7 +312,7 @@ func TestSessionScriptRuntimePG(t *testing.T) {
 	put(capability, "hour", 409)
 	node.request("POST", path+"/run", "{}", token, "", 403)
 	_, inventory = owner.request("GET", grants, "", "", "", 200)
-	if strings.Contains(fmt.Sprint(inventory["grants"]), capability) {
+	if strings.Contains(fmt.Sprint(inventory["grants"]), capability) || strings.Contains(fmt.Sprint(inventory["grants"]), cancelCapability) {
 		t.Fatal("stale grant visible")
 	}
 	put("platform.admin", "hour", 200)

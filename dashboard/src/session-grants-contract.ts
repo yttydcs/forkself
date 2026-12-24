@@ -32,7 +32,7 @@ export function parseSessionGrants(raw: unknown) {
     const platform = asBoolean(item.platform, '平台权限标记')
     const projectId = asOptionalString(item.projectId, '权限所属项目')?.trim()
     if (id.startsWith('platform.') && !platform) throw new SessionGrantContractError('平台权限标记不正确。')
-    if (id.startsWith('scripts.run:') && (!projectId || platform || !/^scripts\.run:scr_[0-9a-f]{32}:[1-9]\d*$/.test(id))) {
+    if (/^scripts\.(run|cancel)\b/.test(id) && (!projectId || platform || !/^scripts\.(run|cancel):scr_[0-9a-f]{32}:[1-9]\d*$/.test(id))) {
       throw new SessionGrantContractError('脚本授权缺少有效的所属项目或版本，请刷新后重试。')
     }
     return {

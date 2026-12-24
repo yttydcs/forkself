@@ -2407,7 +2407,20 @@ function ConversationInner({
 
   const history = historyReady ? earlierHistory : undefined
   const oldestSequence = history?.before ?? 0
-  const items = useIncrementalTranscript(transcript, syncingHistory ? emptyHistory : events, session.error, startupError)
+  const currentError = useMemo(() => {
+    // The snapshot has no sequence and can outlive its turn. An unloaded
+    // diagnostic must not reappear after the newest message.
+    if (!session.error || session.status === 'error') return session.error
+    if (session.status !== 'idle' || !historyReady || eventError) return
+    if (!events.length) return !oldestSequence && !session.lastSequence ? session.error : undefined
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i]
+      if (event.type === 'status') return event.data?.turnFailed === true ? session.error : undefined
+      if (event.type === 'turn_failed') return session.error
+      if (event.type === 'user_message' || event.type === 'error' || event.type.startsWith('assistant_') || event.type.startsWith('turn_')) return
+    }
+  }, [session.error, session.status, session.lastSequence, historyReady, eventError, oldestSequence, events])
+  const items = useIncrementalTranscript(transcript, syncingHistory ? emptyHistory : events, currentError, startupError)
   const latestAssistantObjective = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i]

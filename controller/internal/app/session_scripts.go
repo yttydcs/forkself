@@ -18,7 +18,7 @@ func sessionScriptsEligible(s sessions.Session) bool {
 }
 
 func scriptScopeError() error {
-	return contract.NewProblem(403, "RUNTIME_SCOPE_DENIED", "Only project script metadata, approved runs and this Session's own run status and logs are available.")
+	return contract.NewProblem(403, "RUNTIME_SCOPE_DENIED", "Only project script metadata, approved runs, and this Session's own run status, logs and approved cancellations are available.")
 }
 
 func (n scriptNode) sessionScript(ctx context.Context, secret string, in scripts.Request, rt scripts.Runtime) (int, any, error) {
@@ -76,8 +76,10 @@ func (n scriptNode) sessionScript(ctx context.Context, secret string, in scripts
 				return 0, nil, err
 			}
 		}
-		return 200, map[string]any{"script": d, "permissions": map[string]any{"canEdit": false, "canRun": canRun, "runCapability": capability}}, nil
-	case "run", "status", "logs":
+		return 200, map[string]any{"script": d, "permissions": map[string]any{
+			"canEdit": false, "canRun": canRun, "runCapability": capability, "cancelCapability": scriptCancelCapability(d.ID, d.Version),
+		}}, nil
+	case "run", "status", "logs", "cancel":
 	default:
 		return 0, nil, scriptScopeError()
 	}
@@ -85,8 +87,22 @@ func (n scriptNode) sessionScript(ctx context.Context, secret string, in scripts
 	if err != nil {
 		return 0, nil, err
 	}
+	// Recheck the live session and serialize grant changes with the mutation.
+	authorize := func(ctx context.Context, tx pgx.Tx, scope, project, capability string) (sessions.Session, error) {
+		current, err := a.control.Sessions.DelegatingSessionTx(ctx, tx, secret)
+		if err != nil {
+			return sessions.Session{}, err
+		}
+		if current.Hibernated || !sessionScriptsEligible(current) || current.ID != s.ID || current.OwnerID != s.OwnerID || current.ProjectID != s.ProjectID || scope != "project" || project != current.ProjectID {
+			return sessions.Session{}, scriptScopeError()
+		}
+		if err := pgutil.LockTransactionKey(ctx, tx, "session-grants", current.OwnerID); err != nil {
+			return sessions.Session{}, err
+		}
+		return current, a.requireSessionCapability(ctx, tx, current, capability, n.cfg.Now())
+	}
 	actor := scripts.Actor{
-		UserID: s.OwnerID, Automated: true, Write: in.Action == "run",
+		UserID: s.OwnerID, Automated: true, Write: in.Action == "run" || in.Action == "cancel",
 		Origin: scripts.Origin{SessionID: s.ID},
 		// The process receives no general-purpose platform modules via this grant.
 		Scopes: []string{},
@@ -96,20 +112,13 @@ func (n scriptNode) sessionScript(ctx context.Context, secret string, in scripts
 			}
 			return string(role), nil
 		},
+		AuthorizeCancelTx: func(ctx context.Context, tx pgx.Tx, run scripts.ScriptRun) error {
+			_, err := authorize(ctx, tx, run.Scope, run.ProjectID, scriptCancelCapability(run.ScriptID, run.ScriptVersion))
+			return err
+		},
 		AuthorizeRunTx: func(ctx context.Context, tx pgx.Tx, d scripts.ScriptDetail, machine string) (string, error) {
-			// Serialize the final authority check with grant changes and the run
-			// insert. Never fall back to the user's browser identity.
-			current, err := a.control.Sessions.DelegatingSessionTx(ctx, tx, secret)
+			current, err := authorize(ctx, tx, d.Scope, d.ProjectID, scriptRunCapability(d.ID, d.Version))
 			if err != nil {
-				return "", err
-			}
-			if current.Hibernated || !sessionScriptsEligible(current) || current.ID != s.ID || current.OwnerID != s.OwnerID || current.ProjectID != s.ProjectID || d.Scope != "project" || d.ProjectID != current.ProjectID {
-				return "", scriptScopeError()
-			}
-			if err := pgutil.LockTransactionKey(ctx, tx, "session-grants", current.OwnerID); err != nil {
-				return "", err
-			}
-			if err := a.requireSessionCapability(ctx, tx, current, scriptRunCapability(d.ID, d.Version), n.cfg.Now()); err != nil {
 				return "", err
 			}
 			if machine == "" {
