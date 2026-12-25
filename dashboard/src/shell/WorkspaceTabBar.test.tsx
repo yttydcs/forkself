@@ -47,6 +47,60 @@ function setup(count = 3, confirm = Promise.resolve()) {
 const input = () => screen.getByRole<HTMLInputElement>('textbox', { name: '工作区标签名称' })
 const first = () => screen.getAllByRole('tab')[0]
 
+describe('workspace tab wheel scrolling', () => {
+  function strip(count: number, width: number) {
+    setup(count)
+    const list = screen.getByRole('tablist')
+    Object.defineProperties(list, {
+      clientWidth: { value: 320 }, scrollWidth: { value: width },
+    })
+    return list
+  }
+
+  it('scrolls in both directions, handles wheel units and releases the page at either edge', () => {
+    const list = strip(6, 760)
+    expect(fireEvent.wheel(first(), { deltaY: -10 })).toBe(true)
+    expect(fireEvent.wheel(first(), { deltaY: 80 })).toBe(false)
+    expect(list.scrollLeft).toBe(80)
+    expect(fireEvent.wheel(list, { deltaY: -2, deltaMode: 1 })).toBe(false)
+    expect(list.scrollLeft).toBe(48)
+    fireEvent.wheel(list, { deltaY: 1, deltaMode: 2 })
+    expect(list.scrollLeft).toBe(368)
+    fireEvent.wheel(list, { deltaY: 100 })
+    expect(list.scrollLeft).toBe(440)
+    expect(fireEvent.wheel(list, { deltaY: 50 })).toBe(true)
+    expect(first().getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('leaves native horizontal gestures, shortcuts, neighbouring buttons and drag scrolling alone', () => {
+    const list = strip(6, 760)
+    for (const options of [{ deltaX: 60 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }]) {
+      expect(fireEvent.wheel(list, { deltaY: 40, ...options })).toBe(true)
+    }
+    expect(fireEvent.wheel(screen.getByRole('button', { name: '新建工作区' }), { deltaY: 40 })).toBe(true)
+    dragAt(first(), 'dragstart', 10)
+    expect(fireEvent.wheel(list, { deltaY: 40 })).toBe(true)
+    expect(list.scrollLeft).toBe(0)
+    fireEvent.dragEnd(first())
+    expect(fireEvent.wheel(list, { deltaY: 40 })).toBe(false)
+    expect(list.scrollLeft).toBe(40)
+  })
+
+  it('does not consume a wheel event without overflow', () => {
+    const list = strip(1, 320)
+    expect(fireEvent.wheel(list, { deltaY: 120 })).toBe(true)
+    expect(list.scrollLeft).toBe(0)
+  })
+
+  it('uses the existing scroll event to update the virtual tab window', () => {
+    const list = strip(1000, 163000)
+    fireEvent.wheel(list, { deltaY: 163 * 500 })
+    fireEvent.scroll(list)
+    expect(screen.getByRole('tab', { name: '会话500' })).toBeTruthy()
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('会话0')
+  })
+})
+
 describe('workspace tab controls', () => {
   it('locks independently without activating, renaming or closing the tab', () => {
     const { rename, close } = setup()

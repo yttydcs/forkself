@@ -120,6 +120,23 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   const virtual = workspace.tabs.length > 64
   const draggingTab = activeDrag?.kind === 'tab'
   const reorder = useTabReorderPreview(tabList, workspace.tabs, draggingTab ? activeDrag.tabId : undefined, virtual)
+  const dragging = !!activeDrag || reorder.source !== undefined
+  useEffect(() => {
+    const list = tabList.current
+    if (!list || dragging) return
+    const wheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+        Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
+      const max = list.scrollWidth - list.clientWidth
+      if (max <= 0) return
+      const before = list.scrollLeft
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1
+      list.scrollLeft = Math.max(0, Math.min(max, before + event.deltaY * unit))
+      if (list.scrollLeft !== before) event.preventDefault()
+    }
+    list.addEventListener('wheel', wheel, { passive: false })
+    return () => list.removeEventListener('wheel', wheel)
+  }, [dragging])
   const [viewport, setViewport] = useState({ first: 0, count: 16 })
   const measure = useCallback(() => {
     const list = tabList.current
