@@ -128,6 +128,7 @@ type Session struct {
 	Hibernated           bool   `json:"-"`
 	closeFailed          bool
 	turnStarted          bool
+	idleExitPending      bool
 	ConversationStart    int64 `json:"-"`
 	autoReply            bool
 	pendingQuestion      *harnessQuestion
@@ -160,6 +161,7 @@ type sessionMeta struct {
 	Session              Details   `json:"session"`
 	Hibernated           bool      `json:"hibernated"`
 	TurnStarted          bool      `json:"turnStarted"`
+	IdleExitPending      bool      `json:"idleExitPending,omitempty"`
 	ConversationStart    int64     `json:"conversationStart,omitempty"`
 	AutoReply            bool      `json:"autoReply,omitempty"`
 	AllowNativeIDReset   bool      `json:"allowNativeIdReset"`
@@ -184,6 +186,7 @@ func scanSession(row pgx.Row) (Session, error) {
 	s.Details, s.Hibernated, s.AllowNativeIDReset, s.NeedsArchiveRestore = meta.Session, meta.Hibernated, meta.AllowNativeIDReset, meta.NeedsArchiveRestore
 	s.closeFailed = meta.CloseFailed
 	s.turnStarted = meta.TurnStarted
+	s.idleExitPending = meta.IdleExitPending
 	s.ConversationStart, s.autoReply = meta.ConversationStart, meta.AutoReply
 	s.pendingQuestion, s.openHarnessQuestion = meta.PendingQuestion, meta.OpenHarnessQuestion
 	s.WorkIntent, s.recoveryAttempt = meta.WorkIntent, meta.RecoveryAttempt
@@ -225,6 +228,7 @@ func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error
 		meta.ConversationStart, meta.AutoReply = s.ConversationStart, s.autoReply
 	}
 	meta.TurnStarted = s.turnStarted && (s.Status == "running" || s.Status == "waiting_permission")
+	meta.IdleExitPending = s.idleExitPending && s.canHibernateAfterExit()
 	if meta.TurnStarted && s.Status == "running" {
 		meta.PendingQuestion = s.pendingQuestion
 	}
@@ -243,7 +247,7 @@ func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error
 		}
 	}
 	_, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET status=$2,last_seq=$3,last_result_seq=$4,
-        meta=(meta - 'pendingHarnessQuestion' - 'openHarnessQuestion') || $5::jsonb
+        meta=(meta - 'pendingHarnessQuestion' - 'openHarnessQuestion' - 'idleExitPending') || $5::jsonb
         || jsonb_build_object('session',$5::jsonb->'session' || jsonb_build_object('archiveUpdatedAt',$6::timestamptz)),
         archive_updated_at=$6,archived_at=$7,version=version+1,updated_at=$8,execution_epoch=$9,
         runtime_token_hash=CASE WHEN $2 IN ('closed','error','interrupted') THEN NULL ELSE runtime_token_hash END WHERE id=$1`,

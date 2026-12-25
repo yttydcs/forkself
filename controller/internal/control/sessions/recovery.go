@@ -13,6 +13,13 @@ func (s *Session) canHibernateOnRestart() bool {
 	return s.Status == "idle" && s.NativeSessionID != "" && s.Capabilities.Resume
 }
 
+// A message may have been dispatched between the two exit reports. Only the
+// Node's running observation proves that a turn actually started.
+func (s *Session) canHibernateAfterExit() bool {
+	return !s.Hibernated && !s.turnStarted && !s.recoveryAttempt && s.canWakeDelivery() &&
+		(s.Status == "idle" && s.WorkIntent == intentWait || s.Status == "running" && s.WorkIntent == intentContinue)
+}
+
 // Startup flushes the Node's outbox concurrently with its first heartbeat.
 // Only RetireInstance can identify the lost execution after a rebind. Let it
 // handle those reports and idle recovery, even if the outbox arrives first.

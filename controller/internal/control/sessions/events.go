@@ -174,11 +174,29 @@ func appendTx(ctx context.Context, tx pgx.Tx, s *Session, batch []proposedEvent,
 			return AppendResult{}, conflict("SEQUENCE_CONFLICT", "The session event sequence changed.")
 		}
 		e := candidate.value
-		if s.deferRestartReport(e) {
+		// The adapter's idle exit arrives as two separate requests. Keep the
+		// diagnostic out of the last turn's result, even across HTTP retries.
+		exitReport := e.Data["reason"] == "harness_exited" && s.canHibernateAfterExit()
+		deferExit := exitReport && e.Type == "error" && len(e.Data) == 1
+		if deferExit || s.deferRestartReport(e) {
 			if err := recordEventReceipt(ctx, tx, s.ID, candidate); err != nil {
 				return AppendResult{}, err
 			}
+			if deferExit {
+				s.idleExitPending, dirty = true, true
+			}
 			continue
+		}
+		if s.idleExitPending && (e.Type == "error" || e.Type == "status") {
+			s.idleExitPending = false
+			// Only the matching status confirms that the Node has removed the
+			// old adapter. Use normal hibernation handling for in-flight sends.
+			if exitReport && e.Type == "status" && e.Data["status"] == "interrupted" && len(e.Data) == 2 && e.Text == "" {
+				e.Data = map[string]any{"status": "idle", "hibernated": true, "reason": "idle_harness_exit"}
+				if _, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET runtime_token_hash=NULL WHERE id=$1`, s.ID); err != nil {
+					return AppendResult{}, err
+				}
+			}
 		}
 		if e.CreatedAt == "" {
 			e.CreatedAt = now.UTC().Format(time.RFC3339Nano)
