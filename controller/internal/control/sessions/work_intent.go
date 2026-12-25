@@ -34,9 +34,7 @@ func (s Session) PendingRecovery() bool {
 // That path cannot guarantee that the interrupted turn is in its history.
 func (s Session) canResumeWork() bool {
 	return s.Status == "running" && s.WorkIntent == intentContinue && s.turnStarted && !s.recoveryAttempt &&
-		s.NativeSessionID != "" && s.Capabilities.Resume && s.Capabilities.Prompt &&
-		s.ConfigState != "unknown" && !s.AccountFailureHold && !s.WorktreeCleaned && s.CaseExecution == nil &&
-		s.WorkerMachineID == ""
+		s.canWakeDelivery()
 }
 
 func restartAllowed(ctx context.Context, tx pgx.Tx, s Session) (bool, error) {

@@ -303,8 +303,21 @@ func applyEvent(ctx context.Context, tx pgx.Tx, s *Session, e contract.IncomingE
 				status = "waiting_permission"
 			}
 		}
+		// Reclaim removes the local session before emitting its final idle. Its
+		// receipt can arrive after the rejection has already scheduled a new open.
+		if status == "idle" && e.Data["hibernated"] == true && !s.Hibernated && (s.Status == "opening" || s.PendingRecovery()) {
+			return false, nil
+		}
 		// Delayed idle from opening must not end a prompt that the Node has not started.
 		if status == "idle" && s.Status == "running" && !s.turnStarted {
+			if e.Data["hibernated"] == true {
+				tag, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET record=record||'{"observedHibernation":true}'::jsonb
+					WHERE id=(SELECT id FROM aib_cp_commands WHERE session_id=$1 AND session_epoch=$2
+						AND kind='message' AND NOT retired ORDER BY ord DESC LIMIT 1) AND result IS NULL`, s.ID, s.ExecutionEpoch)
+				if err != nil || tag.RowsAffected() != 0 {
+					return false, err
+				}
+			}
 			var pending bool
 			if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT result IS NULL FROM aib_cp_commands
                 WHERE session_id=$1 AND session_epoch=$2 AND kind='message' AND NOT retired

@@ -314,7 +314,10 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 			if err != nil {
 				return err
 			}
-			if !allowed {
+			if e.Kind == recoveryKind && e.Source == "web" && len(e.Message) == 0 {
+				return invalid("Missing original input for message recovery.")
+			}
+			if !allowed && (e.Kind != recoveryKind || e.Source != "web") {
 				if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_session_inbox WHERE session_id=$1 AND id=$2`, id, e.ID); err != nil {
 					return err
 				}
@@ -324,11 +327,18 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 				if prepare == nil {
 					return invalid("Queued user messages require preparation.")
 				}
-				prepared, err = prepare(ctx, s, e, now)
+				if !allowed {
+					err = contract.NewProblem(403, "INBOX_ACCESS_REVOKED", "The sender no longer has write access.")
+				} else {
+					prepared, err = prepare(ctx, s, e, now)
+				}
 				if err != nil {
 					var denied *contract.Problem
 					if !errors.As(err, &denied) || denied.Status >= 500 {
 						return err
+					}
+					if e.Kind == recoveryKind {
+						s.WorkIntent, s.recoveryAttempt = intentStop, false
 					}
 					if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_session_inbox WHERE session_id=$1 AND id=$2`, id, e.ID); err != nil {
 						return err
@@ -427,7 +437,12 @@ func inboxShares(ctx context.Context, tx pgx.Tx, id string, expected []string, n
 
 func inboxSenderAllowed(ctx context.Context, tx pgx.Tx, s Session, e InboxEntry, shared []string) (bool, error) {
 	if e.Kind == recoveryKind {
-		return s.WorkIntent == intentContinue && s.recoveryAttempt && (e.Source == "system" || e.Source == "work_case"), nil
+		if s.WorkIntent != intentContinue || !s.recoveryAttempt {
+			return false, nil
+		}
+		if e.Source != "web" || e.SenderUserID == "" || len(e.Message) == 0 {
+			return e.Source == "system" || e.Source == "work_case", nil
+		}
 	}
 	if e.Source == "session_watch" && e.Kind == "session_watch" {
 		return currentWatchNotice(ctx, tx, s, e)
@@ -467,6 +482,13 @@ func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, 
 		ids[i] = p.ID
 	}
 	payload := prepared.Payload
+	webRetry := posts[0].Kind == recoveryKind && posts[0].Source == "web"
+	if webRetry {
+		payload["controllerMessage"] = true
+		if _, selected := payload["autoApprove"]; selected {
+			payload["autoApprove"] = s.AutoApprove
+		}
+	}
 	conversation := len(posts) == 1 && posts[0].Source == "messaging" && posts[0].Conversation && prepared.EventData != nil
 	if conversation && posts[0].Kind == "message" && posts[0].AutoReply && s.ResidentID != "" {
 		if err := attachResidentReplyContext(ctx, tx, s, prepared); err != nil {
@@ -487,6 +509,14 @@ func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, 
 		return nil, err
 	}
 	s.beginInstruction(posts[0].Kind == recoveryKind)
+	if webRetry {
+		// The first dispatch already recorded the user message. Only device
+		// grants need renewing for this execution epoch.
+		if err := grantDevices(ctx, tx, s, prepared.Devices); err != nil {
+			return nil, err
+		}
+		return append(committed, sessionChanges(s)...), saveSession(ctx, tx, s, now)
+	}
 	// Only the controller can bind a single external envelope to this turn.
 	if conversation {
 		s.ConversationStart, s.autoReply = s.LastSeq+1, posts[0].AutoReply

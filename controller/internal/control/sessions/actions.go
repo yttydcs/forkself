@@ -21,10 +21,11 @@ func (r *Repository) RequestInterrupt(ctx context.Context, owner, id, sourceSess
 }
 
 type PreparedMessage struct {
-	Payload   map[string]any `json:"payload"`
-	Text      string         `json:"text"`
-	EventData map[string]any `json:"eventData"`
-	Devices   []string       `json:"devices,omitempty"`
+	WebDelivery *InboxEntry    `json:"-"`
+	Payload     map[string]any `json:"payload"`
+	Text        string         `json:"text"`
+	EventData   map[string]any `json:"eventData"`
+	Devices     []string       `json:"devices,omitempty"`
 }
 
 func (r *Repository) RequestMessage(ctx context.Context, owner, id string, in PreparedMessage, now time.Time) (Command, contract.CommittedChanges, error) {
@@ -118,7 +119,11 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 				}
 			}
 		}
-		c, changes, err = r.QueueTx(ctx, tx, target, Command{SessionID: id, Type: kind, Payload: payload}, now)
+		cmd := Command{SessionID: id, Type: kind, Payload: payload}
+		if kind == "message" && message != nil && s.canWakeDelivery() {
+			cmd.webDelivery = message.WebDelivery
+		}
+		c, changes, err = r.QueueTx(ctx, tx, target, cmd, now)
 		if err != nil {
 			return err
 		}

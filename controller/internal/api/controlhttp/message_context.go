@@ -284,15 +284,15 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 			return 0, nil, err
 		}
 	}
+	if len(in.Attachments) > 0 {
+		raw, err = json.Marshal(in)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	inbox := sessions.InboxEntry{Kind: "message", Text: in.Text, SenderUserID: user, SenderShareID: share, SenderName: senderName, Source: "web", Message: raw, ResumeAfterAccountFailure: session.AccountFailureHold}
 	if updating || session.AccountFailureHold || steer || reopening || stopped || waking || waitingWorker || queue {
 		receipt := digest([]byte(user + "\n" + r.Header.Get("Idempotency-Key")))
-		if len(in.Attachments) > 0 {
-			raw, err = json.Marshal(in)
-			if err != nil {
-				return 0, nil, err
-			}
-		}
-		inbox := sessions.InboxEntry{Kind: "message", Text: in.Text, SenderUserID: user, SenderShareID: share, SenderName: senderName, Source: "web", Message: raw, ResumeAfterAccountFailure: session.AccountFailureHold}
 		if steer {
 			cmd, envelope, changes, err := h.Control.Sessions.SteerMessageTx(ctx, tx, session, receipt, inbox, message, h.now())
 			if err != nil {
@@ -326,6 +326,7 @@ func (h *Handler) submitMessage(r *http.Request, user string, session sessions.S
 		}
 		return 202, map[string]any{"queued": true, "envelopeId": entry.ID}, err
 	}
+	message.WebDelivery = &inbox
 	cmd, changes, err := h.Control.Sessions.RequestMessage(ctx, session.OwnerID, id, message, h.now())
 	if err == nil {
 		h.changes(r, changes)

@@ -27,6 +27,7 @@ type Command struct {
 	delegatedBy    string
 	continuation   bool
 	archiveOnClose bool
+	webDelivery    *InboxEntry
 }
 
 type CommandResult struct {
@@ -131,10 +132,13 @@ func insertCommand(ctx context.Context, tx pgx.Tx, target Instance, c Command, e
 			return err
 		}
 	}
+	// Keep the unexpanded user input off the Node wire. Only a pre-execution
+	// rejection may need to prepare it again under the sender's current grants.
 	_, err := tx.Exec(ctx, `INSERT INTO aib_cp_commands(id,machine_id,session_id,instance_id,kind,session_epoch,record,updated_at,catalog_generation)
-        VALUES($1,$2,$3,$4,$5,$6,jsonb_build_object('command',$7::jsonb),$8,CASE WHEN $5 IN('open','resume')
+        VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $9::jsonb IS NULL THEN jsonb_build_object('command',$7::jsonb)
+            ELSE jsonb_build_object('command',$7::jsonb,'webDelivery',$9::jsonb) END,$8,CASE WHEN $5 IN('open','resume')
 			THEN coalesce((SELECT c.generation FROM aib_cp_sessions s JOIN aib_cp_catalog_records c USING(machine_id,harness_id) WHERE s.id=$3),0) END)`,
-		c.ID, target.MachineID, c.SessionID, target.InstanceID, c.Type, epoch, c, now)
+		c.ID, target.MachineID, c.SessionID, target.InstanceID, c.Type, epoch, c, now, c.webDelivery)
 	return err
 }
 
@@ -231,9 +235,10 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 		var prior *CommandResult
 		var epoch int64
 		var retired bool
-		err = tx.QueryRow(ctx, `SELECT record->'command',session_epoch,result,retired,record->'pendingOutcome',record @> '{"archiveOnClose":true}' FROM aib_cp_commands WHERE id=$1
-            AND machine_id=$2 AND instance_id=$3 FOR UPDATE`, ack.CommandID, node.MachineID, node.InstanceID).
-			Scan(&value.Command, &epoch, &prior, &retired, &pending, &value.Command.archiveOnClose)
+		err = tx.QueryRow(ctx, `SELECT record->'command',session_epoch,result,retired,record->'pendingOutcome',record @> '{"archiveOnClose":true}',
+            CASE WHEN $4 THEN record->'webDelivery' END FROM aib_cp_commands WHERE id=$1
+            AND machine_id=$2 AND instance_id=$3 FOR UPDATE`, ack.CommandID, node.MachineID, node.InstanceID, ack.lostSession()).
+			Scan(&value.Command, &epoch, &prior, &retired, &pending, &value.Command.archiveOnClose, &value.Command.webDelivery)
 		if err != nil {
 			return missingRow(err)
 		}
@@ -260,7 +265,7 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 		if err != nil {
 			return err
 		}
-		discard := []string{"runtimeCipher", "runtimeEndpoint"}
+		discard := []string{"runtimeCipher", "runtimeEndpoint", "webDelivery"}
 		if pending != nil && s != nil && value.Command.Type == "message" && s.Status == "idle" && (s.Hibernated || pending.Failed) &&
 			s.ArchivedAt == nil && !ack.OK && ack.AccountFailure != nil && !uncertainOrCanceled(ack.Error) {
 			// Keep the deferred idle on this command until failover is decided.
@@ -350,6 +355,12 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 	// A failed turn can already have executed tools. Its result records the
 	// failure, so consume the bound envelopes on either outcome.
 	if c.Type == "message" {
+		if ack.lostSession() && s.canWakeDelivery() && !s.turnStarted && s.Status == "running" && !s.recoveryAttempt && s.WorkIntent == intentContinue {
+			retrying, err := recoverUndeliveredMessage(ctx, tx, s, c, now)
+			if err != nil || retrying {
+				return sessionChanges(*s), err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id=$2`, s.ID, c.ID); err != nil {
 			return nil, err
 		}

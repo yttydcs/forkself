@@ -61,7 +61,7 @@ func lockSteerSession(ctx context.Context, tx pgx.Tx, previous Session) (Session
 	if s.ExecutionEpoch != previous.ExecutionEpoch || s.Target() != previous.Target() {
 		return Session{}, instanceChanged()
 	}
-	if s.ArchivedAt != nil || s.Hibernated || (s.Status != "running" && s.Status != "idle") {
+	if s.ArchivedAt != nil || s.Hibernated || s.PendingRecovery() || (s.Status != "running" && s.Status != "idle") {
 		return Session{}, conflict("SESSION_UNAVAILABLE", "Only active idle or running sessions can receive queued messages.")
 	}
 	return s, nil

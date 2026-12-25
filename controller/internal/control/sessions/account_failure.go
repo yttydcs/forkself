@@ -125,7 +125,17 @@ func settleRejectedMessage(ctx context.Context, tx pgx.Tx, s *Session, commandID
 		{EventID: newID("evt_"), Type: "error", Text: text, Data: map[string]any{"kind": kind, "commandId": commandID}},
 	}
 	if !pending.Failed {
-		events = append(events, failedIdleEvent(s.Hibernated))
+		sleeping := s.Hibernated
+		if !sleeping && kind == "message_rejected" && s.canWakeDelivery() {
+			sleeping = text == missingNodeSession
+			if !sleeping {
+				err := tx.QueryRow(ctx, `SELECT record @> '{"observedHibernation":true}' FROM aib_cp_commands WHERE id=$1`, commandID).Scan(&sleeping)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		events = append(events, failedIdleEvent(sleeping))
 	}
 	batch, err := prepareEvents(Ingest{Events: events})
 	if err != nil {
