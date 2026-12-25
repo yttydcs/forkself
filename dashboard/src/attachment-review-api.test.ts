@@ -191,13 +191,23 @@ describe('attachment review API', () => {
       .mockResolvedValueOnce(index())
       .mockResolvedValueOnce(new Response('raw', { headers: { 'Content-Type': 'application/zip' } }))
     vi.stubGlobal('fetch', fetcher)
-    expect(await api.reviewContent(owner, undefined, true)).toMatchObject({ type: indexType })
-    expect(await api.reviewContent(guest, undefined, true)).toMatchObject({ type: indexType })
+    expect(await api.reviewContent(owner, undefined, 'archive')).toMatchObject({ type: indexType })
+    expect(await api.reviewContent(guest, undefined, 'archive')).toMatchObject({ type: indexType })
     expect(fetcher.mock.calls[0][1]).toMatchObject({ credentials: 'include', headers: { Accept: indexType } })
     expect(fetcher.mock.calls[1][1]).toMatchObject({
       credentials: 'omit', headers: { Accept: indexType, 'X-Share-View-Token': guest.token },
     })
-    await expect(api.reviewContent(guest, undefined, true)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    await expect(api.reviewContent(guest, undefined, 'archive')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
+
+  it('reads Office bytes using only the scoped review credential', async () => {
+    const api = new PlatformApi(origin)
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('PK', { headers: { 'Content-Type': 'application/zip' } }))
+    vi.stubGlobal('fetch', fetcher)
+    expect((await api.reviewContent(guest, undefined, 'office')).type).toBe('application/zip')
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(origin + '/api/v1/attachment-reviews/content', expect.objectContaining({
+      credentials: 'omit', headers: expect.objectContaining({ 'X-Share-View-Token': guest.token }),
+    }))
   })
 
   it('reports a revoked link as an API error instead of treating the error body as a file', async () => {

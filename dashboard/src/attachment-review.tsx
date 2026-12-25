@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { RefreshCw } from 'lucide-react'
 import { ApiError, PlatformApi, newReviewGuest } from './api'
 import type { ReviewData, ReviewOwner, ReviewRegion, ReviewTarget } from './attachment-review-contract'
-import { mediaTypeOf } from './attachment-preview'
+import { isOfficeKind, mediaTypeOf } from './attachment-preview'
+import { DocumentReview } from './document-review'
 import { AttachmentPreview, deliveredPreview, type AttachmentPreviewProps } from './conversation-attachments'
 import type { ReviewCitation } from './review-citation'
 import { ReviewInvites } from './review-invites'
@@ -97,7 +98,8 @@ function GuestPreview({ api, target }: GuestProps) {
     if (!kind) return
     const controller = new AbortController()
     let objectUrl: string | undefined
-    api.reviewContent(target, controller.signal, kind === 'archive').then(blob => {
+    const mode = kind === 'archive' ? 'archive' : isOfficeKind(kind) ? 'office' : 'preview'
+    api.reviewContent(target, controller.signal, mode).then(blob => {
       if (controller.signal.aborted) return
       objectUrl = URL.createObjectURL(blob)
       setUrl(objectUrl)
@@ -137,12 +139,19 @@ function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId 
   const ref = useRef<HTMLDivElement>(null)
   const [placing, setPlacing] = useState(false)
   const [region, setRegion] = useState<ReviewRegion>()
-  const [selection, select] = useState<string>()
+  const [selection, setSelection] = useState<string>()
+  const [focus, setFocus] = useState<{id: string; region: ReviewRegion}>()
   const [noteView, setNoteView] = useState<NoteView>(null)
   const { data, error, save, fail, refresh } = review
   const owner = 'sessionId' in target
   const kind = deliveredPreview(preview.attachment)
   const spatial = kind === 'image' || kind === 'model'
+  const document = kind === 'pdf' || isOfficeKind(kind)
+  function select(id: string) {
+    setSelection(id)
+    const anchor = data?.notes.find(note => note.id === id)?.region
+    setFocus(anchor?.document ? { id, region: anchor } : undefined)
+  }
   const web = mediaTypeOf(preview.attachment) === 'text/html' || /\.html?$/i.test(preview.attachment.name ?? '')
   const pins = useMemo(() => data?.notes.flatMap((note, i) =>
     note.region ? [{ ...note.region, id: note.id, number: i + 1, label: note.text.slice(0, 100), resolved: note.resolved }] : []) ?? [], [data])
@@ -153,7 +162,7 @@ function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId 
     if (!range || !stage?.contains(range.anchorNode) || !stage.contains(range.focusNode)) return ''
     return range.toString().trim()
   }
-  const snapshotButton = owner && !spatial && onSnapshot && <ReviewSnapshotButton api={api} sessionId={target.sessionId} projectId={projectId}
+  const snapshotButton = owner && !spatial && !document && onSnapshot && <ReviewSnapshotButton api={api} sessionId={target.sessionId} projectId={projectId}
     web={web} sourceName={preview.attachment.name} onReady={onSnapshot} />
   const bar = <div className="review-dock">
     <div className="review-dock-body">
@@ -169,8 +178,26 @@ function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId 
         getQuote={getQuote} save={save} fail={fail} onDraft={onDraft} refresh={refresh} />}
     </div>
   </div>
+  const overlay = data ? {
+    dismissNote: noteView ? () => setNoteView(null) : undefined,
+    pins: region ? [...pins, { ...region, number: data.notes.length + 1, id: temporaryPin }] : pins,
+    selectedId: noteView === 'single' ? selection : region ? temporaryPin : undefined, placing,
+    onSelect: (id: string) => {
+      if (id === temporaryPin) {
+        ref.current?.querySelector<HTMLTextAreaElement>('.review-bar-input')?.focus()
+        return
+      }
+      select(id)
+      setPlacing(false)
+      setNoteView('single')
+    },
+    onPlace: (next: ReviewRegion) => {
+      setRegion(next)
+      setPlacing(false)
+    },
+  } : undefined
   return <div ref={ref} className="review-host" onKeyDownCapture={event => {
-    if (!spatial || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat ||
+    if (!(spatial || document) || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat ||
       event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
       (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable=true], dialog'))) return
     if (event.key.toLowerCase() === 'c' && (owner || data?.permission === 'comment')) {
@@ -186,24 +213,8 @@ function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId 
       setNoteView(null)
     }
   }}>
-    <AttachmentPreview {...preview} reviewBar={bar}
-      imageReview={spatial && data ? {
-        dismissNote: noteView ? () => setNoteView(null) : undefined,
-        pins: region ? [...pins, { ...region, number: data.notes.length + 1, id: temporaryPin }] : pins,
-        selectedId: noteView === 'single' ? selection : region ? temporaryPin : undefined, placing,
-        onSelect: id => {
-          if (id === temporaryPin) {
-            ref.current?.querySelector<HTMLTextAreaElement>('.review-bar-input')?.focus()
-            return
-          }
-          select(id)
-          setPlacing(false)
-          setNoteView('single')
-        },
-        onPlace: next => {
-          setRegion(next)
-          setPlacing(false)
-        },
-      } : undefined} />
+    <DocumentReview overlay={document ? overlay : undefined} focus={focus}>
+      <AttachmentPreview {...preview} reviewBar={bar} imageReview={spatial ? overlay : undefined} />
+    </DocumentReview>
   </div>
 }

@@ -26,6 +26,17 @@ function codeLanguage(ext: string, mime: string) {
 export const maxTextBytes = 1 << 20
 export const maxPdfBytes = 16 << 20
 export const maxModelBytes = 16 << 20
+export const maxOfficeBytes = 16 << 20
+const officeTypes = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+} as const
+export type OfficeKind = keyof typeof officeTypes
+
+export function isOfficeKind(kind: PreviewKind): kind is OfficeKind {
+  return kind === 'xlsx' || kind === 'docx' || kind === 'pptx'
+}
 export const maxFormattedChars = 128 * 1024
 
 export function validAssetId(id: string) {
@@ -50,9 +61,15 @@ export function deliveredPreview(att: MessageAttachment) {
   if (att.size === undefined || !Number.isSafeInteger(att.size) || att.size < 0) return
   if (mime === 'application/pdf') return att.size > 0 && att.size <= maxPdfBytes ? 'pdf' : undefined
   if (mime === 'model/gltf-binary' || mime === 'model/stl') return att.size > 0 && att.size <= maxModelBytes ? 'model' : undefined
+  const ext = /\.([a-z0-9]+)$/.exec(name)?.[1] ?? ''
+  if (ext === 'xlsx' || ext === 'docx' || ext === 'pptx') {
+    // The Controller detects the ZIP container. Validate its Office parts
+    // before rendering, including for files delivered before this viewer.
+    if ((mime === 'application/zip' || mime === officeTypes[ext]) && att.size > 0 && att.size <= maxOfficeBytes) return ext
+    return
+  }
   if (att.size > maxTextBytes) return
 
-  const ext = /\.([a-z0-9]+)$/.exec(name)?.[1] ?? ''
   const generic = !mime || mime === 'application/octet-stream'
   if (!generic && !mime.startsWith('text/') &&
     !/^application\/(?:json|[a-z0-9.-]+\+json|(?:x-)?(?:yaml|javascript|typescript|ndjson|jsonl)|xml|toml)$/.test(mime)) return

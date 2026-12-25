@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AtSign, ExternalLink, X } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover'
 import { deliveredPreview } from './attachment-preview'
-import type { ComposerReview, ReviewCitation } from './review-citation'
+import { reviewLocation, type ComposerReview, type ReviewCitation } from './review-citation'
 import { Button } from './ui'
 import './composer-review-chips.css'
 
@@ -37,6 +37,7 @@ function ReviewChip({ entry, disabled, onRemove, onOpen }: Omit<Props, 'entries'
           {note.region ? '发送时附上标记全图和局部图' : '发送时附上整张图片'}
         </div>}
         {note.quote && <blockquote>{note.quote}</blockquote>}
+        {note.region?.document && <blockquote>{reviewLocation(note.region)}</blockquote>}
         <p>{note.text}</p>
         {onOpen && <Button variant="quiet" size="sm" disabled={disabled} onClick={() => {
           setOpen(false)

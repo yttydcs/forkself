@@ -5,7 +5,11 @@ export type ReviewOwner = { sessionId: string; assetId: string }
 export type ReviewGuest = { token: string; clientId: string }
 export type ReviewTarget = ReviewOwner | ReviewGuest
 export type ReviewModelAnchor = { point: [number, number, number]; yaw: number; pitch: number; zoom: number }
-export type ReviewRegion = { x: number; y: number; width: number; height: number; model?: ReviewModelAnchor }
+export type DocumentAnchor =
+  | { kind: 'pdf' | 'pptx'; page: number }
+  | { kind: 'xlsx'; sheet: string; cell: string; excerpt?: string }
+  | { kind: 'docx'; block: number; excerpt?: string }
+export type ReviewRegion = { x: number; y: number; width: number; height: number; model?: ReviewModelAnchor; document?: DocumentAnchor }
 export type ReviewNoteInput = { text: string; region?: ReviewRegion; quote?: string; author?: string }
 export type ReviewNote = ReviewNoteInput & { id: string; author: string; createdAt: string; resolved: boolean }
 export type ReviewPermission = 'view' | 'comment'
@@ -76,6 +80,24 @@ function parseModelAnchor(value: unknown): ReviewModelAnchor {
   return { point: [point[0], point[1], point[2]], yaw, pitch, zoom }
 }
 
+function parseDocumentAnchor(value: unknown): DocumentAnchor {
+  const data = asObject(value, '文档标注')
+  const kind = asOneOf(data.kind, ['pdf', 'pptx', 'xlsx', 'docx'] as const, '文档类型')
+  if (kind === 'pdf' || kind === 'pptx') return { kind, page: asSafeInteger(data.page, '页码', 1, 1_000_000) }
+  const excerpt = asOptionalString(data.excerpt, '标注摘录')
+  if (excerpt && (/\p{Cc}/u.test(excerpt) || Array.from(excerpt).length > 240)) throw new ReviewContractError('标注摘录无效。')
+  const extra = excerpt ? { excerpt } : {}
+  if (kind === 'docx') return { kind, block: asSafeInteger(data.block, '内容块', 1, 1_000_000), ...extra }
+  const sheet = asString(data.sheet, '工作表')
+  const cell = asString(data.cell, '单元格')
+  const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(cell)
+  if (!sheet.trim() || /\p{Cc}/u.test(sheet) || Array.from(sheet).length > 64 || !match ||
+    (match[1].length === 3 && match[1] > 'XFD') || Number(match[2]) > 1_048_576) {
+    throw new ReviewContractError('工作表或单元格无效。')
+  }
+  return { kind, sheet, cell, ...extra }
+}
+
 function parseRegion(value: unknown): ReviewRegion {
   const data = asObject(value, '标注位置')
   const x = asNumber(data.x, '横坐标')
@@ -84,6 +106,13 @@ function parseRegion(value: unknown): ReviewRegion {
   const height = asNumber(data.height, '高度')
   if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > 1 || y + height > 1 || (width === 0) !== (height === 0)) {
     throw new ReviewContractError('标注位置超出图片或选区不完整。')
+  }
+  if (data.document !== undefined) {
+    const document = parseDocumentAnchor(data.document)
+    if (data.model !== undefined || (width && (document.kind === 'xlsx' || document.kind === 'docx'))) {
+      throw new ReviewContractError('文档标注位置无效。')
+    }
+    return { x, y, width, height, document }
   }
   if (data.model !== undefined) {
     if (width || height) throw new ReviewContractError('模型标注只支持表面定位。')

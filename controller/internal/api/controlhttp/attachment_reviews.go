@@ -97,9 +97,34 @@ func (h *Handler) readOwnerReview(w http.ResponseWriter, req *http.Request) {
 	respond(w, 200, map[string]any{"file": file, "notes": notes, "invites": invites}, err)
 }
 
+func matchesReviewDocument(file sessions.Attachment, kind string) bool {
+	mediaType, _, _ := strings.Cut(file.MediaType, ";")
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	var officeType string
+	switch kind {
+	case "pdf":
+		return mediaType == "application/pdf"
+	case "xlsx":
+		officeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case "docx":
+		officeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case "pptx":
+		officeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	default:
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(file.Name), "."+kind) && (mediaType == "application/zip" || mediaType == officeType)
+}
+
 func validateReviewAnchor(file sessions.Attachment, in sessions.ReviewNoteInput) error {
 	model := resources.ModelPreview(file.MediaType, file.Size)
 	if in.Region != nil {
+		if doc := in.Region.Document; doc != nil {
+			if in.Region.Model != nil || in.Quote != "" || !matchesReviewDocument(file, doc.Kind) {
+				return invalid("Use a document position matching this file, without a model point or separate quotation.")
+			}
+			return nil
+		}
 		if model && in.Region.Model == nil {
 			return invalid("A model annotation requires a surface point and camera view.")
 		}

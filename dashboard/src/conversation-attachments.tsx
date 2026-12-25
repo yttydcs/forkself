@@ -19,7 +19,7 @@ import {
   Image as ImageIcon,
   X,
 } from 'lucide-react'
-import { deliveredPreview, formatPreview, maxFormattedChars, maxTextBytes, mediaTypeOf, previewLanguage, readPreviewBytes, validAssetId, type PreviewKind, type PreviewLanguage } from './attachment-preview'
+import { deliveredPreview, formatPreview, isOfficeKind, maxFormattedChars, maxTextBytes, mediaTypeOf, previewLanguage, readPreviewBytes, validAssetId, type PreviewKind, type PreviewLanguage } from './attachment-preview'
 import { resourceActivityKey } from './chat-resource-card'
 import { formatAttachmentSize } from './composer-helpers'
 import { LazyBoundary, lazyRetryable } from './lazy-boundary'
@@ -31,6 +31,7 @@ export { deliveredPreview }
 
 const AttachmentCodePreview = lazyRetryable(() => import('./attachment-code-preview'))
 const AttachmentPdfPreview = lazyRetryable(() => import('./attachment-pdf-preview'))
+const AttachmentOfficePreview = lazyRetryable(() => import('./attachment-office-preview'))
 const ModelViewer = lazyRetryable(() => import('./model-viewer'))
 
 export function parseEventAttachments(value: unknown): MessageAttachment[] {
@@ -612,7 +613,8 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, im
   const Media = preview === 'audio' || preview === 'video' ? preview : undefined
   const isDocument = !!preview && !image && !Media && preview !== 'model'
   const title = name || (image ? '图片预览' : '文件预览')
-  const content = usePreviewContents(isDocument && preview !== 'pdf' ? previewUrl : undefined, preview === 'archive')
+  const office = isOfficeKind(preview)
+  const content = usePreviewContents(isDocument && preview !== 'pdf' && !office ? previewUrl : undefined, preview === 'archive')
   const format = useMemo(() => typeof content === 'string' ? formatPreview(preview, content) : undefined, [preview, content])
   const meta = formatMeta(attachment, true)
   const toggleFormat = format && !format.notice && (
@@ -638,7 +640,11 @@ function AttachmentViewer({ attachment, resolveUrl, previewUrl, previewImage, im
       {pane.actions}
     </>}>
       <div className={`attachment-preview-stage${isDocument ? ' is-document' : image || preview === 'model' ? ' is-spatial' : ''}`}>
-        {preview === 'pdf' ? (
+        {office ? (
+          <LazyBoundary label="文档预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载文档…</div>}>
+            <AttachmentOfficePreview url={resolveUrl(assetId, false)} kind={preview} mime={mediaTypeOf(attachment)} />
+          </LazyBoundary>
+        ) : preview === 'pdf' ? (
           <LazyBoundary label="PDF 预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载 PDF…</div>}>
             <AttachmentPdfPreview url={previewUrl} />
           </LazyBoundary>

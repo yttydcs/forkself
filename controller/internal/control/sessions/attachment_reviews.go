@@ -3,8 +3,10 @@ package sessions
 import (
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -17,11 +19,60 @@ type ReviewTarget struct {
 }
 
 type ReviewRegion struct {
-	X      *float64             `json:"x"`
-	Y      *float64             `json:"y"`
-	Width  *float64             `json:"width"`
-	Height *float64             `json:"height"`
-	Model  *ReviewModelPosition `json:"model,omitempty"`
+	X        *float64                `json:"x"`
+	Y        *float64                `json:"y"`
+	Width    *float64                `json:"width"`
+	Height   *float64                `json:"height"`
+	Model    *ReviewModelPosition    `json:"model,omitempty"`
+	Document *ReviewDocumentPosition `json:"document,omitempty"`
+}
+
+// Coordinates refer to a page or slide, or to a point within a block or cell.
+// Page and block numbers are one-based.
+type ReviewDocumentPosition struct {
+	Kind    string  `json:"kind"`
+	Page    *int    `json:"page,omitempty"`
+	Sheet   *string `json:"sheet,omitempty"`
+	Cell    *string `json:"cell,omitempty"`
+	Block   *int    `json:"block,omitempty"`
+	Excerpt *string `json:"excerpt,omitempty"`
+}
+
+func validReviewCell(cell string) bool {
+	// Excel's last cell is XFD1048576. Reject ranges, absolute references and leading zeros.
+	col, i := 0, 0
+	for i < len(cell) && cell[i] >= 'A' && cell[i] <= 'Z' {
+		col = col*26 + int(cell[i]-'A') + 1
+		if col > 16384 {
+			return false
+		}
+		i++
+	}
+	if i == 0 || i == len(cell) || cell[i] < '1' || cell[i] > '9' {
+		return false
+	}
+	row, err := strconv.Atoi(cell[i:])
+	return err == nil && row <= 1048576
+}
+
+func (p *ReviewDocumentPosition) valid(point bool) bool {
+	index := func(n *int) bool { return n != nil && *n > 0 && *n <= 1_000_000 }
+	text := func(s string, limit int) bool {
+		return utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit && strings.IndexFunc(s, unicode.IsControl) < 0
+	}
+	if p.Excerpt != nil && !text(*p.Excerpt, 240) {
+		return false
+	}
+	switch p.Kind {
+	case "pdf", "pptx":
+		return index(p.Page) && p.Sheet == nil && p.Cell == nil && p.Block == nil && p.Excerpt == nil
+	case "docx":
+		return point && index(p.Block) && p.Page == nil && p.Sheet == nil && p.Cell == nil
+	case "xlsx":
+		return point && p.Page == nil && p.Block == nil && p.Sheet != nil && *p.Sheet != "" &&
+			text(*p.Sheet, 64) && p.Cell != nil && validReviewCell(*p.Cell)
+	}
+	return false
 }
 
 // Point is in the model's centered, unit-radius frame. X and Y on the parent
@@ -55,6 +106,9 @@ func (p *ReviewRegion) valid() bool {
 	}
 	x, y, w, h := *p.X, *p.Y, *p.Width, *p.Height
 	if p.Model != nil && (w != 0 || h != 0 || !p.Model.valid()) {
+		return false
+	}
+	if p.Document != nil && (p.Model != nil || !p.Document.valid(w == 0 && h == 0)) {
 		return false
 	}
 	return x >= 0 && y >= 0 && x+w <= 1 && y+h <= 1 && (w == 0 && h == 0 || w > 0 && h > 0)
@@ -97,8 +151,8 @@ func (r *Repository) AddReviewNote(ctx context.Context, target ReviewTarget, aut
 		strings.Contains(in.Text, "\x00") || strings.Contains(in.Quote, "\x00") {
 		return ReviewNote{}, invalid("Provide a note of 1–2000 characters and an optional quotation of at most 500 characters.")
 	}
-	if in.Region != nil && !in.Region.valid() {
-		return ReviewNote{}, invalid("Use a valid model point and camera view, or an image point or rectangle within normalized bounds.")
+	if in.Region != nil && (in.Quote != "" || !in.Region.valid()) {
+		return ReviewNote{}, invalid("Use a valid image, model or document position within normalized bounds, without a separate quotation.")
 	}
 	var note ReviewNote
 	err := pgutil.Transact(ctx, r.pool, func(tx pgx.Tx) error {

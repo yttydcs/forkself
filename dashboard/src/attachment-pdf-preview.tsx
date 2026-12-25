@@ -5,6 +5,7 @@ import {
 } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url'
 import { maxPdfBytes, readPreviewBytes } from './attachment-preview'
+import { ReviewPage, useDocumentReview } from './document-review'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -46,7 +47,9 @@ function PdfPage({ pdf, number }: { pdf: PDFDocumentProxy; number: number }) {
     <div className="attachment-pdf-page">
       {state === 'loading' && <span role="status" className="attachment-preview-state">正在绘制页面…</span>}
       {state === 'failed' && <span role="alert" className="attachment-preview-state is-error">无法显示此页，请尝试下载。</span>}
-      <canvas hidden={state !== 'ready'} ref={ref} role="img" aria-label={'PDF 第 ' + number + ' 页'} />
+      <ReviewPage kind="pdf" page={number} disabled={state !== 'ready'}>
+        <canvas hidden={state !== 'ready'} ref={ref} role="img" aria-label={'PDF 第 ' + number + ' 页'} />
+      </ReviewPage>
     </div>
   )
 }
@@ -54,6 +57,11 @@ function PdfPage({ pdf, number }: { pdf: PDFDocumentProxy; number: number }) {
 export default function AttachmentPdfPreview({ url }: { url: string }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>()
   const [number, setNumber] = useState(1)
+  const focus = useDocumentReview()?.focus
+  useEffect(() => {
+    const doc = focus?.region.document
+    if (doc?.kind === 'pdf' && pdf && doc.page <= pdf.numPages) setNumber(doc.page)
+  }, [pdf, focus])
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller

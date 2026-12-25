@@ -14,8 +14,8 @@ import {
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { ReviewData, ReviewNote, ReviewRegion, ReviewTarget } from './attachment-review-contract'
-import { deliveredPreview } from './attachment-preview'
-import { reviewLocation, type ReviewCitation } from './review-citation'
+import { deliveredPreview, isOfficeKind } from './attachment-preview'
+import { documentLocation, reviewLocation, type ReviewCitation } from './review-citation'
 import { Button, Notice } from './ui'
 import { errorMessage } from './use-platform'
 import { useReviewCallout } from './review-callout'
@@ -65,8 +65,10 @@ export function ReviewNotes({
   const writable = owner || data.permission === 'comment'
   const kind = deliveredPreview(data.file)
   const spatial = kind === 'image' || kind === 'model'
+  const canLocate = spatial || kind === 'pdf' || isOfficeKind(kind)
   const canQuote = !spatial && kind !== 'video' && kind !== 'audio' && kind !== 'pdf'
-  const placeHint = kind === 'model' ? '点击模型表面' : '点击图片或拖动框选'
+  const placeHint = kind === 'model' ? '点击模型表面' : kind === 'xlsx' ? '点击要标注的单元格'
+    : kind === 'docx' ? '点击要标注的段落或表格' : spatial ? '点击图片或拖动框选' : '点击页面或拖动框选'
 
   const [author, setAuthor] = useState('')
   const [text, setText] = useState('')
@@ -89,7 +91,10 @@ export function ReviewNotes({
   const canSubmit = writable && !busy && !placing && Boolean(text.trim()) && (!anonymous || Boolean(author.trim()))
 
   useEffect(() => {
-    if (region) field.current?.focus({ preventScroll: true })
+    if (region) {
+      setQuote('')
+      field.current?.focus({ preventScroll: true })
+    }
   }, [region])
 
   useEffect(() => {
@@ -271,7 +276,7 @@ export function ReviewNotes({
               <div className="review-bar-empty">
                 <strong>还没有标注</strong>
                 {writable && (
-                  <span>{spatial ? '点击「定位」后，' + placeHint + '。' : '在下方写下对这份文件的意见。'}</span>
+                  <span>{canLocate ? '点击「定位」后，' + placeHint + '。' : '在下方写下对这份文件的意见。'}</span>
                 )}
               </div>
             ) : (
@@ -286,6 +291,10 @@ export function ReviewNotes({
                       ? <span className="review-bar-resolved-tag">已解决</span>
                       : <time dateTime={note.createdAt} title={formatFullTime(note.createdAt)}>{formatNoteTime(note.createdAt)}</time>}
                   </span>
+                  {note.region?.document && <span className="review-bar-quote">
+                    {documentLocation(note.region.document)}
+                    {'excerpt' in note.region.document && note.region.document.excerpt && ' · ' + note.region.document.excerpt}
+                  </span>}
                   {note.quote && <span className="review-bar-quote">{note.quote}</span>}
                   <span className="review-bar-message">{note.text}</span>
                 </>
@@ -359,9 +368,9 @@ export function ReviewNotes({
               aria-label="移除定位" title={'移除定位（' + reviewLocation(region) + '）'}
               disabled={busy} onClick={() => changeRegion()}>
               <MapPinOff size={14} aria-hidden="true" />
-              <span className="review-bar-btn-label">{region.width ? '已框选' : '已定位'}</span>
+              <span className="review-bar-btn-label">{region.document ? documentLocation(region.document) : region.width ? '已框选' : '已定位'}</span>
             </Button>
-          ) : spatial ? (
+          ) : canLocate ? (
             <Button
               variant="quiet"
               size="sm"
@@ -376,7 +385,8 @@ export function ReviewNotes({
               <MapPin size={14} aria-hidden="true" />
               <span className="review-bar-btn-label">{placing ? '取消定位' : '定位'}</span>
             </Button>
-          ) : canQuote ? (
+          ) : null}
+          {canQuote && !region && !placing && (
             <Button
               variant="quiet"
               size="sm"
@@ -390,7 +400,7 @@ export function ReviewNotes({
               <Quote size={14} aria-hidden="true" />
               <span className="review-bar-btn-label">{web && snapshotButton ? '引用源码' : '引用选区'}</span>
             </Button>
-          ) : null}
+          )}
 
           <div className="review-bar-composer">
             {anonymous && (

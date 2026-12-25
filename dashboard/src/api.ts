@@ -2986,9 +2986,10 @@ export class PlatformApi {
     return this.request('token' in target ? `${path}/view` : path, undefined, signal,
       value => parseAttachmentReview(value, target, parseSessionFile), options)
   }
-  async reviewContent(target: ReviewTarget, signal?: AbortSignal, archive = false): Promise<Blob> {
+  async reviewContent(target: ReviewTarget, signal?: AbortSignal, mode: 'preview' | 'archive' | 'office' = 'preview'): Promise<Blob> {
     const { path, options } = this.reviewEndpoint(target)
-    const content = await this.request<Blob>(`${path}/content?preview=1`, undefined, signal, undefined, {
+    const archive = mode === 'archive'
+    const content = await this.request<Blob>(`${path}/content${mode === 'office' ? '' : '?preview=1'}`, undefined, signal, undefined, {
       ...options, responseType: 'blob', timeoutMs: 30_000,
       headers: archive ? { ...options.headers, Accept: zipIndexType } : options.headers,
     })

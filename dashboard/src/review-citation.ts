@@ -1,4 +1,4 @@
-import type { ReviewNote, ReviewRegion } from './attachment-review-contract'
+import type { DocumentAnchor, ReviewNote, ReviewRegion } from './attachment-review-contract'
 import type { MessageAttachment } from './types'
 
 export type ReviewCitation = { file: MessageAttachment; note: ReviewNote; number: number; includeOriginal?: boolean }
@@ -19,11 +19,22 @@ export function mergeCitations(current: ReviewCitation[], entries: readonly Revi
   return added.length ? [...current, ...added] : current
 }
 
+export function documentLocation(anchor: DocumentAnchor) {
+  if (anchor.kind === 'xlsx') return anchor.sheet + ' · ' + anchor.cell
+  if (anchor.kind === 'docx') return 'Word · 第 ' + anchor.block + ' 个内容块'
+  return (anchor.kind === 'pptx' ? 'PPT' : 'PDF') + ' · 第 ' + anchor.page + ' 页'
+}
+
 export function reviewLocation(region: ReviewRegion) {
   if (region.model) return '模型表面坐标（中心归一化） ' + region.model.point.map(n => n.toFixed(4)).join(', ')
+  const doc = region.document
+  if (doc && (doc.kind === 'xlsx' || doc.kind === 'docx')) {
+    return documentLocation(doc) + (doc.excerpt ? '「' + doc.excerpt + '」' : '')
+  }
   const percent = (n: number) => (n * 100).toFixed(1) + '%'
   const start = percent(region.x) + ', ' + percent(region.y)
-  return '以原图左上角为原点，' + (region.width
+  const origin = doc ? documentLocation(doc) + '，以该页左上角为原点，' : '以原图左上角为原点，'
+  return origin + (region.width
     ? '左上角 ' + start + '，宽高 ' + percent(region.width) + ' × ' + percent(region.height)
     : '位置 ' + start)
 }

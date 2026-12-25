@@ -1,6 +1,7 @@
 package app
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
@@ -295,6 +296,53 @@ func TestAttachmentReviewModelPG(t *testing.T) {
 	owner.account(route+"/messages", fmt.Sprintf(`{"text":"Compare","attachments":[{"assetId":%q}]}`, id), 202)
 	readDeliveredFile(t, owner, path+"?preview=1", "attachment", "sample.STL", stl)
 	owner.account(path+"/review/notes", modelNote, 201)
+}
+
+func TestAttachmentReviewDocumentPG(t *testing.T) {
+	_, owner, node, _, _, _, open := setupWorkProject(t)
+	session, secret := open("Workbook feedback")
+	var data bytes.Buffer
+	book := zip.NewWriter(&data)
+	part, err := book.Create("xl/workbook.xml")
+	require(t, err)
+	_, err = io.WriteString(part, "<workbook/>")
+	require(t, err)
+	require(t, book.Close())
+	const key = "37047a30-2ea5-4874-82b9-dcbddc803a37"
+	body := fmt.Sprintf(`{"name":"report.XLSX","contentBase64":%q}`, base64.StdEncoding.EncodeToString(data.Bytes()))
+	_, out := node.request("POST", runtimeDelivery, body, secret, key, 201)
+	id := out["attachment"].(map[string]any)["assetId"].(string)
+	review := "/api/v1/sessions/" + session + "/attachments/" + id + "/review"
+	const anchor = `{"kind":"xlsx","sheet":"月度统计","cell":"A2","excerpt":"合计"}`
+	const note = `{"text":"确认汇总","region":{"x":0.5,"y":0.25,"width":0,"height":0,"document":` + anchor + `}}`
+	owner.account(review+"/notes", strings.Replace(note, anchor, `{"kind":"pdf","page":1}`, 1), 400)
+	owner.account(review+"/notes", `{"quote":"x",`+note[1:], 400)
+	first := owner.account(review+"/notes", note, 201)["note"]
+	snapshot := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"view","contentMode":"snapshot","expiresInHours":1}`, 201)["token"].(string)
+	live := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"comment","contentMode":"live","expiresInHours":1}`, 201)["token"].(string)
+	v := reviewPage{client: &client{testing: t, url: owner.url}, id: "79e96653c0d104db8a4f8f14c23ceca7"}
+	v.call("view", live, "", "", 200)
+	guest := `{"author":"Visitor",` + note[1:]
+	v.call("notes", live, strings.Replace(guest, "A2", "A0", 1), "7c96653c-0d10-4db8-a4f8-f14c23ceca71", 400)
+	second := v.call("notes", live, guest, key, 201)["note"]
+	if got := v.call("view", live, "", "", 200)["notes"]; !reflect.DeepEqual(got, []any{first, second}) {
+		t.Fatal("missing document positions on live review", got)
+	}
+	if got := v.call("view", snapshot, "", "", 200)["notes"]; !reflect.DeepEqual(got, []any{first}) {
+		t.Fatal("document snapshot changed", got)
+	}
+	_, page := node.request("GET", "/api/v1/runtime/annotations?assetId="+id, "", secret, "", 200)
+	notes := page["annotations"].([]any)
+	if page["untrusted"] != true || len(notes) != 2 || notes[1].(map[string]any)["guest"] != true {
+		t.Fatal("expected both untrusted notes", page)
+	}
+	var want map[string]any
+	require(t, json.Unmarshal([]byte(note), &want))
+	for _, item := range notes {
+		if !reflect.DeepEqual(item.(map[string]any)["region"], want["region"]) {
+			t.Fatal("runtime annotation lost its document position", item)
+		}
+	}
 }
 
 func TestAttachmentReviewProjectPG(t *testing.T) {

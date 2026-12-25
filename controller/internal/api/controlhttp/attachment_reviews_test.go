@@ -1,0 +1,52 @@
+package controlhttp
+
+import (
+	"testing"
+
+	"github.com/yttydcs/forkself/controller/internal/control/sessions"
+)
+
+func TestReviewDocumentType(t *testing.T) {
+	for _, tc := range []struct {
+		name, mediaType, kind string
+		allowed               bool
+	}{
+		{"report", "application/pdf", "pdf", true},
+		{"report.pdf", "application/zip", "pdf", false},
+		{"draft.DOCX", "application/zip", "docx", true},
+		{"draft.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", true},
+		{"slides.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", true},
+		{"book.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx", true},
+		{"book.xlsx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "xlsx", false},
+		{"book.xlsx", "application/octet-stream", "xlsx", false},
+		{"book.xlsx", "application/zip", "pptx", false},
+		{"other.zip", "application/zip", "docx", false},
+		{"report.pdf", "application/pdf", "docx", false},
+		{"unknown.xml", "application/zip", "xml", false},
+		{"image.png", "image/png", "xlsx", false},
+	} {
+		file := sessions.Attachment{Name: tc.name, MediaType: tc.mediaType, Previewable: tc.mediaType == "image/png"}
+		in := sessions.ReviewNoteInput{Region: &sessions.ReviewRegion{Document: &sessions.ReviewDocumentPosition{Kind: tc.kind}}}
+		if err := validateReviewAnchor(file, in); (err == nil) != tc.allowed {
+			t.Errorf("%s (%s) with %s anchor, expected allowed=%t, got %v", tc.name, tc.mediaType, tc.kind, tc.allowed, err)
+		}
+	}
+}
+
+func TestReviewDocumentExcludesOtherAnchors(t *testing.T) {
+	file := sessions.Attachment{Name: "report.pdf", MediaType: "application/pdf"}
+	for _, raw := range []string{
+		`{"region":{"document":{"kind":"pdf","page":1}},"quote":"another anchor"}`,
+		`{"region":{"document":{"kind":"pdf","page":1},"model":{"point":[0,0,0],"yaw":0,"pitch":0,"zoom":1}}}`,
+		`{"region":{"document":{"kind":"pdf","page":1.25}}}`,
+		`{"region":{"document":{"kind":"pdf","page":1,"url":"https://example.org"}}}`,
+	} {
+		var in sessions.ReviewNoteInput
+		if err := decode([]byte(raw), &in); err == nil && validateReviewAnchor(file, in) == nil {
+			t.Errorf("accepted invalid document anchor %s", raw)
+		}
+	}
+	if err := validateReviewAnchor(file, sessions.ReviewNoteInput{Quote: "plain quotation"}); err != nil {
+		t.Fatal(err)
+	}
+}

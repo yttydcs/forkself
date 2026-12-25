@@ -2,9 +2,54 @@ package sessions
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
+
+func TestReviewDocumentPosition(t *testing.T) {
+	const point = `"x":0.25,"y":0.75,"width":0,"height":0`
+	const box = `"x":0.25,"y":0.75,"width":0.5,"height":0.25`
+	check := func(position, document string, want bool) {
+		t.Helper()
+		raw := `{` + position + `,"document":` + document + `}`
+		var region ReviewRegion
+		if err := json.Unmarshal([]byte(raw), &region); err != nil {
+			t.Fatal(err)
+		}
+		if region.valid() != want {
+			t.Fatalf("expected valid=%t for %s", want, raw)
+		}
+	}
+	const pdf = `{"kind":"pdf","page":1}`
+	const slide = `{"kind":"pptx","page":1000000}`
+	const word = `{"kind":"docx","block":1,"excerpt":"第一段"}`
+	const sheet = `{"kind":"xlsx","sheet":"Monthly","cell":"XFD1048576"}`
+	for _, doc := range []string{pdf, slide, word, sheet} {
+		check(point, doc, true)
+		check(box, doc, doc == pdf || doc == slide)
+		check(strings.Replace(box, `"height":0.25`, `"height":0.3`, 1), doc, false)
+		check(point+`,"model":{"point":[0,0,0],"yaw":0,"pitch":0,"zoom":1}`, doc, false)
+	}
+	for _, doc := range []string{
+		`{}`, `{"kind":"pdf"}`, `{"kind":"pdf","page":0}`, `{"kind":"pptx","page":-1}`,
+		`{"kind":"pptx","page":1000001}`, `{"kind":"pdf","page":1,"excerpt":"x"}`,
+		`{"kind":"pdf","page":1,"cell":"A1"}`, `{"kind":"docx","block":0}`,
+		`{"kind":"docx","block":1000001}`, `{"kind":"docx","block":1,"page":0}`,
+		`{"kind":"docx","block":1,"excerpt":"a\nb"}`, `{"kind":"xls","sheet":"X","cell":"A1"}`,
+		`{"kind":"xlsx","sheet":"","cell":"A1"}`, `{"kind":"xlsx","sheet":"X\t","cell":"A1"}`,
+		`{"kind":"xlsx","sheet":"X","cell":"A1","block":1}`, `{"kind":"xlsx","cell":"A1"}`,
+	} {
+		check(point, doc, false)
+	}
+	for _, ref := range []string{"", "A", "AA0", "A001", "1", "$A$1", "a1", "XFE1", "AAAA1", "B1048577", "A1:B1", "A+1", "A1 "} {
+		check(point, strings.Replace(sheet, "XFD1048576", ref, 1), false)
+	}
+	for _, n := range []int{0, 1} {
+		check(point, fmt.Sprintf(`{"kind":"xlsx","sheet":%q,"cell":"AA1"}`, strings.Repeat("月", 64+n)), n == 0)
+		check(point, fmt.Sprintf(`{"kind":"docx","block":1000000,"excerpt":%q}`, strings.Repeat("📖", 240+n)), n == 0)
+	}
+}
 
 func TestReviewModelPosition(t *testing.T) {
 	const input = `{"x":0.75,"y":0.2,"width":0,"height":0,"model":{"point":[-1.001,0,0.2],"yaw":0,"pitch":0,"zoom":0.25}}`
