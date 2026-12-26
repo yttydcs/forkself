@@ -716,6 +716,7 @@ function ScriptsWorkspaceInner({
   const [projectScriptsByProject, setProjectScriptsByProject] = useState<Record<string, ScriptSummary[]>>({})
   const [scriptsRevision, setScriptsRevision] = useState(0)
   const [eventSources, setEventSources] = useState<EventSource[]>([])
+  const [sourceError, setSourceError] = useState<string | null>(null)
 
   // Selected script detail & editor state
   const [detail, setDetail] = useState<ScriptDetail | null>(null)
@@ -821,31 +822,25 @@ function ScriptsWorkspaceInner({
     return () => controller.abort()
   }, [api, active, hasLegacyCredential, projectIdsKey, scriptsRevision])
 
-  // Load accessible Event Sources for failure alert binding
+  const sourceScope = detail?.scope
+  const sourceProjectId = detail?.projectId
+  const currentUserId = api?.currentUser?.id
+  const isSiteAdmin = Boolean(api?.currentUser?.isSiteAdmin)
   useEffect(() => {
-    if (!api || !active || hasLegacyCredential) return
+    setSourceError(null)
+    setEventSources([])
+    if (!api || !active || hasLegacyCredential || !sourceScope ||
+        (sourceScope === 'system' && !isSiteAdmin) || (sourceScope === 'project' && !sourceProjectId)) return
     const controller = new AbortController()
-    const queries = [
-      api.eventSources({ scope: 'personal' }, controller.signal),
-      ...projects.map((project) => api.eventSources({ scope: 'project', projectId: project.id }, controller.signal)),
-    ]
-    void Promise.allSettled(queries).then((results) => {
-      if (controller.signal.aborted) return
-      const collected: EventSource[] = []
-      const seen = new Set<string>()
-      for (const result of results) {
-        if (result.status !== 'fulfilled') continue
-        for (const source of result.value.sources) {
-          if (!seen.has(source.id)) {
-            seen.add(source.id)
-            collected.push(source)
-          }
-        }
-      }
-      setEventSources(collected)
-    })
+    void api.eventSources({ scope: sourceScope, projectId: sourceProjectId }, controller.signal)
+      .then(({ sources }) => {
+        if (!controller.signal.aborted) setEventSources(sources)
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) setSourceError(`事件源加载失败。 ${errorMessage(caught)}`)
+      })
     return () => controller.abort()
-  }, [api, active, hasLegacyCredential, projectIdsKey, scriptsRevision])
+  }, [api, active, hasLegacyCredential, sourceScope, sourceProjectId, currentUserId, isSiteAdmin, scriptsRevision])
 
   const selectedScriptId = selection.scriptId
 
@@ -911,26 +906,21 @@ function ScriptsWorkspaceInner({
   const machineOptions = useMemo(() => buildMachineOptions(machines), [machines])
 
   const failureSourceOptions = useMemo<ChoiceOption<string>[]>(() => {
-    const projectMap = new Map(projects.map((p) => [p.id, p.name]))
-    const relevant = eventSources.filter(
-      (source) =>
-        source.scope === 'personal' ||
-        (detail?.scope === 'project' && detail.projectId && source.projectId === detail.projectId),
+    const relevant = eventSources.filter((source) =>
+      source.kind === 'custom' && !source.channelId &&
+      source.scope === sourceScope && source.projectId === sourceProjectId &&
+      (sourceScope !== 'personal' || Boolean(currentUserId && source.ownerId === currentUserId)),
     )
     const options: ChoiceOption<string>[] = [
       { value: NO_FAILURE_SOURCE, label: '不通知（默认）' },
-      ...relevant.map((source) => ({
-        value: source.id,
-        label: source.name,
-        description: source.scope === 'personal' ? '个人事件源' : `项目 · ${projectMap.get(source.projectId ?? '') ?? '项目'}`,
-      })),
+      ...relevant.map((source) => ({ value: source.id, label: source.name, description: source.description })),
     ]
     const currentId = draft?.onFailureSourceId
     if (currentId && currentId !== NO_FAILURE_SOURCE && !options.some((opt) => opt.value === currentId)) {
-      options.push({ value: currentId, label: currentId, description: '已绑定事件源' })
+      options.push({ value: currentId, label: '已绑定事件源不可用', disabled: true })
     }
     return options
-  }, [eventSources, projects, detail?.scope, detail?.projectId, draft?.onFailureSourceId])
+  }, [eventSources, sourceScope, sourceProjectId, currentUserId, draft?.onFailureSourceId])
 
   const applySelection = useCallback((next: ScriptsSelection) => {
     setSelection(next)
@@ -1064,7 +1054,9 @@ function ScriptsWorkspaceInner({
         machineId: draft.machineId === AUTO_SCRIPT_MACHINE ? '' : draft.machineId,
         concurrencyPolicy: draft.concurrencyPolicy,
         timeoutSeconds: timeoutNum,
-        onFailureSourceId: draft.onFailureSourceId === NO_FAILURE_SOURCE ? '' : draft.onFailureSourceId,
+        ...(draft.onFailureSourceId !== (detail.onFailureSourceId || NO_FAILURE_SOURCE)
+          ? { onFailureSourceId: draft.onFailureSourceId === NO_FAILURE_SOURCE ? '' : draft.onFailureSourceId }
+          : {}),
         casePurpose: draft.casePurpose,
         caseMetrics: draft.casePurpose ? resolvedCaseMetrics : [],
         cronEnabled: draft.cronEnabled,
@@ -1706,7 +1698,7 @@ function ScriptsWorkspaceInner({
                           ) : null}
 
                           <div className={detail.scope === 'project' && draft.executionMode === 'repo' ? undefined : 'scripts-span-full'}>
-                            <FormField label="失败时通知">
+                            <FormField label="失败时通知" error={sourceError} hint="可选同一空间的自定义事件源。也可以在消息路由中直接订阅托管脚本。">
                               <SelectControl
                                 label="失败时通知"
                                 value={draft.onFailureSourceId}

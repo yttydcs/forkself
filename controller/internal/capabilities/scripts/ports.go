@@ -19,7 +19,7 @@ type Control struct {
 	Activity        Activity
 	MemberSuspended func(ScriptCanceledRuns)
 	DemandChanged   func()
-	RunFinished     func()
+	RunFinished     func(status string)
 }
 
 type Actor struct {

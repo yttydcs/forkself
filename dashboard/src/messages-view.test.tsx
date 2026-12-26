@@ -439,6 +439,58 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     expect((screen.getByLabelText('目标 1 类型') as HTMLSelectElement).value).toBe('resident_agent')
   })
 
+  it('offers a failure and timeout preset for same-scope scripts without locking the event filter', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const mine: ScriptSummary = { ...sampleScripts[0], scope: 'personal', projectId: undefined, id: 'scr_check', name: '巡检' }
+    vi.mocked(api.scripts).mockImplementation(async (p) => ({
+      scripts: p?.scope === 'personal' ? [mine, { ...mine, id: 'scr_other', ownerId: 'other' }] : sampleScripts,
+    }))
+    const create = vi.spyOn(api, 'createMessageRoute').mockResolvedValue({ route: sampleRoute })
+    render(<MessagesView api={api} active selection={{ view: 'routes' }} projects={sampleProjects} />)
+    fireEvent.change(await screen.findByLabelText('路由名称'), { target: { value: '巡检异常' } })
+    fireEvent.change(screen.getByLabelText('消息源 1 类型'), { target: { value: 'script' } })
+    const options = screen.getByLabelText('消息源 1 实例') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(options.options, (o) => o.value)).toEqual(['', mine.id]))
+    fireEvent.change(options, { target: { value: mine.id } })
+    const events = screen.getByLabelText('消息源 1 事件类型过滤') as HTMLInputElement
+    expect(events.value).toBe('')
+    const preset = screen.getByRole('button', { name: '失败和超时' })
+    fireEvent.click(preset)
+    expect(events.value).toBe('script.run.failed, script.run.timed_out')
+    fireEvent.change(events, { target: { value: 'script.run.failed' } })
+    expect(events.value).toBe('script.run.failed')
+    fireEvent.click(preset)
+    expect(create).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '创建路由' }))
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].sources).toEqual([{
+      sourceKind: 'script', sourceRef: mine.id, emitterMode: 'lifecycle',
+      eventTypes: ['script.run.failed', 'script.run.timed_out'],
+    }])
+  })
+
+  it('keeps empty script filters on existing batch routes when saving', async () => {
+    const api = makeApi()
+    stubEmptyDefaults(api)
+    const route: MessageRoute = {
+      ...sampleRoute, deliveryClass: 'notification',
+      sources: [{ ...sampleRoute.sources[0], sourceKind: 'script', sourceRef: sampleScripts[0].id, eventTypes: [] }],
+    }
+    vi.mocked(api.getMessageTopology).mockImplementation(async (p) => ({
+      routes: p?.projectId === 'project_1' ? [route] : [], legacyEdges: [],
+    }))
+    vi.mocked(api.scripts).mockResolvedValue({ scripts: sampleScripts })
+    const update = vi.spyOn(api, 'updateMessageRoute').mockResolvedValue({ route })
+    render(<MessagesView api={api} active selection={{ view: 'routes', routeId: route.id }} projects={sampleProjects} />)
+    await screen.findByText('事件类型留空时仅接收批量运行结果。')
+    fireEvent.click(screen.getByRole('button', { name: '保存路由' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1].sources[0]).toEqual({
+      sourceKind: 'script', sourceRef: sampleScripts[0].id, emitterMode: 'lifecycle',
+    })
+  })
+
   it('requires an explicit personal channel for my Case reminders across current and future projects', async () => {
     const api = makeApi()
     stubEmptyDefaults(api)

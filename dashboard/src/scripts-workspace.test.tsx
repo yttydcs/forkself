@@ -203,6 +203,35 @@ describe('Phase 3 Scripts module', () => {
     })
   })
 
+  it.each(['personal', 'project', 'system'] as const)('allows only custom failure sources in the current %s scope', async (scope) => {
+    const api = makeApi()
+    if (scope === 'system') {
+      vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ id: 'user_1', name: 'Owner', email: 'owner@example.test', isSiteAdmin: true })
+    }
+    const projectId = scope === 'project' ? 'project_1' : undefined
+    const script: ScriptDetail = { ...repoScriptDetail, scope, projectId, executionMode: 'inline' }
+    vi.spyOn(api, 'scripts').mockResolvedValue({ scripts: [] })
+    vi.spyOn(api, 'script').mockResolvedValue({ script, permissions: { canEdit: true, canRun: true } })
+    const source = {
+      scope, projectId, ownerId: scope === 'personal' ? 'user_1' : 'other', kind: 'custom' as const,
+      id: 'evsrc_valid', name: '运维通知', description: '', subscriptionCount: 0, eventCount: 0,
+      createdAt: script.createdAt, updatedAt: script.updatedAt,
+    }
+    const list = vi.spyOn(api, 'eventSources').mockResolvedValue({ sources: [
+      source,
+      { ...source, id: 'evsrc_internal', kind: 'system', name: '内部事件' },
+      { ...source, id: 'evsrc_channel', kind: 'channel', name: '入站渠道' },
+      { ...source, id: 'evsrc_other', scope: 'personal', ownerId: 'other', projectId: undefined, name: '其他人' },
+      { ...source, id: 'evsrc_project', scope: 'project', projectId: 'project_2', name: '其他项目' },
+      { ...source, id: 'evsrc_hidden', channelId: 'ch_1', name: '已绑定渠道' },
+    ] })
+    render(<ScriptsWorkspace api={api} active projects={sampleProjects} focusTarget={{ nonce: 1, projectId, scriptId: script.id }} />)
+    fireEvent.click(await screen.findByRole('button', { name: /失败时通知/ }))
+    await screen.findByRole('option', { name: /运维通知/ })
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+    expect(list.mock.calls.map(([params]) => params)).toEqual([{ scope, projectId }])
+  })
+
   it('edits Cron schedule, cancel_previous concurrency, encrypted env vars, and onFailureSourceId, then saves', async () => {
     const api = makeApi()
     vi.spyOn(api, 'scripts').mockImplementation(async (params) => {

@@ -612,7 +612,13 @@ func (s *Store) routeBindings(ctx context.Context, a Actor, rt MessageRoute, in 
 	return s.routeBindingsDB(ctx, s.Pool, a, rt, in, hooks)
 }
 
-func runtimeFaultSource(src RouteSourceBinding) bool {
+func guardianSource(src RouteSourceBinding) bool {
+	if src.SourceKind == "event_source" && (slices.Contains(src.EventTypes, "script.failed") || slices.Contains(src.EventTypes, "script.timed_out")) {
+		return true
+	}
+	if (src.SourceKind == "script" || src.SourceKind == "project_health" || src.SourceKind == "event_source") && slices.ContainsFunc(src.EventTypes, scriptFailureType) {
+		return true
+	}
 	switch src.SourceKind {
 	case "personal_health", "project_health", "system_health", "event_source":
 		return slices.Contains(src.EventTypes, "runtime.fault")
@@ -667,9 +673,9 @@ func (s *Store) routeBindingsDB(ctx context.Context, db pgutil.DB, a Actor, rt M
 		// Source-only edits skip routeTarget. Check both sides of a change so a
 		// restricted caller cannot add, repurpose or reactivate a guardian grant.
 		changesDelivery := in.Sources != nil || in.DeliveryClass != nil || in.Policy != nil || in.Enabled != nil && *in.Enabled
-		if changesDelivery && (slices.ContainsFunc(allSources, runtimeFaultSource) || slices.ContainsFunc(rt.Sources, runtimeFaultSource)) {
+		if changesDelivery && (slices.ContainsFunc(allSources, guardianSource) || slices.ContainsFunc(rt.Sources, guardianSource)) {
 			for _, target := range allTargets {
-				if target.TargetKind != "resident_agent" {
+				if target.TargetKind == "in_app" {
 					continue
 				}
 				if err := a.authorizeSubscriptionModule(target.TargetKind); err != nil {

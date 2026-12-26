@@ -294,7 +294,7 @@ func (s *Store) finalizeStoppedScriptRun(ctx context.Context, rt Runtime, id str
 	})
 	if err == nil {
 		s.emitScriptRunActivity(activity)
-		s.control.RunFinished()
+		s.control.RunFinished(activity.Status)
 	}
 	return err
 }

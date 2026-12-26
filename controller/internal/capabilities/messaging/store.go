@@ -522,6 +522,16 @@ func (s *Store) EmitEventTx(ctx context.Context, tx pgx.Tx, src EventSource, in 
 	return e, false, s.enqueueEventDeliveries(ctx, tx, src, e, in)
 }
 
+// Existing unfiltered script bindings observe batch summaries. Individual
+// failures require explicit selection and must never restart their own script.
+func (in EventInput) scriptLifecycle() bool {
+	return in.SubjectKind == "script" && in.routeScriptRef != ""
+}
+
+func (in EventInput) triggersSelf(kind, id string) bool {
+	return in.SubjectKind == "script" && kind == "script" && id == in.SubjectID
+}
+
 func (s *Store) enqueueEventDeliveries(ctx context.Context, tx pgx.Tx, src EventSource, e PlatformEvent, in EventInput) error {
 	rows, err := tx.Query(ctx, "SELECT "+subscriptionFields+" FROM aib_event_subscriptions WHERE source_id=$1 AND enabled", src.ID)
 	if err != nil {
@@ -534,7 +544,8 @@ func (s *Store) enqueueEventDeliveries(ctx context.Context, tx pgx.Tx, src Event
 	enqueueAt := s.now().UTC()
 	batch := &pgx.Batch{}
 	for _, sub := range subs {
-		if in.runtimeFault || in.caseStage != "" || sub.TargetKind == "session" && in.workRecipients[sub.TargetID] || !MatchesEvent(sub.Filter, e) {
+		if in.runtimeFault || in.scriptLifecycle() || in.triggersSelf(sub.TargetKind, sub.TargetID) ||
+			in.caseStage != "" || sub.TargetKind == "session" && in.workRecipients[sub.TargetID] || !MatchesEvent(sub.Filter, e) {
 			continue
 		}
 		delivery, err := newID("dlv_")

@@ -32,7 +32,14 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 	}
 	sc, err := scripts.Open(a.data, c.Now, scripts.Control{Seal: sealWith(cipher), Unseal: openWith(cipher), SigningKey: c.AdminToken, Decode: api.DecodeJSON,
 		Activity:        func(run scripts.ScriptRun, kind, message string, attention bool) { wakeKind("script_run", run.ID) },
-		MemberSuspended: func(scripts.ScriptCanceledRuns) {}, DemandChanged: func() {}, RunFinished: a.wakeCases,
+		MemberSuspended: func(scripts.ScriptCanceledRuns) {}, DemandChanged: func() {},
+		RunFinished: func(status string) {
+			a.wakeCases()
+			if a.messageStore != nil && (status == "failed" || status == "timed_out") {
+				a.messageStore.Signal()
+				a.messageStore.SignalBulk()
+			}
+		},
 	})
 	if err != nil {
 		return err
@@ -96,11 +103,15 @@ func (a *App) automation(ctx, workers context.Context, c Config, keyring *crypto
 					return err == nil && role != "viewer"
 				},
 				MachineAllowed: func(d scripts.ScriptDetail, id string) bool { return runtime.MachineAllowed(d, user, id) },
-				FailureSource: func(_ context.Context, _ pgx.Tx, d scripts.ScriptDetail) error {
-					if d.OnFailureSourceID != "" {
+				FailureSource: func(ctx context.Context, tx pgx.Tx, d scripts.ScriptDetail) error {
+					if a.messageStore == nil {
 						return unavailable()
 					}
-					return nil
+					if !contract.AllowsModule(t.Scopes, "messages") {
+						return messagingDenied()
+					}
+					_, err := scriptFailureSource(ctx, tx, d.OnFailureSourceID, d.Scope, d.ProjectID, user)
+					return err
 				},
 				Activity: func(contract.ResourceActivity) {},
 			}
@@ -253,13 +264,7 @@ func (s scriptNode) runtime() scripts.Runtime {
 		Touch: func(id string, _ time.Time) {
 			a.control.Publish(contract.CommittedChanges{{Kind: "machine", ID: contract.EntityID(id), MachineID: contract.EntityID(id)}})
 		},
-		// The script runtime calls this hook for every terminal report, including exit 0.
-		Failure: func(ctx context.Context, tx pgx.Tx, run scripts.ScriptRun, _, _ string) error {
-			if run.TriggeredByKind != "case" {
-				return nil
-			}
-			return a.caseStore.ScriptFinishedTx(ctx, tx, run.ID)
-		},
+		Failure: a.scriptFinishedTx,
 		Workspace: func(d scripts.ScriptDetail, run scripts.ScriptRun, machine string) (scripts.Workspace, bool) {
 			// Inline fleet scripts use the Node's private run directory. Case worktrees
 			// are resolved from the trusted execution binding by ScriptPayload.

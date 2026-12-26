@@ -580,12 +580,10 @@ export function MessagesRoutesView({
         }))
       }
       case 'script': {
-        const list =
-          activeScopeInfo.scope === 'system'
-            ? [...scripts]
-                .filter((s) => s.scope === 'system' || (s.scope === 'project' && Boolean(s.projectId && writableProjectIds.has(s.projectId))))
-                .sort((a, b) => (a.scope === 'system' ? -1 : 0) - (b.scope === 'system' ? -1 : 0))
-            : scripts
+        const list = scripts.filter((s) =>
+          s.scope === activeScopeInfo.scope && s.projectId === activeScopeInfo.projectId &&
+          (s.scope !== 'personal' || s.ownerId === currentUserId),
+        )
         return list.map((s) => ({
           value: s.id,
           label: s.scope === 'system' ? `[系统] ${s.name}` : s.name,
@@ -864,6 +862,7 @@ export function MessagesRoutesView({
         if (src.sourceKind === 'project_health' || src.sourceKind === 'project_sessions') {
           return { ...src, sourceRef: nextInfo.projectId ?? '' }
         }
+        if (src.sourceKind === 'script') return { ...src, sourceRef: '' }
         return src
       }),
     }))
@@ -1153,6 +1152,11 @@ export function MessagesRoutesView({
               const refOptions = sourceRefOptions(src.sourceKind)
               const personalSessions = activeScopeInfo.scope === 'personal' && src.sourceKind === 'project_sessions'
               const myCases = src.sourceKind === 'my_case_interactions'
+              const setEventTypes = (eventTypesText: string) =>
+                setDraft((cur) => ({
+                  ...cur,
+                  sources: cur.sources.map((item) => item.key === src.key ? { ...item, eventTypesText } : item),
+                }))
               const kindChoices = allowedSourceKinds.includes(src.sourceKind)
                 ? allowedSourceKinds
                 : [src.sourceKind, ...allowedSourceKinds]
@@ -1244,7 +1248,7 @@ export function MessagesRoutesView({
                     </span>
                   ) : personalSessions ? (
                     <span className="text-xs text-muted-foreground">仅接收个人会话的消息。</span>
-                  ) : refOptions.length > 0 ? (
+                  ) : refOptions.length > 0 || src.sourceKind === 'script' ? (
                     <select
                       aria-label={`消息源 ${idx + 1} 实例`}
                       value={src.sourceRef}
@@ -1258,7 +1262,7 @@ export function MessagesRoutesView({
                         }))
                       }
                     >
-                      <option value="">选择{routeSourceLabel(src.sourceKind, activeScopeInfo.scope)}…</option>
+                      <option value="">{refOptions.length ? `选择${routeSourceLabel(src.sourceKind, activeScopeInfo.scope)}…` : '当前空间没有可选脚本'}</option>
                       {refOptions.map((o) => (
                         <option key={o.value} value={o.value}>{o.label}</option>
                       ))}
@@ -1326,21 +1330,26 @@ export function MessagesRoutesView({
                     })}
                     {src.severities.length === 0 ? <span className="msg-severity-label">全部级别</span> : null}
                   </div>
+                  {src.sourceKind === 'script' ? (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <UIButton
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={saving}
+                        onClick={() => setEventTypes('script.run.failed, script.run.timed_out')}
+                      >失败和超时</UIButton>
+                      <span>事件类型留空时仅接收批量运行结果。</span>
+                    </div>
+                  ) : null}
                   <div className="msg-route-entry-row">
                     <input
                       aria-label={`消息源 ${idx + 1} 事件类型过滤`}
                       className="mono"
-                      placeholder={myCases ? '留空接收问题和权限请求' : '事件类型过滤（逗号分隔，留空为全部）'}
+                      placeholder={myCases ? '留空接收问题和权限请求' : src.sourceKind === 'script' ? '事件类型（逗号分隔）' : '事件类型过滤（逗号分隔，留空为全部）'}
                       value={src.eventTypesText}
                       disabled={saving}
-                      onChange={(event) =>
-                        setDraft((cur) => ({
-                          ...cur,
-                          sources: cur.sources.map((item) =>
-                            item.key === src.key ? { ...item, eventTypesText: event.target.value } : item,
-                          ),
-                        }))
-                      }
+                      onChange={(event) => setEventTypes(event.target.value)}
                     />
                     <input
                       aria-label={`消息源 ${idx + 1} 关键词过滤`}

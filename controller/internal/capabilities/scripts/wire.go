@@ -297,7 +297,7 @@ func (s *Store) ApplyScriptEvent(ctx context.Context, rt Runtime, machine string
 		d.slotsMu.Unlock()
 		rt.Touch(machine, s.now().UTC())
 		d.Signal()
-		s.control.RunFinished()
+		s.control.RunFinished(activity.Status)
 	}
 	return err
 }

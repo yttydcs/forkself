@@ -27,6 +27,21 @@ func (d *Store) ObservesHealth(e HealthEvent) bool {
 	return d.HasScopedConsumer(e.Scope, e.Kind, e.Ref, e.Project, e.Owner, e.EventType)
 }
 
+// An explicitly configured custom source follows its own normal subscriptions.
+// It must not also match the script lifecycle route for the same failure.
+func (s *Store) EmitScriptFailureTx(ctx context.Context, tx pgx.Tx, src EventSource, e HealthEvent, runID, status string) error {
+	body, err := json.Marshal(map[string]string{"scriptId": e.SubjectID, "runId": runID, "status": status})
+	if err != nil {
+		return err
+	}
+	_, _, err = s.EmitEventTx(ctx, tx, src, EventInput{
+		EventType: "script." + status, Summary: "script." + status + " · " + e.SubjectID + " · " + runID,
+		Severity: e.Severity, Payload: body, DedupKey: "script-failure:" + runID, AllowedScopes: e.Scopes,
+		SubjectKind: "script", SubjectID: e.SubjectID, routeSourceKind: "event_source", routeSourceRef: src.ID,
+	}, e.Hop, e.Root, s.now().UTC())
+	return err
+}
+
 func (s *Store) EmitHealthTx(ctx context.Context, tx pgx.Tx, e HealthEvent) error {
 	if !s.ObservesHealth(e) {
 		return nil
@@ -41,11 +56,15 @@ func (s *Store) EmitHealthTx(ctx context.Context, tx pgx.Tx, e HealthEvent) erro
 		return err
 	}
 	scriptRef := ""
+	summary := e.EventType + " · " + e.SubjectID
 	if e.SubjectKind == "script" {
 		scriptRef = e.SubjectID
+		if runID, ok := e.Details["runId"].(string); ok {
+			summary += " · " + runID
+		}
 	}
 	_, _, err = s.EmitEventTx(ctx, tx, source, EventInput{
-		EventType: e.EventType, Severity: e.Severity, Summary: e.EventType + " · " + e.SubjectID,
+		EventType: e.EventType, Severity: e.Severity, Summary: summary,
 		Payload: payload, DedupKey: e.Dedup, SubjectKind: e.SubjectKind, SubjectID: e.SubjectID,
 		runtimeFault: e.EventType == "runtime.fault", routeSourceKind: e.Kind, routeSourceRef: e.Ref, AllowedScopes: e.Scopes,
 		routeScriptRef: scriptRef,

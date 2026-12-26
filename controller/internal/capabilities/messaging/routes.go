@@ -122,9 +122,16 @@ func (idx MessageConsumerIndex) has(key messageConsumerKey) bool {
 	if _, ok := idx[key]; ok {
 		return true
 	}
+	if (key.kind == "script" || key.kind == "project_health") && scriptFailureType(key.eventType) {
+		return false
+	}
 	key.eventType = ""
 	_, ok := idx[key]
 	return ok
+}
+
+func scriptFailureType(eventType string) bool {
+	return eventType == "script.run.failed" || eventType == "script.run.timed_out"
 }
 
 type RoutePolicy struct {
@@ -440,6 +447,9 @@ func enqueueRouteCandidatesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 	var explicitCaseRoute, explicitCoordinator bool
 	cooldowns := map[string]bool{}
 	for _, c := range candidates {
+		if in.triggersSelf(c.targetKind, c.targetID) || in.scriptLifecycle() && !slices.Contains(c.eventTypes, e.EventType) {
+			continue
+		}
 		// New fault signals require explicit opt-in. Existing wildcard routes,
 		// especially external channels, must not acquire another message stream.
 		if in.runtimeFault && (c.deliveryClass != "notification" || c.targetKind != "resident_agent" || !slices.Contains(c.eventTypes, e.EventType)) {
@@ -486,7 +496,7 @@ func enqueueRouteCandidatesTx(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, 
 			}
 		}
 		targetKey := c.targetRowID
-		if in.runtimeFault {
+		if in.runtimeFault || in.scriptLifecycle() && c.targetKind == "resident_agent" {
 			// Only one wake per resident, even across overlapping subscriptions.
 			targetKey = c.targetID
 		}
