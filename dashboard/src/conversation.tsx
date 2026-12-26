@@ -49,7 +49,7 @@ import { diagnosticCopyText, eventDiagnostic, presentDiagnostic } from './diagno
 import type { Diagnostic } from './diagnostics'
 import { Composer, type ComposerAttachmentDraft } from './composer'
 import { HarnessIcon } from './harness-icon'
-import { harnessLabel } from './harness-label'
+import { autoApproveHint, harnessLabel } from './harness-label'
 import { DeviceIcon } from './device-icon'
 import { MachineIcon } from './machine-icon'
 import { SessionActivity } from './session-activity'
@@ -4350,13 +4350,7 @@ export function HandoffSessionModal({
               <span>{isManagedTarget ? '托管仓库 · 自动 Worktree' : '在独立 Git Worktree 中运行'}</span>
             </button>
             {canSkipPermissions ? (
-              <Tooltip
-                content={
-                  autoApprove
-                    ? '已开启跳过审批：自动批准文件修改与命令执行'
-                    : '跳过审批：自动批准该会话的文件修改与命令执行'
-                }
-              >
+              <Tooltip content={autoApproveHint(autoApprove, targetHarness?.protocol)}>
                 <button
                   type="button"
                   role="switch"

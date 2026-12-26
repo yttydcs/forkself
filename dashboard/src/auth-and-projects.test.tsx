@@ -1893,6 +1893,9 @@ describe('Repository-first project configuration and zero-location creation', ()
 
     fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
     const switchInput = screen.getByRole('switch', { name: '默认跳过审批' }) as HTMLInputElement
+    const approvalHint = document.getElementById(switchInput.getAttribute('aria-describedby') ?? '')?.textContent
+    expect(approvalHint).toContain('继承此设置的子会话')
+    expect(approvalHint).toContain('任意桌面应用')
     expect(switchInput.checked).toBe(false)
     fireEvent.click(switchInput)
     expect(switchInput.checked).toBe(true)

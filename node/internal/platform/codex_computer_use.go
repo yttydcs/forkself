@@ -5,6 +5,8 @@ import (
 	"unicode"
 )
 
+const codexAppAllowOnce = "mcp-allow-once"
+
 func (c *Codex) liveTurnLocked(turn string) bool {
 	return turn != "" && turn == c.turnID && c.turnDone != nil && !c.questionsClosed &&
 		c.wire != nil && !c.closed && c.failure == nil
@@ -51,15 +53,15 @@ func (c *Codex) computerUseApproval(id any, params map[string]any) bool {
 		return true
 	}
 
-	// Keep these choices outside codexAutoApproveResponse, even if the user
-	// toggles auto-approval while the card is open. Never echo persistence metadata.
+	// Even when auto-approval is enabled, grant only this operation. Omitting
+	// persistence metadata lets the next request observe a disabled switch.
 	options := []any{
-		map[string]any{"id": "mcp-allow-once", "name": "允许这一次", "kind": "allow_once"},
+		map[string]any{"id": codexAppAllowOnce, "name": "允许这一次", "kind": "allow_once"},
 		map[string]any{"id": "mcp-decline", "name": "拒绝", "kind": "reject_once"},
 	}
 	p := codexPermission{id: id, turnID: turn, responses: map[string]any{
-		"mcp-allow-once": map[string]any{"action": "accept", "content": map[string]any{}},
-		"mcp-decline":    map[string]any{"action": "decline", "content": nil},
+		codexAppAllowOnce: map[string]any{"action": "accept", "content": map[string]any{}},
+		"mcp-decline":     map[string]any{"action": "decline", "content": nil},
 	}}
 	details := map[string]any{"serverName": "cua_repl", "app": app, "applicationName": name, "scope": "once"}
 	c.publishPermission("codex-cua-"+randomID(), "允许 Computer Use 本次操作「"+name+"」？", options, details, p)

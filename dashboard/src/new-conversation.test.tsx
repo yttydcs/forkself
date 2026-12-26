@@ -858,6 +858,7 @@ describe('NewConversationPage', () => {
 
     const toggle = screen.getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
     expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle.getAttribute('data-tooltip')).toContain('任意桌面应用')
 
     fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
     await waitFor(() => expect(onStart).toHaveBeenCalledWith(

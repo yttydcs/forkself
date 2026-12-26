@@ -566,6 +566,10 @@ func (c *Codex) Interrupt(ctx context.Context) error {
 	return err
 }
 
+func (c *Codex) permissionLiveLocked(p codexPermission) bool {
+	return p.turnID == "" || c.liveTurnLocked(p.turnID)
+}
+
 func (c *Codex) Permission(ctx context.Context, requestID, optionID string) error {
 	c.mu.Lock()
 	if published := c.permissions[requestID].published; published != nil {
@@ -579,7 +583,7 @@ func (c *Codex) Permission(ctx context.Context, requestID, optionID string) erro
 	}
 	permission, ok := c.permissions[requestID]
 	w := c.wire
-	if !ok || permission.turnID != "" && !c.liveTurnLocked(permission.turnID) {
+	if !ok || !c.permissionLiveLocked(permission) {
 		c.mu.Unlock()
 		return errors.New("Codex permission request is no longer pending")
 	}
@@ -592,7 +596,7 @@ func (c *Codex) Permission(ctx context.Context, requestID, optionID string) erro
 	c.mu.Unlock()
 	if err := w.Reply(permission.id, response, nil); err != nil {
 		c.mu.Lock()
-		if !c.closed && c.turnDone != nil && (permission.turnID == "" || c.liveTurnLocked(permission.turnID)) {
+		if !c.closed && c.turnDone != nil && c.permissionLiveLocked(permission) {
 			c.permissions[requestID] = permission
 		}
 		c.mu.Unlock()
@@ -897,18 +901,10 @@ func (c *Codex) approval(id any, params map[string]any, scoped bool) {
 			options = append(options, map[string]any{"id": decision, "name": name, "kind": kind})
 		}
 	}
-	c.mu.Lock()
-	if response, ok := codexAutoApproveResponse(responses); c.autoApprove && ok {
+	if len(options) == 0 {
+		c.mu.Lock()
 		w := c.wire
 		c.mu.Unlock()
-		_ = w.Reply(id, response, nil)
-		return
-	}
-	c.requestSequence++
-	key := fmt.Sprintf("codex-approval-%d", c.requestSequence)
-	w := c.wire
-	c.mu.Unlock()
-	if len(options) == 0 {
 		if w != nil {
 			_ = w.Reply(id, nil, map[string]any{"code": -32601, "message": "No supported approval decisions were offered"})
 		}
@@ -922,18 +918,30 @@ func (c *Codex) approval(id any, params map[string]any, scoped bool) {
 	if title == "" {
 		title = "Codex requests permission"
 	}
-	c.publishPermission(key, title, options, params, codexPermission{id: id, responses: responses})
+	c.publishPermission("", title, options, params, codexPermission{id: id, responses: responses})
 }
 
 func (c *Codex) publishPermission(key, title string, options []any, details map[string]any, p codexPermission) {
-	published := make(chan struct{})
-	p.published = published
 	c.mu.Lock()
-	if p.turnID != "" && !c.liveTurnLocked(p.turnID) {
+	if !c.permissionLiveLocked(p) {
 		c.mu.Unlock()
 		return
 	}
 	w := c.wire
+	response, allowed := codexAutoApproveResponse(p.responses)
+	if c.autoApprove && allowed {
+		c.mu.Unlock()
+		if err := w.Reply(p.id, response, nil); err != nil {
+			_ = c.publish("error", err.Error(), nil)
+		}
+		return
+	}
+	if key == "" {
+		c.requestSequence++
+		key = fmt.Sprintf("codex-approval-%d", c.requestSequence)
+	}
+	published := make(chan struct{})
+	p.published = published
 	c.permissions[key] = p
 	c.mu.Unlock()
 	_ = c.publish("permission_request", "", map[string]any{"requestId": key, "title": title, "options": options, "details": details})
@@ -945,7 +953,11 @@ func (c *Codex) publishPermission(key, title string, options []any, details map[
 		return
 	}
 	p.published = nil
-	response, allowed := codexAutoApproveResponse(p.responses)
+	if !c.permissionLiveLocked(p) {
+		delete(c.permissions, key)
+		c.mu.Unlock()
+		return
+	}
 	if !c.autoApprove || !allowed {
 		c.permissions[key] = p
 		c.mu.Unlock()
@@ -955,7 +967,9 @@ func (c *Codex) publishPermission(key, title string, options []any, details map[
 	c.mu.Unlock()
 	if err := w.Reply(p.id, response, nil); err != nil {
 		c.mu.Lock()
-		c.permissions[key] = p
+		if c.permissionLiveLocked(p) {
+			c.permissions[key] = p
+		}
 		c.mu.Unlock()
 		_ = c.publish("error", err.Error(), nil)
 		return
@@ -970,7 +984,7 @@ func (c *Codex) publishPermission(key, title string, options []any, details map[
 }
 
 func codexAutoApproveResponse(responses map[string]any) (any, bool) {
-	for _, option := range []string{"acceptForSession", "acceptWithAmendment", "accept", "grant-session", "grant-turn"} {
+	for _, option := range []string{"acceptForSession", "acceptWithAmendment", "accept", "grant-session", "grant-turn", codexAppAllowOnce} {
 		if response, ok := responses[option]; ok {
 			return response, true
 		}
@@ -988,6 +1002,10 @@ func (c *Codex) SetAutoApprove(ctx context.Context, enabled bool) (resolved int,
 	if enabled {
 		c.hadAutoApprove = true
 		for key, p := range c.permissions {
+			if !c.permissionLiveLocked(p) {
+				delete(c.permissions, key)
+				continue
+			}
 			_, allowed := codexAutoApproveResponse(p.responses)
 			if allowed && p.published == nil {
 				toReply = append(toReply, pendingReply{key, p})
@@ -1003,7 +1021,9 @@ func (c *Codex) SetAutoApprove(ctx context.Context, enabled bool) (resolved int,
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		for _, item := range toReply {
-			c.permissions[item.key] = item.permission
+			if c.permissionLiveLocked(item.permission) {
+				c.permissions[item.key] = item.permission
+			}
 		}
 		remaining = len(c.permissions)
 	}()
@@ -1011,6 +1031,15 @@ func (c *Codex) SetAutoApprove(ctx context.Context, enabled bool) (resolved int,
 		item := toReply[0]
 		if err = ctx.Err(); err != nil {
 			return
+		}
+		if item.permission.turnID != "" {
+			c.mu.Lock()
+			live := c.permissionLiveLocked(item.permission)
+			c.mu.Unlock()
+			if !live {
+				toReply = toReply[1:]
+				continue
+			}
 		}
 		response, _ := codexAutoApproveResponse(item.permission.responses)
 		if err = wire.Reply(item.permission.id, response, nil); err != nil {

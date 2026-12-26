@@ -14,6 +14,7 @@ import { formatReviewMessage, type ComposerReview } from './review-citation'
 import type { ModelPickerNativeOption } from './model-picker'
 import { ContextUsageIndicator } from './context-usage-indicator'
 import { HarnessIcon } from './harness-icon'
+import { autoApproveHint } from './harness-label'
 import { MachineIcon } from './machine-icon'
 import { DeviceIcon } from './device-icon'
 import { Button, Tooltip, useFloatingPosition } from './ui'
@@ -1247,6 +1248,7 @@ export function Composer({
                       canSkipPermissions && onAutoApproveChange
                         ? {
                             enabled: Boolean(autoApprove),
+                            protocol,
                             disabled,
                             onChange: onAutoApproveChange,
                           }
@@ -1276,13 +1278,7 @@ export function Composer({
                   </Button>
                 ) : null}
                 {!showModelPicker && nativeOptions.length === 0 && canSkipPermissions && onAutoApproveChange ? (
-                  <Tooltip
-                    content={
-                      autoApprove
-                        ? '已开启平台自动审批：ForkSelf 平台将自动允许（allow）当前及后续权限请求，独立于原生模式'
-                        : '平台自动审批：由 ForkSelf 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换'
-                    }
-                  >
+                  <Tooltip content={autoApproveHint(Boolean(autoApprove), protocol)}>
                     <button
                       type="button"
                       role="switch"

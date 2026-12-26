@@ -2127,6 +2127,7 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     const dialog = screen.getByRole('dialog', { name: '交接到新会话' })
     const handoffToggle = within(dialog).getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
     expect(handoffToggle.getAttribute('aria-checked')).toBe('true')
+    expect(handoffToggle.getAttribute('data-tooltip')).toContain('任意桌面应用')
     fireEvent.click(within(dialog).getByRole('button', { name: '交接并开始' }))
     await waitFor(() => expect(onHandoffSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ handoffFromSessionId: session.id, autoApprove: true, cwd: session.cwd }),

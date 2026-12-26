@@ -21,7 +21,7 @@ import { FormField, SwitchControl } from './form-controls'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { HarnessIcon } from './harness-icon'
-import { harnessLabel } from './harness-label'
+import { codexDesktopApprovalHint, harnessLabel } from './harness-label'
 import { MachineIcon } from './machine-icon'
 import { isCapacityBlockingSession, terminalStatuses } from './session-state'
 import { EnsureToastProvider, useToast } from './toast'
@@ -649,6 +649,7 @@ function ProjectViewInner({
   const newLibNameId = useId()
   const newLibDescId = useId()
   const defaultModelInputId = useId()
+  const defaultAutoApproveHintId = useId()
   const inviteEmailId = useId()
   const inviteCustomUsesId = useId()
   const inviteOutputId = useId()
@@ -2889,9 +2890,15 @@ function ProjectViewInner({
                         {defaultWorktree ? '默认独立 Worktree' : '默认主目录直改'}
                       </SwitchControl>
                     </FormField>
-                    <FormField className="field-block" label="默认跳过审批">
+                    <FormField
+                      className="field-block"
+                      label="默认跳过审批"
+                      hint={`开启后，平台会自动批准新会话及继承此设置的子会话发出的工具请求。${codexDesktopApprovalHint}`}
+                      hintId={defaultAutoApproveHintId}
+                    >
                       <SwitchControl
                         aria-label="默认跳过审批"
+                        aria-describedby={defaultAutoApproveHintId}
                         checked={defaultAutoApprove}
                         disabled={defaultsBusy}
                         onChange={(event) => {

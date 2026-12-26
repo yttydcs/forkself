@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Brain, Check, ChevronDown, Compass, Cpu, Gauge, Search, Shield, ShieldOff, SlidersHorizontal, Star } from 'lucide-react'
-import type { Model, NativeConfigOption } from './types'
+import type { Harness, Model, NativeConfigOption } from './types'
+import { autoApproveHint, codexDesktopApprovalHint } from './harness-label'
 import { Button, Tooltip, useFloatingPosition } from './ui'
 import { useModelPreferences } from './model-preferences'
 import './model-picker.css'
@@ -15,6 +16,7 @@ export type ModelPickerNativeOption = {
 
 export type ModelPickerAutoApproveControl = {
   enabled: boolean
+  protocol?: Harness['protocol']
   disabled?: boolean
   onChange: (next: boolean) => void
 }
@@ -280,6 +282,7 @@ export function ModelPicker({
   }
   if (autoApproveEnabled) {
     tooltipParts.push('跳过审批：已开启')
+    if (autoApproveControl?.protocol === 'codex-app-server') tooltipParts.push(codexDesktopApprovalHint)
   }
   const tooltipContent = tooltipParts.join(' · ') || '模型与推理设置'
   const triggerIcon = showModelList
@@ -392,14 +395,10 @@ export function ModelPicker({
       {harnessKey && preference.available ? <Tooltip content={isPinned ? '取消置顶' : '置顶'}><button type="button" className="model-pin-button" data-pin-model={model.id} aria-label={`${isPinned ? '取消置顶' : '置顶'}模型 ${model.name}`} aria-pressed={isPinned} disabled={!preference.ready || preference.busy} onClick={event => { event.stopPropagation(); pendingPinFocus.current = model.id; void preference.toggle(harnessKey, model.id) }}><Star size={15} fill={isPinned ? 'currentColor' : 'none'} aria-hidden="true" /></button></Tooltip> : null}
     </div>
   }
-  function renderAutoApproveSwitch(nextToMode: boolean) {
+  function renderAutoApproveSwitch() {
     if (!autoApproveControl) return null
-    const scopeHint = nextToMode ? '独立于左侧 Harness 原生模式' : '独立于原生模式'
-    const tooltipText = autoApproveControl.enabled
-      ? `平台自动审批（已开启）：ForkSelf 平台将自动允许（allow）当前及后续权限请求，${scopeHint}`
-      : `平台自动审批（未开启）：由 ForkSelf 平台自动回复允许（allow）工具与权限请求，${scopeHint}，随时可切换`
     return (
-      <Tooltip content={tooltipText}>
+      <Tooltip content={autoApproveHint(autoApproveControl.enabled, autoApproveControl.protocol)}>
         <button
           type="button"
           role="switch"
@@ -426,7 +425,7 @@ export function ModelPicker({
             <span className="model-picker-option-label">平台</span>
           </span>
         </div>
-        {renderAutoApproveSwitch(nextToMode)}
+        {renderAutoApproveSwitch()}
       </div>
     )
   }

@@ -1,5 +1,13 @@
 import type { Harness } from './types'
 
+export const codexDesktopApprovalHint = 'Codex 可通过 Computer Use 操作任意桌面应用，无需逐次确认。'
+
+export function autoApproveHint(enabled: boolean, protocol?: Harness['protocol']): string {
+  const state = enabled ? '跳过审批已开启。' : '开启后，'
+  const desktop = protocol === 'codex-app-server' ? codexDesktopApprovalHint : ''
+  return `${state}ForkSelf 会自动批准当前和后续的工具请求，包括执行命令和修改文件。此设置独立于原生模式。${desktop}`
+}
+
 const cliNames = new Map([
   ['codex-app-server:Codex', 'Codex CLI'],
   ['pi-rpc:Pi', 'Pi CLI'],

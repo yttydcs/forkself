@@ -311,7 +311,7 @@ describe('searchable model selection and account pins', () => {
           { option: thoughtOption, value: 'medium', onChange: onThoughtChange },
           { option: modeOption, value: 'code', onChange: onModeChange },
         ]}
-        autoApproveControl={{ enabled: true, onChange: onAutoApproveChange }}
+        autoApproveControl={{ enabled: true, protocol: 'codex-app-server', onChange: onAutoApproveChange }}
       />,
     )
 
@@ -324,6 +324,7 @@ describe('searchable model selection and account pins', () => {
     expect(triggerBadge.querySelector('svg')).toBeTruthy()
     fireEvent.mouseEnter(trigger)
     expect((await screen.findByRole('tooltip')).textContent).toContain('跳过审批：已开启')
+    expect(screen.getByRole('tooltip').textContent).toContain('任意桌面应用')
     fireEvent.mouseLeave(trigger)
 
     fireEvent.click(trigger)
@@ -346,7 +347,8 @@ describe('searchable model selection and account pins', () => {
 
     // Hovering enabled auto-approve icon button shows platform auto-approve tooltip
     fireEvent.mouseEnter(modeSwitch)
-    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（已开启）：ForkSelf 平台将自动允许（allow）当前及后续权限请求，独立于左侧 Harness 原生模式')
+    expect((await screen.findByRole('tooltip')).textContent).toContain('独立于原生模式')
+    expect(screen.getByRole('tooltip').textContent).toContain('Computer Use 操作任意桌面应用，无需逐次确认')
     fireEvent.mouseLeave(modeSwitch)
 
     // Model choices, thinking slider, and mode segments are disabled when optionsDisabled is true
@@ -366,7 +368,7 @@ describe('searchable model selection and account pins', () => {
         value="native-model-0"
         onChange={onModelChange}
         nativeOptions={[{ option: thoughtOption, value: 'medium', onChange: onThoughtChange }]}
-        autoApproveControl={{ enabled: false, onChange: onAutoApproveChange }}
+        autoApproveControl={{ enabled: false, protocol: 'acp', onChange: onAutoApproveChange }}
       />,
     )
     expect(dialog.querySelector('.model-picker-mode-split')).toBeNull()
@@ -379,7 +381,8 @@ describe('searchable model selection and account pins', () => {
     expect(standaloneSwitch.textContent).toBe('')
     expect(standaloneSwitch.querySelector('.model-picker-switch-track')).toBeNull()
     fireEvent.mouseEnter(standaloneSwitch)
-    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（未开启）：由 ForkSelf 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换')
+    expect((await screen.findByRole('tooltip')).textContent).toContain('独立于原生模式')
+    expect(screen.getByRole('tooltip').textContent).not.toContain('Computer Use')
     fireEvent.mouseLeave(standaloneSwitch)
 
     // When optionsDisabled is true and no autoApproveControl is passed, trigger itself is disabled
