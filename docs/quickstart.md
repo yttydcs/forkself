@@ -69,7 +69,11 @@ Before starting a conversation, install and sign in to a supported agent such as
 
 ## Official skills
 
-The Controller includes `$case-drive`, `$kb-curator`, `$team-management`, `$continuous-work` and `$large-scale`. Each account can turn individual workflows off across projects. Start Case management explicitly. Project skills load on demand. Only personal skills can be installed into a native client, including all bundled files. Turning off native sync leaves existing files in place.
+The Controller includes `$case-drive`, `$kb-curator`, `$team-management`, `$continuous-work`, `$large-scale` and `$runtime-guardian`. Each account can turn individual workflows off across projects. Start Case management explicitly. Project skills load on demand. Only personal skills can be installed into a native client, including all bundled files. Turning off native sync leaves existing files in place.
+
+With the bundled catalog, the Controller checks installed official skills on startup. It updates unmodified copies that have automatic updates enabled. Disabled skills stay disabled. You can turn off automatic updates for individual skills in the cloud skill library.
+
+Personal skills keep their ownership even when they share an official slug. If the slug, name, description and full package match the current official version, you can choose to follow official updates in the skill details. This keeps the same ID and makes the skill a protected built-in that you can disable. Editing the copy pauses automatic updates.
 
 Leave the source unset for offline use. Set `FORKSELF_OFFICIAL_SKILLS_REPO=off` to stop automatic provisioning. To check GitHub for updates, add this setting to `.env` and rerun the startup command.
 

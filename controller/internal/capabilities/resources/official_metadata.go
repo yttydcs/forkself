@@ -5,18 +5,24 @@ import (
 )
 
 type OfficialSkillMeta struct {
-	Key           string     `json:"key"`
-	Repo          string     `json:"repo"`
-	Branch        string     `json:"branch"`
-	Path          string     `json:"path"`
-	Protected     bool       `json:"protected"`
-	AutoUpdate    bool       `json:"autoUpdate"`
-	SyncToNode    bool       `json:"syncToNode"`
-	SyncedHash    string     `json:"syncedHash,omitempty"`
-	AvailableHash string     `json:"availableHash,omitempty"`
-	LastCheckedAt *time.Time `json:"lastCheckedAt,omitempty"`
-	LastSyncedAt  *time.Time `json:"lastSyncedAt,omitempty"`
-	LastError     string     `json:"lastError,omitempty"`
+	Key            string     `json:"key"`
+	Repo           string     `json:"repo"`
+	ExternalSource bool       `json:"externalSource,omitempty"`
+	Branch         string     `json:"branch"`
+	Path           string     `json:"path"`
+	Protected      bool       `json:"protected"`
+	AutoUpdate     bool       `json:"autoUpdate"`
+	SyncToNode     bool       `json:"syncToNode"`
+	SyncedHash     string     `json:"syncedHash,omitempty"`
+	AvailableHash  string     `json:"availableHash,omitempty"`
+	LastCheckedAt  *time.Time `json:"lastCheckedAt,omitempty"`
+	LastSyncedAt   *time.Time `json:"lastSyncedAt,omitempty"`
+	LastError      string     `json:"lastError,omitempty"`
+}
+
+func (m *OfficialSkillMeta) IsExternalSource() bool {
+	// Older Controllers only recorded the repository URL.
+	return m.ExternalSource || m.Repo != ""
 }
 
 func CloneOfficialSkillMeta(src *OfficialSkillMeta) *OfficialSkillMeta {
@@ -45,6 +51,7 @@ func OfficialSkillDTO(record Record) map[string]any {
 	out := map[string]any{
 		"key":             meta.Key,
 		"repo":            meta.Repo,
+		"externalSource":  meta.IsExternalSource(),
 		"branch":          meta.Branch,
 		"path":            meta.Path,
 		"protected":       meta.Protected,

@@ -485,7 +485,7 @@ func (s *Handler) mutatePersonalResource(next *resources.State, r *http.Request,
 			}
 		}
 		content = []byte(input.Content)
-		if record.OfficialSkill != nil && record.OfficialSkill.SyncedHash != "" && digest(content) != record.OfficialSkill.SyncedHash {
+		if record.OfficialSkill != nil && (digest(content) != record.OfficialSkill.SyncedHash || next.Records[id].Name != record.Name) {
 			meta := resources.CloneOfficialSkillMeta(record.OfficialSkill)
 			meta.AutoUpdate = false
 			record.OfficialSkill = meta

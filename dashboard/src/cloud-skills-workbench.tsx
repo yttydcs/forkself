@@ -4,7 +4,7 @@ import { ArrowLeft, Braces, Copy, Download, FileArchive, FileText, FolderOpen, M
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import { matchesCloudSkill, normalizeCloudSkillSlug, parseSkillFrontmatterClient, syncSkillFrontmatterClient, validCloudSkillSlug } from './cloud-skill-contract'
-import type { CloudSkillDetail, CloudSkillFileEntry, CloudSkillLimits, CloudSkillSummary, CloudSkillWriteInput, ParsedCloudSkillZip } from './cloud-skill-contract'
+import type { CloudSkillDetail, CloudSkillFileEntry, CloudSkillLimits, CloudSkillSummary, CloudSkillWriteInput, OfficialSkillUpdate, ParsedCloudSkillZip } from './cloud-skill-contract'
 import { makeFolderDraft, normalizeSkillFilePath, readSkillFiles, skillEntryPath, skillTextFile, validateSkillPackage, verifySkillEntry } from './cloud-skill-files'
 import { canCreateProjectSession, encodeFileToBase64, formatAttachmentSize } from './composer-helpers'
 import { ConfigurationContentEditor } from './configuration-content-editor'
@@ -46,6 +46,15 @@ type DetailState = { id: string; skill?: CloudSkillDetail; error?: string }
 const noProjects: readonly Project[] = []
 const directoryInput = { webkitdirectory: '' }
 const shortDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
+
+function canFollowOfficial(skill: CloudSkillDetail) {
+  return skill.canFollowOfficial === true && skill.canEdit && skill.scope === 'personal' &&
+    !skill.projectId && !skill.official && !skill.storageBinding && !skill.integrationKey
+}
+
+function hasExternalSource(skill: CloudSkillSummary) {
+  return skill.official?.externalSource ?? Boolean(skill.official?.repo)
+}
 
 function toDraft(source?: ParsedCloudSkillZip | CloudSkillDetail): SkillDraft {
   return {
@@ -337,26 +346,30 @@ function CloudSkillWorkbenchContent({
       }
     })
   }
-  async function updateOfficial(input: { autoUpdate?: boolean; syncToNode?: boolean; action?: 'apply' }) {
-    if (!detail?.official) return
+  async function updateOfficial(input: OfficialSkillUpdate) {
+    if (!detail?.canEdit || (input.action && dirty)) return
+    if (input.action === 'follow' ? !canFollowOfficial(detail) : !detail.official) return
     return run(async signal => {
       const updated = await api.updateOfficialSkill(detail.id, { ...input, expectedVersion: detail.version }, signal)
       signal.throwIfAborted()
       setDetailState({ id: updated.id, skill: updated })
       onSaved(updated)
-      if (input.action === 'apply') {
-        toast.success(updated.official?.repo ? '已同步到官方最新版本。' : '已恢复内置版本。')
+      if (input.action === 'follow') {
+        toast.success('已跟随官方版本。')
+      } else if (input.action === 'apply') {
+        toast.success(hasExternalSource(updated) ? '已同步到官方最新版本。' : '已恢复内置版本。')
       } else if (input.syncToNode !== undefined) {
         toast.success(input.syncToNode ? '已在 ForkSelf 中启用。' : '已在 ForkSelf 中停用，设备上的原生安装仍保留。')
       } else if (input.autoUpdate !== undefined) {
-        toast.success(input.autoUpdate ? '已开启上游自动更新。' : '已停止上游自动更新。')
+        const mode = hasExternalSource(updated) ? '自动更新' : '随平台更新'
+        toast.success(input.autoUpdate ? `已开启${mode}。` : `已关闭${mode}。`)
       }
       return updated
     })
   }
 
   const hasOfficialSkills = skills.some(skill => Boolean(skill.official))
-  const hasUpstream = skills.some(skill => Boolean(skill.official?.repo))
+  const hasUpstream = skills.some(hasExternalSource)
 
   return <main className="module-main configuration-workspace-main cloud-skill-main" aria-label={heading} aria-busy={busy}>
     <header className="module-toolbar cloud-skill-toolbar">
@@ -442,7 +455,7 @@ type EditorProps = {
   error: string | null
   onDirtyChange: (dirty: boolean) => void
   onSave: (draft: SkillDraft) => Promise<CloudSkillDetail | undefined>
-  onUpdateOfficial?: (input: { autoUpdate?: boolean; syncToNode?: boolean; action?: 'apply' }) => Promise<CloudSkillDetail | undefined>
+  onUpdateOfficial?: (input: OfficialSkillUpdate) => Promise<CloudSkillDetail | undefined>
   onCopy: (slug: string) => void
   onError: (error: string | null) => void
   run: RunAction
@@ -456,12 +469,14 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
   const [activePath, setActivePath] = useState(skillEntryPath)
   const [pathDialog, setPathDialog] = useState<'new' | 'rename' | null>(null)
   const [replacement, setReplacement] = useState<File | null>(null)
-  const [confirmApplyOfficial, setConfirmApplyOfficial] = useState(false)
+  const [officialAction, setOfficialAction] = useState<OfficialSkillUpdate['action']>()
   const uploadFiles = useRef<HTMLInputElement>(null)
   const uploadFolder = useRef<HTMLInputElement>(null)
   const uploadZip = useRef<HTMLInputElement>(null)
   const readOnly = detail?.canEdit === false
   const disabled = busy || readOnly
+  const external = detail && hasExternalSource(detail)
+  const applyLabel = external ? '更新到最新' : '使用内置版本'
   const editableProjects = projects.filter(project => canCreateProjectSession(project.myRole))
   const personalAllowed = !detail || !api.currentUser || detail.ownerId === api.currentUser.id || detail.scope === 'personal'
   const scopeOptions = [
@@ -538,15 +553,15 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
     })
   }
 
-  async function applyOfficialLatest() {
-    if (!onUpdateOfficial) return
-    const updated = await onUpdateOfficial({ action: 'apply' })
+  async function applyOfficial(action: 'apply' | 'follow') {
+    if (!onUpdateOfficial || disabled || dirty || draft !== baseline) return
+    const updated = await onUpdateOfficial({ action })
     if (!updated) return
     const next = toDraft(updated)
     setBaseline(next)
     setDraft(next)
     setActivePath(skillEntryPath)
-    setConfirmApplyOfficial(false)
+    setOfficialAction(undefined)
     onDirtyChange(false)
   }
 
@@ -561,25 +576,31 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
       <div className="cloud-skill-actions">
         <SwitchControl
           checked={detail.official.syncToNode}
-          disabled={busy || !onUpdateOfficial}
+          disabled={disabled || !onUpdateOfficial}
           onChange={event => void onUpdateOfficial?.({ syncToNode: event.target.checked })}
         >在 ForkSelf 中启用</SwitchControl>
-        {detail.official.repo ? <SwitchControl
+        <SwitchControl
           checked={detail.official.autoUpdate}
-          disabled={busy || !onUpdateOfficial}
+          disabled={disabled || !onUpdateOfficial || detail.official.locallyModified}
           onChange={event => void onUpdateOfficial?.({ autoUpdate: event.target.checked })}
-        >自动检查更新</SwitchControl> : null}
+        >{external ? '自动更新' : '随平台更新'}</SwitchControl>
         {detail.official.updateAvailable || detail.official.locallyModified ? <Button
           size="sm"
           variant={detail.official.updateAvailable ? 'primary' : 'quiet'}
-          disabled={busy || !onUpdateOfficial}
-          onClick={() => detail.official?.locallyModified || dirty ? setConfirmApplyOfficial(true) : void applyOfficialLatest()}
-        ><RefreshCw size={13} aria-hidden="true" />{detail.official.repo ? '更新到最新' : '使用内置版本'}</Button> : null}
+          disabled={disabled || dirty || !onUpdateOfficial}
+          onClick={() => detail.official?.locallyModified ? setOfficialAction('apply') : void applyOfficial('apply')}
+        ><RefreshCw size={13} aria-hidden="true" />{applyLabel}</Button> : null}
       </div>
     </section> : null}
     <section className="cloud-skill-group" aria-label="基本设置">
       <div className="cloud-skill-section-head">
         <h2>基本设置</h2>
+        {detail && canFollowOfficial(detail) ? <Button
+          size="sm"
+          variant="quiet"
+          disabled={disabled || dirty || !onUpdateOfficial}
+          onClick={() => setOfficialAction('follow')}
+        ><RefreshCw size={13} aria-hidden="true" />跟随官方版本</Button> : null}
       </div>
       <div className="cloud-skill-panel">
         <div className="cloud-skill-fields">
@@ -695,7 +716,19 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
     </footer>
     {pathDialog ? <SkillPathDialog path={pathDialog === 'rename' ? activePath : undefined} close={() => setPathDialog(null)} onSubmit={changePath} /> : null}
     {replacement ? <ConfirmDialog title="覆盖 Skill 包文件？" description="压缩包将替换草稿中的所有包内文件。保存 Skill 后变更才会生效。" variant="primary" confirmLabel="覆盖文件" busy={busy} error={error} onCancel={() => { onError(null); setReplacement(null) }} onConfirm={() => replacePackage(replacement)} /> : null}
-    {confirmApplyOfficial ? <ConfirmDialog title="使用官方版本？" description="这会替换你当前的自定义修改。" variant="primary" confirmLabel={detail?.official?.repo ? '更新到最新' : '使用内置版本'} busy={busy} error={error} onCancel={() => { onError(null); setConfirmApplyOfficial(false) }} onConfirm={applyOfficialLatest} /> : null}
+    {officialAction ? <ConfirmDialog
+      title={officialAction === 'follow' ? '跟随官方版本？' : '使用官方版本？'}
+      description={officialAction === 'follow'
+        ? '保留当前 Skill 的 ID 和文件，今后自动接收官方更新。转为受保护的官方 Skill 后，可随时停用，不能删除。'
+        : '这会替换你当前的自定义修改。'}
+      variant="primary"
+      confirmLabel={officialAction === 'follow' ? '确认跟随' : applyLabel}
+      busy={busy}
+      disabled={dirty || readOnly}
+      error={error}
+      onCancel={() => { onError(null); setOfficialAction(undefined) }}
+      onConfirm={() => applyOfficial(officialAction)}
+    /> : null}
   </>
 }
 

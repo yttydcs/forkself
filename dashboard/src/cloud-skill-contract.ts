@@ -18,6 +18,7 @@ export type CloudSkillFileEntry = CloudSkillFileSummary & {
 export type OfficialSkillStatus = {
   key: string
   repo: string
+  externalSource?: boolean
   branch: string
   path: string
   protected: boolean
@@ -37,6 +38,12 @@ export type OfficialSkillsCheckResult = {
   error?: string
 }
 
+export type OfficialSkillUpdate = {
+  autoUpdate?: boolean
+  syncToNode?: boolean
+  action?: 'apply' | 'follow'
+}
+
 export type CloudSkillSummary = {
   id: string
   ownerId: string
@@ -52,6 +59,7 @@ export type CloudSkillSummary = {
   size: number
   skillBundle: boolean
   canEdit: boolean
+  canFollowOfficial?: boolean
   integrationKey?: string
   official?: OfficialSkillStatus
   storageBinding?: { volumeId: string; path: string }
@@ -152,6 +160,7 @@ function parseOfficialSkillStatus(value: unknown): OfficialSkillStatus | undefin
   return {
     key: reqStr(d.key, '官方 Skill 标识'),
     repo: str(d.repo),
+    ...(typeof d.externalSource === 'boolean' ? { externalSource: d.externalSource } : {}),
     branch: str(d.branch),
     path: str(d.path),
     protected: Boolean(d.protected),
@@ -186,6 +195,7 @@ export function parseCloudSkillSummary(value: unknown): CloudSkillSummary {
     size: num(d.size, 0),
     skillBundle: Boolean(d.skillBundle),
     canEdit: d.canEdit !== false,
+    ...(typeof d.canFollowOfficial === 'boolean' ? { canFollowOfficial: d.canFollowOfficial } : {}),
     ...(typeof d.integrationKey === 'string' && d.integrationKey ? { integrationKey: d.integrationKey } : {}),
     ...(official ? { official } : {}),
     ...(binding ? { storageBinding: { volumeId: reqStr(binding.volumeId, '存储卷 ID'), path: reqStr(binding.path, '存储路径') } } : {}),

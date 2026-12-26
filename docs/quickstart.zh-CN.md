@@ -69,7 +69,11 @@ try {
 
 ## 官方技能
 
-默认提供 `$case-drive`、`$kb-curator`、`$team-management`、`$continuous-work` 和 `$large-scale`，可以按账号逐项关闭。项目技能按需加载。[协作与持续维护](collaboration.zh-CN.md)介绍了如何分派、复查、配置长期角色和停止定时任务。
+默认提供 `$case-drive`、`$kb-curator`、`$team-management`、`$continuous-work`、`$large-scale` 和 `$runtime-guardian`，可以按账号逐项关闭。项目技能按需加载。[协作与持续维护](collaboration.zh-CN.md)介绍了如何分派、复查、配置长期角色和停止定时任务。
+
+默认使用随附版本时，Controller 每次启动都会检查已安装的官方技能。开启「随平台更新」且未自定义的技能会自动更新。停用的技能仍保持停用。你可以在「配置 → 云端 Skill 库」单独关闭自动更新。
+
+平台会保留同名个人技能。个人副本的调用指令、名称、描述和完整文件包与当前官方版本一致时，可在详情中点击「跟随官方版本」。确认后保留原 ID，转为可停用的受保护官方技能。后续编辑会暂停自动更新。
 
 留空使用随附版本。设置 `FORKSELF_OFFICIAL_SKILLS_REPO=off` 可停止自动安装。若要定期从 GitHub 检查更新，在 `.env` 中加入以下配置并重新运行启动命令。
 

@@ -74,7 +74,7 @@ import {
   parseOfficialSkillsCheckResponse,
   parseParsedCloudSkillZip,
 } from './cloud-skill-contract'
-import type { CloudSkillDetail, CloudSkillLimits, CloudSkillSummary, CloudSkillWriteInput, OfficialSkillsCheckResult, ParsedCloudSkillZip } from './cloud-skill-contract'
+import type { CloudSkillDetail, CloudSkillLimits, CloudSkillSummary, CloudSkillWriteInput, OfficialSkillsCheckResult, OfficialSkillUpdate, ParsedCloudSkillZip } from './cloud-skill-contract'
 import {
   parseGoogleOAuthAuthorizeResult,
   parseGoogleOAuthExchangeResult,
@@ -2364,11 +2364,13 @@ export class PlatformApi {
   }
   async updateOfficialSkill(
     id: string,
-    input: { autoUpdate?: boolean; syncToNode?: boolean; action?: 'apply'; expectedVersion?: number },
+    input: OfficialSkillUpdate & { expectedVersion?: number },
     signal?: AbortSignal,
   ): Promise<CloudSkillDetail> {
     const result = await this.request(`/cloud-skills/${encodeURIComponent(id)}/official`, input, signal, value => this.cloudSkillContract(() => parseCloudSkillDetailResponse(value)))
-    if (result.id !== id) throw new ApiError('官方 Skill 更新结果与请求不一致。', 0, 'INVALID_RESPONSE')
+    if (result.id !== id || (input.action === 'follow' && (result.scope !== 'personal' || !result.official?.protected))) {
+      throw new ApiError('官方 Skill 更新结果与请求不一致。', 0, 'INVALID_RESPONSE')
+    }
     return result
   }
   async storageDrivers(signal?: AbortSignal) {

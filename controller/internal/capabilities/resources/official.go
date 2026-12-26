@@ -38,6 +38,7 @@ type officialSkillManifestItem struct {
 }
 
 type OfficialSkillSnapshot struct {
+	ExternalSource    bool
 	Key               string
 	Slug              string
 	Name              string

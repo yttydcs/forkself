@@ -25,6 +25,13 @@ const personal: CloudSkillDetail = {
   description: '核对生产发布步骤', fileCount: 1, files: [entryFile], size: 8, hasScripts: false, skillBundle: false, version: 2,
   createdAt: time, updatedAt: time,
 }
+const bundled: CloudSkillDetail = {
+  ...personal,
+  official: {
+    key: 'official-skill:release-audit', repo: '', branch: '', path: '', protected: true,
+    autoUpdate: true, syncToNode: true, locallyModified: false, updateAvailable: false,
+  },
+}
 const shared: CloudSkillDetail = {
   ...personal, id: 'shared-audit', scope: 'project', projectId: 'ops', projectName: '平台运维', canEdit: false,
   name: '节点巡检', slug: 'node-audit', description: '采集节点状态', fileCount: 2, hasScripts: true,
@@ -209,6 +216,116 @@ describe('CloudSkillWorkbench', () => {
     expect(update).toHaveBeenCalledWith(personal.id, expect.objectContaining({ expectedVersion: 2 }), expect.any(AbortSignal))
   })
 
+  it('keeps follow eligibility from both responses and only follows after confirmation with the current version', async () => {
+    const candidate = { ...personal, canFollowOfficial: true }
+    const { props, api, onSaved } = fixture([candidate])
+    const followed = { ...bundled, version: candidate.version + 1 }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ skills: [candidate, { ...shared, canFollowOfficial: 'true' }], limits }))
+      .mockResolvedValueOnce(Response.json({ skill: candidate }))
+      .mockResolvedValueOnce(Response.json({ skill: followed }))
+    vi.stubGlobal('fetch', fetcher)
+    const { skills } = await api.cloudSkills()
+    expect(skills.map(s => s.canFollowOfficial)).toEqual([true, undefined])
+    render(<CloudSkillWorkbench {...props} skills={skills} selectedId={candidate.id} />)
+    const follow = await screen.findByRole('button', { name: '跟随官方版本' })
+    fireEvent.click(follow)
+    const dialog = screen.getByRole('dialog', { name: '跟随官方版本？' })
+    expect(dialog.textContent).toMatch(/ID 和文件.*自动接收官方更新.*受保护.*停用/)
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    fireEvent.click(follow)
+    click('确认跟随')
+    await screen.findByRole('switch', { name: '随平台更新' })
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(fetcher.mock.calls[2][0]).toMatch(/\/cloud-skills\/personal-audit\/official$/)
+    expect(fetcher.mock.calls[2][1].method).toBe('POST')
+    expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({ action: 'follow', expectedVersion: candidate.version })
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: candidate.id, version: followed.version }))
+    expect(screen.queryByRole('button', { name: '跟随官方版本' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '删除' })).toBeNull()
+  })
+
+  it('rejects follow responses that leave the personal copy unprotected', async () => {
+    const { api } = fixture()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ skill: personal })))
+    await expect(api.updateOfficialSkill(personal.id, { action: 'follow', expectedVersion: personal.version }))
+      .rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
+
+  it.each([
+    personal,
+    { ...personal, canFollowOfficial: false },
+    { ...shared, canEdit: true, canFollowOfficial: true },
+    { ...personal, canEdit: false, canFollowOfficial: true },
+    { ...personal, integrationKey: 'integration', canFollowOfficial: true },
+    { ...personal, storageBinding: { volumeId: 'volume', path: 'folder' }, canFollowOfficial: true },
+    { ...bundled, canFollowOfficial: true },
+  ])('never infers follow eligibility from a name or a different scope (#%#)', async skill => {
+    const { props, api } = fixture([{ ...personal, canFollowOfficial: true }])
+    vi.spyOn(api, 'cloudSkill').mockResolvedValue(skill)
+    render(<CloudSkillWorkbench {...props} selectedId={skill.id} />)
+    await screen.findByRole('heading', { name: skill.name })
+    expect(screen.queryByRole('button', { name: '跟随官方版本' })).toBeNull()
+  })
+
+  it('leaves unsaved personal files untouched even if the saved copy could follow', async () => {
+    const { props, api } = fixture([personal])
+    vi.spyOn(api, 'cloudSkill').mockResolvedValue({ ...personal, canFollowOfficial: true })
+    const update = vi.spyOn(api, 'updateOfficialSkill')
+    render(<CloudSkillWorkbench {...props} selectedId={personal.id} />)
+    const follow = await screen.findByRole('button', { name: '跟随官方版本' })
+    change('Skill 文件内容', '我的草稿')
+    expect(follow.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(follow)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(update).not.toHaveBeenCalled()
+    expect((screen.getByLabelText('Skill 文件内容') as HTMLTextAreaElement).value).toBe('我的草稿')
+  })
+
+  it('can stop platform updates without disabling the skill or native sync', async () => {
+    const { props, api } = fixture([bundled])
+    vi.spyOn(api, 'cloudSkill').mockResolvedValue(bundled)
+    const update = vi.spyOn(api, 'updateOfficialSkill').mockResolvedValue({
+      ...bundled, official: { ...bundled.official!, autoUpdate: false },
+    })
+    render(<CloudSkillWorkbench {...props} selectedId={bundled.id} />)
+    const toggle = await screen.findByRole<HTMLInputElement>('switch', { name: '随平台更新' })
+    expect(toggle.checked).toBe(true)
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.checked).toBe(false))
+    expect(update).toHaveBeenCalledWith(bundled.id, { autoUpdate: false, expectedVersion: bundled.version }, expect.any(AbortSignal))
+    expect(screen.getByRole<HTMLInputElement>('switch', { name: '在 ForkSelf 中启用' }).checked).toBe(true)
+  })
+
+  it.each([
+    { externalSource: false, repo: 'https://example.test/skills', mode: '随平台更新', action: '使用内置版本' },
+    { externalSource: true, repo: '', mode: '自动更新', action: '更新到最新' },
+  ])('uses explicit source metadata for $mode even when the repository differs', async ({ externalSource, repo, mode, action }) => {
+    const { props } = fixture([bundled])
+    const skill = { ...bundled, official: { ...bundled.official!, externalSource, repo, updateAvailable: true } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ skill })))
+    render(<CloudSkillWorkbench {...props} selectedId={skill.id} />)
+    expect(await screen.findByRole('switch', { name: mode })).toBeTruthy()
+    expect(screen.getByRole('button', { name: action })).toBeTruthy()
+  })
+
+  it('keeps customized files protected and blocks replacing an unsaved edit', async () => {
+    const custom = { ...bundled, official: { ...bundled.official!, autoUpdate: false, locallyModified: true } }
+    const { props, api } = fixture([custom])
+    vi.spyOn(api, 'cloudSkill').mockResolvedValue(custom)
+    const apply = vi.spyOn(api, 'updateOfficialSkill')
+    render(<CloudSkillWorkbench {...props} selectedId={custom.id} />)
+    const toggle = await screen.findByRole('switch', { name: '随平台更新' })
+    expect(toggle.hasAttribute('disabled')).toBe(true)
+    click('使用内置版本')
+    expect(screen.getByRole('dialog', { name: '使用官方版本？' })).toBeTruthy()
+    click('取消')
+    change('Skill 文件内容', '未保存的修改')
+    expect(screen.getByRole('button', { name: '使用内置版本' }).hasAttribute('disabled')).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+  })
+
   it('protects official skills from deletion and excludes disabled official skills from ForkSelf completion', async () => {
     const officialSkill: CloudSkillDetail = {
       ...personal,
@@ -248,6 +365,7 @@ describe('CloudSkillWorkbench', () => {
 
     rerender(<CloudSkillWorkbench {...props} selectedId={officialSkill.id} />)
     await screen.findByRole('heading', { name: officialSkill.name })
+    expect(screen.getByRole('switch', { name: '自动更新' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '删除' })).toBeNull()
     fireEvent.click(screen.getByRole('switch', { name: '在 ForkSelf 中启用' }))
     await waitFor(() => expect(updateOfficial).toHaveBeenCalledWith(
@@ -292,7 +410,7 @@ describe('cloud skill configuration navigation', () => {
     expect(await screen.findByRole('button', { name: '检查内置版本' })).toBeTruthy()
     fireEvent.click(await screen.findByRole('treeitem', { name: /发布巡检/ }))
     await screen.findByRole('button', { name: '原生安装' })
-    expect(screen.queryByRole('switch', { name: '自动检查更新' })).toBeNull()
+    expect(screen.getByRole('switch', { name: '随平台更新' })).toBeTruthy()
     click('原生安装')
     fireEvent.click(await screen.findByRole('switch', { name: /自动同步此 Skill/ }))
     click('保存同步设置')

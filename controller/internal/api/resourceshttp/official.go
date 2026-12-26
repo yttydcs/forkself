@@ -95,26 +95,37 @@ func (s *Handler) officialSkillsEnabled() bool {
 }
 
 func (s *Handler) StartOfficialChecker() {
-	if !s.officialSkillsEnabled() || s.officialSkills.interval <= 0 || s.officialSkills.rawBase == "" {
+	rt := s.officialSkills
+	if !s.officialSkillsEnabled() || rt.rawBase != "" && rt.interval <= 0 {
 		return
 	}
-	s.officialSkills.wg.Add(1)
+	rt.wg.Add(1)
 	go func() {
-		defer s.officialSkills.wg.Done()
+		defer rt.wg.Done()
+		check := func() {
+			if _, _, err := s.CheckOfficialSkills(rt.ctx, ""); err != nil && rt.ctx.Err() == nil {
+				slog.Error("official skills check failed", "error", err)
+			}
+		}
+		// The embedded catalog can change only when the Controller restarts.
+		if rt.rawBase == "" {
+			check()
+			return
+		}
 		// Non-blocking initial check shortly after boot.
 		select {
 		case <-time.After(15 * time.Second):
-			_, _, _ = s.CheckOfficialSkills(s.officialSkills.ctx, "")
-		case <-s.officialSkills.ctx.Done():
+			check()
+		case <-rt.ctx.Done():
 			return
 		}
-		ticker := time.NewTicker(s.officialSkills.interval)
+		ticker := time.NewTicker(rt.interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				_, _, _ = s.CheckOfficialSkills(s.officialSkills.ctx, "")
-			case <-s.officialSkills.ctx.Done():
+				check()
+			case <-rt.ctx.Done():
 				return
 			}
 		}
@@ -140,8 +151,9 @@ func (rt *officialSkillsRuntime) fetchUpstreamSnapshots(ctx context.Context) ([]
 	// A checkout can ship new built-ins before the remote catalog is updated.
 	// Never let a partial remote catalog hide them from newly created accounts.
 	covered := make(map[string]bool, len(snapshots))
-	for _, snap := range snapshots {
-		covered[snap.Key] = true
+	for i := range snapshots {
+		snapshots[i].ExternalSource = true
+		covered[snapshots[i].Key] = true
 	}
 	for _, snap := range rt.embedded {
 		if !covered[snap.Key] {
@@ -161,6 +173,28 @@ func (rt *officialSkillsRuntime) activeSnapshots() []resources.OfficialSkillSnap
 		return slices.Clone(rt.cached)
 	}
 	return slices.Clone(rt.embedded)
+}
+
+func (rt *officialSkillsRuntime) setSource(meta *resources.OfficialSkillMeta, snap resources.OfficialSkillSnapshot) {
+	// A raw URL override may contain credentials. Record its provenance, not the URL.
+	meta.ExternalSource = snap.ExternalSource
+	meta.Repo, meta.Branch, meta.Path = "", DefaultOfficialSkillsBranch, snap.Path
+	if snap.ExternalSource {
+		meta.Repo, meta.Branch = rt.repo, rt.branch
+	}
+}
+
+func (rt *officialSkillsRuntime) newOfficialMeta(snap resources.OfficialSkillSnapshot, now time.Time) *resources.OfficialSkillMeta {
+	meta := &resources.OfficialSkillMeta{
+		Key:          snap.Key,
+		Protected:    true,
+		AutoUpdate:   true,
+		SyncToNode:   snap.DefaultSyncToNode,
+		SyncedHash:   snap.Hash,
+		LastSyncedAt: &now,
+	}
+	rt.setSource(meta, snap)
+	return meta
 }
 
 // A same-name personal skill belongs to its author, even when a later
@@ -254,33 +288,23 @@ func (s *Handler) EnsureOfficialSkills(userID string) error {
 		}
 		createdBlobs = append(createdBlobs, blobID)
 		rec := resources.Record{
-			ID:          id,
-			OwnerID:     userID,
-			Name:        snap.Name,
-			Kind:        "skill",
-			Category:    "skill",
-			Filename:    "SKILL.md",
-			SkillSlug:   snap.Slug,
-			Description: snap.Description,
-			SkillBundle: snap.SkillBundle,
-			SkillFiles:  slices.Clone(snap.SkillFiles),
-			Size:        int64(len(snap.BlobBytes)),
-			CreatedAt:   now,
-			UpdatedAt:   now,
-			Version:     1,
-			BlobID:      blobID,
-			Hash:        snap.Hash,
-			OfficialSkill: &resources.OfficialSkillMeta{
-				Key:          snap.Key,
-				Repo:         s.officialSkills.repo,
-				Branch:       s.officialSkills.branch,
-				Path:         snap.Path,
-				Protected:    true,
-				AutoUpdate:   true,
-				SyncToNode:   snap.DefaultSyncToNode,
-				SyncedHash:   snap.Hash,
-				LastSyncedAt: &now,
-			},
+			ID:            id,
+			OwnerID:       userID,
+			Name:          snap.Name,
+			Kind:          "skill",
+			Category:      "skill",
+			Filename:      "SKILL.md",
+			SkillSlug:     snap.Slug,
+			Description:   snap.Description,
+			SkillBundle:   snap.SkillBundle,
+			SkillFiles:    slices.Clone(snap.SkillFiles),
+			Size:          int64(len(snap.BlobBytes)),
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Version:       1,
+			BlobID:        blobID,
+			Hash:          snap.Hash,
+			OfficialSkill: s.officialSkills.newOfficialMeta(snap, now),
 		}
 		next.Records[id] = rec
 		changedResources = true
@@ -346,45 +370,50 @@ func (s *Handler) CheckOfficialSkills(ctx context.Context, targetUserID string) 
 	changed := false
 	var newBlobs, retiredBlobs []string
 	affectedOwners := map[string]bool{}
+	abort := func(err error) ([]string, time.Time, error) {
+		s.resources.Unlock()
+		for _, b := range newBlobs {
+			s.resources.RemoveUnreferenced(b)
+		}
+		return nil, checkedAt, err
+	}
 
 	for _, id := range sortedKeys(next.Records) {
 		rec := next.Records[id]
-		if rec.OfficialSkill == nil || (targetUserID != "" && rec.OwnerID != targetUserID) {
+		if rec.OfficialSkill == nil || rec.ProjectID != "" || rec.Kind != "skill" || (targetUserID != "" && rec.OwnerID != targetUserID) {
 			continue
 		}
-		meta := resources.CloneOfficialSkillMeta(rec.OfficialSkill)
+		meta := rec.OfficialSkill // CloneState also clones the official metadata.
+		snap, ok := byKey[meta.Key]
+		// A partial or removed remote catalog must not downgrade a remote copy.
+		// Older records tracked the repository but not raw URL overrides.
+		if ok && !snap.ExternalSource && meta.IsExternalSource() {
+			continue
+		}
+		unmodified := meta.SyncedHash != "" && rec.Hash == meta.SyncedHash
+		if targetUserID == "" && s.officialSkills.rawBase == "" && (!ok || !meta.AutoUpdate || !unmodified || rec.Hash == snap.Hash) {
+			continue
+		}
 		meta.LastCheckedAt = &checkedAt
 		meta.LastError = errText
-		if fetchErr != nil {
-			rec.OfficialSkill = meta
-			next.Records[id] = rec
-			changed = true
-			continue
-		}
-		snap, ok := byKey[meta.Key]
-		if !ok {
-			rec.OfficialSkill = meta
-			next.Records[id] = rec
-			changed = true
+		changed = true
+		if fetchErr != nil || !ok {
 			continue
 		}
 		if rec.Hash == snap.Hash {
-			meta.SyncedHash = snap.Hash
 			meta.AvailableHash = ""
-			meta.LastSyncedAt = &checkedAt
-			rec.OfficialSkill = meta
-			next.Records[id] = rec
-			changed = true
+			if unmodified {
+				meta.LastSyncedAt = &checkedAt
+			}
 			continue
 		}
-		locallyModified := meta.SyncedHash != "" && rec.Hash != meta.SyncedHash
-		if meta.AutoUpdate && !locallyModified {
+		if meta.AutoUpdate && unmodified {
 			blobID, err := newID("blob_")
 			if err != nil {
-				continue
+				return abort(err)
 			}
 			if err := s.resources.WriteBlob(blobID, snap.BlobBytes); err != nil {
-				continue
+				return abort(fmt.Errorf("write official skill %s: %w", snap.Key, err))
 			}
 			newBlobs = append(newBlobs, blobID)
 			retiredBlobs = append(retiredBlobs, rec.BlobID)
@@ -398,31 +427,23 @@ func (s *Handler) CheckOfficialSkills(ctx context.Context, targetUserID string) 
 			rec.BlobID = blobID
 			rec.Version++
 			rec.UpdatedAt = checkedAt
+			s.officialSkills.setSource(meta, snap)
 			meta.SyncedHash = snap.Hash
 			meta.AvailableHash = ""
 			meta.LastSyncedAt = &checkedAt
-			rec.OfficialSkill = meta
 			next.Records[id] = rec
 			updatedIDs = append(updatedIDs, id)
 			if meta.SyncToNode {
 				affectedOwners[rec.OwnerID] = true
 			}
-			changed = true
 		} else {
 			meta.AvailableHash = snap.Hash
-			rec.OfficialSkill = meta
-			next.Records[id] = rec
-			changed = true
 		}
 	}
 
 	if changed {
 		if err := s.resources.Save(next); err != nil {
-			s.resources.Unlock()
-			for _, b := range newBlobs {
-				s.resources.RemoveUnreferenced(b)
-			}
-			return nil, checkedAt, err
+			return abort(err)
 		}
 	}
 	s.resources.Unlock()
@@ -478,6 +499,20 @@ func (s *Handler) CheckOfficialHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
+// Following is an explicit opt-in. The package hash covers every file, including
+// modes. Display metadata lives outside the package and must match separately.
+func (s *Handler) followableOfficial(userID string, rec resources.Record) (resources.OfficialSkillSnapshot, bool) {
+	if s.officialSkillsEnabled() && rec.OwnerID == userID && rec.ProjectID == "" &&
+		rec.Kind == "skill" && rec.StorageBinding == nil && rec.IntegrationKey == "" && rec.OfficialSkill == nil {
+		for _, snap := range s.officialSkills.activeSnapshots() {
+			if snap.Slug == rec.SkillSlug && snap.Hash == rec.Hash && snap.Name == rec.Name && snap.Description == rec.Description {
+				return snap, true
+			}
+		}
+	}
+	return resources.OfficialSkillSnapshot{}, false
+}
+
 func (s *Handler) ManageOfficialHTTP(w http.ResponseWriter, r *http.Request) {
 	userID, err := s.control.PersonalAccount(r)
 	if err != nil {
@@ -505,8 +540,12 @@ func (s *Handler) ManageOfficialHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := strings.TrimSpace(input.Action)
-	if action != "" && action != "apply" {
-		writeError(w, invalid("Unsupported official skill action; use \"apply\" or omit."))
+	if action != "" && action != "apply" && action != "follow" {
+		writeError(w, invalid("Unsupported official skill action; use \"apply\", \"follow\" or omit."))
+		return
+	}
+	if action == "follow" && (input.ExpectedVersion == nil || input.AutoUpdate != nil || input.SyncToNode != nil) {
+		writeError(w, invalid("Following an official skill requires expectedVersion and no policy overrides."))
 		return
 	}
 	if action == "" && input.AutoUpdate == nil && input.SyncToNode == nil {
@@ -538,7 +577,8 @@ func (s *Handler) ManageOfficialHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.resources.Lock()
 	rec, ok := s.resources.Current().Records[id]
-	if !ok || rec.OwnerID != userID || rec.ProjectID != "" || rec.OfficialSkill == nil {
+	if !ok || rec.OwnerID != userID || rec.ProjectID != "" || !resources.IsCloudSkill(rec) ||
+		(rec.OfficialSkill == nil && action != "follow") {
 		s.resources.Unlock()
 		writeError(w, missing())
 		return
@@ -564,6 +604,18 @@ func (s *Handler) ManageOfficialHTTP(w http.ResponseWriter, r *http.Request) {
 	var newBlob, retiredBlob string
 	syncChanged := false
 
+	if action == "follow" {
+		snap, eligible := s.followableOfficial(userID, rec)
+		if !eligible {
+			s.resources.Unlock()
+			writeError(w, conflict("Only an unchanged personal copy of the current official skill can follow updates. Reload and compare the full package."))
+			return
+		}
+		meta = s.officialSkills.newOfficialMeta(snap, now)
+		rec.Version++
+		rec.UpdatedAt = now
+		syncChanged = true
+	}
 	if input.AutoUpdate != nil {
 		meta.AutoUpdate = *input.AutoUpdate
 	}
@@ -606,12 +658,19 @@ func (s *Handler) ManageOfficialHTTP(w http.ResponseWriter, r *http.Request) {
 			rec.UpdatedAt = now
 			syncChanged = true
 		}
+		s.officialSkills.setSource(meta, snap)
 		meta.SyncedHash = snap.Hash
 		meta.AvailableHash = ""
 		meta.LastSyncedAt = &now
 	}
 
 	rec.OfficialSkill = meta
+	entries, entriesErr := s.readSkillEntries(rec)
+	if entriesErr != nil && action == "follow" {
+		s.resources.Unlock()
+		writeError(w, entriesErr)
+		return
+	}
 	next.Records[id] = rec
 	if err := s.resources.Save(next); err != nil {
 		s.resources.Unlock()
@@ -619,7 +678,6 @@ func (s *Handler) ManageOfficialHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	entries, entriesErr := s.readSkillEntries(rec)
 	detail := s.SkillSummaryWithEntries(userID, rec, entries)
 	if entriesErr == nil {
 		detail["files"] = entries

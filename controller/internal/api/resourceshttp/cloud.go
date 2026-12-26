@@ -232,6 +232,8 @@ func (s *Handler) SkillSummaryWithEntries(userID string, record resources.Record
 	}
 	if official := resources.OfficialSkillDTO(record); official != nil {
 		out["official"] = official
+	} else if _, ok := s.followableOfficial(userID, record); ok {
+		out["canFollowOfficial"] = true
 	}
 	if record.StorageBinding != nil {
 		out["storageBinding"] = record.StorageBinding
@@ -744,7 +746,7 @@ func (s *Handler) mutateCloudSkill(next *resources.State, r *http.Request, raw [
 	record.SkillFiles = summaries
 	record.Size = int64(len(blobBytes))
 	record.Hash = digest(blobBytes)
-	if record.OfficialSkill != nil && record.OfficialSkill.SyncedHash != "" && record.Hash != record.OfficialSkill.SyncedHash {
+	if record.OfficialSkill != nil && (record.Hash != record.OfficialSkill.SyncedHash || next.Records[id].Name != record.Name) {
 		meta := resources.CloneOfficialSkillMeta(record.OfficialSkill)
 		meta.AutoUpdate = false
 		record.OfficialSkill = meta
