@@ -29,7 +29,7 @@ type Codex struct {
 	permissions     map[string]codexPermission
 	nativeQuestions *atomic.Bool
 	questions       map[string]*codexQuestion
-	questionIDs     map[any]bool
+	interactionIDs  map[any]bool
 	questionsClosed bool
 	requestSequence uint64
 	closed          bool
@@ -39,6 +39,7 @@ type Codex struct {
 
 type codexPermission struct {
 	id        any
+	turnID    string
 	responses map[string]any
 	published chan struct{}
 }
@@ -344,7 +345,7 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 	c.turnDone = done
 	c.turnID = ""
 	c.earlyTurns = map[string]error{}
-	c.questionIDs = nil
+	c.interactionIDs = nil
 	c.questionsClosed = false
 	c.usage.pending = nil
 	w, id := c.wire, c.nativeID
@@ -578,7 +579,7 @@ func (c *Codex) Permission(ctx context.Context, requestID, optionID string) erro
 	}
 	permission, ok := c.permissions[requestID]
 	w := c.wire
-	if !ok {
+	if !ok || permission.turnID != "" && !c.liveTurnLocked(permission.turnID) {
 		c.mu.Unlock()
 		return errors.New("Codex permission request is no longer pending")
 	}
@@ -591,7 +592,7 @@ func (c *Codex) Permission(ctx context.Context, requestID, optionID string) erro
 	c.mu.Unlock()
 	if err := w.Reply(permission.id, response, nil); err != nil {
 		c.mu.Lock()
-		if !c.closed && c.turnDone != nil {
+		if !c.closed && c.turnDone != nil && (permission.turnID == "" || c.liveTurnLocked(permission.turnID)) {
 			c.permissions[requestID] = permission
 		}
 		c.mu.Unlock()
@@ -687,6 +688,9 @@ func (c *Codex) onMessage(message map[string]any) {
 		}
 		if method == "item/permissions/requestApproval" {
 			c.approval(id, params, true)
+			return
+		}
+		if method == "mcpServer/elicitation/request" && c.computerUseApproval(id, params) {
 			return
 		}
 		c.mu.Lock()
@@ -918,12 +922,21 @@ func (c *Codex) approval(id any, params map[string]any, scoped bool) {
 	if title == "" {
 		title = "Codex requests permission"
 	}
+	c.publishPermission(key, title, options, params, codexPermission{id: id, responses: responses})
+}
+
+func (c *Codex) publishPermission(key, title string, options []any, details map[string]any, p codexPermission) {
 	published := make(chan struct{})
-	p := codexPermission{id: id, responses: responses, published: published}
+	p.published = published
 	c.mu.Lock()
+	if p.turnID != "" && !c.liveTurnLocked(p.turnID) {
+		c.mu.Unlock()
+		return
+	}
+	w := c.wire
 	c.permissions[key] = p
 	c.mu.Unlock()
-	_ = c.publish("permission_request", "", map[string]any{"requestId": key, "title": title, "options": options, "details": params})
+	_ = c.publish("permission_request", "", map[string]any{"requestId": key, "title": title, "options": options, "details": details})
 	_ = c.publish("status", "", map[string]any{"status": "waiting_permission"})
 	c.mu.Lock()
 	close(published)
@@ -932,7 +945,7 @@ func (c *Codex) approval(id any, params map[string]any, scoped bool) {
 		return
 	}
 	p.published = nil
-	response, allowed := codexAutoApproveResponse(responses)
+	response, allowed := codexAutoApproveResponse(p.responses)
 	if !c.autoApprove || !allowed {
 		c.permissions[key] = p
 		c.mu.Unlock()
@@ -940,7 +953,7 @@ func (c *Codex) approval(id any, params map[string]any, scoped bool) {
 	}
 	delete(c.permissions, key)
 	c.mu.Unlock()
-	if err := w.Reply(id, response, nil); err != nil {
+	if err := w.Reply(p.id, response, nil); err != nil {
 		c.mu.Lock()
 		c.permissions[key] = p
 		c.mu.Unlock()

@@ -82,6 +82,17 @@ func validCodexRequestID(id any) bool {
 	}
 }
 
+func (c *Codex) registerInteractionLocked(id any) bool {
+	if c.interactionIDs[id] {
+		return false
+	}
+	if c.interactionIDs == nil {
+		c.interactionIDs = map[any]bool{}
+	}
+	c.interactionIDs[id] = true
+	return true
+}
+
 func (c *Codex) requestUserInput(id any, params map[string]any) {
 	if !validCodexRequestID(id) {
 		return
@@ -91,14 +102,10 @@ func (c *Codex) requestUserInput(id any, params map[string]any) {
 	w := c.wire
 	thread, turn := stringValue(params, "threadId"), stringValue(params, "turnId")
 	if w == nil || c.closed || c.failure != nil || thread == "" || thread != c.nativeID ||
-		turn == "" || c.turnDone == nil || c.questionsClosed || c.turnID != "" && c.turnID != turn || c.questionIDs[id] {
+		turn == "" || c.turnDone == nil || c.questionsClosed || c.turnID != "" && c.turnID != turn || !c.registerInteractionLocked(id) {
 		c.mu.Unlock()
 		return
 	}
-	if c.questionIDs == nil {
-		c.questionIDs = map[any]bool{}
-	}
-	c.questionIDs[id] = true
 	if c.nativeQuestions != nil && !c.nativeQuestions.Load() {
 		err = errors.New("Controller does not support native questions")
 	} else if c.questions[turn] != nil {
@@ -152,7 +159,7 @@ func (c *Codex) publishQuestion(q *codexQuestion) {
 func (c *Codex) endQuestionsLocked() *codexQuestion {
 	q := c.questions[c.turnID]
 	c.questions = nil
-	c.questionIDs = nil
+	c.interactionIDs = nil
 	c.questionsClosed = true
 	return q
 }
