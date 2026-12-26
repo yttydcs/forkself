@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { activateTab, renameWorkspaceTab, reorderTabs, setWorkspaceTabLocked } from '@/workspace-state'
@@ -90,6 +90,32 @@ describe('workspace tab wheel scrolling', () => {
     const list = strip(1, 320)
     expect(fireEvent.wheel(list, { deltaY: 120 })).toBe(true)
     expect(list.scrollLeft).toBe(0)
+  })
+
+  it('overlays the scrollbar on hover and keeps wheel scrolling over the track', async () => {
+    vi.stubGlobal('ResizeObserver', class extends ResizeObserver {
+      constructor(notify: ResizeObserverCallback) {
+        super(notify)
+        this.observe = () => notify([], this)
+      }
+    })
+    try {
+      const list = strip(6, 760)
+      Object.defineProperty(list, 'offsetWidth', { value: 320 })
+      const area = list.closest('.workspace-tab-strip')!
+      const track = () => area.querySelector<HTMLElement>('.workspace-tab-scrollbar')
+      expect(track()).toBeNull()
+      fireEvent.pointerEnter(area)
+      await waitFor(() => expect(track()?.style.position).toBe('absolute'))
+      expect(list.contains(track())).toBe(false)
+      expect(fireEvent.wheel(track()!, { deltaY: 60 })).toBe(false)
+      expect(list.scrollLeft).toBe(60)
+      fireEvent.pointerLeave(area)
+      await waitFor(() => expect(track()).toBeNull())
+      expect(list.scrollLeft).toBe(60)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('uses the existing scroll event to update the virtual tab window', () => {
@@ -271,7 +297,7 @@ describe('workspace reorder preview', () => {
 
   it('anchors the native tab image at the grab point and settles only on cancel', async () => {
     const { drop } = setup(3)
-    const bar = screen.getByRole('tablist').parentElement!
+    const bar = screen.getByRole('tablist').closest('.workspace-tabs')!
     const list = screen.getByRole('tablist')
     vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 0, 400, 30))
     const tabs = screen.getAllByRole('tab').map(el => el.parentElement!)

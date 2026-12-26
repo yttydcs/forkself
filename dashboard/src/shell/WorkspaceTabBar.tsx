@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent } from 'react'
 import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard, Lock, LockOpen, Menu, Plus, SquarePen, X } from 'lucide-react'
+import { ScrollArea } from 'radix-ui'
 import { ActionMenu, Button, Tooltip } from '@/ui'
 import type { ActionMenuItem } from '@/ui'
 import { useToast } from '@/toast'
@@ -116,14 +117,16 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
   }, [clearSettling, workspace.tabs])
 
   const activeTabIndex = workspace.tabs.findIndex((tab) => tab.id === activeTabId)
+  const tabStrip = useRef<HTMLDivElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const virtual = workspace.tabs.length > 64
   const draggingTab = activeDrag?.kind === 'tab'
   const reorder = useTabReorderPreview(tabList, workspace.tabs, draggingTab ? activeDrag.tabId : undefined, virtual)
   const dragging = !!activeDrag || reorder.source !== undefined
   useEffect(() => {
+    const strip = tabStrip.current
     const list = tabList.current
-    if (!list || dragging) return
+    if (!strip || !list || dragging) return
     const wheel = (event: WheelEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
         Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
@@ -134,8 +137,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
       list.scrollLeft = Math.max(0, Math.min(max, before + event.deltaY * unit))
       if (list.scrollLeft !== before) event.preventDefault()
     }
-    list.addEventListener('wheel', wheel, { passive: false })
-    return () => list.removeEventListener('wheel', wheel)
+    strip.addEventListener('wheel', wheel, { passive: false })
+    return () => strip.removeEventListener('wheel', wheel)
   }, [dragging])
   const [viewport, setViewport] = useState({ first: 0, count: 16 })
   const measure = useCallback(() => {
@@ -285,47 +288,23 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
     settling && reorder.source === undefined ? 'is-settling' : '',
   ].filter(Boolean).join(' ')
 
-  return (
-    <div
-      className={tabBarClassName}
-      onDragOver={(event) => {
-        if (activeDrag || hasWorkspaceDragType(event.dataTransfer)) {
-          event.preventDefault()
-          event.dataTransfer.dropEffect = activeDrag?.kind === 'rail-session' ? 'copy' : 'move'
-          if (draggingTab) {
-            if (settling) clearSettling()
-            reorder.hover(event.clientX)
-          }
-        }
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          if (draggingTab && reorder.source !== undefined) triggerSettling()
-          reorder.clear()
-          setTabDropIndex(null)
-        }
-      }}
-      onDrop={(event) => {
-        if (activeDrag || hasNonTextDropPayload(event.dataTransfer)) {
-          event.preventDefault()
-          droppedRef.current = true
-          clearSettling()
-          if (draggingTab) void reorder.drop(event, onTabBarDrop)
-          else onTabBarDrop(event, tabDropIndex ?? undefined)
-        }
-      }}
+  const tabViewport = (
+    <ScrollArea.Viewport
+      disableImplicitContentElement
+      role="tablist"
+      aria-label="工作区标签"
+      ref={tabList}
+      onScroll={virtual ? measure : undefined}
     >
-      <Button
-        variant="quiet"
-        className="icon-button mobile-only-btn"
-        aria-label="打开工作区导航"
-        title="打开工作区导航"
-        onClick={onOpenMobileRail}
+      <ScrollArea.Content
+        style={{
+          display: virtual ? 'grid' : 'flex',
+          gridTemplateColumns: virtual ? `repeat(${tabInfo.length}, ${TAB_WIDTH}px)` : undefined,
+          columnGap: TAB_GAP,
+          width: 'max-content',
+          height: '100%',
+        }}
       >
-        <Menu size={18} />
-      </Button>
-      <div role="tablist" aria-label="工作区标签" ref={tabList} onScroll={virtual ? measure : undefined}>
-        <div style={virtual ? { display: 'grid', gridTemplateColumns: `repeat(${tabInfo.length}, ${TAB_WIDTH}px)`, columnGap: TAB_GAP, flex: 'none' } : { display: 'contents' }}>
         {indexes.map(index => {
           const tab = tabInfo[index]
           const baseName = tab.lead
@@ -462,8 +441,55 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
             </div>
           )
         })}
-        </div>
-      </div>
+      </ScrollArea.Content>
+    </ScrollArea.Viewport>
+  )
+
+  return (
+    <div
+      className={tabBarClassName}
+      onDragOver={(event) => {
+        if (activeDrag || hasWorkspaceDragType(event.dataTransfer)) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = activeDrag?.kind === 'rail-session' ? 'copy' : 'move'
+          if (draggingTab) {
+            if (settling) clearSettling()
+            reorder.hover(event.clientX)
+          }
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          if (draggingTab && reorder.source !== undefined) triggerSettling()
+          reorder.clear()
+          setTabDropIndex(null)
+        }
+      }}
+      onDrop={(event) => {
+        if (activeDrag || hasNonTextDropPayload(event.dataTransfer)) {
+          event.preventDefault()
+          droppedRef.current = true
+          clearSettling()
+          if (draggingTab) void reorder.drop(event, onTabBarDrop)
+          else onTabBarDrop(event, tabDropIndex ?? undefined)
+        }
+      }}
+    >
+      <Button
+        variant="quiet"
+        className="icon-button mobile-only-btn"
+        aria-label="打开工作区导航"
+        title="打开工作区导航"
+        onClick={onOpenMobileRail}
+      >
+        <Menu size={18} />
+      </Button>
+      <ScrollArea.Root className="workspace-tab-strip" ref={tabStrip} type="hover" scrollHideDelay={100}>
+        {tabViewport}
+        <ScrollArea.Scrollbar orientation="horizontal" className="workspace-tab-scrollbar">
+          <ScrollArea.Thumb className="workspace-tab-thumb" />
+        </ScrollArea.Scrollbar>
+      </ScrollArea.Root>
       {activeDrag && (activeDrag.kind === 'rail-session' || activeDrag.kind === 'pane') ? (
         <div
           data-tab-dropzone="new-tab"
