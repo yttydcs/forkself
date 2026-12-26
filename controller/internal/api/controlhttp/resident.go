@@ -251,27 +251,30 @@ func (h *Handler) openResident(ctx context.Context, v sessions.Resident, m fleet
 	if !m.Online || v.Details.HarnessID == "" || v.Details.Cwd == "" {
 		return sessions.Rolled{}, problem(409, "RESIDENT_TARGET_UNAVAILABLE", "Choose an online Node, a Harness, and a workspace for this Resident.")
 	}
-	var workspace string
+	var workspace, scopeCwd string
 	managed := false
 	if v.ProjectID != "" {
 		items, err := h.Control.Workspaces.List(ctx, v.OwnerID, v.ProjectID)
 		if err != nil {
 			return sessions.Rolled{}, err
 		}
+		// The Node requires the exact bound directory, including on rollover.
+		windows := m.OS == "windows"
+		cwd, valid := contract.MachinePath(v.Details.Cwd, windows)
 		for _, x := range items {
 			if v.RuntimeWorkspaceID != "" && v.RuntimeWorkspaceID != x.ID {
 				continue
 			}
-			if v.RuntimeWorkspaceID != "" && !contract.MachinePathWithin(x.Path, v.Details.Cwd, m.OS == "windows") {
+			if x.MachineID != m.ID || x.Status != "ready" || x.NeedsRebuild {
 				continue
 			}
-			if x.MachineID == m.ID && x.Status == "ready" && !x.NeedsRebuild && contract.MachinePathWithin(v.Details.Cwd, x.Path, m.OS == "windows") {
-				workspace, managed = x.ID, len(x.BootstrapManifest) > 0
+			if path, ok := contract.MachinePath(x.Path, windows); valid && ok && cwd == path {
+				workspace, scopeCwd, managed = x.ID, x.Path, len(x.BootstrapManifest) > 0
 				break
 			}
 		}
 		if workspace == "" {
-			return sessions.Rolled{}, problem(403, "PROJECT_DIRECTORY_DENIED", "Choose an authorized project workspace.")
+			return sessions.Rolled{}, problem(403, "PROJECT_DIRECTORY_DENIED", "Choose the root directory of an authorized project workspace.")
 		}
 	}
 	endpoint := ""
@@ -285,9 +288,9 @@ func (h *Handler) openResident(ctx context.Context, v sessions.Resident, m fleet
 		}
 	}
 	id := newID("session_")
-	payload := map[string]any{"cwd": v.Details.Cwd, "harnessId": v.Details.HarnessID, "modelId": v.Details.ModelID, "configOptions": v.Details.ConfigOptions, "title": v.Details.Name, "projectId": v.ProjectID}
-	if v.RuntimeWorkspaceID != "" {
-		payload["scopeCwd"] = v.Details.Cwd
+	payload := map[string]any{"cwd": v.Details.Cwd, "harnessId": v.Details.HarnessID, "modelId": v.Details.ModelID, "configOptions": v.Details.ConfigOptions, "title": v.Details.Name}
+	if v.ProjectID != "" {
+		payload["projectId"], payload["scopeCwd"] = v.ProjectID, scopeCwd
 	}
 	var expected string
 	if v.Details.DefaultWorktree {
