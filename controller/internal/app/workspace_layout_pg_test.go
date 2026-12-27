@@ -99,6 +99,28 @@ func TestWorkspaceLayoutHTTP(t *testing.T) {
 	}
 }
 
+func TestWorkspaceLayoutAttachmentViewsAcrossDevices(t *testing.T) {
+	_, first := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
+	const email = "layout-previews@example.test"
+	first.signIn("bootstrap", email, "")
+	layout := strings.Replace(firstLayout(), `"kind":"session","sessionId":"s3"`,
+		`"kind":"attachment","sessionId":"s3","assetId":"prototype","viewId":"web"`, 1)
+	layout = strings.Replace(layout, `"kind":"session","sessionId":"s4"`,
+		`"kind":"attachment","sessionId":"s3","assetId":"prototype","viewId":"source"`, 1)
+	first.account(layoutURL, strings.Replace(layout, `"viewId":"web"`, `"viewId":"unsupported"`, 1), 400)
+	first.account(layoutURL, layout, 200)
+	second := &client{testing: t, url: first.url, key: 100}
+	second.signIn("login", email, "")
+	_, snapshot := second.request("GET", layoutURL, "", "", "", 200)
+	tabs := snapshot["layout"].(map[string]any)["tabs"].([]any)
+	for i, view := range []string{"web", "source"} {
+		resource := tabs[i].(map[string]any)["root"].(map[string]any)["resource"].(map[string]any)
+		if resource["viewId"] != view || resource["assetId"] != "prototype" {
+			t.Fatalf("lost attachment view %s across devices", view)
+		}
+	}
+}
+
 func TestWorkspaceLayoutTabAliasAcrossDevices(t *testing.T) {
 	_, first := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	const email = "layout-tabs@example.test"

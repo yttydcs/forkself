@@ -127,6 +127,26 @@ describe('workspace capacity', () => {
 })
 
 describe('session attachment panes', () => {
+  it('opens an independent view beside its originating file without replacing a pane or following stale actions', () => {
+    const state = { tabs: [workspaceTab('a', 3)], activeTabId: 'a' }
+    const opened = openAttachmentPane(state, 'a-1', 'a-1', 'report')
+    const file = activeWorkspace(opened).focusedPaneId!
+    const other = focusPane(opened, 'a-2')
+    const compared = openAttachmentPane(other, file, 'a-1', 'report', 'source')
+    const panes = panesOf(activeWorkspace(compared).root)
+    expect(panes.map(p => p.id)).toEqual(['a-0', 'a-1', file, activeWorkspace(compared).focusedPaneId, 'a-2'])
+    expect(panes[2]).toBe(panesOf(activeWorkspace(opened).root)[2])
+    expect(panes[3].resource).toEqual({ kind: 'attachment', sessionId: 'a-1', assetId: 'report', viewId: 'source' })
+    const focused = openAttachmentPane(compared, 'a-1', 'a-1', 'report')
+    expect(activeWorkspace(focused).focusedPaneId).toBe(file)
+    expect(activeWorkspace(focused).root).toBe(activeWorkspace(compared).root)
+    expect(openAttachmentPane(focused, 'a-1', 'a-1', 'report', 'source')).toBe(focused)
+    expect(openAttachmentPane(focused, file, 'a-2', 'report', 'source')).toBe(focused)
+    const changed = openAttachmentPane(focused, 'a-1', 'a-1', 'chart')
+    expect(openAttachmentPane(changed, file, 'a-1', 'report', 'source')).toBe(changed)
+    expect(panesOf(activeWorkspace(changed).root)[3]).toBe(panes[3])
+  })
+
   it('opens to the right of the source and replaces a moved preview in place without touching other sessions', () => {
     const initial = { tabs: [workspaceTab('a', 3)], activeTabId: 'a' }
     const first = openAttachmentPane(initial, 'a-1', 'a-1', 'report')
@@ -176,6 +196,8 @@ describe('session attachment panes', () => {
     expect(attachmentPaneLimit(state, 'a-1')).toBeUndefined()
     const full = openAttachmentPane(state, 'a-1', 'a-1', 'one')
     expect(attachmentPaneLimit(full, 'a-1')).toBeUndefined()
+    expect(attachmentPaneLimit(full, 'a-1', 'source')).toBe(workspaceOpenLimit(full, 'right'))
+    expect(openAttachmentPane(full, activeWorkspace(full).focusedPaneId!, 'a-1', 'one', 'source')).toBe(full)
     expect(attachmentPaneLimit(full, 'a-2')).toBe(workspaceOpenLimit(full, 'right'))
     expect(attachmentPaneLimit(full, 'a-2')).toContain('100')
     expect(openAttachmentPane(full, 'a-2', 'a-2', 'one')).toBe(full)

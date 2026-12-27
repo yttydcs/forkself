@@ -102,6 +102,20 @@ func matchesReviewDocument(file sessions.Attachment, kind string) bool {
 	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
 	var officeType string
 	switch kind {
+	case "web", "source":
+		if file.Size < 0 || file.Size > 1<<20 {
+			return false
+		}
+		name := strings.ToLower(file.Name)
+		if mediaType == "image/svg+xml" || strings.HasSuffix(name, ".svg") {
+			return kind == "source" && api.SVGPreview(name, mediaType, file.Size)
+		}
+		text := api.TextPreview(name, mediaType, file.Size)
+		if kind == "web" {
+			return text && ((mediaType == "text/html" && !strings.Contains(name, ".")) ||
+				strings.HasSuffix(name, ".html") || strings.HasSuffix(name, ".htm"))
+		}
+		return text
 	case "pdf":
 		return mediaType == "application/pdf"
 	case "xlsx":
@@ -128,7 +142,7 @@ func validateReviewAnchor(file sessions.Attachment, in sessions.ReviewNoteInput)
 		if model && in.Region.Model == nil {
 			return invalid("A model annotation requires a surface point and camera view.")
 		}
-		if !model && (in.Region.Model != nil || !file.Previewable) {
+		if !model && (in.Region.Model != nil || (!file.Previewable && !api.SVGPreview(file.Name, file.MediaType, file.Size))) {
 			return invalid("Use an image position on an image or a model point on a model.")
 		}
 	}

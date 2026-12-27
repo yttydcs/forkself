@@ -13,6 +13,8 @@ export function useDocumentReview() {
 }
 
 function keyOf(anchor: DocumentAnchor) {
+  if (anchor.kind === 'web') return 'web'
+  if (anchor.kind === 'source') return 'source:' + anchor.line
   if (anchor.kind === 'xlsx') return 'xlsx:' + anchor.cell + ':' + anchor.sheet
   if (anchor.kind === 'docx') return 'docx:' + anchor.block
   return anchor.kind + ':' + anchor.page
@@ -59,7 +61,9 @@ function markerStyle(region: ReviewRegion) {
   }
 }
 
-function Marker({ pin, review }: { pin: Pin; review: Review }) {
+export function DocumentMarker({ pin, review, offset }: {
+  pin: Pin; review: ImageReviewOverlay & { focus?: Focus }; offset?: {x: number; y: number}
+}) {
   const ref = useRef<HTMLButtonElement>(null)
   const selected = pin.id === review.selectedId
   useEffect(() => {
@@ -68,7 +72,7 @@ function Marker({ pin, review }: { pin: Pin; review: Review }) {
   const position = pin.document?.kind === 'docx' ? { left: -16, top: pin.y * 100 + '%' }
     : pin.document?.kind === 'xlsx' ? { left: 7, top: 6 } : markerStyle(pin)
   return <span className={'document-mark' + (pin.width ? ' is-box' : '') + (selected ? ' is-selected' : '')}
-    style={position}>
+    style={offset ? { ...position, translate: offset.x + 'px ' + offset.y + 'px' } : position}>
     <button ref={ref} type="button" className="document-pin" data-note-id={pin.id}
       aria-label={'标注 ' + pin.number} aria-pressed={selected} title={pin.label}
       data-resolved={pin.resolved || undefined}
@@ -78,7 +82,7 @@ function Marker({ pin, review }: { pin: Pin; review: Review }) {
 }
 
 export function documentMarks(review: Review | undefined, anchor: DocumentAnchor) {
-  return review?.groups.get(keyOf(anchor))?.map(pin => <Marker key={pin.id} pin={pin} review={review} />)
+  return review?.groups.get(keyOf(anchor))?.map(pin => <DocumentMarker key={pin.id} pin={pin} review={review} />)
 }
 
 export function ReviewBlock({ block, children }: { block: number; children: ReactNode }) {
@@ -103,9 +107,18 @@ export function ReviewPage({ page, kind, children, disabled }: {
 }) {
   const review = useDocumentReview()
   const anchor = { kind, page }
+  return <ReviewCanvas review={disabled ? undefined : review} anchor={() => anchor} page={page}>
+    {children}
+    {!disabled && documentMarks(review, anchor)}
+  </ReviewCanvas>
+}
+
+export function ReviewCanvas({ review, anchor, page, children }: {
+  review?: ImageReviewOverlay; anchor: (rect: DOMRect) => DocumentAnchor; page?: number; children: ReactNode
+}) {
   const start = useRef<{ id: number; x: number; y: number } | null>(null)
   const [box, setBox] = useState<ReviewRegion>()
-  const placing = !!review?.placing && !disabled
+  const placing = !!review?.placing
   function reset() { start.current = null; setBox(undefined) }
   useEffect(() => { reset() }, [placing, page])
   return <div className={'document-page' + (placing ? ' is-placing' : '')}
@@ -127,11 +140,10 @@ export function ReviewPage({ page, kind, children, disabled }: {
       const rect = e.currentTarget.getBoundingClientRect()
       const { x, y, width, height } = bounds(rect, start.current, point(rect, e))
       reset()
-      review?.onPlace({ x, y, width, height, document: anchor })
+      if (rect.width && rect.height) review?.onPlace({ x, y, width, height, document: anchor(rect) })
     }}
     onLostPointerCapture={reset} onPointerCancel={reset}>
     {children}
-    {!disabled && documentMarks(review, anchor)}
     {placing && box && <span className="document-mark is-box" style={markerStyle(box)} />}
   </div>
 }

@@ -328,10 +328,15 @@ func validLayoutResource(value any) bool {
 	resource, _ := value.(map[string]any)
 	kind, _ := resource["kind"].(string)
 	if kind == "attachment" {
-		// Persist the two scoped IDs only. Rebuild any view credentials at display time.
+		// Only the scoped IDs and a built-in view can persist. Rebuild credentials at display time.
 		session, _ := resource["sessionId"].(string)
 		asset, _ := resource["assetId"].(string)
-		return len(resource) == 3 && contract.EntityID(session).Valid() && contract.EntityID(asset).Valid()
+		if !contract.EntityID(session).Valid() || !contract.EntityID(asset).Valid() {
+			return false
+		}
+		view, _ := resource["viewId"].(string)
+		return len(resource) == 3 || len(resource) == 4 &&
+			slices.Contains([]string{"web", "graphic", "markdown", "table", "tree", "formatted", "source"}, view)
 	}
 	fields, ok := layoutResourceFields[kind]
 	if !ok || fields.required != "" && resource[fields.required] == nil {

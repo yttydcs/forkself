@@ -25,13 +25,19 @@ func TestReviewDocumentPosition(t *testing.T) {
 	const slide = `{"kind":"pptx","page":1000000}`
 	const word = `{"kind":"docx","block":1,"excerpt":"第一段"}`
 	const sheet = `{"kind":"xlsx","sheet":"Monthly","cell":"XFD1048576"}`
-	for _, doc := range []string{pdf, slide, word, sheet} {
+	const source = `{"kind":"source","line":7,"excerpt":"let ready = true"}`
+	const web = `{"kind":"web","viewport":{"width":1024,"height":800,"scrollX":0,"scrollY":1200}}`
+	for _, doc := range []string{pdf, slide, word, sheet, source, web} {
 		check(point, doc, true)
-		check(box, doc, doc == pdf || doc == slide)
+		check(box, doc, doc == pdf || doc == slide || doc == web)
 		check(strings.Replace(box, `"height":0.25`, `"height":0.3`, 1), doc, false)
 		check(point+`,"model":{"point":[0,0,0],"yaw":0,"pitch":0,"zoom":1}`, doc, false)
 	}
 	for _, doc := range []string{
+		`{"kind":"source","line":0}`, `{"kind":"source","line":1048578}`, `{"kind":"source","line":1,"page":1}`,
+		`{"kind":"web"}`, `{"kind":"web","viewport":{"width":1,"height":1,"scrollY":-1}}`,
+		`{"kind":"web","viewport":{"width":16385,"height":1}}`, `{"kind":"web","viewport":{"height":1}}`,
+		`{"kind":"pdf","page":1,"line":4}`, `{"kind":"docx","block":1,"viewport":{}}`,
 		`{}`, `{"kind":"pdf"}`, `{"kind":"pdf","page":0}`, `{"kind":"pptx","page":-1}`,
 		`{"kind":"pptx","page":1000001}`, `{"kind":"pdf","page":1,"excerpt":"x"}`,
 		`{"kind":"pdf","page":1,"cell":"A1"}`, `{"kind":"docx","block":0}`,

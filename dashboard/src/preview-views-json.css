@@ -1,0 +1,29 @@
+.preview-json-tree .json-children {
+  margin-inline-start: 7px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border);
+}
+.preview-json-tree .json-value {
+  padding-inline-start: 18px;
+  min-width: 10em;
+}
+.preview-json-tree button {
+  display: block;
+  min-width: 10em;
+  max-width: 100%;
+  padding: 2px 0;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  cursor: pointer;
+}
+.preview-json-tree button:hover { background: var(--surface-subtle) }
+.preview-json-tree button svg {
+  display: inline-block;
+  margin-inline-end: 4px;
+  vertical-align: text-bottom;
+  color: var(--muted-foreground);
+}
+.preview-json-tree button[aria-expanded=true] svg { transform: rotate(90deg) }
+.preview-json-tree .json-more { color: var(--primary) }

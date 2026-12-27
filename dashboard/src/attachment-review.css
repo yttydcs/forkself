@@ -9,48 +9,39 @@
 .review-page-status { margin: auto; display: grid; justify-items: center; gap: 12px; padding: 20px; font-size: 14px }
 .review-host {
   container: review-host / size;
+  position: relative;
   flex: 1 1 0;
   --review-ink: oklch(0.52 0.17 258);
   --review-tint: color-mix(in oklab, var(--review-ink) 9%, var(--surface));
 }
 .dark .review-host { --review-ink: oklch(0.78 0.12 258) }
-.review-access, .review-dock-status { font-size: var(--text-sm); color: var(--muted-foreground) }
-.review-access { white-space: nowrap }
-.review-dock {
-  position: relative;
-  display: flex;
-  align-items: end;
-  align-self: center;
-  flex: none;
-  width: min(calc(100% - 32px), var(--measure-reading));
-  min-width: 0;
-  margin: 0 0 var(--space-4);
-  padding: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
-  --review-control: var(--control-md);
+.review-access {
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .review-host .attachment-preview-pane { --preview-inset: var(--space-4); background: var(--surface-subtle) }
 .review-host .attachment-preview-stage.is-spatial { padding: 0 }
-.review-host .attachment-preview-stage.is-spatial + .review-dock {
+.review-host .conversation-heading { gap: 4px; position: relative; z-index: var(--z-popover) }
+.review-host .conversation-title { margin-right: 4px }
+.review-load-error {
   position: absolute;
-  z-index: 3;
-  bottom: 0;
-  inset-inline: 0;
-  margin-inline: auto;
+  bottom: 8px;
+  right: 8px;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 16px);
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
 }
-.review-host .attachment-preview-stage.is-document { margin-bottom: 8px }
-.review-dock-body { flex: 1; min-width: 0 }
+.review-load-error .notice { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere }
 @container preview (width < 680px) {
   .review-host .attachment-preview-stage { --preview-inset: var(--space-2) }
-  .review-dock { width: calc(100% - 16px); margin-bottom: var(--space-2); padding: 4px }
 }
-@media (pointer: coarse) {
-  .review-dock { --review-control: var(--control-lg) }
-}
-.review-dock-status { display: flex; align-items: center; gap: 4px; padding-inline: 6px; min-height: var(--review-control) }
-.review-dock-status .notice { flex: 1; min-width: 0 }
-.review-host .conversation-heading { gap: 4px }
-.review-host .conversation-title { margin-right: 4px }

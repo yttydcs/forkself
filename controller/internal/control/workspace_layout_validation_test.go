@@ -107,6 +107,12 @@ func TestWorkspaceLayoutResources(t *testing.T) {
 	wrap := func(resource string) []byte {
 		return fmt.Appendf(nil, `{"revision":1,"tabs":[{"id":"%032x","focusedPaneId":"%032x","root":{"type":"pane","id":"%032x","resource":%s}}]}`, 1, 2, 2, resource)
 	}
+	for _, view := range []string{"web", "graphic", "markdown", "table", "tree", "formatted", "source"} {
+		resource := fmt.Sprintf(`{"kind":"attachment","sessionId":"s","assetId":"a","viewId":%q}`, view)
+		if _, err := parseLayoutPatch(wrap(resource)); err != nil {
+			t.Errorf("%s: %v", resource, err)
+		}
+	}
 	for _, resource := range []string{
 		`{"kind":"new","projectId":"p","machineId":"m","workspaceId":"w","harnessId":"pi","modelId":"vendor/model:latest","cwd":"D:\\工作","resumeSessionId":"work/native:1","requireModelReview":true,"resumeTitle":"继续"}`,
 		`{"kind":"work-overview"}`,
@@ -138,6 +144,12 @@ func TestWorkspaceLayoutResources(t *testing.T) {
 		`{"kind":"attachment","sessionId":"s","assetId":"a","url":"blob:private"}`,
 		`{"kind":"attachment","sessionId":"s","assetId":"a","viewToken":"secret"}`,
 		`{"kind":"attachment","sessionId":"s","assetId":"a","title":"report"}`,
+		`{"kind":"attachment","sessionId":"s","assetId":"a","viewId":null}`,
+		`{"kind":"attachment","sessionId":"s","assetId":"a","viewId":1}`,
+		`{"kind":"attachment","sessionId":"s","assetId":"a","viewId":""}`,
+		`{"kind":"attachment","sessionId":"s","assetId":"a","viewId":"image"}`,
+		`{"kind":"attachment","sessionId":"s","assetId":"a","viewId":"blob:private"}`,
+		`{"kind":"attachment","sessionId":"s","assetId":"a","viewId":"source","viewToken":"secret"}`,
 		`{"kind":"case","caseId":"c","title":"\n"}`, `{"kind":"terminal","sessionId":"s","token":"secret"}`,
 		`{"kind":"kubernetes","deviceId":"d","target":{"kind":"Pod","namespace":"ns","name":"pod","uid":"u","password":"secret"}}`,
 		`{"kind":"kubernetes","deviceId":"d","target":{"kind":"Pod","name":"svc"}}`,

@@ -6,6 +6,8 @@ export type ReviewGuest = { token: string; clientId: string }
 export type ReviewTarget = ReviewOwner | ReviewGuest
 export type ReviewModelAnchor = { point: [number, number, number]; yaw: number; pitch: number; zoom: number }
 export type DocumentAnchor =
+  | { kind: 'source'; line: number; excerpt?: string }
+  | { kind: 'web'; viewport: { width: number; height: number; scrollX: number; scrollY: number } }
   | { kind: 'pdf' | 'pptx'; page: number }
   | { kind: 'xlsx'; sheet: string; cell: string; excerpt?: string }
   | { kind: 'docx'; block: number; excerpt?: string }
@@ -82,11 +84,19 @@ function parseModelAnchor(value: unknown): ReviewModelAnchor {
 
 function parseDocumentAnchor(value: unknown): DocumentAnchor {
   const data = asObject(value, '文档标注')
-  const kind = asOneOf(data.kind, ['pdf', 'pptx', 'xlsx', 'docx'] as const, '文档类型')
+  const kind = asOneOf(data.kind, ['pdf', 'pptx', 'xlsx', 'docx', 'source', 'web'] as const, '文档类型')
+  if (kind === 'web') {
+    const view = asObject(data.viewport, '网页视图')
+    return { kind, viewport: {
+      width: asSafeInteger(view.width, '视图宽度', 1, 16384), height: asSafeInteger(view.height, '视图高度', 1, 16384),
+      scrollX: asSafeInteger(view.scrollX, '水平位置', 0, 100_000_000), scrollY: asSafeInteger(view.scrollY, '垂直位置', 0, 100_000_000),
+    } }
+  }
   if (kind === 'pdf' || kind === 'pptx') return { kind, page: asSafeInteger(data.page, '页码', 1, 1_000_000) }
   const excerpt = asOptionalString(data.excerpt, '标注摘录')
   if (excerpt && (/\p{Cc}/u.test(excerpt) || Array.from(excerpt).length > 240)) throw new ReviewContractError('标注摘录无效。')
   const extra = excerpt ? { excerpt } : {}
+  if (kind === 'source') return { kind, line: asSafeInteger(data.line, '源码行号', 1, (1 << 20) + 1), ...extra }
   if (kind === 'docx') return { kind, block: asSafeInteger(data.block, '内容块', 1, 1_000_000), ...extra }
   const sheet = asString(data.sheet, '工作表')
   const cell = asString(data.cell, '单元格')
@@ -109,7 +119,7 @@ function parseRegion(value: unknown): ReviewRegion {
   }
   if (data.document !== undefined) {
     const document = parseDocumentAnchor(data.document)
-    if (data.model !== undefined || (width && (document.kind === 'xlsx' || document.kind === 'docx'))) {
+    if (data.model !== undefined || (width && (document.kind === 'xlsx' || document.kind === 'docx' || document.kind === 'source'))) {
       throw new ReviewContractError('文档标注位置无效。')
     }
     return { x, y, width, height, document }

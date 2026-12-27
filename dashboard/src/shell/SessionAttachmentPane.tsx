@@ -2,12 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError, sessionAttachmentUrl, type PlatformApi } from '@/api'
 import { ReviewableAttachment, type ReviewActions } from '@/attachment-review'
 import type { ReviewData } from '@/attachment-review-contract'
-import { AttachmentPane, AttachmentPreview, deliveredPreview } from '@/conversation-attachments'
+import { AttachmentPane, AttachmentPreview, deliveredPreview, type AttachmentPreviewProps } from '@/conversation-attachments'
 import type { MessageAttachment } from '@/types'
 import { Button, Notice } from '@/ui'
 import { errorMessage } from '@/use-platform'
 
-type Props = {
+type Props = Pick<AttachmentPreviewProps, 'viewId' | 'onViewChange' | 'onOpenView'> & {
   api: PlatformApi
   sessionId: string
   assetId: string
@@ -33,7 +33,7 @@ export function SessionAttachmentPane(props: Props) {
   return <AuthorizedAttachment {...props} />
 }
 
-function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, actions, leadingAction }: Props) {
+function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, actions, leadingAction, viewId, onViewChange, onOpenView }: Props) {
   const owner = !!review && !viewToken && !api.hasLegacyCredential
   const [result, setResult] = useState<{ file: MessageAttachment; snapshot?: ReviewData } | { error: string }>()
   const [attempt, setAttempt] = useState(0)
@@ -62,7 +62,7 @@ function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, acti
     const { file, snapshot } = result
     if (deliveredPreview(file)) {
       const preview = {
-        attachment: file, resolveUrl, actions, leadingAction,
+        attachment: file, resolveUrl, actions, leadingAction, viewId, onViewChange, onOpenView,
         previewImage: !viewToken && file.markdown?.sourceEventId
           ? (source: string, name: string, signal: AbortSignal) => api.previewSessionImage(sessionId, source, name, assetId, signal) : undefined,
       }

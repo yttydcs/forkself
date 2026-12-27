@@ -531,12 +531,12 @@ export function useWorkspaceRouting({
         }
       }
       if (resource.kind === 'attachment' && sourcePaneId) {
-        const limit = attachmentPaneLimit(workspaceRef.current, resource.sessionId)
+        const limit = attachmentPaneLimit(workspaceRef.current, resource.sessionId, resource.viewId)
         if (limit) {
           toast.warning(limit)
           return false
         }
-        setWorkspace(current => openAttachmentPane(current, sourcePaneId, resource.sessionId, resource.assetId))
+        setWorkspace(current => openAttachmentPane(current, sourcePaneId, resource.sessionId, resource.assetId, resource.viewId))
         return
       }
       if (resource.kind === 'machine' || resource.kind === 'machines') {

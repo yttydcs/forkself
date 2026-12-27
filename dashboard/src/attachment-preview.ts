@@ -24,6 +24,7 @@ function codeLanguage(ext: string, mime: string) {
 }
 
 export const maxTextBytes = 1 << 20
+export const maxSvgBytes = 256 << 10
 export const maxPdfBytes = 16 << 20
 export const maxModelBytes = 16 << 20
 export const maxOfficeBytes = 16 << 20
@@ -52,7 +53,14 @@ export function mediaTypeOf(att: MessageAttachment) {
 export function deliveredPreview(att: MessageAttachment) {
   const mime = mediaTypeOf(att)
   const name = att.name?.toLowerCase() ?? ''
-  if (mime === 'image/svg+xml' || name.endsWith('.svg')) return
+  if (mime === 'image/svg+xml' || name.endsWith('.svg')) {
+    // The controller usually detects SVG as plain text or XML. It must still
+    // go through bounded text decoding and SVG validation, never a raw image URL.
+    if (name && !name.endsWith('.svg')) return
+    if (mime !== 'image/svg+xml' && mime !== 'text/xml' && mime !== 'application/xml' && mime !== 'text/plain') return
+    if (att.size !== undefined && Number.isSafeInteger(att.size) && att.size > 0 && att.size <= maxSvgBytes) return 'svg'
+    return
+  }
   if (att.previewable && rasterTypes.has(mime)) return 'image'
   if (mime === 'application/zip' && name.endsWith('.zip')) return 'archive'
   if (audioTypes.has(mime)) return 'audio'
@@ -85,6 +93,7 @@ export function deliveredPreview(att: MessageAttachment) {
 export type PreviewKind = ReturnType<typeof deliveredPreview>
 
 export function previewLanguage(att: MessageAttachment, kind: PreviewKind): PreviewLanguage | undefined {
+  if (kind === 'svg') return 'xml'
   if (kind === 'json' || kind === 'jsonl') return 'json'
   if (kind !== 'code') return
   const ext = /\.([a-z0-9]+)$/.exec(att.name?.toLowerCase() ?? '')?.[1] ?? ''

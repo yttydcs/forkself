@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,7 @@ func TestAssetContentDisposition(t *testing.T) {
 		{"force download", "?preview=1&download=1", "image/gif", true, "image/gif", "attachment"},
 		{"image without permission", "?preview=1", "image/png", false, "image/png", "attachment"},
 		{"HTML", "?preview=1", "text/html; charset=utf-8", true, "text/plain; charset=utf-8", "attachment"},
+		{"generic HTML", "?preview=1", "application/octet-stream", false, "text/plain; charset=utf-8", "attachment"},
 		{"JavaScript", "?preview=1", "text/javascript", false, "text/plain; charset=utf-8", "attachment"},
 		{"XML", "?preview=1", "text/xml; charset=utf-8", false, "text/plain; charset=utf-8", "attachment"},
 		{"JSON", "?preview=1", "application/json", false, "text/plain; charset=utf-8", "attachment"},
@@ -71,6 +73,18 @@ func TestMediaRangePreviewAndDownload(t *testing.T) {
 }
 
 func TestAssetPreviewAllowlist(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/content?preview=1", nil)
+	ServeAssetContent(w, r, "figure.svg", "image/svg+xml", []byte("<svg/>"), true)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
+		!strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("SVG must be returned as text data: %d %v", w.Code, w.Header())
+	}
+	w = httptest.NewRecorder()
+	ServeAssetContent(w, r, "file.html", "application/octet-stream", []byte{1, 0, 2}, false)
+	if w.Code != http.StatusUnsupportedMediaType {
+		t.Fatal("binary file accepted by HTML extension")
+	}
 	for _, mediaType := range []string{"image/svg+xml", "application/octet-stream", "application/vnd.apple.mpegurl", "audio/x-mpegurl"} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", "/content?preview=1", nil)

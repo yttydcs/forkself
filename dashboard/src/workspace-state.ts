@@ -26,7 +26,7 @@ export type Resource = RemoteResource
       resumeTitle?: string
     }
   | { kind: 'session'; sessionId: string }
-  | { kind: 'attachment'; sessionId: string; assetId: string }
+  | { kind: 'attachment'; sessionId: string; assetId: string; viewId?: string }
   | { kind: 'work-overview' }
   | { kind: 'work-usage' }
   | { kind: 'case'; caseId: string; projectId?: string; title?: string }
@@ -202,16 +202,24 @@ function findAttachmentPane(panes: Pane[], sessionId: string, assetId?: string) 
     (assetId === undefined || resource.assetId === assetId))
 }
 
-export function attachmentPaneLimit(state: WorkspaceState, sessionId: string): string | undefined {
+export function attachmentPaneLimit(state: WorkspaceState, sessionId: string, viewId?: string): string | undefined {
+  if (viewId !== undefined) return workspaceOpenLimit(state, 'right')
   const panes = panesOf(activeWorkspace(state).root)
   if (panes.length >= MAX_WORKSPACE_PANES && !findAttachmentPane(panes, sessionId)) return WORKSPACE_PANE_LIMIT_MESSAGE
 }
 
-export function openAttachmentPane(state: WorkspaceState, sourcePaneId: string, sessionId: string, assetId: string): WorkspaceState {
+export function openAttachmentPane(state: WorkspaceState, sourcePaneId: string, sessionId: string, assetId: string, viewId?: string): WorkspaceState {
   return updateActive(state, (tab) => {
     if (!tab.root) return tab
     const panes = panesOf(tab.root)
     const source = panes.find(pane => pane.id === sourcePaneId)
+    // A comparison belongs beside the exact file that requested it. Do not
+    // replace the original or follow a stale menu after the pane changed.
+    if (viewId !== undefined) {
+      if (source?.resource.kind !== 'attachment' || source.resource.sessionId !== sessionId ||
+        source.resource.assetId !== assetId) return tab
+      return placeBeside(tab, sourcePaneId, { ...source.resource, viewId }, 'right')
+    }
     if (source?.resource.kind !== 'session' || source.resource.sessionId !== sessionId) return tab
 
     const exact = findAttachmentPane(panes, sessionId, assetId)

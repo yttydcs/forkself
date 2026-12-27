@@ -265,9 +265,11 @@ describe('assistant file deliveries', () => {
     expect(within(preview).getByRole('cell', { name: 'OK' })).toBeTruthy()
     expect(preview.querySelector('a, img, script, iframe')).toBeNull()
     expect(preview.textContent).not.toContain('data.txt')
-    fireEvent.click(within(pane).getByRole('button', { name: '查看原文' }))
+    fireEvent.click(within(pane).getByRole('button', { name: /预览视图 文档/ }))
+    fireEvent.click(await screen.findByRole('option', { name: '源码' }))
     expect(pane.querySelector('pre')?.textContent).toBe(text)
-    fireEvent.click(within(pane).getByRole('button', { name: '查看排版' }))
+    fireEvent.click(within(pane).getByRole('button', { name: /预览视图 源码/ }))
+    fireEvent.click(await screen.findByRole('option', { name: '文档' }))
     expect(within(pane).getByRole('article')).toBeTruthy()
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(fetcher).toHaveBeenCalledWith(url(report.assetId, true), expect.objectContaining({ credentials: 'include', redirect: 'error' }))
@@ -323,7 +325,7 @@ describe('assistant file deliveries', () => {
     const events = [
       event(1, 'file_delivery', '', { attachments: [null, {}, { assetId: '..' }, { assetId: 'a/b' }] }),
       event(2, 'assistant_message', '正文', { attachments: [image] }),
-      event(3, 'file_delivery', '', { attachments: [{ ...image, mediaType: 'image/svg+xml', name: '图.svg' }, { ...report, size: 2 << 20 }] }),
+      event(3, 'file_delivery', '', { attachments: [{ ...image, mediaType: 'image/svg+xml', name: '图.svg', size: 1 << 20 }, { ...report, size: 2 << 20 }] }),
     ]
     const view = render(<Conversation {...props} events={events} />)
     expect(view.container.querySelectorAll('.message-assistant')).toHaveLength(2)

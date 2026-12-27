@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { newReviewGuest, PlatformApi } from './api'
 import { ReviewContractError, type ReviewInviteInput } from './attachment-review-contract'
+import { reviewLocation } from './review-citation'
 
 const origin = 'https://controller.example'
 const owner = { sessionId: 'session-1', assetId: 'asset-1' }
@@ -17,6 +18,34 @@ const content = () => new Response('png', { headers: { 'Content-Type': file.medi
 afterEach(() => vi.unstubAllGlobals())
 
 describe('attachment review API', () => {
+  it('round-trips webpage and source anchors, keeping technical details in the citation', async () => {
+    const api = new PlatformApi(origin)
+    const viewport = { width: 1280, height: 720, scrollX: 2, scrollY: 1800 }
+    const web = { ...region, document: { kind: 'web' as const, viewport } }
+    const source = { ...region, width: 0, height: 0, document: { kind: 'source' as const, line: 9, excerpt: '<p>版本</p>' } }
+    const fetcher = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetcher)
+    for (const position of [web, source]) {
+      fetcher.mockResolvedValueOnce(json({ note: { ...note, region: position } }, 201))
+      const input = { text: note.text, region: position }
+      const result = await api.addReviewNote(owner, input)
+      expect(result.region).toEqual(position)
+      expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body))).toEqual(input)
+    }
+    expect(reviewLocation(web)).toContain('1280 × 720，滚动偏移 (2, 1800)')
+    expect(reviewLocation(source)).toContain('第 9 行「<p>版本</p>」')
+    for (const invalid of [
+      { ...source, width: .1, height: .2 },
+      { ...source, document: { ...source.document, line: 0 } },
+      { ...source, document: { ...source.document, line: 2.5 } },
+      { ...web, document: { ...web.document, viewport: { ...viewport, width: 16385 } } },
+      { ...web, document: { ...web.document, viewport: { ...viewport, scrollY: -1 } } },
+    ]) {
+      await expect(api.addReviewNote(owner, { text: '备注', region: invalid })).rejects.toThrow(ReviewContractError)
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the model surface point and camera together for guests and owners', async () => {
     const api = new PlatformApi(origin)
     const model = { point: [.4, -.1, .3] as [number, number, number], yaw: 2.1, pitch: -.2, zoom: 1.25 }

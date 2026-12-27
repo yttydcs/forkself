@@ -298,6 +298,35 @@ func TestAttachmentReviewModelPG(t *testing.T) {
 	owner.account(path+"/review/notes", modelNote, 201)
 }
 
+func TestAttachmentReviewWebAndSourcePG(t *testing.T) {
+	_, owner, node, _, _, _, open := setupWorkProject(t)
+	session, secret := open("Prototype feedback")
+	const key = "c63f3a5b-a997-4848-9cc2-986ef9a218ad"
+	content := []byte("<!doctype html>\n<button>Hello</button>")
+	body := fmt.Sprintf(`{"name":"sample.html","contentBase64":%q}`, base64.StdEncoding.EncodeToString(content))
+	_, out := node.request("POST", runtimeDelivery, body, secret, key, 201)
+	id := out["attachment"].(map[string]any)["assetId"].(string)
+	review := "/api/v1/sessions/" + session + "/attachments/" + id + "/review"
+	const web = `{"text":"移动按钮","region":{"x":0.125,"y":0.5,"width":0.25,"height":0.125,"document":{"kind":"web","viewport":{"width":1024,"height":640,"scrollX":0,"scrollY":400}}}}`
+	owner.account(review+"/notes", strings.Replace(web, "1024", "0", 1), 400)
+	first := owner.account(review+"/notes", web, 201)["note"]
+	snapshot := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"view","contentMode":"snapshot","expiresInHours":1}`, 201)["token"].(string)
+	live := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"comment","contentMode":"live","expiresInHours":1}`, 201)["token"].(string)
+	v := reviewPage{client: &client{testing: t, url: owner.url}, id: "79e96653c0d104db8a4f8f14c23ceca7", content: content}
+	v.call("view", snapshot, "", "", 200)
+	v.call("content?preview=1", snapshot, "", "", 200)
+	v.call("view", live, "", "", 200)
+	const source = `{"author":"Visitor","text":"修改标题","region":{"x":0,"y":0,"width":0,"height":0,"document":{"kind":"source","line":2,"excerpt":"<button>Hello</button>"}}}`
+	v.call("notes", snapshot, source, "463bd710-0724-4920-8521-6979fa755851", 403)
+	second := v.call("notes", live, source, key, 201)["note"]
+	_, saved := owner.request("GET", review, "", "", "", 200)
+	if !reflect.DeepEqual(saved["notes"], []any{first, second}) ||
+		!reflect.DeepEqual(v.call("view", live, "", "", 200)["notes"], saved["notes"]) ||
+		!reflect.DeepEqual(v.call("view", snapshot, "", "", 200)["notes"], []any{first}) {
+		t.Fatal("web and source positions did not survive authorized readback")
+	}
+}
+
 func TestAttachmentReviewDocumentPG(t *testing.T) {
 	_, owner, node, _, _, _, open := setupWorkProject(t)
 	session, secret := open("Workbook feedback")

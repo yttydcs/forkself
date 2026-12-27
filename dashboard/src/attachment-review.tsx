@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { RefreshCw } from 'lucide-react'
 import { ApiError, PlatformApi, newReviewGuest } from './api'
 import type { ReviewData, ReviewOwner, ReviewRegion, ReviewTarget } from './attachment-review-contract'
-import { isOfficeKind, mediaTypeOf } from './attachment-preview'
+import { isOfficeKind } from './attachment-preview'
+import { defaultPreviewViewId } from './preview-views'
 import { DocumentReview } from './document-review'
-import { AttachmentPreview, deliveredPreview, type AttachmentPreviewProps } from './conversation-attachments'
+import { AttachmentViewer, deliveredPreview, usePreviewView, type AttachmentPreviewProps } from './conversation-attachments'
 import type { ReviewCitation } from './review-citation'
 import { ReviewInvites } from './review-invites'
 import { ReviewNotes, type NoteView } from './review-notes'
+import type { PreviewSelection } from './web-preview'
 import { ReviewSnapshotButton } from './review-snapshot'
 import type { MessageAttachment } from './types'
 import { Button, Notice } from './ui'
@@ -137,84 +139,114 @@ type SurfaceProps = ReviewActions & {
 
 function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId }: SurfaceProps) {
   const ref = useRef<HTMLDivElement>(null)
-  const [placing, setPlacing] = useState(false)
-  const [region, setRegion] = useState<ReviewRegion>()
+  const view = usePreviewView(preview)
+  const [marking, setMarking] = useState(false)
+  const [webSelection, setWebSelection] = useState<PreviewSelection | null>(null)
   const [selection, setSelection] = useState<string>()
   const [focus, setFocus] = useState<{id: string; region: ReviewRegion}>()
   const [noteView, setNoteView] = useState<NoteView>(null)
+  const composing = useRef(false)
   const { data, error, save, fail, refresh } = review
   const owner = 'sessionId' in target
-  const kind = deliveredPreview(preview.attachment)
+  const writable = !!data && (owner || data.permission === 'comment')
+  const placing = writable && marking
+  const kind = view.preview
   const spatial = kind === 'image' || kind === 'model'
-  const document = kind === 'pdf' || isOfficeKind(kind)
-  function select(id: string) {
-    setSelection(id)
-    const anchor = data?.notes.find(note => note.id === id)?.region
-    setFocus(anchor?.document ? { id, region: anchor } : undefined)
+  const office = kind === 'pdf' || isOfficeKind(kind)
+  const canLocate = !!view.active?.location
+  const region = writable && typeof noteView === 'object' ? noteView?.region : undefined
+  const temporaryPin = 'pending-annotation'
+  const selectedId = noteView === 'single' ? selection : region ? temporaryPin : undefined
+
+  function locate(anchor?: ReviewRegion) {
+    const doc = anchor?.document
+    if (doc?.kind === 'source' || doc?.kind === 'web') view.onViewChange(doc.kind)
+    else if (anchor && kind === 'svg') view.onViewChange('graphic')
   }
-  const web = mediaTypeOf(preview.attachment) === 'text/html' || /\.html?$/i.test(preview.attachment.name ?? '')
+  function select(id: string) {
+    const anchor = data?.notes.find(note => note.id === id)?.region
+    locate(anchor)
+    setSelection(id)
+    setFocus(office && anchor?.document ? { id, region: anchor } : undefined)
+    setNoteView('single')
+  }
+  function toggleMode() {
+    if (!writable) return
+    const range = window.getSelection()
+    if (range?.rangeCount && ref.current?.contains(range.anchorNode)) range.removeAllRanges()
+    setWebSelection(null)
+    setNoteView(!placing && !canLocate ? {} : null)
+    setMarking(!placing)
+  }
   const pins = useMemo(() => data?.notes.flatMap((note, i) =>
     note.region ? [{ ...note.region, id: note.id, number: i + 1, label: note.text.slice(0, 100), resolved: note.resolved }] : []) ?? [], [data])
-  const temporaryPin = 'pending-annotation'
-  function getQuote() {
-    const stage = ref.current?.querySelector('.attachment-preview-stage')
-    const range = window.getSelection()
-    if (!range || !stage?.contains(range.anchorNode) || !stage.contains(range.focusNode)) return ''
-    return range.toString().trim()
-  }
-  const snapshotButton = owner && !spatial && !document && onSnapshot && <ReviewSnapshotButton api={api} sessionId={target.sessionId} projectId={projectId}
-    web={web} sourceName={preview.attachment.name} onReady={onSnapshot} />
-  const bar = <div className="review-dock">
-    <div className="review-dock-body">
-      {error && <div className="review-dock-status">
-        <Notice tone="error">{error}</Notice>
-        <Button size="sm" variant="quiet" aria-label="重试加载标注" onClick={refresh}><RefreshCw size={14}/></Button>
-      </div>}
-      {!data && !error && <div className="review-dock-status" role="status">正在加载标注…</div>}
-      {data && <ReviewNotes api={api} target={target} data={data} selection={selection} select={select}
-        snapshotButton={snapshotButton} web={web}
-        view={noteView} setView={setNoteView}
-        region={region} changeRegion={setRegion} placing={placing} setPlacing={setPlacing}
-        getQuote={getQuote} save={save} fail={fail} onDraft={onDraft} refresh={refresh} />}
-    </div>
-  </div>
+  const snapshotButton = owner && !spatial && !office && onSnapshot && <ReviewSnapshotButton api={api}
+    sessionId={target.sessionId} projectId={projectId} web={defaultPreviewViewId(preview.attachment) === 'web'}
+    sourceName={preview.attachment.name} onReady={onSnapshot} />
+  const bar = <>
+    {!data && !error && <span className="review-access" role="status">正在加载标注…</span>}
+    {data && <ReviewNotes api={api} target={target} data={data} selection={selection} select={select}
+      snapshotButton={snapshotButton} view={noteView} setView={setNoteView} locate={locate} selectedId={selectedId}
+      active={view.active} webSelection={webSelection} clearWeb={() => setWebSelection(null)}
+      placing={placing} toggleMode={toggleMode} canLocate={canLocate}
+      save={save} fail={fail} onDraft={onDraft} refresh={refresh} />}
+  </>
   const overlay = data ? {
     dismissNote: noteView ? () => setNoteView(null) : undefined,
     pins: region ? [...pins, { ...region, number: data.notes.length + 1, id: temporaryPin }] : pins,
-    selectedId: noteView === 'single' ? selection : region ? temporaryPin : undefined, placing,
+    selectedId, placing: placing && canLocate,
     onSelect: (id: string) => {
       if (id === temporaryPin) {
         ref.current?.querySelector<HTMLTextAreaElement>('.review-bar-input')?.focus()
         return
       }
       select(id)
-      setPlacing(false)
-      setNoteView('single')
     },
     onPlace: (next: ReviewRegion) => {
-      setRegion(next)
-      setPlacing(false)
+      if (placing && canLocate) setNoteView({ region: next })
     },
   } : undefined
-  return <div ref={ref} className="review-host" onKeyDownCapture={event => {
-    if (!(spatial || document) || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat ||
-      event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
-      (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable=true], dialog'))) return
-    if (event.key.toLowerCase() === 'c' && (owner || data?.permission === 'comment')) {
-      event.preventDefault()
-      event.stopPropagation()
-      setNoteView(null)
-      setPlacing(!placing)
-    } else if (event.key === 'Escape' && (placing || noteView) &&
-      !(event.target instanceof Element && event.target.closest('.review-bar'))) {
-      event.preventDefault()
-      event.stopPropagation()
-      setPlacing(false)
-      setNoteView(null)
-    }
-  }}>
-    <DocumentReview overlay={document ? overlay : undefined} focus={focus}>
-      <AttachmentPreview {...preview} reviewBar={bar} imageReview={spatial ? overlay : undefined} />
+
+  return <div ref={ref} className="review-host"
+    onCompositionStartCapture={() => { composing.current = true }}
+    onCompositionEndCapture={() => { composing.current = false }}
+    onClick={event => {
+      if (!placing || canLocate || noteView || !window.getSelection()?.isCollapsed || !(event.target instanceof Element)) return
+      if (event.target.closest('.attachment-preview-stage') &&
+        !event.target.closest('button, a, input, textarea, audio, video, select, summary, [contenteditable=true]')) setNoteView({})
+    }}
+    onKeyDownCapture={event => {
+      if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+        !(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
+        event.target.closest('dialog, [role="menu"], [aria-haspopup="listbox"][aria-expanded="true"]')) return
+      if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) {
+        if (event.key === 'Escape') event.stopPropagation()
+        return
+      }
+      if (event.key.toLowerCase() === 'c' && writable && !event.target.closest('input, textarea, [contenteditable=true]')) {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleMode()
+      } else if (event.key === 'Escape' && (placing || noteView || webSelection ||
+        ref.current?.querySelector('.review-selection:not([hidden])'))) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (noteView) setNoteView(null)
+        else if (webSelection) setWebSelection(null)
+        else if (ref.current?.querySelector('.review-selection:not([hidden])')) window.getSelection()?.removeAllRanges()
+        else setMarking(false)
+        const trigger = noteView === 'list' || !writable ? '.review-bar-toggle' : '.review-bar-mark'
+        ref.current?.querySelector<HTMLButtonElement>(trigger)?.focus({ preventScroll: true })
+      }
+    }}>
+    <DocumentReview overlay={office ? overlay : undefined} focus={focus}>
+      <AttachmentViewer key={view.previewUrl} {...preview} reviewBar={bar} imageReview={office ? undefined : overlay}
+        view={{ ...view, onViewChange: id => { setNoteView(null); view.onViewChange(id) } }}
+        onPreviewSelection={writable ? setWebSelection : undefined} />
     </DocumentReview>
+    {error && <div className="review-load-error">
+      <Notice tone="error">{error}</Notice>
+      <Button size="sm" variant="quiet" aria-label="重试加载标注" onClick={refresh}><RefreshCw size={14}/></Button>
+    </div>}
   </div>
 }

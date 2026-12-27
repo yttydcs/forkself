@@ -8,6 +8,11 @@ const resolveUrl = (id: string, preview: boolean) => '/share/' + id + '?viewToke
 const url = resolveUrl(file.assetId, true)
 const download = resolveUrl(file.assetId, false)
 
+async function chooseView(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: /预览视图/ }))
+  fireEvent.click(await screen.findByRole('option', { name }))
+}
+
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('attachment formats', () => {
@@ -112,16 +117,52 @@ describe('attachment preview pane', () => {
     },
   )
 
-  it('shows HTML and scripts literally and never requests embedded resources', async () => {
+  it('opens HTML in an isolated frame and switches to literal highlighted source without fetching again', async () => {
     const source = '<script>window.open("bad")</script><svg onload="bad()" /><img src="https://tracker.invalid" />'
     const fetcher = vi.fn().mockResolvedValueOnce(new Response(source))
     vi.stubGlobal('fetch', fetcher)
     const view = render(<AttachmentPreview attachment={{ ...file, name: 'index.html', mediaType: 'text/html' }} resolveUrl={resolveUrl} />)
+    const frame = await screen.findByTitle('HTML 交互预览')
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(view.container.querySelector('.attachment-preview-stage :is(script, img, object, a)')).toBeNull()
+    await chooseView('源码')
     await waitFor(() => expect(view.container.querySelector('pre[data-language="html"] span')).toBeTruthy())
     expect(view.container.querySelector('pre')?.textContent).toBe(source)
     expect(view.container.querySelector('.attachment-preview-stage :is(svg, script, img, iframe, object, a)')).toBeNull()
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ redirect: 'error', credentials: 'include' }))
     expect(screen.getByRole('link', { name: '下载文件' }).getAttribute('href')).toBe(download)
+  })
+
+  it('anchors a highlighted line without inserting controls or replacing whitespace in the source', async () => {
+    const source = 'const a = 1\r\n\r\n\tconst b = "你好"\r\n'
+    const onPlace = vi.fn()
+    const review = { pins: [], placing: true, onPlace, onSelect: vi.fn() }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(source)))
+    const view = render(<AttachmentPreview attachment={file} resolveUrl={resolveUrl} imageReview={review} />)
+    const token = await screen.findByText('"你好"')
+    const caret = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint')
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true, value: () => ({ offsetNode: token.firstChild, offset: 2 }),
+    })
+    try {
+      fireEvent.click(token)
+      expect(onPlace).toHaveBeenCalledWith({
+        x: 0, y: 0, width: 0, height: 0, document: { kind: 'source', line: 3, excerpt: 'const b = "你好"' },
+      })
+      expect(view.container.querySelector('pre')?.textContent).toBe(source)
+    } finally {
+      if (caret) Object.defineProperty(document, 'caretPositionFromPoint', caret)
+      else Reflect.deleteProperty(document, 'caretPositionFromPoint')
+    }
+  })
+
+  it('uses line annotations on raw text when invalid JSON cannot use the preferred tree view', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('{"truncated":')))
+    const view = render(<AttachmentPreview attachment={{ ...file, name: 'data.json' }} resolveUrl={resolveUrl}
+      viewId="tree" imageReview={{ pins: [], placing: true, onPlace: vi.fn(), onSelect: vi.fn() }} />)
+    await screen.findByText(/JSON 格式有误/)
+    expect(view.container.querySelector('.source-review.is-placing')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /预览视图/ })).toBeNull()
   })
 
   it('renders inert CSV cells and switches between table and source without fetching twice', async () => {
@@ -134,9 +175,9 @@ describe('attachment preview pane', () => {
     expect(screen.getByRole('cell', { name: '<script>bad()</script>' })).toBeTruthy()
     expect(screen.getByRole('cell', { name: '=A2' })).toBeTruthy()
     expect(view.container.querySelector('script')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '查看原文' }))
+    await chooseView('原文')
     expect(view.container.querySelector('pre')?.textContent).toBe(source.slice(1))
-    fireEvent.click(screen.getByRole('button', { name: '查看排版' }))
+    await chooseView('表格')
     expect(screen.getByRole('table')).toBeTruthy()
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
@@ -149,11 +190,12 @@ describe('attachment preview pane', () => {
     vi.stubGlobal('fetch', fetcher)
     const json = { ...file, name: 'data.json' }
     const view = render(<AttachmentPreview attachment={json} resolveUrl={resolveUrl} />)
-    fireEvent.click(await screen.findByRole('button', { name: '查看原文' }))
+    await chooseView('原文')
     expect(view.container.querySelector('pre')?.textContent).toBe('{"id":1}')
     view.rerender(<AttachmentPreview attachment={{ ...json, assetId: 'next' }} resolveUrl={resolveUrl} />)
     expect(view.container.querySelector('pre')).toBeNull()
-    await screen.findByRole('button', { name: '查看原文' })
+    await screen.findByRole('button', { name: /预览视图.*树形/ })
+    await chooseView('格式化')
     expect(view.container.querySelector('pre')?.textContent).toBe('{\n  "id": 2\n}')
     view.rerender(<AttachmentPreview attachment={{ ...file, assetId: 'binary' }} resolveUrl={resolveUrl} />)
     expect(await screen.findByRole('alert')).toBeTruthy()
@@ -186,14 +228,16 @@ it('only enables the 3D viewer for a bounded model recognized by the controller'
   }
 })
 
-it('floats the annotation bar over images and lazy models without covering document or video controls', () => {
+it('uses the same heading for annotations across previews without a bottom bar', () => {
   const attachment = { ...file, name: 'part.glb', mediaType: 'model/gltf-binary' }
   const renderFile = (mediaType: string) => <AttachmentPreview attachment={{ ...attachment, mediaType, previewable: true }}
-    resolveUrl={resolveUrl} reviewBar={<div className="review-dock" />} />
+    resolveUrl={resolveUrl} reviewBar={<div className="review-bar" />} />
   const pane = render(renderFile('model/gltf-binary'))
   for (const mediaType of ['model/gltf-binary', 'model/stl', 'image/png', 'video/mp4', 'text/plain']) {
     pane.rerender(renderFile(mediaType))
-    expect(!!pane.container.querySelector('.attachment-preview-stage.is-spatial + .review-dock'))
+    expect(pane.container.querySelector('.conversation-heading .review-bar')).toBeTruthy()
+    expect(pane.container.querySelector('.attachment-preview-stage + .review-bar')).toBeNull()
+    expect(!!pane.container.querySelector('.attachment-preview-stage.is-spatial'))
       .toBe(mediaType.startsWith('model/') || mediaType === 'image/png')
   }
 })

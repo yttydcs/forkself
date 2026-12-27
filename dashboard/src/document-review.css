@@ -1,4 +1,9 @@
 .document-page, .document-block { position: relative; min-width: 0 }
+.source-review { position: relative }
+.source-review.is-placing { cursor: crosshair }
+.source-review:is(.is-placing, :has(.document-pin)) .attachment-preview-text { padding-left: 38px }
+.source-review .document-pin { left: 18px }
+.source-review .document-pin[aria-pressed="true"] { z-index: 1; outline: 2px solid var(--review-ink) }
 .document-page > .office-slide { margin-block: 0 }
 .review-host .office-document .office-word { padding-inline: clamp(32px, 6cqw, 52px) }
 .document-page.is-placing { cursor: crosshair; touch-action: none; user-select: none }

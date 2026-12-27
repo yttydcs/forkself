@@ -220,9 +220,10 @@ describe('ChatResourceCardGroup & MessageMarkdown integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'plot.png：预览图片' }))
     expect(onPreviewFile.mock.calls.map(([file]) => file.assetId)).toEqual(['code', 'pdf', 'png'])
     expect(onPreviewFile.mock.calls[0][0]).toEqual({ ...meta, assetId: 'code', name: 'script.py' })
-    fireEvent.click(screen.getByRole('button', { name: 'icon.svg：下载文件' }))
+    fireEvent.click(screen.getByRole('button', { name: 'icon.svg：预览文件' }))
+    expect(onPreviewFile.mock.calls.at(-1)?.[0].assetId).toBe('svg')
     fireEvent.click(screen.getByRole('button', { name: '资料：查看文件' }))
-    expect(onOpenResource.mock.calls.map(([item]) => item.resourceId)).toEqual(['svg', 'found'])
+    expect(onOpenResource.mock.calls.map(([item]) => item.resourceId)).toEqual(['found'])
   })
 
   it('does not request thumbnails or allow preview actions on read-only and deleted cards', () => {

@@ -83,6 +83,22 @@ function residentRail(workspace: WorkspaceState) {
 }
 
 describe('workspace capacity and lazy surfaces', () => {
+  it('routes a comparison to the file pane and warns when no more independent views fit', () => {
+    const file = { kind: 'attachment' as const, sessionId: 's', assetId: 'a', viewId: 'web' }
+    const workspace = { tabs: [tab('t0', MAX_WORKSPACE_PANES - 1, file)], activeTabId: 't0' }
+    const { args, result } = controls(workspace)
+    const compare = () => act(() => { result.current.routing.open({ ...file, viewId: 'source' }, 'right', 't0-0') })
+    compare()
+    const full = activeWorkspace(args.workspaceRef.current)
+    const panes = panesOf(full.root)
+    expect(panes[0].resource).toBe(file)
+    expect(panes[1].resource).toEqual({ ...file, viewId: 'source' })
+    expect(full.focusedPaneId).toBe(panes[1].id)
+    compare()
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(WORKSPACE_PANE_LIMIT_MESSAGE)
+    expect(activeWorkspace(args.workspaceRef.current)).toBe(full)
+  })
+
   it.each(['before', 'after'])('protects the tab locked %s a resident session resolves across a tab switch', async when => {
     const a = tab('a', 2, { kind: 'session', sessionId: 's' })
     const b = tab('b', 2, { kind: 'session', sessionId: 'u' })

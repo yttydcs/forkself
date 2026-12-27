@@ -117,6 +117,8 @@ describe('workspace layout snapshots', () => {
       { kind: 'case', caseId: 'c', projectId: 'p', title: '验收' }, { kind: 'script-run', runId: 'r', title: '脚本' },
       { kind: 'table', tableId: 't', title: '表格' }, { kind: 'memory', memoryId: 'm', title: '记忆' },
       { kind: 'attachment', sessionId: 'session_abc', assetId: 'asset-123' },
+      ...['web', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'source'].map(viewId =>
+        ({ kind: 'attachment' as const, sessionId: 's', assetId: 'a', viewId })),
       { kind: 'machines' }, { kind: 'machine', machineId: 'm', section: 'directories', harnessId: 'pi', cwd: '/work' },
       { kind: 'terminal', sessionId: 'ssh' }, { kind: 'kubernetes-logs', sessionId: 'logs' }, kube,
     ]
@@ -135,6 +137,9 @@ describe('workspace layout snapshots', () => {
       { kind: 'attachment', sessionId: 's', assetId: 'a', url: 'blob:private' },
       { kind: 'attachment', sessionId: 's', assetId: 'a', viewToken: 'secret' },
       { kind: 'attachment', sessionId: 's', assetId: 'a', title: 'report' },
+      ...[null, 1, true, {}, [], '', 'WEB', 'image', 'blob:private'].map(viewId =>
+        ({ kind: 'attachment', sessionId: 's', assetId: 'a', viewId })),
+      { kind: 'attachment', sessionId: 's', assetId: 'a', viewId: 'source', viewToken: 'secret' },
       { kind: 'new', cwd: 'a'.repeat(4097) }, { kind: 'machine', machineId: 'm', section: 'delete' },
       { kind: 'table', tableId: '..' }, { kind: 'project', projectId: 'p/q' }, { kind: 'session' },
       { kind: 'case', caseId: 'c', title: 'title\n' }, { kind: 'terminal', sessionId: 's', command: ['ls'] },
@@ -205,6 +210,21 @@ describe('workspace layout synchronization', () => {
     expect(applyLayoutDelta(next, { ...structuredClone(next), revision: 1 }).layout).toBe(next.layout)
     expect(applyLayoutDelta(next, empty)).toEqual(empty)
     expect(applyLayoutDelta(empty, { ...raw, tabs: [replacement, b] })).toEqual(next)
+  })
+
+  it('persists and merges independent view changes for two panes of the same attachment', () => {
+    const file = { kind: 'attachment' as const, sessionId: 's', assetId: 'a' }
+    const pair = (left: string, right: string) => tab(1, split(2,
+      pane(3, { ...file, viewId: left }), pane(4, { ...file, viewId: right })))
+    const base = snapshot(pair('tree', 'source'))
+    const local = workspace(pair('formatted', 'source'))
+    const remote = workspace(pair('tree', 'formatted'))
+    const patch = layoutPatch(base, local)
+    expect(patch).toEqual({ revision: 1, tabs: local.tabs })
+    const next = applyLayoutDelta(base, { ...patch, revision: 2, activeTabId: id(1), order: [id(1)] })
+    expect(next.layout).toEqual(local)
+    expect(panesOf(next.layout!.tabs[0].root)[1]).toBe(panesOf(base.layout.tabs[0].root)[1])
+    expect(rebaseWorkspace(base.layout, local, remote)).toEqual(workspace(pair('formatted', 'formatted')))
   })
 
   it('syncs a replacement attachment while retaining the original conversation and split position', () => {

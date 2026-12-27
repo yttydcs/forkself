@@ -518,12 +518,32 @@ audio.attachment-preview-media { max-width: 520px }
   flex: none;
   gap: 2px;
 }
-.attachment-preview-tools .button { width: 28px; height: 28px; min-height: 28px; padding: 0 }
+.attachment-preview-tools > .button { width: 28px; height: 28px; min-height: 28px; padding: 0 }
+.attachment-preview-tools .attachment-view-picker .choice-picker-trigger {
+  height: 28px;
+  min-height: 0;
+  padding: 0 6px;
+  color: var(--muted-foreground);
+}
+.attachment-preview-stage.is-web {
+  padding: 0;
+  overflow: clip;
+}
+.web-preview, .web-preview-surface, .web-preview-surface > .document-page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: clip;
+}
+.web-preview-surface { transform-origin: top left }
+.web-preview-surface .document-pin { transform: translate(-50%, -50%) scale(var(--pin-size, 1)) }
 @media (pointer: coarse) {
-  .attachment-preview-tools .button { min-height: 40px; width: 36px }
+  .attachment-preview-tools > .button { min-height: 40px; width: 36px }
+  .attachment-preview-tools .attachment-view-picker .choice-picker-trigger { height: 40px }
 }
 @container preview (width < 600px) {
   .attachment-preview-pane > .conversation-heading > .attachment-preview-meta { display: none }
+  .attachment-view-picker .choice-picker-trigger-value { display: none }
 }
 .attachment-preview-download {
   text-decoration: none;
@@ -575,7 +595,7 @@ audio.attachment-preview-media { max-width: 520px }
 }
 
 @container preview (max-width: 560px) {
-  .attachment-preview-stage:not(.is-document) { padding: 8px }
+  .attachment-preview-stage:not(.is-document, .is-web) { padding: 8px }
   .attachment-preview-text {
     padding: 12px 14px;
     font-size: 12px;

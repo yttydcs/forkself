@@ -36,7 +36,7 @@ import { NewConversationPage } from '@/new-conversation'
 import type { NewConversationSnapshot } from '@/new-conversation'
 import { KubernetesPane } from '@/kubernetes-workspace'
 import { Notice } from '@/ui'
-import { replacePaneResource } from '@/workspace-state'
+import { replacePaneResource, replacePaneResourceIfMatch } from '@/workspace-state'
 import type { Pane, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
 import {
   MemorySplitPane,
@@ -134,7 +134,7 @@ export type WorkspacePaneContextProps = {
   setTableFocusTarget: Dispatch<SetStateAction<TableFocusTarget | null>>
   setMemoryFocusTarget: Dispatch<SetStateAction<MemoryFocusTarget | null>>
   setScriptsFocusTarget: Dispatch<SetStateAction<ScriptsFocusTarget | null>>
-  open: (resource: Resource, placement?: ShellOpenPlacement) => void
+  open: (resource: Resource, placement?: ShellOpenPlacement, sourcePaneId?: string) => void
   openOrFocusSplitTable: (tableId: string, label?: string) => void
   openHarnesses: (params?: { machineId?: string; harnessId?: string; projectId?: string; cwd?: string; modelId?: string }) => void
   popoutRemote: (resource: RemoteResource) => void
@@ -210,6 +210,13 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
         api={api}
         sessionId={resource.sessionId}
         assetId={resource.assetId}
+        viewId={resource.viewId}
+        onViewChange={viewId => {
+          if (viewId !== resource.viewId) {
+            setWorkspace(current => replacePaneResourceIfMatch(current, pane.id, resource, { ...resource, viewId }))
+          }
+        }}
+        onOpenView={viewId => open({ ...resource, viewId }, 'right', pane.id)}
         viewToken={viewToken}
         review={session?.ownerId && session.ownerId === activeUser?.id && !api.hasLegacyCredential &&
           !session.sharedAccess && session.residentScope !== 'system' ? {

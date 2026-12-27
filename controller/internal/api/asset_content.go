@@ -6,7 +6,44 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+func SVGPreview(name, mediaType string, size int64) bool {
+	if size <= 0 || size > 256<<10 {
+		return false
+	}
+	kind, _, _ := strings.Cut(strings.ToLower(mediaType), ";")
+	kind = strings.TrimSpace(kind)
+	if name == "" {
+		return kind == "image/svg+xml"
+	}
+	return strings.HasSuffix(strings.ToLower(name), ".svg") &&
+		(kind == "image/svg+xml" || kind == "text/plain" || kind == "application/xml" || kind == "text/xml")
+}
+
+// Source data is always downloaded as plain text. An extension alone never
+// grants an inline renderer, even when the browser recognizes HTML or SVG.
+func TextPreview(name, mediaType string, size int64) bool {
+	kind, _, _ := strings.Cut(strings.ToLower(mediaType), ";")
+	kind = strings.TrimSpace(kind)
+	if strings.HasPrefix(kind, "text/") || strings.HasSuffix(kind, "+json") {
+		return true
+	}
+	switch kind {
+	case "application/json", "application/xml", "application/javascript", "application/typescript",
+		"application/yaml", "application/toml", "application/ndjson", "application/jsonl",
+		"application/x-javascript", "application/x-typescript", "application/x-yaml",
+		"application/x-ndjson", "application/x-jsonl":
+		return true
+	case "image/svg+xml":
+		return SVGPreview(name, mediaType, size)
+	case "application/octet-stream":
+		name = strings.ToLower(name)
+		return size <= 1<<20 && (strings.HasSuffix(name, ".html") || strings.HasSuffix(name, ".htm"))
+	}
+	return false
+}
 
 // ServeAssetContent writes an already authorized asset. Only verified raster
 // images and media are inline. Documents and models are fetched as data by the UI.
@@ -47,7 +84,8 @@ func ServeAssetContent(w http.ResponseWriter, r *http.Request, name, mediaType s
 		// Keep attachment disposition even when previewing in the canvas viewer.
 	default:
 		if preview {
-			if !strings.HasPrefix(mediaType, "text/") && mediaType != "application/json" && mediaType != "application/xml" {
+			if !TextPreview(name, mediaType, int64(len(data))) ||
+				(strings.HasPrefix(mediaType, "application/octet-stream") && (!utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0)) {
 				WriteError(w, problem(415, "PREVIEW_UNSUPPORTED", "Download this file to view its contents."))
 				return
 			}

@@ -24,8 +24,19 @@ func TestReviewDocumentType(t *testing.T) {
 		{"report.pdf", "application/pdf", "docx", false},
 		{"unknown.xml", "application/zip", "xml", false},
 		{"image.png", "image/png", "xlsx", false},
+		{"index.HTML", "text/plain", "web", true},
+		{"index.html", "application/octet-stream", "web", true},
+		{"index.html", "text/html", "source", true},
+		{"report.md", "text/plain", "source", true},
+		{"data.json", "application/json", "source", true},
+		{"index.vue", "text/html", "web", false},
+		{"index.html", "image/png", "web", false},
+		{"data.json", "application/json", "web", false},
+		{"diagram.svg", "image/svg+xml", "source", true},
+		{"diagram.svg", "application/octet-stream", "source", false},
+		{"report.pdf", "application/pdf", "source", false},
 	} {
-		file := sessions.Attachment{Name: tc.name, MediaType: tc.mediaType, Previewable: tc.mediaType == "image/png"}
+		file := sessions.Attachment{Name: tc.name, MediaType: tc.mediaType, Size: 200, Previewable: tc.mediaType == "image/png"}
 		in := sessions.ReviewNoteInput{Region: &sessions.ReviewRegion{Document: &sessions.ReviewDocumentPosition{Kind: tc.kind}}}
 		if err := validateReviewAnchor(file, in); (err == nil) != tc.allowed {
 			t.Errorf("%s (%s) with %s anchor, expected allowed=%t, got %v", tc.name, tc.mediaType, tc.kind, tc.allowed, err)

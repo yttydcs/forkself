@@ -30,12 +30,22 @@ type ReviewRegion struct {
 // Coordinates refer to a page or slide, or to a point within a block or cell.
 // Page and block numbers are one-based.
 type ReviewDocumentPosition struct {
-	Kind    string  `json:"kind"`
-	Page    *int    `json:"page,omitempty"`
-	Sheet   *string `json:"sheet,omitempty"`
-	Cell    *string `json:"cell,omitempty"`
-	Block   *int    `json:"block,omitempty"`
-	Excerpt *string `json:"excerpt,omitempty"`
+	Kind     string          `json:"kind"`
+	Page     *int            `json:"page,omitempty"`
+	Sheet    *string         `json:"sheet,omitempty"`
+	Cell     *string         `json:"cell,omitempty"`
+	Block    *int            `json:"block,omitempty"`
+	Excerpt  *string         `json:"excerpt,omitempty"`
+	Line     *int            `json:"line,omitempty"`
+	Viewport *ReviewViewport `json:"viewport,omitempty"`
+}
+
+// A web pin is relative to a viewport, not the current device or a URL.
+type ReviewViewport struct {
+	Width   int `json:"width"`
+	Height  int `json:"height"`
+	ScrollX int `json:"scrollX"`
+	ScrollY int `json:"scrollY"`
 }
 
 func validReviewCell(cell string) bool {
@@ -63,7 +73,18 @@ func (p *ReviewDocumentPosition) valid(point bool) bool {
 	if p.Excerpt != nil && !text(*p.Excerpt, 240) {
 		return false
 	}
+	if p.Kind != "web" && p.Viewport != nil || p.Kind != "source" && p.Line != nil {
+		return false
+	}
 	switch p.Kind {
+	case "web":
+		v := p.Viewport
+		return p.Page == nil && p.Sheet == nil && p.Cell == nil && p.Block == nil && p.Excerpt == nil &&
+			v != nil && v.Width > 0 && v.Width <= 16384 && v.Height > 0 && v.Height <= 16384 &&
+			v.ScrollX >= 0 && v.ScrollX <= 100_000_000 && v.ScrollY >= 0 && v.ScrollY <= 100_000_000
+	case "source":
+		return point && p.Page == nil && p.Sheet == nil && p.Cell == nil && p.Block == nil &&
+			p.Line != nil && *p.Line >= 1 && *p.Line <= (1<<20)+1
 	case "pdf", "pptx":
 		return index(p.Page) && p.Sheet == nil && p.Cell == nil && p.Block == nil && p.Excerpt == nil
 	case "docx":
