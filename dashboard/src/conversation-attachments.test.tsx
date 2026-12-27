@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PlatformApi } from './api'
 import { deliveredPreview, formatPreview, maxModelBytes, maxPdfBytes, maxTextBytes } from './attachment-preview'
 import { AttachmentPreview, DeliveredFileLink, MessageAttachments } from './conversation-attachments'
+import { PersonalPluginProvider } from './personal-plugin-context'
+import type { PersonalPreviewPlugin } from './preview-plugin-contract'
 
 const file = { assetId: 'asset-1', name: 'result.js', mediaType: 'text/plain; charset=utf-8', size: 120, previewable: false }
 const resolveUrl = (id: string, preview: boolean) => '/share/' + id + '?viewToken=guest' + (preview ? '&preview=1' : '')
@@ -215,6 +218,145 @@ describe('attachment preview pane', () => {
     fireEvent.error(media)
     expect(screen.getByRole('alert')).toBeTruthy()
     expect(screen.getByRole('link').getAttribute('href')).toBe(download)
+  })
+})
+
+describe('personal preview choices', () => {
+  const plugin: PersonalPreviewPlugin = {
+    id: 'custom', name: '自定义', type: 'preview', version: '1.0.0', entry: 'index.html',
+    enabled: true, sha256: 'a'.repeat(64), extensions: ['xyz', 'csv', 'png', 'docx'],
+  }
+  const viewId = 'personal:' + plugin.sha256
+  const other = { ...plugin, id: 'second', name: '第二个', sha256: 'b'.repeat(64) }
+  const unknown = { ...file, name: 'result.xyz', mediaType: 'application/octet-stream' }
+  const csv = { ...file, name: 'items.csv' }
+
+  function account(plugins = [plugin]) {
+    const api = new PlatformApi()
+    vi.spyOn(api, 'accountVerified', 'get').mockReturnValue(true)
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ id: 'owner', name: 'User', email: 'owner@example.org' })
+    const list = vi.spyOn(api, 'previewPlugins').mockResolvedValue(plugins)
+    const detail = vi.spyOn(api, 'previewPlugin').mockResolvedValue({ ...plugin, html: '<p>Preview</p>' })
+    const fetcher = vi.fn(async () => new Response('name,value\nrow,42'))
+    vi.stubGlobal('fetch', fetcher)
+    return { api, detail, list, fetcher }
+  }
+
+  it('adds personal choices after built-ins and preserves the table when switching back', async () => {
+    const { api, detail, fetcher } = account()
+    render(<PersonalPluginProvider api={api}><AttachmentPreview attachment={csv} resolveUrl={resolveUrl} /></PersonalPluginProvider>)
+    await screen.findByRole('table')
+    expect(detail).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /预览视图/ }))
+    const options = await screen.findAllByRole('option')
+    expect(options.map(option => option.textContent)).toEqual(['表格', '原文', '个人 · 自定义'])
+    fireEvent.click(options[2])
+    await screen.findByText('个人插件')
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(fetcher).toHaveBeenNthCalledWith(1, url, expect.anything())
+    expect(fetcher).toHaveBeenNthCalledWith(2, download, expect.anything())
+    expect(screen.queryByRole('table')).toBeNull()
+    await chooseView('表格')
+    expect(screen.getByRole('table')).toBeTruthy()
+    expect(screen.queryByText('个人插件')).toBeNull()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    csv, { ...file, name: 'photo.png', mediaType: 'image/png', previewable: true },
+    { ...file, name: 'report.docx', mediaType: 'application/zip' },
+  ])('does not mount or fetch the built-in when restoring a plugin on $name', async attachment => {
+    const { api, fetcher } = account()
+    const view = render(<PersonalPluginProvider api={api}>
+      <AttachmentPreview attachment={attachment} viewId={viewId} resolveUrl={resolveUrl} />
+    </PersonalPluginProvider>)
+    await screen.findByText('个人插件')
+    await waitFor(() => expect(fetcher).toHaveBeenCalledExactlyOnceWith(download, expect.anything()))
+    expect(view.container.querySelector('.attachment-preview-stage :is(table, img, .office-document)')).toBeNull()
+    expect(screen.getByRole('button', { name: /预览视图.*个人/ })).toBeTruthy()
+  })
+
+  it('pins a single match and never passes the open file to a replacement plugin', async () => {
+    const { api, list, detail, fetcher } = account()
+    const save = vi.fn()
+    render(<PersonalPluginProvider api={api}>
+      <AttachmentPreview attachment={unknown} resolveUrl={resolveUrl} onViewChange={save} />
+    </PersonalPluginProvider>)
+    await screen.findByText('个人插件')
+    expect(save).toHaveBeenCalledExactlyOnceWith(viewId)
+    list.mockResolvedValue([other])
+    fireEvent(document, new Event('visibilitychange'))
+    await screen.findByText(/此插件已停用或版本已变更/)
+    expect(screen.getByRole('link', { name: '下载文件' }).getAttribute('href')).toBe(download)
+    expect(screen.getByRole('button', { name: /选择预览视图/ })).toBeTruthy()
+    expect(detail).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a pending choice across remounting a workspace pane with only one remaining match', async () => {
+    const { api, list, detail, fetcher } = account([plugin, other])
+    const save = vi.fn()
+    const pane = render(<PersonalPluginProvider api={api}>
+      <AttachmentPreview attachment={unknown} resolveUrl={resolveUrl} onViewChange={save} />
+    </PersonalPluginProvider>)
+    await screen.findByText('请选择预览视图。')
+    expect(save).toHaveBeenCalledExactlyOnceWith('choose')
+    pane.unmount()
+    list.mockResolvedValue([other])
+    render(<PersonalPluginProvider api={api}>
+      <AttachmentPreview attachment={unknown} resolveUrl={resolveUrl} viewId="choose" />
+    </PersonalPluginProvider>)
+    await screen.findByText('请选择预览视图。')
+    expect(detail).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('keeps requiring a choice for multiple matches even if one is removed', async () => {
+    const { api, list, detail, fetcher } = account([plugin, other])
+    render(<PersonalPluginProvider api={api}>
+      <AttachmentPreview attachment={unknown} resolveUrl={resolveUrl} />
+    </PersonalPluginProvider>)
+    await screen.findByText('请选择预览视图。')
+    list.mockResolvedValue([plugin])
+    fireEvent(document, new Event('visibilitychange'))
+    fireEvent.click(screen.getByRole('button', { name: /选择预览视图/ }))
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1))
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(detail).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('option', { name: '个人 · 自定义' }))
+    await screen.findByText('个人插件')
+  })
+
+  it('falls back to the built-in when the selected plugin is no longer available', async () => {
+    const { api, detail, fetcher } = account()
+    render(<PersonalPluginProvider api={api}>
+      <AttachmentPreview attachment={csv} viewId={'personal:' + 'c'.repeat(64)} resolveUrl={resolveUrl} />
+    </PersonalPluginProvider>)
+    await screen.findByRole('table')
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(url, expect.anything())
+    expect(detail).not.toHaveBeenCalled()
+  })
+
+  it('offers matched unknown files and delivered plugin trials only on demand', async () => {
+    const { api, detail, fetcher } = account()
+    const archive = { ...file, name: 'example.fsplugin.zip', assetId: 'archive', mediaType: 'application/zip' }
+    const regular = { ...archive, assetId: 'ordinary', name: 'example.zip' }
+    const onPreview = vi.fn()
+    const actions = { onPreview, resolveUrl }
+    render(<PersonalPluginProvider api={api}>
+      <DeliveredFileLink attachment={unknown} label="打开文件" {...actions} />
+      <MessageAttachments attachments={[unknown, archive, regular]} delivered {...actions} />
+      <MessageAttachments attachments={[unknown]} {...actions} />
+    </PersonalPluginProvider>)
+    for (const name of ['打开文件', '预览文件 result.xyz', '预览附件 result.xyz']) {
+      fireEvent.click(await screen.findByRole('button', { name }))
+    }
+    expect(onPreview.mock.calls).toEqual([[unknown], [unknown], [unknown]])
+    expect(screen.getByRole('button', { name: '试用预览插件' })).toBeTruthy()
+    expect(screen.getAllByRole('link')).toHaveLength(4)
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(detail).not.toHaveBeenCalled()
   })
 })
 

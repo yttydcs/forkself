@@ -29,6 +29,7 @@ import { LazyBoundary } from '@/lazy-boundary'
 import { ModuleLoadingFallback } from '@/app-public-routes'
 import { AccountProfileHeader } from '@/account-avatar'
 import { AccountSessionsPanel } from '@/account-sessions-panel'
+import { AccountPreviewPlugins } from '@/account-preview-plugins'
 import { Overview } from '@/overview'
 import { Button, Notice } from '@/ui'
 import { UIButton } from '@/components/ui'
@@ -439,6 +440,7 @@ const AccountSection = memo(function AccountSection({
             ) : null}
           </section>
 
+          {active && <AccountPreviewPlugins />}
           {active && !api.hasLegacyCredential && activeUser ? (
             <AccountSessionsPanel key={identityKey} api={api} />
           ) : null}

@@ -1,4 +1,5 @@
 import type { MessageAttachment, ProjectTimer, ProjectTimerAction } from './types'
+import { parsePreviewPlugin, parsePreviewPluginDetail, parsePreviewPlugins, PreviewPluginContractError } from './preview-plugin-contract'
 import {
   machineUpdateStates,
   nodeSelfUpdateModes,
@@ -1840,8 +1841,9 @@ export class PlatformApi {
     const expectedUser = this.user?.id
     const method = options.method ?? (body === undefined ? 'GET' : 'POST')
     const isMutation = method !== 'GET'
-    const serialized = body === undefined ? undefined : JSON.stringify(body)
-    const fingerprint = !isMutation || options.sensitive ? undefined : options.fingerprint ?? `${method} ${path}\n${serialized ?? ''}`
+    const multipart = body instanceof FormData ? body : undefined
+    const serialized = body === undefined || multipart ? undefined : JSON.stringify(body)
+    const fingerprint = !isMutation || options.sensitive || multipart ? undefined : options.fingerprint ?? `${method} ${path}\n${serialized ?? ''}`
     const headers: Record<string, string> = { Accept: options.responseType === 'blob' ? '*/*' : 'application/json', ...(options.headers ?? {}) }
     if (!options.public && this.shareViewTokens.size > 0) {
       const match = path.match(/^\/sessions\/([^/?]+)/)
@@ -1880,7 +1882,7 @@ export class PlatformApi {
         await this.verifyResponseActor(expectedUser, expectedIdentity, expectedFence, timeout.signal, { joinInFlight: true })
         if (this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken
       }
-      let fetchBody: BodyInit | undefined = serialized
+      let fetchBody: BodyInit | undefined = multipart ?? serialized
       if (serialized !== undefined && options.compressBody) {
         const prepared = await maybeGzipJsonBody(serialized)
         fetchBody = prepared.body
@@ -1966,7 +1968,7 @@ export class PlatformApi {
       if (fingerprint !== undefined) this.pending.delete(fingerprint)
       return result
     } catch (error) {
-      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError || error instanceof SessionGrantContractError || error instanceof ReviewContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
+      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError || error instanceof SessionGrantContractError || error instanceof ReviewContractError || error instanceof PreviewPluginContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError || signal?.aborted) throw error
       throw new ApiError('无法连接服务。请检查网络或稍后重试。')
     } finally {
@@ -2138,6 +2140,33 @@ export class PlatformApi {
     await this.request('/session-grants', { kind, id, capability, mode }, undefined, value => {
       if (object(value, '会话授权结果').ok !== true) throw new ApiError('服务未确认权限变更，请刷新权限清单。', 0, 'INVALID_RESPONSE')
     }, { method: 'PUT', sensitive: true })
+  }
+  previewPlugins(signal?: AbortSignal) {
+    return this.request('/preview-plugins', undefined, signal, parsePreviewPlugins)
+  }
+  previewPlugin(id: string, signal?: AbortSignal) {
+    return this.request('/preview-plugins/' + encodeURIComponent(id), undefined, signal, parsePreviewPluginDetail)
+  }
+  inspectPreviewPlugin(file: Blob, signal?: AbortSignal) {
+    const body = new FormData()
+    body.set('file', file, 'preview.fsplugin.zip')
+    return this.request('/preview-plugins/inspect', body, signal, parsePreviewPluginDetail)
+  }
+  installPreviewPlugin(file: Blob, sha256: string, expectedSha256?: string) {
+    const body = new FormData()
+    body.set('file', file, 'preview.fsplugin.zip')
+    body.set('sha256', sha256)
+    if (expectedSha256) body.set('expectedSha256', expectedSha256)
+    return this.request('/preview-plugins', body, undefined, parsePreviewPlugin)
+  }
+  setPreviewPluginEnabled(id: string, sha256: string, enabled: boolean) {
+    return this.request('/preview-plugins/' + encodeURIComponent(id), { enabled, sha256 }, undefined, parsePreviewPlugin, { method: 'PATCH' })
+  }
+  removePreviewPlugin(id: string, sha256: string) {
+    return this.request('/preview-plugins/' + encodeURIComponent(id) + '?sha256=' + encodeURIComponent(sha256),
+      undefined, undefined, value => {
+        if (object(value, '卸载插件').ok !== true) throw new PreviewPluginContractError()
+      }, { method: 'DELETE' })
   }
   async systemSettings(signal?: AbortSignal): Promise<{ settings: SystemSettings }> {
     return this.request('/system-settings', undefined, signal, value => ({ settings: parseSystemSettings(value) }))

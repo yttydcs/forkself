@@ -1,5 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SessionEventsContext } from './session-events-context'
+import { useCanPreviewPersonal } from './personal-plugin-context'
 import { useIncrementalTranscript } from './incremental-transcript'
 import { useEarlierHistory, type EarlierHistory } from './use-earlier-history'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
@@ -2869,6 +2870,7 @@ function ConversationInner({
   useEffect(() => () => window.clearTimeout(resourceHighlightTimerRef.current), [])
 
   const assetLookup = useRef<AbortController | null>(null)
+  const canPreviewPersonal = useCanPreviewPersonal()
   useEffect(() => () => assetLookup.current?.abort(), [api, readOnly, session.id])
   const handleOpenResourceItem = useCallback((item: ResourceActivityData) => {
     if (readOnly || item.action === 'deleted') return
@@ -2879,12 +2881,12 @@ function ConversationInner({
       api.getAsset(item.resourceId, request.signal).then(asset => {
         if (request.signal.aborted) return
         const file = { assetId: asset.id, name: asset.name, size: asset.size, mediaType: asset.mediaType, previewable: asset.previewable }
-        if (deliveredPreview(file)) setPreviewAttachment({ ...file, platformAsset: true })
+        if (deliveredPreview(file) || canPreviewPersonal(file)) setPreviewAttachment({ ...file, platformAsset: true })
         else onOpenResource?.({ ...item, title: asset.name })
       }, error => { if (!request.signal.aborted) toast.error(errorMessage(error)) })
       return
     }
-    const file = previewableFileAttachment(item)
+    const file = previewableFileAttachment(item, canPreviewPersonal)
     if (file) {
       setPreviewAttachment({ ...file, platformAsset: true })
       return
@@ -2900,7 +2902,7 @@ function ConversationInner({
     if (item.resourceKind === 'table' || item.resourceKind === 'memory' || item.resourceKind === 'drive_file') {
       onOpenReference?.({ kind: item.resourceKind, id: item.resourceId, label: item.title })
     }
-  }, [readOnly, onOpenResource, onOpenReference, api, attachmentUrl, session.sharedAccess, toast, openRelatedSession])
+  }, [readOnly, onOpenResource, onOpenReference, api, attachmentUrl, session.sharedAccess, toast, openRelatedSession, canPreviewPersonal])
 
   const turnActivityKeys = useMemo(() => {
     const map = new Map<string, Set<string>>()
@@ -2956,7 +2958,7 @@ function ConversationInner({
         if (entry.role !== 'assistant') continue
         const attachment = entry.deliveries?.find(file => file.assetId === item.resourceId) ??
           entry.linkedFiles?.find(file => file.assetId === item.resourceId)
-        if (attachment && deliveredPreview(attachment)) {
+        if (attachment && (deliveredPreview(attachment) || canPreviewPersonal(attachment))) {
           openAttachment(attachment)
           return
         }
@@ -2972,7 +2974,7 @@ function ConversationInner({
       resourceHighlightTimerRef.current = window.setTimeout(() => setHighlightedResourceKey(null), 1500)
     }
     if (!readOnly) handleOpenResourceItem(item)
-  }, [readOnly, handleOpenResourceItem, renderedEntries, openAttachment])
+  }, [readOnly, handleOpenResourceItem, renderedEntries, openAttachment, canPreviewPersonal])
 
   const resolvePlatformAssetUrl = useCallback((assetId: string, preview: boolean) => {
     return platformAssetUrl(apiOrigin ?? '', assetId, preview)

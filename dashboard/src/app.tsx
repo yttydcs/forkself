@@ -26,6 +26,7 @@ import type { ConfigurationFocusTarget } from './configuration-workspace'
 import type { ScriptsFocusTarget } from './scripts-workspace'
 import { ModelPreferencesProvider } from './model-preferences'
 import { SessionQuestionProvider } from './session-question-provider'
+import { PersonalPluginProvider } from './personal-plugin-context'
 import { parseMessageSelectionFromSearch } from './message-contract'
 import { AccountBoundaryGate } from './app-shell-helpers'
 import type { DeviceResource } from './machine-view'
@@ -723,6 +724,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   return (
     <AccountBoundaryGate api={api} boundary={accountBoundary} dirty={hasUnsavedWork}>
       <ModelPreferencesProvider key={identityKey} api={api} identityKey={identityKey}>
+        <PersonalPluginProvider api={api}>
         <SessionQuestionProvider api={api}>
         {isPopoutMode ? (
           <PopoutSessionView
@@ -914,6 +916,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         )}
         <ShellOverlayDialogs {...overlayDialogsProps} />
         </SessionQuestionProvider>
+        </PersonalPluginProvider>
       </ModelPreferencesProvider>
     </AccountBoundaryGate>
   )

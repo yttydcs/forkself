@@ -80,8 +80,11 @@ func TestControlSchemaPG(t *testing.T) {
 			must(t, <-errs)
 		}
 		versions := pgValue[[]int](t, pool, "SELECT array_agg(version ORDER BY version) FROM aib_cp_schema_migrations")
-		if !slices.Equal(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}) {
+		if !slices.Equal(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}) {
 			t.Fatalf("versions %v", versions)
+		}
+		if !pgValue[bool](t, pool, `SELECT to_regclass('aib_cp_preview_plugins') IS NOT NULL`) {
+			t.Fatal("missing personal preview plugins after migration")
 		}
 		if !pgValue[bool](t, pool, `SELECT to_regclass('aib_cp_attachment_notes') IS NOT NULL
 			AND to_regclass('aib_cp_attachment_invites') IS NOT NULL`) {

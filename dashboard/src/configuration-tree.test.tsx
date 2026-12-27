@@ -6,11 +6,11 @@ import type { ConfigurationTreeSelection } from './configuration-tree'
 import type { Configuration, ConfigurationCategory } from './resource-contract'
 
 const entry: Configuration = { id: 'review', name: 'Review skill', kind: 'skill', filename: 'SKILL.md', size: 20, version: 1, createdAt: 'now', updatedAt: 'now' }
-function Harness({ onSelect = () => {}, includeSystem = false }: { onSelect?: (value: ConfigurationTreeSelection) => void; includeSystem?: boolean }) {
+function Harness({ onSelect = () => {}, includeSystem = false, disabled = false }: { onSelect?: (value: ConfigurationTreeSelection) => void; includeSystem?: boolean; disabled?: boolean }) {
   const [selection, setSelection] = useState<ConfigurationTreeSelection>({ kind: 'category', category: 'skill' })
   const [expanded, setExpanded] = useState<ReadonlySet<ConfigurationCategory>>(() => new Set())
   const [filter, setFilter] = useState('')
-  return <ConfigurationTree entries={[entry]} selection={selection} filter={filter} onFilterChange={setFilter} expanded={expanded} includeSystem={includeSystem} onExpandedChange={(category, open) => setExpanded(current => { const next = new Set(current); if (open) next.add(category); else next.delete(category); return next })} onSelect={value => { setSelection(value); onSelect(value) }} />
+  return <ConfigurationTree entries={[entry]} selection={selection} filter={filter} onFilterChange={setFilter} expanded={expanded} includeSystem={includeSystem} pluginTypeNames={['文件预览', '自动化']} disabled={disabled} onExpandedChange={(category, open) => setExpanded(current => { const next = new Set(current); if (open) next.add(category); else next.delete(category); return next })} onSelect={value => { setSelection(value); onSelect(value) }} />
 }
 describe('one configuration tree', () => {
   it('collapses the Harness 配置 container without selecting it', () => {
@@ -95,20 +95,46 @@ describe('one configuration tree', () => {
     fireEvent.click(screen.getByRole('button', { name: '收起Skill' }))
     expect(screen.queryByRole('treeitem', { name: entry.name })).toBeNull()
   })
-  it('shows 系统设置 only when includeSystem is enabled and matches OTA/system search terms', () => {
+  it('shows 系统设置 and 插件 as separate admin pages in keyboard order', () => {
     const select = vi.fn()
     const { rerender } = render(<Harness onSelect={select} includeSystem={false} />)
     expect(screen.queryByRole('treeitem', { name: '系统设置' })).toBeNull()
+    expect(screen.queryByRole('treeitem', { name: '插件' })).toBeNull()
 
     rerender(<Harness onSelect={select} includeSystem />)
+    const system = screen.getByRole('treeitem', { name: '系统设置' })
+    const plugins = screen.getByRole('treeitem', { name: '插件' })
+    expect(plugins.getAttribute('aria-level')).toBe('1')
+    fireEvent.click(system)
+    expect(select).toHaveBeenCalledWith({ kind: 'system' })
+    fireEvent.keyDown(system, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(plugins)
+    fireEvent.keyDown(plugins, { key: 'Enter' })
+    expect(select).toHaveBeenLastCalledWith({ kind: 'plugins' })
+    expect(system.getAttribute('aria-selected')).toBe('false')
+    expect(plugins.getAttribute('aria-selected')).toBe('true')
+
+    rerender(<Harness onSelect={select} includeSystem disabled />)
+    expect(plugins.hasAttribute('disabled')).toBe(true)
+  })
+
+  it('filters system settings and plugins independently without exposing admin results', () => {
+    const { rerender } = render(<Harness includeSystem />)
     const search = screen.getByLabelText('搜索配置')
     for (const term of ['系统设置', 'ota', '版本']) {
       fireEvent.change(search, { target: { value: term } })
       expect(screen.getByRole('treeitem', { name: '系统设置' })).toBeTruthy()
+      expect(screen.queryByRole('treeitem', { name: '插件' })).toBeNull()
     }
-    fireEvent.change(search, { target: { value: '' } })
-    fireEvent.click(screen.getByRole('treeitem', { name: '系统设置' }))
-    expect(select).toHaveBeenCalledWith({ kind: 'system' })
+    for (const term of ['插件', '预览', '文件预览', '自动化插件', 'plugin', ' Plugins ']) {
+      fireEvent.change(search, { target: { value: term } })
+      expect(screen.getByRole('treeitem', { name: '插件' })).toBeTruthy()
+      expect(screen.queryByRole('treeitem', { name: '系统设置' })).toBeNull()
+      expect(screen.queryByText('没有匹配的配置。')).toBeNull()
+    }
+    rerender(<Harness />)
+    expect(screen.queryByRole('treeitem', { name: '插件' })).toBeNull()
+    expect(screen.getByText('没有匹配的配置。')).toBeTruthy()
   })
 })
 
@@ -120,18 +146,27 @@ describe('collapsed configuration rail', () => {
 
     expect(screen.getByRole('button', { name: 'Skill' }).getAttribute('aria-current')).toBe('page')
     expect(screen.queryByRole('button', { name: '系统设置' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '插件' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'MCP' }))
     expect(onSelect).toHaveBeenCalledExactlyOnceWith({ kind: 'category', category: 'mcp' })
     fireEvent.click(screen.getByRole('button', { name: '展开并搜索配置' }))
     expect(onExpandSearch).toHaveBeenCalledOnce()
   })
 
-  it('shows and selects 系统设置 in collapsed rail when includeSystem is true', () => {
+  it('shows and selects the two admin pages separately in the collapsed rail', () => {
     const onSelect = vi.fn()
-    render(<ConfigurationCollapsedRail selection={{ kind: 'system' }} onSelect={onSelect} includeSystem />)
+    const { rerender } = render(<ConfigurationCollapsedRail selection={{ kind: 'system' }} onSelect={onSelect} includeSystem />)
     const button = screen.getByRole('button', { name: '系统设置' })
     expect(button.getAttribute('aria-current')).toBe('page')
     fireEvent.click(button)
     expect(onSelect).toHaveBeenCalledWith({ kind: 'system' })
+    const plugins = screen.getByRole('button', { name: '插件' })
+    expect(plugins.getAttribute('aria-current')).toBeNull()
+    fireEvent.click(plugins)
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'plugins' })
+    rerender(<ConfigurationCollapsedRail selection={{ kind: 'plugins' }} onSelect={onSelect} includeSystem disabled />)
+    expect(plugins.getAttribute('aria-current')).toBe('page')
+    expect(button.getAttribute('aria-current')).toBeNull()
+    expect(plugins.hasAttribute('disabled')).toBe(true)
   })
 })

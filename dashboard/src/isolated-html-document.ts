@@ -35,7 +35,9 @@ const bootstrap = `<script>
   }
   addEventListener('click', preventNavigation, true)
   addEventListener('auxclick', preventNavigation, true)
+`
 
+const annotations = `
   let port, hasSelection = false
   function clearSelection() {
     if (hasSelection) port.postMessage({ type: 'clear' })
@@ -77,12 +79,15 @@ const bootstrap = `<script>
   addEventListener('resize', clearSelection)
   addEventListener('pointerup', reportSelection, true)
   addEventListener('keyup', reportSelection, true)
+`
+
+const endBootstrap = `
 })()
 </script>`
 
-export function isolatedHtmlDocument(source: string) {
+export function isolatedHtmlDocument(source: string, bridge = annotations) {
   const content = '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">' +
-    '<meta http-equiv="x-dns-prefetch-control" content="off">' + bootstrap + source
+    '<meta http-equiv="x-dns-prefetch-control" content="off">' + bootstrap + bridge + endBootstrap + source
   const escaped = content.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
   // srcdoc otherwise inherits the dashboard URL as its base, including share tokens.
   return `<!doctype html><meta charset="utf-8"><base href="about:srcdoc">

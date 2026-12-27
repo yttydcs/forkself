@@ -1,0 +1,8 @@
+{
+  "type": "preview",
+  "id": "example.palette",
+  "name": "色板",
+  "version": "1.0.0",
+  "extensions": ["palette", "txt"],
+  "entry": "index.html"
+}

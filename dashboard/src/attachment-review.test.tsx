@@ -56,6 +56,16 @@ afterEach(() => {
 })
 
 describe('preview annotations', () => {
+  it('does not offer a share link that depends on a private renderer', async () => {
+    const { api, get } = setup()
+    const custom = { ...file, name: 'demo.palette', mediaType: 'application/octet-stream', previewable: false }
+    get.mockResolvedValue({ file: custom, notes: [], invites: [], permission: 'view' })
+    render(<ReviewableAttachment api={api} target={target} attachment={custom} resolveUrl={() => '/owner'} />)
+    await screen.findByRole('button', { name: /标注列表/ })
+    expect(screen.queryByRole('button', { name: '分享预览' })).toBeNull()
+    expect(screen.getByRole('link', { name: '下载文件' })).toBeTruthy()
+  })
+
   it('keeps marking and the list in the header and preserves a suspended draft', async () => {
     const { api } = setup()
     mockDialog()

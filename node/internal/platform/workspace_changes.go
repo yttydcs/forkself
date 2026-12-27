@@ -73,6 +73,16 @@ func readWorkspaceFile(path string) ([]byte, os.FileMode, error) {
 	return readCheckedFile(path, "workspace", 32<<20)
 }
 
+func checkedFileLimit(limit int64) string {
+	if limit%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", limit>>20)
+	}
+	if limit%(1<<10) == 0 {
+		return fmt.Sprintf("%d KiB", limit>>10)
+	}
+	return fmt.Sprintf("%d bytes", limit)
+}
+
 func readCheckedFile(path, kind string, limit int64) ([]byte, os.FileMode, error) {
 	if err := syncCheckPath(path); err != nil {
 		return nil, 0, err
@@ -82,7 +92,7 @@ func readCheckedFile(path, kind string, limit int64) ([]byte, os.FileMode, error
 		return nil, 0, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, 0, fmt.Errorf("%s file is linked, special or larger than %d MiB: %s", kind, limit>>20, filepath.Base(path))
+		return nil, 0, fmt.Errorf("%s file is linked, special or larger than %s: %s", kind, checkedFileLimit(limit), filepath.Base(path))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -99,7 +109,7 @@ func readCheckedFile(path, kind string, limit int64) ([]byte, os.FileMode, error
 		return nil, 0, err
 	}
 	if int64(data.Len()) > limit {
-		return nil, 0, fmt.Errorf("%s file exceeds %d MiB", kind, limit>>20)
+		return nil, 0, fmt.Errorf("%s file exceeds %s", kind, checkedFileLimit(limit))
 	}
 	return data.Bytes(), info.Mode().Perm(), nil
 }

@@ -416,7 +416,7 @@ export function canCiteResourceActivity(item: ResourceActivityData): boolean {
   return item.resourceKind === 'table' || item.resourceKind === 'memory' || item.resourceKind === 'drive_file' || item.resourceKind === 'session'
 }
 
-export function previewableFileAttachment(item: ResourceActivityData): MessageAttachment | undefined {
+export function previewableFileAttachment(item: ResourceActivityData, personal?: (file: MessageAttachment) => boolean): MessageAttachment | undefined {
   if (item.resourceKind !== 'file' || item.action === 'deleted') return
   const file = {
     assetId: item.resourceId,
@@ -425,7 +425,7 @@ export function previewableFileAttachment(item: ResourceActivityData): MessageAt
     size: asFiniteNumber(item.meta?.size),
     previewable: item.meta?.previewable === true,
   }
-  if (deliveredPreview(file)) return file
+  if (deliveredPreview(file) || personal?.(file)) return file
 }
 
 export function isPreviewableFileActivity(item: ResourceActivityData): boolean {

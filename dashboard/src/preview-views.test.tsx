@@ -1,12 +1,43 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { deliveredPreview, formatPreview, maxFormattedChars, maxSvgBytes, maxTextBytes, previewLanguage } from './attachment-preview'
-import { defaultPreviewViewId, previewViews } from './preview-views'
+import { builtinPreviewPlugins, defaultPreviewViewId, previewViews } from './preview-views'
 import { JsonTreePreview } from './preview-views-json'
 
 const file = { assetId: 'asset', name: 'example.html', size: 100, mediaType: 'text/plain; charset=UTF-8' }
 
 describe('built-in preview views', () => {
+  it('installs each bundled preview plugin once across all of its file types', () => {
+    const plugins = builtinPreviewPlugins()
+    expect(plugins.map(plugin => plugin.id)).toEqual([
+      'web', 'source', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'archive',
+      'pdf', 'docx', 'xlsx', 'pptx', 'image', 'model', 'audio', 'video',
+    ])
+    for (const plugin of plugins) {
+      expect(plugin).toMatchObject({ type: 'preview', source: 'builtin', installed: true, enabled: true })
+      expect(plugin).not.toHaveProperty('renderer')
+    }
+    expect(plugins.find(plugin => plugin.id === 'source')?.labels).toEqual(['源码', '原文'])
+    expect(plugins.find(plugin => plugin.id === 'table')?.formats).toEqual(['CSV', 'TSV'])
+  })
+
+  it.each([
+    ['archive', 'files.zip', 'application/zip', 'archive'],
+    ['pdf', 'report.pdf', 'application/pdf', 'preview'],
+    ['docx', 'report.docx', 'application/zip', 'download'],
+    ['xlsx', 'book.xlsx', 'application/zip', 'download'],
+    ['pptx', 'slides.pptx', 'application/zip', 'download'],
+    ['image', 'image.png', 'image/png', 'preview'],
+    ['model', 'part.glb', 'model/gltf-binary', 'preview'],
+    ['audio', 'track.mp3', 'audio/mpeg', 'preview'],
+    ['video', 'clip.mp4', 'video/mp4', 'preview'],
+  ])('registers a renderer with the correct data source for %s', (id, name, mediaType, input) => {
+    const views = previewViews({ ...file, name, mediaType, previewable: true })
+    expect(views).toMatchObject([{
+      id, type: 'preview', source: 'builtin', installed: true, enabled: true, input, renderer: expect.any(Function),
+    }])
+  })
+
   it.each([
     ['index.HTML', '<p>Hi</p>', ['web', 'source']],
     ['site.htm', '<p>Hi</p>', ['web', 'source']],
@@ -26,6 +57,7 @@ describe('built-in preview views', () => {
     expect(defaultPreviewViewId(attachment)).toBe(ids[0])
     expect(views.map(view => view.id)).toEqual(ids)
     for (const view of views) {
+      expect(view).toMatchObject({ type: 'preview', source: 'builtin', input: 'text', renderer: expect.any(Function) })
       expect(view.label).toBeTruthy()
       expect(view.icon).toBeDefined()
       expect(view.layout).toBeTruthy()

@@ -6,6 +6,7 @@ import { AttachmentPane, AttachmentPreview, deliveredPreview, type AttachmentPre
 import type { MessageAttachment } from '@/types'
 import { Button, Notice } from '@/ui'
 import { errorMessage } from '@/use-platform'
+import { useCanPreviewPersonal, usePersonalPlugins } from '@/personal-plugin-context'
 
 type Props = Pick<AttachmentPreviewProps, 'viewId' | 'onViewChange' | 'onOpenView'> & {
   api: PlatformApi
@@ -35,6 +36,8 @@ export function SessionAttachmentPane(props: Props) {
 
 function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, actions, leadingAction, viewId, onViewChange, onOpenView }: Props) {
   const owner = !!review && !viewToken && !api.hasLegacyCredential
+  const canPreview = useCanPreviewPersonal()
+  const personal = usePersonalPlugins()
   const [result, setResult] = useState<{ file: MessageAttachment; snapshot?: ReviewData } | { error: string }>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -60,7 +63,8 @@ function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, acti
   const resolveUrl = (id: string, preview: boolean) => sessionAttachmentUrl(api.origin, sessionId, id, preview, viewToken)
   if (result && 'file' in result) {
     const { file, snapshot } = result
-    if (deliveredPreview(file)) {
+    const builtin = deliveredPreview(file)
+    if (builtin || canPreview(file)) {
       const preview = {
         attachment: file, resolveUrl, actions, leadingAction, viewId, onViewChange, onOpenView,
         previewImage: !viewToken && file.markdown?.sourceEventId
@@ -75,7 +79,8 @@ function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, acti
     return (
       <AttachmentPane title={file.name || '文件预览'} actions={actions} leadingAction={leadingAction}>
         <div className="attachment-preview-state">
-          此文件不支持在线预览。
+          {personal?.loading ? '正在检查可用的预览插件…' : viewId?.startsWith('personal:')
+            ? '原预览插件已停用、卸载或更新。' : '此文件不支持在线预览。'}
           <a className="button button-default button-sm" href={resolveUrl(assetId, false)} download={file.name}>下载文件</a>
         </div>
       </AttachmentPane>

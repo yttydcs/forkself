@@ -9,6 +9,7 @@ import type { ConfigurationTreeSelection, ConfigurationView } from './configurat
 import { ConfigurationVariablesPanel } from './configuration-variables'
 import type { VariablePrefill } from './configuration-variables'
 import type { ConfigurationVariablesResponse } from './configuration-variables-contract'
+import { builtinPluginGroups } from './plugin-catalog'
 import { configurationCategory } from './resource-contract'
 import type { Configuration, ConfigurationCategory } from './resource-contract'
 import { LibraryWorkspace } from './resource-library'
@@ -16,6 +17,7 @@ import { SectionRail } from './section-rail'
 import { SessionGrantsPanel, type SaveResidentPermissions } from './session-grants-panel'
 import type { ResidentManagementContext } from './resident-management'
 import { SubscriptionAccounts } from './subscription-accounts'
+import { SystemPluginsPanel } from './system-plugins-panel'
 import { SystemSettingsPanel } from './system-settings-panel'
 import { EnsureToastProvider } from './toast'
 import type { Machine, Project, ProjectDetail, ScopeRef, Session, SessionEvent, SystemSettings } from './types'
@@ -28,6 +30,11 @@ function sameSelection(left: ConfigurationTreeSelection, right: ConfigurationTre
   if (!('category' in left) || !('category' in right)) return true
   return left.category === right.category && (left.kind !== 'configuration' || right.kind !== 'configuration' || left.id === right.id)
 }
+
+function isAdminPage(target: ConfigurationTreeSelection | null) {
+  return target?.kind === 'system' || target?.kind === 'plugins'
+}
+
 export type ConfigurationFocusTarget = {
   kind: 'automation'
   scope?: ScopeRef
@@ -55,6 +62,7 @@ type Props = {
 
 const skillRoot = { kind: 'category', category: 'skill' } as const
 const emptyCloudSkills: readonly CloudSkillSummary[] = []
+const pluginTypeNames = builtinPluginGroups.filter(group => group.entries.length).map(group => group.name)
 
 export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, focusTarget = null, onCloudSkillsChanged, onSystemSettingsChanged, onSaveResidentPermissions, residentManagement }: Props) {
   const [selection, setSelection] = useState<ConfigurationTreeSelection>({ kind: 'category', category: 'skill' })
@@ -128,21 +136,25 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
     })
     return () => controller.abort()
   }, [api, enableCloudSkills, cloudActivated, cloudRevision, publishCloudSkills])
+  const canAccessSystem = isAdmin && !api.hasLegacyCredential && api.accountVerified && Boolean(api.currentUser?.isSiteAdmin)
   useEffect(() => {
-    if (!isAdmin && selection.kind === 'system') {
+    if (canAccessSystem) return
+    if (isAdminPage(selection)) {
       setSelection(lastView)
       setSystemDirty(false)
       setSystemBusy(false)
+      setCloudDrawer(false)
     }
-  }, [isAdmin, selection.kind, lastView])
-  const dirty = libraryDirty || variablesDirty || subscriptionDirty || cloudDirty || (isAdmin && systemDirty)
+    if (isAdminPage(selection) || isAdminPage(pending)) setPending(null)
+  }, [canAccessSystem, selection, pending, lastView])
+  const dirty = libraryDirty || variablesDirty || subscriptionDirty || cloudDirty || (canAccessSystem && systemDirty)
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
-  const navigationBusy = libraryBusy || variablesBusy || subscriptionBusy || cloudBusy || grantsBusy || (isAdmin && systemBusy)
+  const navigationBusy = libraryBusy || variablesBusy || subscriptionBusy || cloudBusy || grantsBusy || (canAccessSystem && systemBusy)
   const includeSessionGrants = !api.hasLegacyCredential && Boolean(api.currentUser)
   function change(next: ConfigurationTreeSelection, discard = false) {
     if (navigationBusy && !discard) return
-    if (next.kind === 'system' && !isAdmin) return
+    if (isAdminPage(next) && !canAccessSystem) return
     if (next.kind === 'session-grants' && !includeSessionGrants) return
     setCloudDrawer(false)
     const same = sameSelection(next, selection)
@@ -197,8 +209,9 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
   const sessionGrants = includeSessionGrants && selection.kind === 'session-grants'
   const subscriptions = selection.kind === 'subscriptions'
   const variables = selection.kind === 'variables'
-  const system = isAdmin && selection.kind === 'system'
-  const libraryVisible = !automation && !sessionGrants && !subscriptions && !variables && !system
+  const system = canAccessSystem && selection.kind === 'system'
+  const plugins = canAccessSystem && selection.kind === 'plugins'
+  const libraryVisible = !automation && !sessionGrants && !subscriptions && !variables && !system && !plugins
   const cloudVisible = enableCloudSkills && libraryVisible && lastView.category === 'skill'
   function cloudSaved(entry: CloudSkillDetail) {
     if (!catalog) return
@@ -232,7 +245,8 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       disabled={navigationBusy}
       includeAutomation={!api.hasLegacyCredential}
       includeSessionGrants={includeSessionGrants}
-      includeSystem={isAdmin}
+      includeSystem={canAccessSystem}
+      pluginTypeNames={pluginTypeNames}
       searchInputRef={isCurrent ? searchInputRef : undefined}
     />
   )
@@ -244,7 +258,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       disabled={navigationBusy}
       includeAutomation={!api.hasLegacyCredential}
       includeSessionGrants={includeSessionGrants}
-      includeSystem={isAdmin}
+      includeSystem={canAccessSystem}
     />
   )
   return <EnsureToastProvider>
@@ -258,12 +272,14 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
         <SectionRail ariaLabel="配置分类" mobile>{renderNavigation(false)}</SectionRail>
       </Modal> : null}
     </div> : null}
-    {automation || sessionGrants ? (
+    {automation || sessionGrants || plugins ? (
       <div className="configuration-module-content">
         <SectionRail ariaLabel="配置分类" className="library-context" collapsed={railCollapsed} onToggleCollapse={toggleRailCollapse} collapsedContent={collapsedNavigation}>
           {renderNavigation(true)}
         </SectionRail>
-        {sessionGrants ? (
+        {plugins ? (
+          <SystemPluginsPanel key={identity} onOpenNavigation={() => setCloudDrawer(true)} />
+        ) : sessionGrants ? (
           <SessionGrantsPanel key={identity} api={api} projects={projects} active={active} isAdmin={isAdmin}
             onSaveResidentPermissions={onSaveResidentPermissions}
             residentManagement={residentManagement}
@@ -285,7 +301,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
     ) : null}
     <div className="configuration-module-content" hidden={!variables}><ConfigurationVariablesPanel key={variablesReset} api={api} active={active && variables} machines={machines} navigation={renderNavigation(variables)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} prefill={variablePrefill} onPrefillHandled={() => setVariablePrefill(null)} onVariablesChange={handleVariablesChange} onDirtyChange={markVariablesDirty} onBusyChange={setVariablesBusy} /></div>
     <div className="configuration-module-content" hidden={!subscriptions}><SubscriptionAccounts key={subscriptionReset} api={api} active={active && subscriptions} navigation={renderNavigation(subscriptions)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} machines={machines} onDirtyChange={markSubscriptionDirty} onBusyChange={setSubscriptionBusy} /></div>
-    {isAdmin ? <div className="configuration-module-content" hidden={!system}><SystemSettingsPanel key={systemReset} api={api} active={active && system} navigation={renderNavigation(system)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} onSettingsChanged={onSystemSettingsChanged} onDirtyChange={markSystemDirty} onBusyChange={setSystemBusy} /></div> : null}
+    {canAccessSystem ? <div className="configuration-module-content" hidden={!system}><SystemSettingsPanel key={systemReset} api={api} active={active && system} navigation={renderNavigation(system)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} onSettingsChanged={onSystemSettingsChanged} onDirtyChange={markSystemDirty} onBusyChange={setSystemBusy} /></div> : null}
     <DiscardConfirmDialog
       open={Boolean(pending && active)}
       title="放弃未保存的修改？"

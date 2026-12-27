@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { RefObject } from 'react'
-import { Bot, Braces, FileText, Search, ShieldCheck, SlidersHorizontal, UserRound, Workflow } from 'lucide-react'
+import { Bot, Braces, FileText, Puzzle, Search, ShieldCheck, SlidersHorizontal, UserRound, Workflow } from 'lucide-react'
 import { matchesCloudSkill } from './cloud-skill-contract'
 import type { CloudSkillSummary } from './cloud-skill-contract'
 import { ConfigurationIcon } from './configuration-icon'
@@ -10,7 +10,7 @@ import type { Configuration, ConfigurationCategory } from './resource-contract'
 import { RailSearch } from './section-rail'
 
 export type ConfigurationView = { kind: 'category'; category: ConfigurationCategory } | { kind: 'configuration'; category: ConfigurationCategory; id: string }
-export type ConfigurationTreeSelection = ConfigurationView | { kind: 'automation' } | { kind: 'session-grants' } | { kind: 'variables' } | { kind: 'subscriptions' } | { kind: 'system' }
+export type ConfigurationTreeSelection = ConfigurationView | { kind: 'automation' } | { kind: 'session-grants' } | { kind: 'variables' } | { kind: 'subscriptions' } | { kind: 'system' } | { kind: 'plugins' }
 type Props = {
   entries: readonly Configuration[]
   cloudSkills?: readonly CloudSkillSummary[]
@@ -26,6 +26,7 @@ type Props = {
   includeVariables?: boolean
   includeSubscriptions?: boolean
   includeSystem?: boolean
+  pluginTypeNames?: readonly string[]
   searchInputRef?: RefObject<HTMLInputElement | null>
 }
 
@@ -147,6 +148,18 @@ export function ConfigurationCollapsedRail({
           <SlidersHorizontal size={16} aria-hidden="true" />
         </button>
       ) : null}
+      {includeSystem ? (
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'plugins' ? ' resource-selected' : ''}`}
+          aria-label="插件"
+          aria-current={selection.kind === 'plugins' ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => onSelect({ kind: 'plugins' })}
+        >
+          <Puzzle size={16} aria-hidden="true" />
+        </button>
+      ) : null}
     </>
   )
 }
@@ -166,6 +179,7 @@ export function ConfigurationTree({
   includeVariables = true,
   includeSubscriptions = true,
   includeSystem = false,
+  pluginTypeNames,
   searchInputRef,
 }: Props) {
   const [harnessGroupExpanded, setHarnessGroupExpanded] = useState(true)
@@ -186,7 +200,9 @@ export function ConfigurationTree({
   const showVariables = includeVariables && (!query || ['配置变量', '变量', '密钥', '模板', 'var', 'secret'].some(term => term.includes(query)))
   const showSubscriptions = includeSubscriptions && (!query || ['订阅账号', '原生账号', '账号', '账号池'].some(term => term.includes(query)))
   const showSystem = includeSystem && (!query || ['系统设置', '系统', 'node', 'ota', '更新', '版本', '发布包', '镜像', 'system'].some(term => term.includes(query)))
-  const hasVisible = groups.length > 0 || showAutomation || showSessionGrants || showVariables || showSubscriptions || showSystem
+  const showPlugins = includeSystem && (!query || '插件'.includes(query) || 'plugins'.includes(query)
+    || pluginTypeNames?.some(name => `${name}插件`.toLowerCase().includes(query)))
+  const hasVisible = groups.length > 0 || showAutomation || showSessionGrants || showVariables || showSubscriptions || showSystem || showPlugins
 
   return (
     <div className="configuration-tree-navigation">
@@ -295,6 +311,16 @@ export function ConfigurationTree({
             icon={<SlidersHorizontal size={15} aria-hidden="true" />}
             selected={selection.kind === 'system'}
             onSelect={() => onSelect({ kind: 'system' })}
+          />
+        ) : null}
+        {showPlugins ? (
+          <NavTreeItem
+            className="configuration-tree-section"
+            nodeKey="plugins"
+            label="插件"
+            icon={<Puzzle size={15} aria-hidden="true" />}
+            selected={selection.kind === 'plugins'}
+            onSelect={() => onSelect({ kind: 'plugins' })}
           />
         ) : null}
       </NavTree>

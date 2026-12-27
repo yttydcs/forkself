@@ -228,15 +228,21 @@ func deliverAIBFile(ctx context.Context, source, name, format string, out io.Wri
 	if !validDeliveryName(name) {
 		return errors.New("use --name with a safe filename up to 180 bytes, without paths or control characters")
 	}
+	return deliverSessionAttachment(ctx, "file deliver", name, format, out, func() ([]byte, error) {
+		return readSessionAttachment(source, 64<<20)
+	})
+}
+
+func deliverSessionAttachment(ctx context.Context, command, name, format string, out io.Writer, read func() ([]byte, error)) error {
 	credentials, ok := injectedAIBCredentials()
 	if !ok || !credentials.isSession() {
-		return errors.New("file deliver requires an active ForkSelf session")
+		return fmt.Errorf("%s requires an active ForkSelf session", command)
 	}
 	client, err := newAIBClient(credentials)
 	if err != nil {
 		return err
 	}
-	content, err := readSessionAttachment(source, 64<<20)
+	content, err := read()
 	if err != nil {
 		return err
 	}

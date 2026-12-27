@@ -37,7 +37,7 @@ export function ReviewableAttachment({ api, target, snapshot, projectId, onDraft
   const review = useAttachmentReview(api, owner, snapshot)
   const closeShare = () => setSharing(false)
   const actions = <div className="conversation-actions">
-    <ShareButton subject="预览" shared={!!review.data?.invites.length} onClick={() => setSharing(true)} />
+    {deliveredPreview(preview.attachment) && <ShareButton subject="预览" shared={!!review.data?.invites.length} onClick={() => setSharing(true)} />}
     {preview.actions}
   </div>
   return <>
@@ -162,6 +162,10 @@ function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId 
     const doc = anchor?.document
     if (doc?.kind === 'source' || doc?.kind === 'web') view.onViewChange(doc.kind)
     else if (anchor && kind === 'svg') view.onViewChange('graphic')
+    else if (anchor && view.active?.id.startsWith('personal:')) {
+      const builtin = defaultPreviewViewId(preview.attachment)
+      if (builtin) view.onViewChange(builtin)
+    }
   }
   function select(id: string) {
     const anchor = data?.notes.find(note => note.id === id)?.region

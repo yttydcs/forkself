@@ -58,7 +58,8 @@ const resourceFields = {
   attachment: {
     sessionId: remoteId, assetId: remoteId,
     viewId: optional(value => requireLayout(typeof value === 'string' &&
-      ['web', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'source'].includes(value), '附件预览视图无效。')),
+      (['web', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'source', 'image', 'pdf', 'docx', 'xlsx', 'pptx', 'audio', 'video', 'model', 'archive'].includes(value)
+        || value === 'choose' || /^personal:[a-f0-9]{64}$/.test(value)), '附件预览视图无效。')),
   },
   'work-overview': {},
   'work-usage': {},

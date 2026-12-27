@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/yttydcs/forkself/controller/internal/contract"
 )
+
+var personalPreviewView = regexp.MustCompile(`^personal:[a-f0-9]{64}$`)
 
 type layoutPatch struct {
 	revision int64
@@ -336,7 +339,8 @@ func validLayoutResource(value any) bool {
 		}
 		view, _ := resource["viewId"].(string)
 		return len(resource) == 3 || len(resource) == 4 &&
-			slices.Contains([]string{"web", "graphic", "markdown", "table", "tree", "formatted", "source"}, view)
+			(slices.Contains([]string{"web", "graphic", "markdown", "table", "tree", "formatted", "source",
+				"image", "pdf", "docx", "xlsx", "pptx", "audio", "video", "model", "archive", "choose"}, view) || personalPreviewView.MatchString(view))
 	}
 	fields, ok := layoutResourceFields[kind]
 	if !ok || fields.required != "" && resource[fields.required] == nil {

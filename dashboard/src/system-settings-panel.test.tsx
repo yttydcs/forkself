@@ -288,9 +288,82 @@ describe('SystemSettingsPanel', () => {
   })
 })
 
-describe('ConfigurationWorkspace admin gating for 系统设置', () => {
-  it('hides 系统设置 for non-admin users and shows it for admin users', async () => {
+describe('ConfigurationWorkspace admin pages', () => {
+  it('opens the plugin catalog independently without loading node settings or releases', async () => {
+    const { api, systemSettings, nodeReleases } = makeAdminApi()
+    render(<ConfigurationWorkspace api={api} active isAdmin sessions={[]} machines={[]} events={{}} onDirtyChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('treeitem', { name: '插件' }))
+    const plugins = within(await screen.findByRole('main', { name: '插件' }))
+    const preview = within(plugins.getByRole('region', { name: '文件预览' }))
+    const web = preview.getByRole('group', { name: '网页预览' })
+    expect(web.textContent).toContain('HTML')
+    expect(web.textContent).toContain('框选')
+    expect(preview.getByRole('group', { name: '源码 / 原文' }).textContent).toContain('按行')
+    const search = plugins.getByLabelText('搜索插件')
+    fireEvent.change(search, { target: { value: ' xlsx ' } })
+    expect(plugins.getByRole('group', { name: 'Excel 工作簿' }).textContent).toContain('单元格')
+    expect(plugins.queryByRole('group', { name: '网页预览' })).toBeNull()
+    fireEvent.change(search, { target: { value: 'unknown-format' } })
+    expect(plugins.getByRole('status').textContent).toContain('没有匹配')
+    expect(plugins.queryByRole('region')).toBeNull()
+    expect(screen.queryByRole('button', { name: '保存设置' })).toBeNull()
+    expect(systemSettings).not.toHaveBeenCalled()
+    expect(nodeReleases).not.toHaveBeenCalled()
+  })
+
+  it('protects unsaved settings before navigating to plugins', async () => {
+    const { api, saveSystemSettings } = makeAdminApi()
+    render(<ConfigurationWorkspace api={api} active isAdmin sessions={[]} machines={[]} events={{}} onDirtyChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('treeitem', { name: '系统设置' }))
+    const field = await screen.findByLabelText('目标版本') as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'dev-next' } })
+    fireEvent.click(screen.getByRole('treeitem', { name: '插件' }))
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }))
+    expect(field.value).toBe('dev-next')
+    expect(screen.queryByRole('main', { name: '插件' })).toBeNull()
+    fireEvent.click(screen.getByRole('treeitem', { name: '插件' }))
+    fireEvent.click(screen.getByRole('button', { name: '放弃并切换' }))
+    expect(screen.getByRole('main', { name: '插件' })).toBeTruthy()
+    expect(saveSystemSettings).not.toHaveBeenCalled()
+  })
+
+  it('requires a verified site administrator even if the parent still reports admin access', () => {
     const { api } = makeAdminApi(false)
+    const props = { api, active: true, isAdmin: true, sessions: [], machines: [], events: {}, onDirtyChange: vi.fn() }
+    const { rerender } = render(<ConfigurationWorkspace {...props} />)
+    const expectHidden = () => expect(screen.queryAllByRole('treeitem', { name: /^(插件|系统设置)$/ })).toHaveLength(0)
+    expectHidden()
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ ...api.currentUser!, isSiteAdmin: true })
+    vi.spyOn(api, 'accountVerified', 'get').mockReturnValue(false)
+    rerender(<ConfigurationWorkspace {...props} />)
+    expectHidden()
+    vi.spyOn(api, 'accountVerified', 'get').mockReturnValue(true)
+    vi.spyOn(api, 'hasLegacyCredential', 'get').mockReturnValue(true)
+    rerender(<ConfigurationWorkspace {...props} />)
+    expectHidden()
+  })
+
+  it.each(['系统设置', '插件'])('exits %s and clears pending navigation on admin revocation', async page => {
+    const { api } = makeAdminApi()
+    const props = { api, active: true, sessions: [], machines: [], events: {}, onDirtyChange: vi.fn() }
+    const { rerender } = render(<ConfigurationWorkspace {...props} isAdmin />)
+    fireEvent.click(screen.getByRole('treeitem', { name: page }))
+    expect(screen.getByRole('main', { name: page })).toBeTruthy()
+    if (page === '系统设置') {
+      fireEvent.change(await screen.findByLabelText('目标版本'), { target: { value: 'dev-next' } })
+      fireEvent.click(screen.getByRole('treeitem', { name: '插件' }))
+      expect(screen.getByText('放弃未保存的修改？')).toBeTruthy()
+    }
+    rerender(<ConfigurationWorkspace {...props} isAdmin={false} />)
+    expect(screen.queryByText('放弃未保存的修改？')).toBeNull()
+    expect(screen.queryByRole('main', { name: page, hidden: true })).toBeNull()
+    expect(screen.queryAllByRole('treeitem', { name: /^(插件|系统设置)$/ })).toHaveLength(0)
+    rerender(<ConfigurationWorkspace {...props} isAdmin />)
+    expect(screen.queryByRole('main', { name: page })).toBeNull()
+  })
+
+  it('hides admin pages until the workspace grants access', async () => {
+    const { api } = makeAdminApi()
     const { rerender } = render(
       <ConfigurationWorkspace
         api={api}
@@ -303,6 +376,7 @@ describe('ConfigurationWorkspace admin gating for 系统设置', () => {
       />,
     )
     expect(screen.queryByRole('treeitem', { name: '系统设置' })).toBeNull()
+    expect(screen.queryByRole('treeitem', { name: '插件' })).toBeNull()
 
     rerender(
       <ConfigurationWorkspace
@@ -316,6 +390,7 @@ describe('ConfigurationWorkspace admin gating for 系统设置', () => {
       />,
     )
     const item = screen.getByRole('treeitem', { name: '系统设置' })
+    expect(screen.getByRole('treeitem', { name: '插件' })).toBeTruthy()
     fireEvent.click(item)
     await screen.findByRole('heading', { name: '系统设置' })
   })

@@ -117,7 +117,7 @@ describe('workspace layout snapshots', () => {
       { kind: 'case', caseId: 'c', projectId: 'p', title: '验收' }, { kind: 'script-run', runId: 'r', title: '脚本' },
       { kind: 'table', tableId: 't', title: '表格' }, { kind: 'memory', memoryId: 'm', title: '记忆' },
       { kind: 'attachment', sessionId: 'session_abc', assetId: 'asset-123' },
-      ...['web', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'source'].map(viewId =>
+      ...['web', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'source', 'image', 'pdf', 'docx', 'xlsx', 'pptx', 'audio', 'video', 'model', 'archive', 'choose', 'personal:' + 'a'.repeat(64)].map(viewId =>
         ({ kind: 'attachment' as const, sessionId: 's', assetId: 'a', viewId })),
       { kind: 'machines' }, { kind: 'machine', machineId: 'm', section: 'directories', harnessId: 'pi', cwd: '/work' },
       { kind: 'terminal', sessionId: 'ssh' }, { kind: 'kubernetes-logs', sessionId: 'logs' }, kube,
@@ -137,7 +137,7 @@ describe('workspace layout snapshots', () => {
       { kind: 'attachment', sessionId: 's', assetId: 'a', url: 'blob:private' },
       { kind: 'attachment', sessionId: 's', assetId: 'a', viewToken: 'secret' },
       { kind: 'attachment', sessionId: 's', assetId: 'a', title: 'report' },
-      ...[null, 1, true, {}, [], '', 'WEB', 'image', 'blob:private'].map(viewId =>
+      ...[null, 1, true, {}, [], '', 'WEB', 'personal:wrong', 'personal:' + 'g'.repeat(64), 'blob:private'].map(viewId =>
         ({ kind: 'attachment', sessionId: 's', assetId: 'a', viewId })),
       { kind: 'attachment', sessionId: 's', assetId: 'a', viewId: 'source', viewToken: 'secret' },
       { kind: 'new', cwd: 'a'.repeat(4097) }, { kind: 'machine', machineId: 'm', section: 'delete' },

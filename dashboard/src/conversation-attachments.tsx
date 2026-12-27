@@ -1,10 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { DeviceInlineImage } from './device-inline-image'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zipIndexType } from './api'
-import { ImageViewer, type ImageReviewOverlay } from './image-viewer'
-import { InlineFileImage, linkDeliveredFiles } from './markdown-files'
-import Markdown, { type Components } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import type { ImageReviewOverlay } from './image-viewer'
 import {
   Box,
   Download,
@@ -16,27 +12,22 @@ import {
   FileSpreadsheet,
   FileText,
   FileVideo,
-  Image as ImageIcon,
   X,
 } from 'lucide-react'
-import { deliveredPreview, formatPreview, isOfficeKind, maxFormattedChars, maxSvgBytes, maxTextBytes, mediaTypeOf, previewLanguage, readPreviewBytes, validAssetId, type PreviewKind, type PreviewLanguage } from './attachment-preview'
+import { deliveredPreview, formatPreview, maxSvgBytes, maxTextBytes, mediaTypeOf, previewLanguage, readPreviewBytes, validAssetId, type PreviewKind } from './attachment-preview'
+import { PreviewError, type ZipIndex } from './builtin-preview-renderers'
 import { ChoicePicker } from './choice-picker'
-import { previewViews } from './preview-views'
+import { useCanPreviewPersonal, usePersonalPlugins } from './personal-plugin-context'
+import { DeliveredPluginTrial, PersonalPreviewRenderer, usePersonalPreviewViews } from './personal-preview'
+import { previewCandidates } from './preview-views'
 import type { PreviewSelection } from './web-preview'
-import { SourceReview } from './source-review'
 import { resourceActivityKey } from './chat-resource-card'
 import { formatAttachmentSize } from './composer-helpers'
-import { LazyBoundary, lazyRetryable } from './lazy-boundary'
 import type { MessageAttachment } from './types'
 import { Button, Tooltip } from './ui'
 import './conversation-attachments.css'
 
 export { deliveredPreview }
-
-const AttachmentCodePreview = lazyRetryable(() => import('./attachment-code-preview'))
-const AttachmentPdfPreview = lazyRetryable(() => import('./attachment-pdf-preview'))
-const AttachmentOfficePreview = lazyRetryable(() => import('./attachment-office-preview'))
-const ModelViewer = lazyRetryable(() => import('./model-viewer'))
 
 export function parseEventAttachments(value: unknown): MessageAttachment[] {
   if (!Array.isArray(value)) return []
@@ -134,7 +125,8 @@ export function DeliveredFileLink({ attachment, label, resolveUrl, onPreview }: 
   attachment: MessageAttachment
   label: string
 }) {
-  return deliveredPreview(attachment) ? (
+  const canPreviewPersonal = useCanPreviewPersonal()
+  return deliveredPreview(attachment) || canPreviewPersonal(attachment) ? (
     <button type="button" className="markdown-file-link" onClick={() => onPreview(attachment)}>{label}</button>
   ) : (
     <a href={resolveUrl(attachment.assetId, false)} download={attachment.name}>{label}</a>
@@ -148,6 +140,7 @@ function UserAttachmentItem({ attachment, resolveUrl, onPreview }: AttachmentAct
   const name = attachment.name || assetId
   const [broken, setBroken] = useState(false)
   const preview = deliveredPreview(attachment)
+  const canPreviewPersonal = useCanPreviewPersonal()
   if (preview === 'image' && !broken) {
     return (
       <Tooltip content={`查看大图：${name}`}>
@@ -177,7 +170,7 @@ function UserAttachmentItem({ attachment, resolveUrl, onPreview }: AttachmentAct
       {size !== undefined ? <span className="message-attachment-file-size">{formatAttachmentSize(size)}</span> : null}
     </>
   )
-  if (preview && !broken) {
+  if ((preview || canPreviewPersonal(attachment)) && !broken) {
     return (
       <span className="message-attachment-file">
         <button type="button" aria-label={`预览附件 ${name}`} onClick={() => onPreview(attachment)}>{info}</button>
@@ -259,6 +252,7 @@ function DeliveredFileRow({ attachment, resolveUrl, onPreview, highlightedKey }:
   const key = resourceActivityKey({ resourceKind: 'file', resourceId: assetId })
   const flash = key === highlightedKey ? ' is-flash' : ''
   const preview = deliveredPreview(attachment)
+  const canPreviewPersonal = useCanPreviewPersonal()
   const archive = preview === 'archive'
   const Icon = fileIconFor(attachment, preview)
   const meta = formatMeta(attachment, true)
@@ -276,7 +270,7 @@ function DeliveredFileRow({ attachment, resolveUrl, onPreview, highlightedKey }:
     </>
   )
 
-  if (preview && preview !== 'image') {
+  if ((preview || canPreviewPersonal(attachment)) && preview !== 'image') {
     const previewAria = archive ? `预览压缩包 ${name}` : `预览文件 ${name}`
     const previewCue = archive ? '目录' : '预览'
     return (
@@ -294,6 +288,9 @@ function DeliveredFileRow({ attachment, resolveUrl, onPreview, highlightedKey }:
           </span>
         </button>
         <div className="delivered-file-actions">
+          {archive && /\.fsplugin\.zip$/i.test(name) && (
+            <DeliveredPluginTrial attachment={attachment} url={resolveUrl(assetId, false)} />
+          )}
           <Tooltip content={downloadTip}>
             <a
               className="delivered-action-btn"
@@ -419,8 +416,6 @@ export function MessageAttachments({ attachments, delivered, highlightedKey, res
   )
 }
 
-type ZipIndex = { entries: { name: string; size: number }[]; total: number; truncated: boolean }
-
 function parseZipIndex(text: string): ZipIndex {
   const data = JSON.parse(text)
   if (!Array.isArray(data?.entries) || !Number.isSafeInteger(data.total) || data.total < data.entries.length ||
@@ -441,126 +436,20 @@ async function readPreview(url: string, kind: PreviewKind, signal: AbortSignal) 
   return archive ? parseZipIndex(text) : text
 }
 
-function usePreviewContents(url: string | undefined, kind: PreviewKind) {
-  const [result, setResult] = useState<{ url: string; content: string | ZipIndex | null }>()
+function usePreviewContents(url: string, kind: PreviewKind, enabled: boolean) {
+  const [result, setResult] = useState<{ url: string; kind: PreviewKind; content: string | ZipIndex | null }>()
+  const loaded = result?.url === url && result.kind === kind
   useEffect(() => {
-    if (!url) return
+    if (!enabled || loaded) return
     const controller = new AbortController()
     const { signal } = controller
     readPreview(url, kind, signal).then(
-      (content) => { if (!signal.aborted) setResult({ url, content }) },
-      () => { if (!signal.aborted) setResult({ url, content: null }) },
+      (content) => { if (!signal.aborted) setResult({ url, kind, content }) },
+      () => { if (!signal.aborted) setResult({ url, kind, content: null }) },
     )
     return () => controller.abort()
-  }, [url, kind])
-  return result?.url === url ? result?.content : undefined
-}
-
-type ReportImages = {
-  resolveUrl: AttachmentUrl
-  files: readonly MessageAttachment[]
-  load?: (name: string, signal: AbortSignal) => Promise<string>
-}
-const ReportContext = createContext<ReportImages | null>(null)
-
-// Only verified attachment URLs can become image sources. Markdown itself
-// cannot request external sites or supply a device path to the API.
-const reportComponents: Components = {
-  a: ({ children }) => <span>{children}</span>,
-  img: function ReportImage({ alt, node }) {
-    const ctx = useContext(ReportContext)
-    const index = node?.properties['data-file-index']
-    const name = node?.properties['data-device-file']
-    const image = typeof index === 'number' && ctx?.files[index]
-    if (ctx && image) return <InlineFileImage attachment={image} label={alt} resolveUrl={ctx.resolveUrl} />
-    if (ctx?.load && typeof name === 'string') {
-      return <DeviceInlineImage key={name} name={name} label={alt} load={ctx.load} />
-    }
-    return <span className="markdown-image"><ImageIcon size={14} aria-hidden="true" />{alt || '图片'}</span>
-  },
-  table: ({ children }) => <div className="markdown-table-scroll"><table>{children}</table></div>,
-}
-const reportPlugins = [remarkGfm]
-
-function FileContents({ content, format, images, language, review }: {
-  review?: ImageReviewOverlay
-  language?: PreviewLanguage
-  images: ReportImages
-  content: string | ZipIndex | null | undefined
-  format: ReturnType<typeof formatPreview>
-}) {
-  if (content === null) {
-    return (
-      <div className="attachment-preview-state is-error">
-        <span role="alert">无法预览此文件，请尝试下载。</span>
-      </div>
-    )
-  }
-  if (content === undefined) {
-    return (
-      <div className="attachment-preview-state">
-        <span role="status">正在加载…</span>
-      </div>
-    )
-  }
-  if (typeof content === 'string') {
-    if (format?.markdown) {
-      return (
-        <article className="attachment-preview-report message-markdown" aria-label="报告预览">
-          <ReportContext.Provider value={images}>
-            <Markdown skipHtml remarkPlugins={reportPlugins} components={reportComponents}
-              rehypePlugins={[[linkDeliveredFiles, { files: images.files, imagesOnly: true, allowDevice: !!images.load }]]}
-              urlTransform={() => ''}>{content}</Markdown>
-          </ReportContext.Provider>
-        </article>
-      )
-    }
-    if (format?.table) {
-      const { rows, truncated } = format.table
-      return (
-        <>
-          {truncated && <div className="attachment-preview-notice">仅显示部分表格，查看原文可读完整内容。</div>}
-          <table className="attachment-preview-table" aria-label="表格预览">
-            <thead><tr>{rows[0].map((cell, i) => <th key={i} scope="col">{cell}</th>)}</tr></thead>
-            <tbody>
-              {rows.slice(1).map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}
-            </tbody>
-          </table>
-        </>
-      )
-    }
-    const source = format?.formatted ?? content
-    const plain = <pre className="attachment-preview-text">{source || '文件内容为空'}</pre>
-    return (
-      <>
-        {format?.notice && <div className="attachment-preview-notice" role="status">{format.notice}</div>}
-        <SourceReview review={review} source={source}>
-          {language && source && source.length <= maxFormattedChars ? (
-            <LazyBoundary label="代码高亮" compact fallback={plain}>
-              <AttachmentCodePreview language={language} source={source} />
-            </LazyBoundary>
-          ) : plain}
-        </SourceReview>
-      </>
-    )
-  }
-  return (
-    <div className="attachment-archive-index">
-      <div className="attachment-archive-summary">
-        <span className="attachment-preview-meta">
-          共 {content.total} 项{content.truncated ? `，仅显示前 ${content.entries.length} 项` : ''}
-        </span>
-      </div>
-      <ul aria-label="压缩包目录">
-        {content.entries.map((entry, index) => (
-          <li key={index}>
-            <bdi>{entry.name}</bdi>
-            <span className="attachment-preview-meta">{formatAttachmentSize(entry.size)}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
+  }, [url, kind, enabled, loaded])
+  return loaded ? result.content : undefined
 }
 
 export function AttachmentPane({ title, children, actions, leadingAction, close }: {
@@ -608,16 +497,32 @@ export type AttachmentPreviewProps = {
 
 export function usePreviewView({ attachment, resolveUrl, viewId, onViewChange }: AttachmentPreviewProps) {
   const previewUrl = resolveUrl(attachment.assetId, true)
-  const preview = deliveredPreview(attachment)
-  const [local, setLocal] = useState<{ url: string; id: string }>()
+  const { kind: preview, plugins, ready } = previewCandidates(attachment)
+  const loadingPlugins = usePersonalPlugins()?.loading
+  const personal = usePersonalPreviewViews(attachment)
+  const [local, setLocal] = useState<{ url: string; id?: string }>()
   const choice = viewId ?? (local?.url === previewUrl ? local.id : undefined)
-  const isDocument = !!preview && !['image', 'audio', 'video', 'model'].includes(preview)
-  const content = usePreviewContents(isDocument && preview !== 'pdf' && !isOfficeKind(preview) ? previewUrl : undefined, preview)
+  const pending = loadingPlugins && (!preview || choice?.startsWith('personal:'))
+  // Pin a sole match once, or remember that an explicit choice is required.
+  // Later changes to installed plugins must never grant access to a new one.
+  const firstOpen = !preview && viewId === undefined && local?.url !== previewUrl && !pending
+  const initial = firstOpen && personal.length ? (personal.length === 1 ? personal[0].id : 'choose') : undefined
+  useEffect(() => {
+    if (!firstOpen) return
+    setLocal({ url: previewUrl, id: initial })
+    if (initial) onViewChange?.(initial)
+  }, [firstOpen, initial, onViewChange, previewUrl])
+  const selected = personal.find(item => item.id === (choice ?? initial))
+  const input = plugins[0]?.input
+  const content = usePreviewContents(previewUrl, preview, !pending && !selected && (input === 'text' || input === 'archive'))
   const format = useMemo(() => typeof content === 'string' ? formatPreview(preview, content) : undefined, [preview, content])
-  const views = previewViews(attachment, format)
-  const active = views.find(item => item.id === choice) ?? views[0]
+  // A restored personal view doesn't read the document until a built-in is chosen.
+  const builtins = selected && content === undefined ? plugins : ready(format)
+  const builtin = pending || selected ? undefined : builtins.find(item => item.id === choice) ?? builtins[0]
+  const views = [...builtins, ...personal]
+  const active = builtin ?? selected
   return {
-    previewUrl, preview, isDocument, content, format, views, active,
+    previewUrl, preview, content, format, views, active, builtin, pending, choice,
     onViewChange: onViewChange ?? ((id: string) => setLocal({ url: previewUrl, id })),
   } as const
 }
@@ -627,27 +532,60 @@ export function AttachmentPreview(props: AttachmentPreviewProps) {
   return <AttachmentViewer key={view.previewUrl} {...props} view={view} />
 }
 
-export function AttachmentViewer(props: AttachmentPreviewProps & { view: ReturnType<typeof usePreviewView> }) {
-  const { attachment, resolveUrl, previewImage, imageReview, reviewBar, hideDownload,
-    onOpenView, onPreviewSelection, actions, leadingAction, close } = props
-  const { assetId, name } = attachment
-  const [broken, setBroken] = useState(false)
-  const { previewUrl, preview, isDocument, content, format, views, active, onViewChange } = props.view
-  const Renderer = active?.renderer
-  const source = attachment.markdown?.sourceEventId
-  const images: ReportImages = {
-    resolveUrl, files: attachment.markdown?.images ?? [],
-    load: source && previewImage ? (name, signal) => previewImage(source, name, signal) : undefined,
+type ViewerProps = AttachmentPreviewProps & { view: ReturnType<typeof usePreviewView> }
+
+function PreviewContent({ view, attachment, resolveUrl, imageReview, previewImage, onPreviewSelection, title }: ViewerProps & {
+  title: string
+}) {
+  const { previewUrl, preview, active, builtin, content, format, pending, choice } = view
+  if (pending) return <div className="attachment-preview-state" role="status">正在加载预览插件…</div>
+  if (!active && choice?.startsWith('personal:')) {
+    return <div className="attachment-preview-state is-error" role="alert">此插件已停用或版本已变更，请重新选择视图或下载文件。</div>
   }
+  if (!active && view.views.length) {
+    return <div className="attachment-preview-state" role="status">请选择预览视图。</div>
+  }
+  if (!active) return <PreviewError />
+  if (!builtin) {
+    return <PersonalPreviewRenderer key={active.id} viewId={active.id} attachment={attachment} url={resolveUrl(attachment.assetId, false)} />
+  }
+  if (builtin.input === 'preview' || builtin.input === 'download') {
+    const Renderer = builtin.renderer
+    const url = builtin.input === 'preview' ? previewUrl : resolveUrl(attachment.assetId, false)
+    return <Renderer url={url} mime={mediaTypeOf(attachment)} alt={title} review={imageReview} />
+  }
+  if (content === undefined) {
+    return <div className="attachment-preview-state"><span role="status">正在加载…</span></div>
+  }
+  if (builtin.input === 'archive' && content && typeof content !== 'string') {
+    const Renderer = builtin.renderer
+    return <Renderer content={content} />
+  }
+  if (builtin.input === 'text' && typeof content === 'string') {
+    const Renderer = builtin.renderer
+    const source = attachment.markdown?.sourceEventId
+    return <Renderer source={content} language={previewLanguage(attachment, preview)} format={format} alt={title}
+      review={imageReview} onSelection={onPreviewSelection} images={{
+        resolveUrl, files: attachment.markdown?.images ?? [],
+        load: source && previewImage ? (name, signal) => previewImage(source, name, signal) : undefined,
+      }} />
+  }
+  return <PreviewError />
+}
+
+export function AttachmentViewer(props: ViewerProps) {
+  const { attachment, resolveUrl, reviewBar, hideDownload, onOpenView, actions, leadingAction, close } = props
+  const { assetId, name } = attachment
+  const { preview, views, active, onViewChange } = props.view
   const image = preview === 'image'
-  const Media = preview === 'audio' || preview === 'video' ? preview : undefined
   const title = name || (image ? '图片预览' : '文件预览')
-  const office = isOfficeKind(preview)
   const meta = formatMeta(attachment, true)
-  const other = active?.id === 'source' ? views[0] : views.find(item => item.id === 'source')
-  const picker = views.length > 1 && (
+  const other = active?.id === 'source'
+    ? views.find(item => item.id !== 'source' && !item.id.startsWith('personal:'))
+    : views.find(item => item.id === 'source')
+  const picker = !props.view.pending && views.length > (active ? 1 : 0) && (
     <ChoicePicker compact align="end" className="attachment-view-picker" label="预览视图"
-      value={active.id} onChange={onViewChange}
+      value={active?.id ?? ''} placeholder="选择预览视图" onChange={onViewChange}
       options={views.map(({ id, label, icon: Icon }) => ({ value: id, label, icon: <Icon size={14} /> }))}
       footerAction={other && onOpenView ? {
         label: '在新分屏中查看' + other.label, onSelect: () => onOpenView(other.id),
@@ -670,34 +608,7 @@ export function AttachmentViewer(props: AttachmentPreviewProps & { view: ReturnT
       {actions}
     </>}>
       <div className={'attachment-preview-stage' + (active ? ' is-' + active.layout : '')}>
-        {office ? (
-          <LazyBoundary label="文档预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载文档…</div>}>
-            <AttachmentOfficePreview url={resolveUrl(assetId, false)} kind={preview} mime={mediaTypeOf(attachment)} />
-          </LazyBoundary>
-        ) : preview === 'pdf' ? (
-          <LazyBoundary label="PDF 预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载 PDF…</div>}>
-            <AttachmentPdfPreview url={previewUrl} />
-          </LazyBoundary>
-        ) : preview === 'model' ? (
-          <LazyBoundary label="3D 模型预览" compact fallback={<div className="attachment-preview-state" role="status">正在加载模型…</div>}>
-            <ModelViewer src={previewUrl} mime={mediaTypeOf(attachment)} alt={title} review={imageReview} />
-          </LazyBoundary>
-        ) : Renderer && typeof content === 'string' ? (
-          <Renderer source={content} format={format} alt={title} review={imageReview} onSelection={onPreviewSelection} />
-        ) : isDocument ? (
-          <FileContents content={content} language={previewLanguage(attachment, preview)}
-            format={active?.id === 'source' && !format?.notice ? undefined : format}
-            review={active?.id === 'source' ? imageReview : undefined} images={images} />
-        ) : broken || !preview ? (
-          <div className="attachment-preview-state is-error">
-            <span role="alert">{image ? '无法预览此图片，请尝试下载。' : '无法预览此文件，请尝试下载。'}</span>
-          </div>
-        ) : Media ? (
-          <Media className="attachment-preview-media" aria-label={title} src={previewUrl}
-            controls preload="metadata" playsInline onError={() => setBroken(true)} />
-        ) : (
-          <ImageViewer src={previewUrl} alt={title} onError={() => setBroken(true)} review={imageReview} />
-        )}
+        <PreviewContent {...props} title={title} />
       </div>
     </AttachmentPane>
   )
