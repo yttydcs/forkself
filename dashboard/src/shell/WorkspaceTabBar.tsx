@@ -242,6 +242,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
           {
             id: 'close-other-tabs',
             label: '关闭其他工作区标签',
+            disabled: !tabInfo.some(tab => tab.id !== activeTabId && !tab.locked),
             icon: <X size={13} />,
             dividerBefore: true,
             onSelect: () => onRequestLayoutClose({ kind: 'other-tabs', keepTabId: activeTabId }),
@@ -313,6 +314,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
           const offset = reorder.offset(index)
           const tabClassName = [
             'workspace-tab',
+            tab.locked ? 'is-locked' : '',
             tab.id === activeTabId ? 'tab-active' : '',
             tabDropIndex === index && !draggingTab ? 'tab-drop-before' : '',
             isDragSource ? 'is-drag-source' : '',
@@ -354,7 +356,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                   id={`tab-${tab.id}`}
                   draggable={!renaming}
                   aria-keyshortcuts="F2"
-                  aria-description={tab.locked ? '已锁定，从侧栏打开其他会话时会新建标签' : undefined}
+                  aria-description={tab.locked ? '已锁定，解锁后才能关闭。从侧栏打开其他会话时会新建标签。' : undefined}
                   aria-selected={tab.id === activeTabId}
                   aria-posinset={virtual ? index + 1 : undefined}
                   aria-setsize={virtual ? tabInfo.length : undefined}
@@ -402,7 +404,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                       else requestAnimationFrame(() => document.getElementById(`tab-${next.id}`)?.focus())
                     } else if (event.key === 'Delete') {
                       event.preventDefault()
-                      onRequestLayoutClose({ kind: 'tab', tabId: tab.id })
+                      if (!tab.locked) onRequestLayoutClose({ kind: 'tab', tabId: tab.id })
                     }
                   }}
                 >
@@ -424,20 +426,22 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
                 className="tab-lock"
                 aria-label={`锁定工作区标签 ${index + 1}：${baseName}`}
                 aria-pressed={tab.locked}
-                title={tab.locked ? '解锁标签' : '锁定标签，从侧栏打开其他会话时新建标签'}
+                title={tab.locked ? '解锁标签后可关闭' : '锁定标签，防止误关或被侧栏打开的会话替换'}
                 onClick={() => onLockTab(tab.id, !tab.locked)}
               >
                 {tab.locked ? <Lock size={13} /> : <LockOpen size={13} />}
               </Button>
-              <Button
-                variant="quiet"
-                className="tab-close"
-                aria-label={`关闭工作区 ${index + 1}`}
-                title="仅关闭工作区布局"
-                onClick={() => onRequestLayoutClose({ kind: 'tab', tabId: tab.id })}
-              >
-                <X size={13} />
-              </Button>
+              {!tab.locked && (
+                <Button
+                  variant="quiet"
+                  className="tab-close"
+                  aria-label={`关闭工作区 ${index + 1}`}
+                  title="仅关闭工作区布局"
+                  onClick={() => onRequestLayoutClose({ kind: 'tab', tabId: tab.id })}
+                >
+                  <X size={13} />
+                </Button>
+              )}
             </div>
           )
         })}

@@ -27,7 +27,13 @@ describe('workspace layout snapshots', () => {
       expect(rebaseWorkspace(workspace(base), workspace(change), workspace(other))).toStrictEqual(workspace(merged))
       expect(rebaseWorkspace(workspace(base), workspace(other), workspace(change))).toStrictEqual(workspace(merged))
     }
-    expect(rebaseWorkspace(workspace(a, b), workspace(locked, b), workspace(b))).toEqual(workspace(b))
+    for (const stale of [workspace(b), workspace({ ...b, root: split(66, a.root!, b.root!) })]) {
+      expect(rebaseWorkspace(workspace(a, b), workspace(locked, b), stale).tabs).toEqual([locked, b])
+      expect(rebaseWorkspace(workspace(a, b), stale, workspace(locked, b)).tabs).toEqual([locked, b])
+    }
+    // Unlocking and closing may be sent together as a single revision.
+    expect(rebaseWorkspace(workspace(locked, b), workspace(locked, b), workspace(b))).toEqual(workspace(b))
+    expect(rebaseWorkspace(workspace(locked, b), workspace(b), workspace(locked, b))).toEqual(workspace(b))
     const delta = { revision: 2, order: [a.id], activeTabId: a.id }
     for (const value of [true, false]) {
       const tab = { ...a, locked: value }

@@ -816,6 +816,8 @@
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 12%, transparent);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
+.workspace-tab.is-locked { min-width: 90px }
+.workspace-tab.is-locked .workspace-tab-name { right: 5px }
 .workspace-tab.tab-active .workspace-tab-name {
   font-weight: 600;
   transform: translateY(calc(-50% - 0.5px));
@@ -4609,6 +4611,7 @@
   .composer-stop-button { min-height: var(--composer-control-height); height: var(--composer-control-height) }
   .workspace-tabs { height: 48px; min-height: 48px }
   .workspace-tab { min-width: 144px; padding-right: 0 }
+  .workspace-tab.is-locked { min-width: 104px }
   .workspace-tab > [role=tab] { min-height: 40px }
   .workspace-tab-name { left: 4px; right: 42px; height: 34px; font-size: 16px }
   .workspace-tab :is(.tab-lock, .tab-close) { width: 40px; min-width: 40px; height: 40px; min-height: 40px }

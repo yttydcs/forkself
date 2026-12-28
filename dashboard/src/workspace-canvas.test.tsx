@@ -10,6 +10,18 @@ class TestPointerEvent extends MouseEvent {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('hides actions that would remove the only pane of a locked tab', () => {
+  const tab = activeWorkspace(createWorkspaceState())
+  render(<WorkspaceCanvas
+    workspace={{ ...tab, locked: true }} title={() => '主面板'} render={(_, actions) => actions}
+    onClose={vi.fn()} onFocus={vi.fn()} onSplit={vi.fn()} onResize={vi.fn()} onCombineIntoAdjacentTab={vi.fn()}
+  />)
+  fireEvent.click(screen.getByRole('button', { name: '主面板 面板布局' }))
+  expect(screen.queryByRole('menuitem', { name: '关闭面板 主面板' })).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: /并入相邻标签/ })).toBeNull()
+  expect(screen.getByRole('menuitem', { name: '在 主面板 下方拆分' })).toBeTruthy()
+})
+
 function setup() {
   vi.stubGlobal('PointerEvent', TestPointerEvent)
   const initial = createWorkspaceState()

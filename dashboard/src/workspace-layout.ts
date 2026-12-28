@@ -319,7 +319,8 @@ function mergedOrder(base: WorkspaceState, local: WorkspaceState, remote: Worksp
   const ours = ids(local)
   const theirs = ids(remote)
   const common = new Set(theirs)
-  const original = ids(base).filter(id => common.has(id))
+  const presentLocally = new Set(ours)
+  const original = ids(base).filter(id => common.has(id) && presentLocally.has(id))
   const positions = new Map(original.map((id, i) => [id, i]))
   const left = ours.filter(id => positions.has(id))
   const right = theirs.filter(id => positions.has(id))
@@ -413,8 +414,23 @@ function expandMoves(links: Map<string, Set<string>>, ids: Set<string>) {
   return ids
 }
 
-function conflictingMoves(prior: Map<string, WorkspaceTab>, local: WorkspaceState, incoming: Map<string, WorkspaceTab>) {
-  const ours = tabIndex(local)
+// A close based on an unlocked snapshot must not erase a concurrent lock.
+// Restore both ends of a stale drag so the same pane cannot appear twice.
+function protectNewLocks(prior: Map<string, WorkspaceTab>, edits: Map<string, WorkspaceTab>, peer: Map<string, WorkspaceTab>) {
+  const closed = new Set<string>()
+  for (const [id, tab] of peer) {
+    const old = prior.get(id)
+    if (old && !old.locked && tab.locked && !edits.has(id)) closed.add(id)
+  }
+  if (!closed.size) return
+  for (const id of expandMoves(moveLinks(prior, edits), closed)) {
+    const old = prior.get(id)
+    if (old) edits.set(id, old)
+    else edits.delete(id)
+  }
+}
+
+function conflictingMoves(prior: Map<string, WorkspaceTab>, ours: Map<string, WorkspaceTab>, incoming: Map<string, WorkspaceTab>) {
   const links = moveLinks(prior, incoming)
   const conflicts = new Set<string>()
   for (const id of links.keys()) {
@@ -527,10 +543,15 @@ export function mergeSidebar(base?: WorkspaceSidebar, local?: WorkspaceSidebar, 
 export function rebaseWorkspace(base: WorkspaceState, local: WorkspaceState, remote: WorkspaceState): WorkspaceState {
   const sidebar = mergeSidebar(base.sidebar, local.sidebar, remote.sidebar)
   const prior = tabIndex(base)
+  const ours = tabIndex(local)
   const incoming = tabIndex(remote)
-  const conflicts = base !== local ? conflictingMoves(prior, local, incoming) : new Set<string>()
+  if (base !== local && base !== remote) {
+    protectNewLocks(prior, ours, incoming)
+    protectNewLocks(prior, incoming, ours)
+  }
+  const conflicts = base !== local ? conflictingMoves(prior, ours, incoming) : new Set<string>()
   const kept = new Map<string, WorkspaceTab>()
-  for (const tab of local.tabs) {
+  for (const tab of ours.values()) {
     const old = prior.get(tab.id)
     const other = incoming.get(tab.id)
     // Merge each tab preference independently of pane moves, focus and other preferences.
@@ -556,7 +577,7 @@ export function rebaseWorkspace(base: WorkspaceState, local: WorkspaceState, rem
     const focusedPaneId = panes.find(p => p.id === preferred)?.id ?? panes.find(p => p.id === fallback)?.id ?? panes[0]?.id ?? null
     kept.set(tab.id, mergedTab(root, focusedPaneId))
   }
-  for (const tab of remote.tabs) {
+  for (const tab of incoming.values()) {
     if (!prior.has(tab.id) && !kept.has(tab.id) && !conflicts.has(tab.id)) kept.set(tab.id, tab)
   }
   if (!kept.size) return { ...createWorkspaceState(), ...(sidebar && { sidebar }) }

@@ -6,6 +6,7 @@ import {
   closeOtherTabs,
   closePane,
   closeTab,
+  computeClosedWorkspace,
   createWorkspaceState,
   detachPaneToTab,
   dockResourceAtPane,
@@ -22,14 +23,63 @@ import {
   openResource,
   openResourceAtTabIndex,
   panesOf,
+  removeDeletedSessionViews,
   renameWorkspaceTab,
   reorderTabs,
   resizeSplit,
   resolveMachineSection,
+  setWorkspaceTabLocked,
   splitPane,
   workspaceOpenLimit,
 } from './workspace-state'
 import type { LayoutNode, Split, WorkspaceState, WorkspaceTab } from './workspace-state'
+
+describe('locked workspace tabs', () => {
+  const session = { kind: 'session', sessionId: 'one' } as const
+
+  it('protects the final pane and tab until an explicit unlock', () => {
+    const state = createWorkspaceState()
+    const id = state.activeTabId
+    const locked = setWorkspaceTabLocked(state, id, true)
+    const paneId = locked.tabs[0].focusedPaneId!
+    expect(closeTab(locked, id)).toBe(locked)
+    expect(closePane(locked, paneId)).toBe(locked)
+    expect(computeClosedWorkspace(locked, { kind: 'pane', paneId })).toBe(locked)
+    const split = splitPane(locked, paneId, 'horizontal')
+    expect(panesOf(computeClosedWorkspace(split, { kind: 'pane', paneId }).tabs[0].root)).toHaveLength(1)
+    expect(closeTab(setWorkspaceTabLocked(locked, id, false), id).activeTabId).not.toBe(id)
+  })
+
+  it('keeps locked tabs in order on bulk close and prevents merges consuming a locked tab', () => {
+    const first = createWorkspaceState()
+    const locked = setWorkspaceTabLocked(first, first.activeTabId, true)
+    const second = openResource(locked, session, 'tab')
+    const third = openResource(second, { kind: 'new' }, 'tab')
+    const result = closeOtherTabs(third, third.activeTabId)
+    expect(result.tabs).toEqual([third.tabs[0], third.tabs[2]])
+    expect(result.activeTabId).toBe(third.activeTabId)
+    expect(closeOtherTabs(result, result.activeTabId)).toBe(result)
+    const source = first.tabs[0].focusedPaneId!
+    const target = second.tabs[1].focusedPaneId!
+    expect(movePaneToPane(second, source, target, 'right')).toBe(second)
+    expect(mergeTabIntoPane(second, first.activeTabId, target, 'bottom')).toBe(second)
+    const split = splitPane(activateTab(second, first.activeTabId), source, 'horizontal')
+    expect(mergeTabIntoPane(split, first.activeTabId, target, 'bottom')).toBe(split)
+  })
+
+  it('cleans deleted sessions across tabs without closing the locked tab or losing focus', () => {
+    const first = openResource(createWorkspaceState(), session)
+    const locked = setWorkspaceTabLocked(first, first.activeTabId, true)
+    const split = openResource(openResource(locked, session, 'tab'), { kind: 'session', sessionId: 'keep' }, 'right')
+    const state = openResource(split, { kind: 'new' }, 'tab')
+    const next = removeDeletedSessionViews(state, new Set(['one']))
+    expect(next.activeTabId).toBe(state.activeTabId)
+    expect(next.tabs[0]).toMatchObject({ id: first.activeTabId, locked: true, root: { resource: { kind: 'new' } } })
+    expect(panesOf(next.tabs[1].root).map(p => p.resource)).toEqual([{ kind: 'session', sessionId: 'keep' }])
+    expect(removeDeletedSessionViews(next, new Set(['one']))).toBe(next)
+    expect(removeDeletedSessionViews(next, new Set(['keep'])).tabs).toEqual([next.tabs[0], next.tabs[2]])
+  })
+})
 
 it('keeps a tab alias independent of the active tab, session and pane resources', () => {
   const base = openResource(createWorkspaceState(), { kind: 'session', sessionId: 'one' })

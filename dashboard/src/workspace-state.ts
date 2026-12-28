@@ -268,7 +268,7 @@ export function setWorkspaceTabLocked(state: WorkspaceState, id: string, locked:
 
 export function closeTab(state: WorkspaceState, id: string): WorkspaceState {
   const index = state.tabs.findIndex((tab) => tab.id === id)
-  if (index < 0) return state
+  if (index < 0 || state.tabs[index].locked) return state
   if (state.tabs.length === 1) return { ...state, ...createWorkspaceState() }
   const tabs = state.tabs.filter((tab) => tab.id !== id)
   const activeTabId = state.activeTabId === id ? tabs[Math.min(index, tabs.length - 1)].id : state.activeTabId
@@ -286,18 +286,47 @@ export function splitPane(state: WorkspaceState, paneId: string, direction: Spli
   })
 }
 
-function removePane(root: LayoutNode, paneId: string): LayoutNode | null {
-  if (root.type === 'pane') return root.id === paneId ? null : root
-  const first = removePane(root.first, paneId)
-  const second = removePane(root.second, paneId)
+function removeMatchingPanes(root: LayoutNode, remove: (pane: Pane) => boolean): LayoutNode | null {
+  if (root.type === 'pane') return remove(root) ? null : root
+  const first = removeMatchingPanes(root.first, remove)
+  const second = removeMatchingPanes(root.second, remove)
   if (!first) return second
   if (!second) return first
   return first === root.first && second === root.second ? root : { ...root, first, second }
 }
 
+function removePane(root: LayoutNode, paneId: string): LayoutNode | null {
+  return removeMatchingPanes(root, pane => pane.id === paneId)
+}
+
+// A deleted session may appear in multiple tabs, including inactive locked ones.
+export function removeDeletedSessionViews(state: WorkspaceState, ids: ReadonlySet<string>): WorkspaceState {
+  const matches = (pane: Pane) => pane.resource.kind === 'session' && ids.has(pane.resource.sessionId)
+  const tabs: WorkspaceTab[] = []
+  let changed = false
+  let nextIndex = 0
+  for (const tab of state.tabs) {
+    if (tab.id === state.activeTabId) nextIndex = tabs.length
+    const root = tab.root && removeMatchingPanes(tab.root, matches)
+    if (root === tab.root) {
+      tabs.push(tab)
+      continue
+    }
+    changed = true
+    if (!root && !tab.locked) continue
+    const remaining = root ?? createPane({ kind: 'new' })
+    const panes = panesOf(remaining)
+    const focusedPaneId = panes.some(p => p.id === tab.focusedPaneId) ? tab.focusedPaneId : panes[0].id
+    tabs.push({ ...tab, root: remaining, focusedPaneId })
+  }
+  if (!changed) return state
+  if (!tabs.length) return { ...state, ...createWorkspaceState() }
+  return { ...state, tabs, activeTabId: tabs[Math.min(nextIndex, tabs.length - 1)].id }
+}
+
 export function closePane(state: WorkspaceState, paneId: string): WorkspaceState {
   return updateActive(state, (tab) => {
-    if (!tab.root) return tab
+    if (!tab.root || (tab.locked && tab.root.type === 'pane')) return tab
     const root = removePane(tab.root, paneId)
     if (root === tab.root) return tab
     const panes = panesOf(root)
@@ -582,6 +611,7 @@ export function movePaneToPane(
   }
 
   if (!canAddWorkspacePanes(target.tab)) return state
+  if (source.tab.locked && source.tab.root.type === 'pane') return state
   const survivingSourceRoot = removePane(source.tab.root, sourcePaneId)
   const nextTargetRoot = placeNodeAtEdge(target.tab.root, targetPaneId, source.pane, position)
   if (nextTargetRoot === target.tab.root) return state
@@ -622,7 +652,7 @@ export function mergeTabIntoPane(
     return movePaneToPane(state, sourcePanes[0].id, targetPaneId, position)
   }
   // Multi-pane tab center drops are rejected to avoid lossy replacement or ambiguous nesting.
-  if (position === 'center' || !canAddWorkspacePanes(target.tab, sourcePanes.length)) return state
+  if (sourceTab.locked || position === 'center' || !canAddWorkspacePanes(target.tab, sourcePanes.length)) return state
   const nextFocus = sourceTab.focusedPaneId && sourcePanes.some((item) => item.id === sourceTab.focusedPaneId)
     ? sourceTab.focusedPaneId
     : sourcePanes[0].id
@@ -639,8 +669,9 @@ export function mergeTabIntoPane(
 
 export function closeOtherTabs(state: WorkspaceState, keepTabId: string): WorkspaceState {
   if (state.tabs.length <= 1) return state
-  const keep = state.tabs.find((tab) => tab.id === keepTabId)
-  return keep ? { ...state, tabs: [keep], activeTabId: keep.id } : state
+  if (!state.tabs.some(tab => tab.id === keepTabId)) return state
+  const tabs = state.tabs.filter(tab => tab.id === keepTabId || tab.locked)
+  return tabs.length === state.tabs.length ? state : { ...state, tabs, activeTabId: keepTabId }
 }
 
 export type PendingLayoutClose =

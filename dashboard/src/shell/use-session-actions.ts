@@ -19,11 +19,9 @@ import type { NewConversationSnapshot } from '@/new-conversation'
 import { errorMessage } from '@/use-platform'
 import {
   activeWorkspace,
-  closePane,
-  closeTab,
-  findSessionView,
   openResource,
   panesOf,
+  removeDeletedSessionViews,
   replacePaneResourceIfMatch,
   workspaceOpenLimit,
 } from '@/workspace-state'
@@ -652,20 +650,7 @@ export function useSessionActions({
         }
         return changed ? next : current
       })
-      setWorkspace((current) => {
-        let next = current
-        for (const id of idSet) {
-          let hit = findSessionView(next, id)
-          while (hit) {
-            const ownerTab = next.tabs.find((tab) => tab.id === hit!.tabId)
-            next = !ownerTab || panesOf(ownerTab.root).length <= 1
-              ? closeTab(next, hit.tabId)
-              : closePane(next, hit.paneId)
-            hit = findSessionView(next, id)
-          }
-        }
-        return next
-      })
+      setWorkspace(current => removeDeletedSessionViews(current, idSet))
     },
     [setWorkspace],
   )

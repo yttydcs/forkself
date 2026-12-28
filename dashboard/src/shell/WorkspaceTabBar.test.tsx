@@ -142,10 +142,25 @@ describe('workspace tab controls', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(rename).toHaveBeenCalledExactlyOnceWith('1', '双屏')
     expect(screen.getByRole('button', { name: '锁定工作区标签 2：双屏', pressed: true })).toBe(lock)
+    expect(screen.queryByRole('button', { name: '关闭工作区 2' })).toBeNull()
+    expect(screen.getByRole('button', { name: '关闭工作区 1' })).toBeTruthy()
     fireEvent.keyDown(second, { key: 'Delete' })
-    expect(close).toHaveBeenCalledExactlyOnceWith({ kind: 'tab', tabId: '1' })
+    expect(close).not.toHaveBeenCalled()
     fireEvent.click(lock)
     expect(lock.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: '关闭工作区 2' })).toBeTruthy()
+    fireEvent.keyDown(second, { key: 'Delete' })
+    expect(close).toHaveBeenCalledExactlyOnceWith({ kind: 'tab', tabId: '1' })
+  })
+
+  it('disables bulk close when all other tabs are locked', () => {
+    const { close } = setup(2)
+    fireEvent.click(screen.getByRole('button', { name: '锁定工作区标签 2：会话1' }))
+    fireEvent.click(screen.getByRole('button', { name: '工作区标签列表与排序' }))
+    const action = screen.getByRole<HTMLButtonElement>('menuitem', { name: '关闭其他工作区标签' })
+    expect(action.disabled).toBe(true)
+    fireEvent.click(action)
+    expect(close).not.toHaveBeenCalled()
   })
 
   it('only shows the single-pane title tooltip when the label is clipped', async () => {

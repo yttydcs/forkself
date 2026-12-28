@@ -315,7 +315,7 @@ const Layout = memo(function Layout(props: CanvasProps & { node: LayoutNode; isS
         icon: <PanelBottomOpen size={14} />,
         onSelect: () => onSplit(node.id, 'vertical'),
       },
-      ...(onCombineIntoAdjacentTab
+      ...(onCombineIntoAdjacentTab && !workspace.locked
         ? [{
             id: 'combine-adjacent',
             label: '并入相邻标签右侧',
@@ -334,14 +334,14 @@ const Layout = memo(function Layout(props: CanvasProps & { node: LayoutNode; isS
             onSelect: popout,
           }]
         : []),
-      {
+      ...(isSplit || !workspace.locked ? [{
         id: 'close-pane',
         label: '关闭面板',
         ariaLabel: `关闭面板 ${name}`,
         icon: <X size={14} />,
         dividerBefore: true,
         onSelect: () => onClose(node.id),
-      },
+      }] : []),
     ]
 
     const dragHandle = onPaneDragStart ? (
