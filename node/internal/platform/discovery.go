@@ -10,9 +10,61 @@ import (
 	"strings"
 )
 
+// Each plugin can add a bounded search location, a package lookup, or a
+// missing-dependency diagnostic. Explicit paths and ErrDot never fall through.
+type harnessDiscovery struct {
+	windowsLocalBin string
+	fallback        func(string) (string, error)
+	diagnoseMissing func(bool) string
+}
+
+func Discover(configs []HarnessConfig) []Harness {
+	return discoverProfiles(configs, true)
+}
+
+func discoverProfiles(configs []HarnessConfig, automatic bool) []Harness {
+	result := make([]Harness, 0, len(configs))
+	for _, profile := range configs {
+		h := Harness{ID: profile.ID, Name: profile.Name, Protocol: profile.Protocol}
+		protocol, ok := lookupHarnessProtocol(profile.Protocol)
+		probe := discoveryFor(profile)
+		if !ok {
+			h.Reason = "Unsupported Harness protocol."
+		} else if _, err := probe.resolve(profile.Command, automatic); err != nil {
+			h.Reason = "Executable not found; install and sign in locally, then configure its executable path."
+			if probe.diagnoseMissing != nil {
+				if reason := probe.diagnoseMissing(automatic); reason != "" {
+					h.Reason = reason
+				}
+			}
+		} else {
+			h.Available = true
+			h.Reason = "Executable found; login/provider readiness is unverified until session startup."
+			h.Capabilities = protocol.defaultCapabilities
+		}
+		result = append(result, h)
+	}
+	return result
+}
+
+func discoveryFor(profile HarnessConfig) harnessDiscovery {
+	if plugin := pluginForCommand(profile); plugin != nil {
+		return plugin.discovery
+	}
+	return harnessDiscovery{}
+}
+
+func resolveHarnessExecutable(profile HarnessConfig, automatic bool) (string, error) {
+	return discoveryFor(profile).resolve(profile.Command, automatic)
+}
+
+func resolveExecutable(command string, automatic bool) (string, error) {
+	return harnessDiscovery{}.resolve(command, automatic)
+}
+
 // Installation discovery only checks bounded executable locations. It never
 // runs a CLI, reads provider credentials, or traverses workspace contents.
-func resolveExecutable(command string, automatic bool) (string, error) {
+func (probe harnessDiscovery) resolve(command string, automatic bool) (string, error) {
 	path, err := exec.LookPath(command)
 	if err == nil {
 		return filepath.Abs(path)
@@ -20,20 +72,20 @@ func resolveExecutable(command string, automatic bool) (string, error) {
 	if !automatic || filepath.Base(command) != command || errors.Is(err, exec.ErrDot) {
 		return "", err
 	}
-	for _, directory := range discoveryDirectories() {
+	for _, directory := range probe.directories() {
 		if path, found := exec.LookPath(filepath.Join(directory, command)); found == nil {
 			return filepath.Abs(path)
 		}
 	}
-	if strings.EqualFold(command, "codex") || strings.EqualFold(command, "codex.exe") {
-		if path, lookupErr := packagedCodex(); !errors.Is(lookupErr, exec.ErrNotFound) {
+	if probe.fallback != nil {
+		if path, lookupErr := probe.fallback(command); !errors.Is(lookupErr, exec.ErrNotFound) {
 			return path, lookupErr
 		}
 	}
 	return "", err
 }
 
-func discoveryDirectories() []string {
+func (probe harnessDiscovery) directories() []string {
 	home, _ := os.UserHomeDir()
 	directories := []string{}
 	add := func(base string, parts ...string) {
@@ -46,7 +98,9 @@ func discoveryDirectories() []string {
 	add(home, ".cargo", "bin")
 	if runtime.GOOS == "windows" {
 		add(os.Getenv("APPDATA"), "npm")
-		add(os.Getenv("LOCALAPPDATA"), "agy", "bin")
+		if probe.windowsLocalBin != "" {
+			add(os.Getenv("LOCALAPPDATA"), filepath.FromSlash(probe.windowsLocalBin))
+		}
 		add(os.Getenv("LOCALAPPDATA"), "Microsoft", "WinGet", "Links")
 		add(home, "scoop", "shims")
 		add(os.Getenv("NVM_SYMLINK"))

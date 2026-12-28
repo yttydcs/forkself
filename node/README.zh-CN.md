@@ -50,6 +50,8 @@ Node 已内置存储引擎，设备无需另装数据库。首次读到旧版 v1
 
 Node 在托管会话和脚本里提供 `forkself` 命令。简写 `fs` 排在原有 PATH 之后，同名命令优先。自动化脚本建议使用 `forkself` 全名。还可用 `forkself-node fs`，原 `aib` 与 `forkself-node aib` 仍可用。
 
+Node 默认启用 [Harness 内置插件](../docs/harness-plugins.zh-CN.md)，自动发现设备上的工具。管理员可在「配置 → 插件」查看支持的协议与原生同步能力。还可以在执行设备上用 `forkself-node plugin install` [注册其他可信 ACP 工具](../docs/harness-plugins.zh-CN.md#在设备上安装-acp-插件)，在「设备 → Harness」确认版本。
+
 ForkSelf 启动或恢复托管会话时，会在首次输入中提示模型优先用 `forkself session start` 委派新任务。指定模型或 Harness 只影响执行选择。用户指定其他委派工具或继续已有外部对话时，沿用指定工具。其他程序独立启动的会话保持各自的委派方式。
 
 会话及脚本使用 `FORKSELF_*` 运行时变量，同步提供旧 `AIB_*` 别名。CLI 优先使用新身份，旧会话的令牌和地址不会与新身份混用。新资源链接使用 `forkself://`，脚本进度行使用 `::forkself:progress ` 加 JSON。仍可打开 `aib://` 链接和读取 `::aib:progress` 进度。

@@ -17,8 +17,9 @@ import (
 )
 
 type wireResponse struct {
-	result map[string]any
-	err    error
+	result       map[string]any
+	err          error
+	rpcErrorCode int64
 }
 
 // A prompt can observe a dead pipe before the asynchronous exit callback.
@@ -44,12 +45,19 @@ type Wire struct {
 	diagnosticMu sync.Mutex
 	diagnostic   string
 	secrets      []string
+	redactMCP    *acpMCPRedactor
 }
 
 func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any), onExit func(error)) (*Wire, error) {
+	if err := verifyHarnessAdapter(profile); err != nil {
+		return nil, err
+	}
+	redactMCP, err := newACPMCPRedactor(profile.sessionMCP)
+	if err != nil {
+		return nil, err
+	}
 	managedEnv := map[string]string{}
 	if profile.accountEnv != nil {
-		var err error
 		managedEnv, err = profile.accountEnv()
 		if err != nil {
 			return nil, fmt.Errorf("load managed account environment: %w", err)
@@ -114,7 +122,7 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("establish owned Harness process boundary: %w", err)
 	}
-	w := &Wire{cmd: cmd, in: in, pending: map[string]chan wireResponse{}, done: make(chan struct{})}
+	w := &Wire{cmd: cmd, in: in, pending: map[string]chan wireResponse{}, done: make(chan struct{}), redactMCP: redactMCP}
 	for key, value := range managedEnv {
 		// Both aliases hold the same token. Mask it once, leaving workspace metadata readable.
 		if _, scoped := profile.runtimeEnv[key]; scoped && key != "FORKSELF_SESSION_TOKEN" {
@@ -135,16 +143,25 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 	// flags such as "true") can expose the remainder of a longer secret.
 	sort.Slice(w.secrets, func(i, j int) bool { return len(w.secrets[i]) > len(w.secrets[j]) })
 	go func() {
+		appendDiagnostic := func(raw []byte) {
+			w.diagnosticMu.Lock()
+			w.diagnostic += string(raw)
+			if len(w.diagnostic) > 8192 {
+				w.diagnostic = w.diagnostic[len(w.diagnostic)-8192:]
+			}
+			w.diagnosticMu.Unlock()
+		}
+		if redactMCP != nil {
+			// Redact before truncation, including secrets split across reads.
+			redactor := newScriptRedactor(redactMCP.secrets, appendDiagnostic)
+			defer redactor.drain(true)
+			appendDiagnostic = func(raw []byte) { _, _ = redactor.Write(raw) }
+		}
 		buffer := make([]byte, 2048)
 		for {
 			n, err := stderr.Read(buffer)
 			if n > 0 {
-				w.diagnosticMu.Lock()
-				w.diagnostic += string(buffer[:n])
-				if len(w.diagnostic) > 8192 {
-					w.diagnostic = w.diagnostic[len(w.diagnostic)-8192:]
-				}
-				w.diagnosticMu.Unlock()
+				appendDiagnostic(buffer[:n])
 			}
 			if err != nil {
 				return
@@ -162,6 +179,9 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 				readErr = errors.New("Harness wrote invalid JSON protocol output")
 				break
 			}
+			if redactMCP != nil {
+				redactMCP.receive(m)
+			}
 			_, hasID := m["id"]
 			_, hasResult := m["result"]
 			_, hasError := m["error"]
@@ -175,6 +195,9 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 					if hasError {
 						b, _ := json.Marshal(m["error"])
 						fields := objectValue(m, "error")
+						if code, ok := fields["code"].(float64); ok && code == float64(int64(code)) {
+							r.rpcErrorCode = int64(code)
+						}
 						r.err = classifiedNativeError(fields, stringValue(fields, "message"), fmt.Errorf("Harness RPC error: %.2000s", b))
 					}
 					select {

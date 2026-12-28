@@ -23,17 +23,6 @@ type nativeSkillFile struct {
 	Executable bool
 }
 
-func nativeSkillRoot(roots resourceSyncRoots, vendor string) (string, string) {
-	switch vendor {
-	case "codex":
-		return filepath.Join(roots.Home, ".agents", "skills"), "~/.agents/skills"
-	case "pi":
-		return filepath.Join(roots.Pi, "skills"), "$PI_CODING_AGENT_DIR/skills"
-	default:
-		return filepath.Join(roots.Home, ".gemini", "config", "skills"), "~/.gemini/config/skills"
-	}
-}
-
 // Older Nodes stored only short-lived operation receipts. A recent,
 // unambiguous successful installation can still prove ownership. The current
 // file must also match this hash before promotion to a managed directory.
@@ -333,8 +322,8 @@ func (s *ResourceSync) commitBundle(ctx context.Context, disk *resourceSyncDisk,
 	return receipt.Result, nil
 }
 
-func recoverInstalledSkills(statePath string) error {
-	if _, err := os.Lstat(filepath.Join(statePath+".resource-sync", "manifest.json")); os.IsNotExist(err) {
+func recoverInstalledSkills(statePath string, profiles ...HarnessConfig) error {
+	if _, err := os.Lstat(statePath + ".resource-sync"); os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
 		return err
@@ -343,16 +332,39 @@ func recoverInstalledSkills(statePath string) error {
 	if err != nil {
 		return err
 	}
+	roots, err := s.resolve()
+	if err != nil {
+		return err
+	}
+	failure := s.recoverInstalled(roots)
+	for _, profile := range profiles {
+		if profile.external == nil || syncVendor(profile) == "" {
+			continue
+		}
+		journal, err := s.forProfile(profile, roots)
+		if err == nil {
+			err = journal.recoverInstalled(roots)
+		}
+		failure = errors.Join(failure, err)
+	}
+	return failure
+}
+
+func (s *ResourceSync) recoverInstalled(roots resourceSyncRoots) error {
+	if err := syncCheckPath(s.dir); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(s.dir, "manifest.json")); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	lease, err := lockState(filepath.Join(s.dir, "receipts.lock"))
 	if err != nil {
 		return err
 	}
 	defer lease.Close()
 	disk, err := s.load()
-	if err != nil {
-		return err
-	}
-	roots, err := s.resolve()
 	if err != nil {
 		return err
 	}
@@ -365,8 +377,11 @@ func (s *ResourceSync) recoverBundles(disk *resourceSyncDisk, roots resourceSync
 			continue
 		}
 		// Do not let a stale receipt select a path outside the current native home.
-		base, _ := nativeSkillRoot(roots, r.Vendor)
-		if filepath.Dir(r.Path) != base || !syncSkillName.MatchString(filepath.Base(r.Path)) || r.TargetID != r.Vendor+"-user-skills" || !strings.HasPrefix(r.Stage, ".forkself-skill-") || !validNodeCloudSkillPath(r.Stage) || filepath.Base(r.Stage) != r.Stage {
+		var base string
+		if resources := s.resources(r.Vendor); resources != nil && resources.skillRoot != nil {
+			base, _ = resources.skillRoot(roots)
+		}
+		if base == "" || filepath.Dir(r.Path) != base || !syncSkillName.MatchString(filepath.Base(r.Path)) || r.TargetID != r.Vendor+"-user-skills" || !strings.HasPrefix(r.Stage, ".forkself-skill-") || !validNodeCloudSkillPath(r.Stage) || filepath.Base(r.Stage) != r.Stage {
 			return errors.New("cannot recover native skill under a different home or invalid path")
 		}
 		if err := s.finishBundle(disk, id, r); err != nil {

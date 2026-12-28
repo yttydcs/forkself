@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -139,31 +138,10 @@ func (s *AccountSync) recordPayloadState(profile HarnessConfig, payload AccountP
 	// Derive the expected native representation from the captured/cloud bytes,
 	// never from a second read. An external CLI edit between capture and upload
 	// must show up as drift, rather than being associated with the old payload.
-	switch payload.Format {
-	case "codex_api_key_v1":
-		native.Format, native.Token = "codex_auth_json_v1", ""
-		native.RawJSON, _ = json.Marshal(map[string]string{"OPENAI_API_KEY": payload.Token})
-	case "pi_auth_providers_v1":
-		// Push may add provider keys. Compare the exact planned file in the
-		// same canonical form used by capture, keeping the cloud bytes intact.
-		if appliedConfig != nil {
-			models, err := normalizedAccountJSON(appliedConfig)
-			if err != nil {
-				return err
-			}
-			native.ConfigFields = maps.Clone(payload.ConfigFields)
-			native.ConfigFields["modelsJson"] = string(models)
+	if plugin := accountPluginFor(profile); plugin != nil && plugin.nativeIdentity != nil {
+		if err := plugin.nativeIdentity(&native, appliedConfig); err != nil {
+			return err
 		}
-	case "qwen_oauth_v1":
-		selectedType := payload.ConfigFields["selectedType"]
-		if selectedType == "" {
-			selectedType = "qwen-oauth"
-		}
-		native.ConfigFields = map[string]string{"selectedType": selectedType}
-	case "qwen_api_key_v1":
-		native.ConfigFields = nil
-	case "antigravity_oauth_token_v1":
-		native.Token = antigravityStableTokenIdentity(payload.Token)
 	}
 	var err error
 	metadata.NativeHash, err = native.PayloadHash()
@@ -209,8 +187,8 @@ func (s *AccountSync) observedPayloadHash(profile HarnessConfig, payload Account
 		}
 		payload.Providers = providers
 	}
-	if payload.Format == "antigravity_oauth_token_v1" {
-		payload.Token = antigravityStableTokenIdentity(payload.Token)
+	if plugin := accountPluginFor(profile); plugin != nil && plugin.observedIdentity != nil {
+		plugin.observedIdentity(&payload)
 	}
 	hash, err := payload.PayloadHash()
 	if err == nil && hash == metadata.NativeHash {
@@ -430,6 +408,9 @@ func (s *AccountSync) mutate(ctx context.Context, profile HarnessConfig, action,
 		}
 	}
 	state, err := s.inspectAccount(ctx, profile, cwd, action != "push")
+	if err == nil && profile.external != nil && action == "clear" && state.Status != "signed_out" {
+		err = errors.New("plugin account is still present after clearing")
+	}
 	if err == nil && payload != nil {
 		var expected string
 		expected, err = payload.PayloadHash()
@@ -472,6 +453,13 @@ func (s *AccountSync) Rollback(ctx context.Context, profile HarnessConfig, backu
 		return result, err
 	}
 	allowed := map[string]bool{s.envPath(profile.ID): true, s.adcPath(profile.ID): true, s.payloadStatePath(profile.ID): true, paths.Auth: true, paths.StandaloneAuth: true, paths.Settings: true}
+	plugin := accountPluginFor(profile)
+	if plugin != nil && plugin.writesConfig {
+		allowed[paths.Config] = true
+	}
+	if profile.external != nil {
+		allowed = map[string]bool{paths.Auth: true, s.payloadStatePath(profile.ID): true}
+	}
 	for _, file := range backup.Files {
 		if file.Path == "" || !allowed[file.Path] {
 			return result, errors.New("account backup target does not match this Harness")
@@ -481,7 +469,7 @@ func (s *AccountSync) Rollback(ctx context.Context, profile HarnessConfig, backu
 		}
 	}
 	for _, entry := range backup.Keyring {
-		if accountVendor(profile) != "antigravity" || entry.Service != antigravityKeyringService || entry.User != antigravityKeyringUser {
+		if plugin == nil || plugin.keyring == nil || entry.Service != plugin.keyring.Service || entry.User != plugin.keyring.User {
 			return result, errors.New("account backup keyring target does not match this Harness")
 		}
 	}

@@ -87,7 +87,7 @@ func refreshAntigravityTokenViaCLI(ctx context.Context, profile HarnessConfig) b
 	if strings.TrimSpace(profile.Command) == "" {
 		return false
 	}
-	executable, err := resolveExecutable(profile.Command, true)
+	executable, err := resolveHarnessExecutable(profile, true)
 	if err != nil {
 		return false
 	}

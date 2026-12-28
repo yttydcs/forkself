@@ -87,7 +87,18 @@ export function pruneModelStatesAfterBase(
   return changed ? next : prevStates
 }
 
+function isReadyCommandOnlyCatalog(result: InspectResult): boolean {
+  return result.catalog?.state === 'ready' &&
+    (!result.catalog.activity || result.catalog.activity === 'idle') &&
+    !result.catalog.error && !result.catalog.errorCode &&
+    result.capabilities.commands && !result.capabilities.models && !result.capabilities.modelSelection &&
+    !result.models?.length
+}
+
 export function mergeModelCatalogResult(existing: InspectResult | undefined, incoming: InspectResult, modelId: string): InspectResult {
+  // An ACP server can advertise commands without a model picker. Only a fresh base catalog can restore the model list.
+  if (isReadyCommandOnlyCatalog(incoming)) return mergeBaseCatalogResult(existing, incoming, false)
+  if (existing && isReadyCommandOnlyCatalog(existing)) return existing
   const incomingModel = incoming.models?.find((model) => model.id === modelId)
   const resolvedConfigOptions = incomingModel?.configOptions ?? incoming.configOptions
   const incomingModelNotSucceeded =
@@ -313,7 +324,12 @@ export function useCatalogCache(options: {
     const syncSameVersionModelFlights = (nextEpoch: number) => {
       if (force) return
       for (const [flightKey, itemFlight] of catalogFlightRef.current.entries()) {
-        if (flightKey.startsWith(`${baseKey}::model:`) && !itemFlight.settled && itemFlight.version === version) {
+        if (
+          flightKey.startsWith(`${baseKey}::model:`) &&
+          !itemFlight.settled &&
+          itemFlight.version === version &&
+          itemFlight.baseEpoch === nextEpoch - 1
+        ) {
           itemFlight.baseEpoch = nextEpoch
         }
       }
@@ -387,10 +403,12 @@ export function useCatalogCache(options: {
           clearLoadingIfOwner()
           return
         }
-        if (!params.modelId) {
+        const commandsOnly = isReadyCommandOnlyCatalog(result)
+        if (!params.modelId || commandsOnly) {
           const nextEpoch = (catalogBaseEpochRef.current.get(baseKey) ?? 0) + 1
           catalogBaseEpochRef.current.set(baseKey, nextEpoch)
-          syncSameVersionModelFlights(nextEpoch)
+          // The empty list invalidates even same-revision settings requests, including late failures.
+          if (!commandsOnly) syncSameVersionModelFlights(nextEpoch)
         }
         const incomingModel = params.modelId ? result.models?.find((item) => item.id === params.modelId) : undefined
         const loadedOptions = Boolean(params.modelId && (incomingModel?.configOptions !== undefined || result.configOptions !== undefined))
@@ -400,12 +418,12 @@ export function useCatalogCache(options: {
           result.catalog?.activity === 'awaiting_credentials' ||
           Boolean(result.catalog?.error) ||
           Boolean(result.catalog?.errorCode)
-        const resultStillUnsettled = params.modelId
+        const resultStillUnsettled = params.modelId && !commandsOnly
           ? (!loadedOptions || resultNotSucceeded || result.catalog?.state === 'stale')
           : (result.catalog?.state === 'unloaded' || result.catalog?.state === 'stale' || resultNotSucceeded)
         setCatalogCache((current) => {
           const existing = current[baseKey]
-          if (params.modelId) {
+          if (params.modelId && !commandsOnly) {
             const nextModelStates = { ...existing?.modelStates }
             if (loadedOptions && !resultNotSucceeded) {
               delete nextModelStates[params.modelId]
@@ -579,15 +597,16 @@ export function useCatalogCache(options: {
         const result = await api.inspectAndWait(targetMachineId, harnessId, input, { signal, onCreated })
         if (signal?.aborted) releaseAbortedOwner()
         else if (key && isSameScopeOwner()) {
-          if (!input.modelId) {
+          const modelId = isReadyCommandOnlyCatalog(result) ? undefined : input.modelId
+          if (!modelId) {
             catalogBaseEpochRef.current.set(key, (catalogBaseEpochRef.current.get(key) ?? 0) + 1)
           }
           setCatalogCache((current) => {
             const existing = current[key]
-            const nextResult = input.modelId
-              ? mergeModelCatalogResult(existing?.result, result, input.modelId)
+            const nextResult = modelId
+              ? mergeModelCatalogResult(existing?.result, result, modelId)
               : mergeBaseCatalogResult(existing?.result, result, !isForce)
-            const nextModelStates = input.modelId
+            const nextModelStates = modelId
               ? existing?.modelStates
               : pruneModelStatesAfterBase(existing?.modelStates, existing?.result, result, nextResult, true)
             return {

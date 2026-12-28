@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import type { PlatformApi } from './api'
 import type { CloudSkillSummary } from './cloud-skill-contract'
 import { ArrowUpRight, Boxes, FolderKanban, MessageSquarePlus, Monitor, Plus, Terminal, UserRound, X } from 'lucide-react'
 import type {
@@ -22,6 +23,7 @@ import { isPersonalWorkspace } from './workspace-contract'
 import { catalogAutoRefreshSignal, describeCatalogStatus, hasModelSettingsFailure, isClusterOwner, isModelSettingsUnloaded } from './catalog-status'
 import type { CatalogCacheEntry, EnsureCatalogFn } from './catalog-status'
 import { Composer } from './composer'
+import { SessionMcpPicker } from './session-mcp-picker'
 import { harnessLabel } from './harness-label'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
@@ -83,6 +85,7 @@ type Props = {
   cloudSkills?: readonly CloudSkillSummary[]
   projectDetails: Record<string, ProjectDetail>
   currentUserId?: string
+  mcpApi?: Pick<PlatformApi, 'configurations'>
   draft: string
   onDraftChange: (next: string) => void
   snapshot?: NewConversationSnapshot
@@ -134,6 +137,7 @@ export function NewConversationPage({
   cloudSkills,
   projectDetails,
   currentUserId,
+  mcpApi,
   draft,
   onDraftChange,
   snapshot,
@@ -569,6 +573,15 @@ export function NewConversationPage({
   const modelUnavailable = Boolean(!inspectState.loading && modelUnconfirmed)
   const validModelId = modelId
   const viewerBlocked = Boolean(projectId && (!activeProject || !canCreateProjectSession(activeProject.myRole)))
+  // Keep personal resource grants out of cloned drafts and discard them on any change of execution context.
+  const mcpScope = mcpApi && currentUserId && !resumeSessionId && !viewerBlocked &&
+    selectedMachine?.ownerId === currentUserId && selectedMachine.kind !== 'kubernetes_cluster' &&
+    selectedMachine.sessionMcp === true && selectedHarness?.available && selectedHarness.protocol === 'acp'
+    ? JSON.stringify([currentUserId, projectId, selectedMachine.id, selectedHarness.id, effectiveWorkspaceId, effectiveCwd])
+    : null
+  const [mcpChoice, setMcpChoice] = useState<{ scope: string; ids: string[]; editing: boolean } | null>(null)
+  if (mcpChoice && mcpChoice.scope !== mcpScope) setMcpChoice(null)
+  const mcpResourceIds = mcpChoice?.scope === mcpScope ? mcpChoice.ids : []
   const resumeBlocked = Boolean(resumeSessionId && selectedHarness && !selectedHarness.capabilities.resume)
   const ready = Boolean(
     modelReviewed && !viewerBlocked &&
@@ -653,13 +666,17 @@ export function NewConversationPage({
         ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(message.modelId ? { modelId: message.modelId } : {}),
         ...(message.configOptions ? { configOptions: message.configOptions } : {}),
+        ...(mcpResourceIds.length ? { mcpResourceIds } : {}),
         ...(resumeSessionId ? { resumeSessionId } : {}),
         autoApprove: effectiveAutoApprove,
       }
       const nextMessage: MessageInput = effectiveAutoApprove ? { ...message, autoApprove: true } : message
       // The pane snapshot can lag the upload. Keep local preview URLs separate from the API payload.
-      if (attachments.length) return await onStart(startInput, nextMessage, attachments)
-      return await onStart(startInput, nextMessage)
+      const started = attachments.length
+        ? await onStart(startInput, nextMessage, attachments)
+        : await onStart(startInput, nextMessage)
+      if (started && mountedRef.current) setMcpChoice(null)
+      return started
     } catch (caught) {
       if (mountedRef.current) setError(caught instanceof Error ? caught.message : '启动对话失败，请重试。')
       return false
@@ -975,6 +992,12 @@ export function NewConversationPage({
           catalog={catalog}
           catalogAutoSignal={catalogSignal}
           sessionConfig={selectedMachine?.sessionConfig}
+          settingsAction={mcpScope ? {
+            label: 'HTTP MCP',
+            summary: mcpResourceIds.length ? `已选 ${mcpResourceIds.length} 项` : '选择个人配置',
+            disabled: isSubmitting,
+            onOpen: () => setMcpChoice({ scope: mcpScope, ids: mcpResourceIds, editing: true }),
+          } : undefined}
           contextKey={catalogKey ?? ''}
           showInvalidModelWarning={false}
           persistedNativeChoices={nativeChoices}
@@ -1038,6 +1061,15 @@ export function NewConversationPage({
         ) : null}
       </div>
       </div>
+      {mcpScope && mcpApi && selectedMachine && mcpChoice?.editing ? (
+        <SessionMcpPicker
+          api={mcpApi}
+          machineName={selectedMachine.name}
+          selectedIds={mcpResourceIds}
+          close={() => setMcpChoice({ ...mcpChoice, editing: false })}
+          onApply={ids => setMcpChoice({ scope: mcpScope, ids, editing: false })}
+        />
+      ) : null}
       {workspaceModal === 'derive' && selectedMachine && onCreateWorkspace ? (
         <DeriveBranchWorkspaceModal
           sourceWorkspaces={scopedWorkspaces}

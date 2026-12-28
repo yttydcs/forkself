@@ -96,6 +96,7 @@ type Runtime struct {
 	wg                  sync.WaitGroup
 	queues              map[string]chan Command
 	sessionPending      map[string]int
+	pluginSnapshot      atomic.Pointer[harnessSnapshot]
 	discoveryMu         sync.RWMutex
 	discovered          map[string]Harness
 	probe               func([]HarnessConfig) []Harness
@@ -145,26 +146,35 @@ func NewRuntime(cfg Config, statePath string) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := recoverInstalledSkills(statePath); err != nil {
-		slog.Warn("native skill recovery failed", "error", err)
-	}
 	aibPath, err := prepareAIB(statePath)
 	if err != nil {
 		s.Close()
 		return nil, fmt.Errorf("prepare forkself CLI: %w", err)
 	}
-	known := map[string]Capabilities{}
-	for _, p := range cfg.Harnesses {
+	r := &Runtime{updateMode: localSelfUpdateMode(), aibPath: aibPath, cfg: cfg, sandbox: sandbox, store: s, client: NewClient(cfg.ControllerURL, s), instance: randomID(), sessions: map[string]*ownedSession{}, negotiated: map[string]Capabilities{}, fatal: make(chan error, 1), queues: map[string]chan Command{}, discovered: map[string]Harness{}, probe: func(profiles []HarnessConfig) []Harness { return discoverProfiles(profiles, !cfg.DisableAutoDiscovery) }}
+	if err := r.reloadHarnessPlugins(true); err != nil {
+		slog.Warn("external Harness plugins disabled", "error", err)
+	}
+	if err := recoverInstalledSkills(statePath, r.harnesses()...); err != nil {
+		slog.Warn("native skill recovery failed", "error", err)
+	}
+	for _, p := range r.harnesses() {
 		if caps, ok := s.KnownCapabilities(p.ID, profileFingerprint(p)); ok {
-			known[p.ID] = caps
+			r.negotiated[negotiationKey(p)] = caps
 		}
 	}
-	return &Runtime{updateMode: localSelfUpdateMode(), aibPath: aibPath, cfg: cfg, sandbox: sandbox, store: s, client: NewClient(cfg.ControllerURL, s), instance: randomID(), sessions: map[string]*ownedSession{}, negotiated: known, fatal: make(chan error, 1), queues: map[string]chan Command{}, discovered: map[string]Harness{}, probe: func(profiles []HarnessConfig) []Harness { return discoverProfiles(profiles, !cfg.DisableAutoDiscovery) }}, nil
+	return r, nil
 }
 func profileFingerprint(p HarnessConfig) string {
 	// Operational budgets do not change a native session's executable identity.
 	p.StartupTimeoutSeconds = 0
 	raw, _ := json.Marshal(p)
+	if p.external != nil {
+		if p.acpResumeDisabled() {
+			raw = append(raw, []byte("\x00no-resume")...)
+		}
+		raw = append(raw, []byte("\x00plugin\x00"+p.external.version+"\x00"+p.external.digest)...)
+	}
 	hash := sha256.Sum256(raw)
 	return hex.EncodeToString(hash[:])
 }
@@ -189,21 +199,28 @@ func (r *Runtime) machinePayload() map[string]any {
 	r.mu.Unlock()
 	hs := make([]Harness, 0, len(r.cfg.Harnesses))
 	r.discoveryMu.RLock()
-	for _, profile := range r.cfg.Harnesses {
+	for _, profile := range r.harnesses() {
+		if profile.external != nil && (r.client == nil || r.client.harnessPlugins == nil || !r.client.harnessPlugins.Load()) {
+			continue
+		}
 		h, ok := r.discovered[profile.ID]
 		if !ok {
 			h = Harness{ID: profile.ID, Name: profile.Name, Protocol: profile.Protocol, Reason: "Executable discovery pending; configure an absolute local executable if PATH lookup is slow."}
 		}
+		if profile.external != nil {
+			h.PluginVersion = profile.external.version
+			if r.client.pluginAccounts != nil && r.client.pluginAccounts.Load() {
+				h.AccountProvider = accountVendor(profile)
+			}
+		}
+		if c, ok := negotiated[negotiationKey(profile)]; ok && h.Available {
+			h.Capabilities = c
+			h.Reason += " Last negotiated capabilities; native resume is rechecked during session initialization."
+		}
+		h.Capabilities.Inspect = h.Available
 		hs = append(hs, h)
 	}
 	r.discoveryMu.RUnlock()
-	for i := range hs {
-		if c, ok := negotiated[hs[i].ID]; ok && hs[i].Available {
-			hs[i].Capabilities = c
-			hs[i].Reason += " Last negotiated capabilities; native resume is rechecked during session initialization."
-		}
-		hs[i].Capabilities.Inspect = hs[i].Available
-	}
 	return map[string]any{"name": r.cfg.Name, "controllerUrl": r.cfg.ControllerURL, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": BuildVersion, "nodeChannel": BuildChannel, "nodeCommit": BuildCommit, "buildTime": BuildTime, "selfUpdateMode": r.updateMode, "selfUpdate": true, "signedSelfUpdate": signedSelfUpdateEnabled(), "instanceId": r.instance, "caseExecutionVersion": 1, "capacity": settings.Capacity, "settingsVersion": settings.SettingsVersion, "machineSettings": true, "resources": collector.snapshot(), "roots": r.cfg.Roots, "harnesses": hs, "activeSessionIds": ids, "sessionConfig": true, "catalogProbe": true, "resourceSync": true, "accountSync": true, "workspaceProbe": true, "attachmentFetch": true, "workspaceRuntime": true, "workspaceExchange": true, "gitProxyRuntime": true, "worktreeIfGit": true, "aibRuntime": true, "cloudSkills": true, "scriptExecution": true, "nodeStorage": true, "storage": r.storageReport()}
 }
 func (r *Runtime) refreshProfile(profile HarnessConfig) {
@@ -214,13 +231,17 @@ func (r *Runtime) refreshProfile(profile HarnessConfig) {
 	r.discoveryMu.Lock()
 	r.discovered[profile.ID] = found[0]
 	r.discoveryMu.Unlock()
-	if found[0].Available {
+	if found[0].Available && canProvisionBuiltinSkill(profile) {
 		if err := r.provisionBuiltinSkill(profile.ID); err != nil {
 			slog.Warn("built-in forkself skill provisioning failed", "harnessId", profile.ID, "error", err)
 		}
 	}
 }
 func (r *Runtime) startDiscovery(ctx context.Context) {
+	if r.store != nil && r.store.path != "" {
+		r.wg.Add(1)
+		go func() { defer r.wg.Done(); r.watchHarnessPlugins(ctx) }()
+	}
 	for _, profile := range r.cfg.Harnesses {
 		r.wg.Add(1)
 		go func(profile HarnessConfig) {
@@ -240,6 +261,11 @@ func (r *Runtime) startDiscovery(ctx context.Context) {
 func (r *Runtime) heartbeatPayload() map[string]any {
 	p := r.machinePayload()
 	delete(p, "name")
+	// Older Controllers reject unknown heartbeat fields. Wait until the
+	// command channel advertises support before we report this feature.
+	if r.client != nil && r.client.sessionMCP != nil && r.client.sessionMCP.Load() {
+		p["sessionMcp"] = true
+	}
 	return p
 }
 func (r *Runtime) Run(ctx context.Context) error {
@@ -966,7 +992,7 @@ func payloadKeys(p map[string]any, allowed ...string) error {
 func (r *Runtime) open(c Command) error { return r.openWithConfig(c, nil) }
 
 func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error {
-	if err := payloadKeys(c.Payload, "harnessId", "cwd", "title", "resumeSessionId", "suppressReplay", "projectId", "scopeCwd", "modelId", "configOptions", "runtimeEndpoint", "sessionToken", "worktree", "worktreeIfGit", "locationMode", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "gitProxyHosts", "uncommittedPatch", "autoApprove", "resetAutoApprove", "persistArchive", "restoreArchive", "restoreNativeOnly", "archiveWorktreeSource", "archiveMode", "workspace", "caseId", "caseExecution", "caseGitRef", "caseConflictHead", "caseCandidate", "createDirectory"); err != nil {
+	if err := payloadKeys(c.Payload, "harnessId", "cwd", "title", "resumeSessionId", "suppressReplay", "projectId", "scopeCwd", "modelId", "configOptions", "runtimeEndpoint", "sessionToken", "worktree", "worktreeIfGit", "locationMode", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "gitProxyHosts", "uncommittedPatch", "autoApprove", "resetAutoApprove", "persistArchive", "restoreArchive", "restoreNativeOnly", "archiveWorktreeSource", "archiveMode", "workspace", "caseId", "caseExecution", "caseGitRef", "caseConflictHead", "caseCandidate", "createDirectory", "sessionMcpCount"); err != nil {
 		return err
 	}
 	if value, ok := c.Payload["autoApprove"]; ok {
@@ -1067,7 +1093,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		return err
 	}
 	var profile HarnessConfig
-	for _, p := range r.cfg.Harnesses {
+	for _, p := range r.harnesses() {
 		if p.ID == stringValue(c.Payload, "harnessId") {
 			profile = p
 			break
@@ -1112,7 +1138,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	if err != nil {
 		return err
 	}
-	resolved, err := resolveExecutable(profile.Command, !r.cfg.DisableAutoDiscovery)
+	resolved, err := resolveHarnessExecutable(profile, !r.cfg.DisableAutoDiscovery)
 	if err != nil {
 		return errors.New("configured Harness executable could not be found")
 	}
@@ -1145,6 +1171,15 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	}
 	if resume != "" {
 		if err := r.verifyResume(profile, profileHash, cwd, projectID, resume); err != nil {
+			return err
+		}
+	}
+	if raw, selected := c.Payload["sessionMcpCount"]; selected {
+		if profile.Protocol != "acp" {
+			return errors.New("session MCP is only supported by ACP Harnesses")
+		}
+		profile.sessionMCP, err = r.client.sessionMCPConfigs(r.ctx, c.ID, raw)
+		if err != nil {
 			return err
 		}
 	}
@@ -1286,31 +1321,11 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		return r.emit(c.SessionID, kind, text, data)
 	}
 	newAdapter := func() (Adapter, error) {
-		switch profile.Protocol {
-		case "acp":
-			adapter, err := NewACP(profile, cwd, emit)
-			if err == nil {
-				acp := adapter.(*ACP)
-				acp.onCatalogUpdate = func() {
-					r.mu.Lock()
-					ready := s.ready && !s.closed && s.adapter == acp
-					r.mu.Unlock()
-					if ready {
-						r.observeCatalog(c.SessionID, s, acp)
-					}
-				}
-			}
-			return adapter, err
-		case "codex-app-server":
-			adapter, err := NewCodex(profile, cwd, emit)
-			if err == nil && r.client != nil {
-				adapter.(*Codex).nativeQuestions = r.client.nativeQuestions
-			}
-			return adapter, err
-		case "pi-rpc":
-			return NewPi(profile, cwd, emit)
+		protocol, ok := lookupHarnessProtocol(profile.Protocol)
+		if !ok {
+			return nil, errors.New("unsupported Harness protocol")
 		}
-		return nil, errors.New("unsupported Harness protocol")
+		return protocol.newAdapter(r, c.SessionID, s, profile, cwd, emit)
 	}
 	adapter, err := newAdapter()
 	r.mu.Lock()
@@ -1378,7 +1393,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			}
 			r.mu.Lock()
 			s.caps = caps
-			r.negotiated[profile.ID] = caps
+			r.negotiated[negotiationKey(profile)] = caps
 			r.mu.Unlock()
 			if err = r.emit(c.SessionID, "native_session", "", map[string]any{"nativeSessionId": native}); err == nil {
 				err = r.emit(c.SessionID, "capabilities", "", map[string]any{"prompt": s.caps.Prompt, "interrupt": s.caps.Interrupt, "permissions": s.caps.Permissions, "resume": s.caps.Resume, "steer": s.caps.Steer})

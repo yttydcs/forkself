@@ -74,6 +74,7 @@ type ACP struct {
 	options         SessionOptions
 	models          []NativeModel
 	tokens          []InputToken
+	commandsReady   chan struct{}
 	modelConfigID   string
 	inspectionCaps  InspectionCapabilities
 	configRevision  uint64
@@ -92,6 +93,9 @@ func NewACP(profile HarnessConfig, cwd string, emit Emit) (Adapter, error) {
 }
 
 func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, error) {
+	if resume != "" && a.profile.acpResumeDisabled() {
+		return "", Capabilities{}, errors.New("native session restore is disabled by this device plugin")
+	}
 	if a.closing.Load() {
 		return "", Capabilities{}, errors.New("ACP adapter is closed")
 	}
@@ -143,17 +147,23 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 		_ = a.Close()
 		return "", Capabilities{}, errors.New("Harness did not negotiate ACP protocolVersion 1")
 	}
-	caps := Capabilities{Prompt: true, Interrupt: true, Permissions: true, Resume: boolValue(objectValue(initialized, "agentCapabilities"), "loadSession")}
-	_, a.canClose = objectValue(objectValue(initialized, "agentCapabilities"), "sessionCapabilities")["close"]
-	a.imagePrompt = boolValue(objectValue(objectValue(initialized, "agentCapabilities"), "promptCapabilities"), "image")
+	agentCaps := objectValue(initialized, "agentCapabilities")
+	caps := Capabilities{Prompt: true, Interrupt: true, Permissions: true, Resume: !a.profile.acpResumeDisabled() && boolValue(agentCaps, "loadSession")}
+	servers, err := acpSessionServers(a.profile.sessionMCP, agentCaps)
+	if err != nil {
+		_ = a.Close()
+		return "", caps, err
+	}
+	_, a.canClose = objectValue(agentCaps, "sessionCapabilities")["close"]
+	a.imagePrompt = boolValue(objectValue(agentCaps, "promptCapabilities"), "image")
 	a.agentName = stringValue(objectValue(initialized, "agentInfo"), "name")
-	_, canList := objectValue(objectValue(initialized, "agentCapabilities"), "sessionCapabilities")["list"]
+	_, canList := objectValue(agentCaps, "sessionCapabilities")["list"]
 	a.mu.Lock()
 	a.inspectionCaps.NativeSessions = canList
 	a.inspectionCaps.NativeHistory = canList && caps.Resume
 	a.mu.Unlock()
 	method := "session/new"
-	params := map[string]any{"cwd": a.cwd, "mcpServers": []any{}}
+	params := map[string]any{"cwd": a.cwd, "mcpServers": servers}
 	if resume != "" {
 		if !caps.Resume {
 			_ = a.Close()
@@ -239,7 +249,9 @@ func (a *ACP) startPromptInput(ctx context.Context, input PromptInput) (<-chan e
 		a.permissionEpoch++
 		clear(a.permissions)
 		a.mu.Unlock()
-		if result.err == nil && stringValue(result.result, "stopReason") == "cancelled" {
+		// Some ACP peers (including fast-agent) cancel the prompt RPC itself
+		// instead of returning the v1 stop reason. Other methods keep the error.
+		if result.rpcErrorCode == -32800 || result.err == nil && stringValue(result.result, "stopReason") == "cancelled" {
 			result.err = context.Canceled
 		}
 		done <- result.err
@@ -422,7 +434,11 @@ func (a *ACP) receive(m map[string]any) {
 		if title == "" {
 			title = "Permission requested by ACP Harness"
 		}
-		_ = a.emit("permission_request", "", map[string]any{"requestId": key, "title": title, "options": options, "details": objectValue(params, "toolCall")})
+		request := map[string]any{"requestId": key, "title": title, "options": options, "details": objectValue(params, "toolCall")}
+		if a.wire != nil && a.wire.redactMCP != nil {
+			request = a.wire.redactMCP.clean(request).(map[string]any)
+		}
+		_ = a.emit("permission_request", "", request)
 		_ = a.emit("status", "", map[string]any{"status": "waiting_permission"})
 		a.mu.Lock()
 		close(p.published)

@@ -1,4 +1,6 @@
-import type { LucideIcon } from 'lucide-react'
+import { createElement, type ComponentType } from 'react'
+import builtinHarnessPlugins from './builtin-harness-plugins.json'
+import { HarnessIcon } from './harness-icon'
 import { builtinPreviewPlugins, type PreviewView } from './preview-views'
 
 type PluginTone = 'blue' | 'teal' | 'amber' | 'rose' | 'violet' | 'indigo'
@@ -11,10 +13,11 @@ export type PluginGroup = {
   entries: readonly {
     id: string
     name: string
-    icon: LucideIcon
+    icon: ComponentType<{ size: number; strokeWidth: number }>
     tone?: PluginTone
     description: string
     detail?: string
+    keywords?: readonly string[]
   }[]
 }
 
@@ -48,14 +51,33 @@ const previewGroup: PluginGroup = {
   })),
 }
 
-export const builtinPluginGroups: readonly PluginGroup[] = [previewGroup]
+const protocolNames: Record<string, string> = {
+  acp: 'ACP', 'codex-app-server': 'Codex App Server', 'pi-rpc': 'Pi RPC',
+}
+
+const harnessGroup: PluginGroup = {
+  id: 'harness',
+  name: 'Harness',
+  detailLabel: '原生同步',
+  originLabel: '内置 · 按设备检测',
+  entries: builtinHarnessPlugins.map(({ id, name, protocol, command, skillSync, mcpSync }) => ({
+    id,
+    name,
+    icon: ({ size }) => createElement(HarnessIcon, { harness: { id, name }, size }),
+    description: `${protocolNames[protocol] ?? protocol} · ${command}`,
+    detail: [skillSync && 'Skill', mcpSync && 'MCP'].filter(Boolean).join('、') || '暂不支持',
+    keywords: [protocol],
+  })),
+}
+
+export const builtinPluginGroups: readonly PluginGroup[] = [previewGroup, harnessGroup]
 
 export function filterPluginGroups(groups: readonly PluginGroup[], filter: string) {
   const query = filter.trim().toLowerCase()
   return groups.map(group => {
-    if (!query || group.name.toLowerCase().includes(query) || group.id.toLowerCase().includes(query)) return group
-    const entries = group.entries.filter(({ id, name, description, detail }) =>
-      [id, name, description, detail].some(value => value?.toLowerCase().includes(query)))
+    if (!query || [group.name, group.id, group.detailLabel].some(value => value?.toLowerCase().includes(query))) return group
+    const entries = group.entries.filter(({ id, name, description, detail, keywords = [] }) =>
+      [id, name, description, detail, ...keywords].some(value => value?.toLowerCase().includes(query)))
     return { ...group, entries }
   }).filter(group => group.entries.length > 0)
 }

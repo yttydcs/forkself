@@ -1160,6 +1160,7 @@ function HarnessesViewInner({
               ) : null}
               {visibleMachineHarnesses.map((item) => {
                 const isSelected = item.id === effectiveHarnessId
+                const pluginLabel = item.pluginVersion ? `设备插件 · ${item.pluginVersion}` : undefined
                 const showReason = item.reason && (!item.available || !routineProbeReason.test(item.reason))
                 return (
                   <div className={`harness-accordion-item${isSelected ? ' harness-accordion-selected' : ''}`} key={item.id}>
@@ -1169,6 +1170,7 @@ function HarnessesViewInner({
                         className="harness-row-toggle"
                         disabled={!active}
                         aria-label={`${harnessLabel(item, selectedMachine.harnesses)} 能力与历史`}
+                        aria-description={pluginLabel}
                         title={item.protocol}
                         aria-expanded={isSelected && expanded}
                         aria-controls={isSelected ? detailsId : undefined}
@@ -1184,6 +1186,7 @@ function HarnessesViewInner({
                         <span className="flat-row-title">
                           <HarnessIcon harness={item} />
                           <strong>{harnessLabel(item, selectedMachine.harnesses)}</strong>
+                          {pluginLabel ? <span className="muted-tag" style={{ overflowWrap: 'anywhere' }}>{pluginLabel}</span> : null}
                           {!item.available ? <span className="muted-tag">不可用</span> : null}
                         </span>
                         {showReason && !(isSelected && expanded) ? <span className="flat-row-sub">{item.reason}</span> : null}

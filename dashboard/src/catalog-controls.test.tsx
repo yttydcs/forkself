@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { parseMachine } from './api'
 import { DirectoriesView, HarnessesView } from './management-views'
 import type { InspectInput, InspectResult, Machine, Operation, Project } from './types'
 
@@ -39,6 +40,26 @@ const machine: Machine = {
 }
 
 describe('cache-first catalog and explicit native refresh', () => {
+  it('displays a device plugin version only on the reported Harness', () => {
+    const custom = { ...machine.harnesses[0], id: 'local-acp', name: 'Local Agent', pluginVersion: 'v1.2.3-rc1' }
+    const parsed = parseMachine({ ...machine, harnesses: [custom, ...machine.harnesses] })
+    expect(() => parseMachine({ ...machine, harnesses: [{ ...custom, pluginVersion: 23 }] })).toThrow(/插件版本/)
+    render(
+      <HarnessesView
+        machines={[parsed]}
+        projects={[]}
+        projectDetails={{}}
+        currentUserId="owner"
+        onLoadProject={vi.fn()}
+        onStartChat={vi.fn()}
+        onInspect={async () => catalog}
+      />,
+    )
+    const row = screen.getByRole('button', { name: 'Local Agent 能力与历史' })
+    expect(row.textContent).toContain('设备插件 · v1.2.3-rc1')
+    expect(screen.getByRole('button', { name: 'Gemini CLI 能力与历史' }).textContent).not.toContain('设备插件')
+  })
+
   it('shows tooltips for the working directory and described native tokens', async () => {
     const result: InspectResult = {
       ...catalog,

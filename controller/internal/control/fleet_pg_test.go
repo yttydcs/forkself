@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -274,6 +275,89 @@ func TestFleetPGWindowsProjectCatalogScope(t *testing.T) {
 	if cmd.Payload["scopeCwd"] != req.Cwd || cmd.Payload["forceRefresh"] != true {
 		t.Fatalf("internal Case catalog scope %#v", cmd.Payload)
 	}
+}
+
+func TestFleetPGHarnessPluginCatalogLifecycle(t *testing.T) {
+	pool := fresh(t)
+	r := fleetFor(t, pool)
+	ctx := t.Context()
+	report := fleetReport("plugin-catalog")
+	report.Harnesses = append(report.Harnesses, fleet.Harness{ID: "sample", Name: "Sample", Protocol: "acp", PluginVersion: "1", Available: true, Capabilities: fleet.Capabilities{Inspect: true}})
+	n := enroll(t, r, "owner", "plugin-catalog", report)
+	req := fleet.InspectionRequest{MachineID: n.MachineID, HarnessID: "sample", Kind: "catalog", Cwd: "/workspace", RefreshPolicy: "force", ExpiresAt: now.Add(time.Minute)}
+	queue := func(request fleet.InspectionRequest) fleet.Inspection {
+		t.Helper()
+		op, cmd, _, err := r.QueueInspection(ctx, "owner", request, now)
+		must(t, err)
+		if cmd.ID == "" {
+			t.Fatal("unexpected machine cache hit")
+		}
+		return op
+	}
+	const models = `{"kind":"catalog","capabilities":{"models":true},"models":[{"id":"m","name":"Example","configOptions":[]}],"defaultModelId":"m"}`
+	const commands = `{"kind":"catalog","catalog":{"state":"ready"},"capabilities":{"commands":true,"models":false,"modelSelection":false},"models":[],"tokens":[{"kind":"command","prefix":"/","name":"project-only","insertText":"/project-only"}]}`
+	ack := func(op fleet.Inspection, result string) (fleet.Inspection, error) {
+		got, _, err := r.AcknowledgeInspection(ctx, n, fleet.InspectionACK{CommandID: op.ID, Outcome: fleet.CommandResult{OK: true}, Result: json.RawMessage(result)}, now)
+		return got, err
+	}
+	finish := func(op fleet.Inspection, result string, applied bool) {
+		t.Helper()
+		got, err := ack(op, result)
+		must(t, err)
+		if got.Applied != applied {
+			t.Fatalf("applied=%v for generation %d observation %d", got.Applied, op.Generation, op.ObservationSeq)
+		}
+	}
+	assertEmpty := func(generation, seq int64, invalidated bool) {
+		t.Helper()
+		c, err := r.Catalog(ctx, n.MachineID, req.HarnessID)
+		must(t, err)
+		if c.Generation != generation || c.BaseSeq != seq || c.Invalidated != invalidated || len(c.Snapshot) != 0 || c.FetchedAt != "" {
+			t.Fatalf("unexpected machine catalog %#v", c)
+		}
+		if pgValue[int](t, pool, "SELECT count(*) FROM aib_cp_catalog_models WHERE machine_id=$1 AND harness_id=$2", n.MachineID, req.HarnessID) != 0 {
+			t.Fatal("stale model options")
+		}
+	}
+	options := req
+	options.ModelID = "m"
+	finish(queue(req), models, true)
+	finish(queue(options), models, true)
+	old := queue(req)
+	report.Harnesses[1].PluginVersion = "2"
+	_, err := r.Heartbeat(ctx, n.MachineID, n.Token, report, now)
+	must(t, err)
+	finish(old, models, false)
+	assertEmpty(old.Generation+1, 0, true)
+
+	finish(queue(req), models, true)
+	oldCommands := queue(req)
+	finish(queue(options), models, true)
+	finish(oldCommands, commands, false)
+	older, recent := queue(req), queue(req)
+	finish(recent, commands, true)
+	finish(older, models, false)
+	assertEmpty(recent.Generation, recent.ObservationSeq, false)
+	saved, err := r.Inspection(ctx, "owner", recent.ID, now)
+	must(t, err)
+	if saved.Status != "succeeded" || !strings.Contains(string(saved.Result), "project-only") {
+		t.Fatal("project inspection lost its commands")
+	}
+	req.RefreshPolicy = "auto"
+	finish(queue(req), models, true)
+	builtin := req
+	builtin.HarnessID = "codex"
+	for _, invalid := range []fleet.InspectionRequest{builtin, options} {
+		_, err := ack(queue(invalid), commands)
+		status(t, err, "INVALID_REQUEST")
+	}
+	req.RefreshPolicy = "force"
+	pending := queue(req)
+	report.Harnesses = report.Harnesses[:1]
+	_, err = r.Heartbeat(ctx, n.MachineID, n.Token, report, now)
+	must(t, err)
+	finish(pending, commands, false)
+	assertEmpty(pending.Generation+1, 0, true)
 }
 
 func TestFleetPGCatalogObservationFences(t *testing.T) {

@@ -155,7 +155,9 @@ func (r *Repository) Pending(ctx context.Context, node Node, limit int, now time
 		if err := authorizeNode(ctx, tx, node, false); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT c.record->'command',coalesce(c.record->>'runtimeCipher',''),coalesce(c.record->>'runtimeEndpoint','') FROM aib_cp_commands c
+		rows, err := tx.Query(ctx, `SELECT c.record->'command',coalesce(c.record->>'runtimeCipher',''),coalesce(c.record->>'runtimeEndpoint',''),
+            CASE WHEN c.kind='open' THEN coalesce(jsonb_array_length(s.meta->'mcpResourceIds'),0) ELSE 0 END
+            FROM aib_cp_commands c
             LEFT JOIN aib_cp_sessions s ON s.id=c.session_id
             LEFT JOIN aib_cp_workspaces w ON w.id=c.workspace_id
             LEFT JOIN aib_cp_commands d ON d.id=c.depends_on
@@ -178,8 +180,17 @@ func (r *Repository) Pending(ctx context.Context, node Node, limit int, now time
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Command, error) {
 			var c Command
 			var sealed, endpoint string
-			if err := row.Scan(&c, &sealed, &endpoint); err != nil {
+			var mcpCount int
+			if err := row.Scan(&c, &sealed, &endpoint, &mcpCount); err != nil {
 				return c, err
+			}
+			// Only the count goes into the open command. Credentials are rendered on
+			// demand for its current owner, also after a session has been resumed.
+			if mcpCount > 0 {
+				if c.Payload == nil {
+					c.Payload = make(map[string]any)
+				}
+				c.Payload["sessionMcpCount"] = mcpCount
 			}
 			if sealed != "" {
 				if err := r.attachRuntimeToken(&c, sealed, endpoint); err != nil {

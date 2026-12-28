@@ -394,6 +394,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
         cloudSkills={cloudSkills}
         projectDetails={projectDetails}
         currentUserId={api.currentUser?.id}
+        mcpApi={!api.hasLegacyCredential && !accountLocked ? api : undefined}
         draft={newDrafts[pane.id] ?? ''}
         onDraftChange={(next) => {
           draftRevisionRef.current.set(pane.id, paneRevisionRef.current.get(pane.id) ?? 0)

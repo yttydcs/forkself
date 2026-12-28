@@ -12,6 +12,8 @@ type Capabilities struct {
 }
 
 type HarnessConfig struct {
+	external              *externalHarness
+	sessionMCP            []syncMCPConfig
 	gitRelay              *runtimeGitRelay
 	runtimeEnv            map[string]string
 	accountEnv            func() (map[string]string, error)
@@ -24,12 +26,14 @@ type HarnessConfig struct {
 }
 
 type Harness struct {
-	ID           string       `json:"id"`
-	Name         string       `json:"name"`
-	Protocol     string       `json:"protocol"`
-	Available    bool         `json:"available"`
-	Reason       string       `json:"reason,omitempty"`
-	Capabilities Capabilities `json:"capabilities"`
+	AccountProvider string       `json:"accountProvider,omitempty"`
+	PluginVersion   string       `json:"pluginVersion,omitempty"`
+	ID              string       `json:"id"`
+	Name            string       `json:"name"`
+	Protocol        string       `json:"protocol"`
+	Available       bool         `json:"available"`
+	Reason          string       `json:"reason,omitempty"`
+	Capabilities    Capabilities `json:"capabilities"`
 }
 
 type Event struct {

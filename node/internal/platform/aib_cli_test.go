@@ -269,6 +269,13 @@ func TestAIBSkillProvisionPreservesEditsAndUpgrades(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	existing := filepath.Join(t.TempDir(), "skills", "forkself", "SKILL.md")
+	if err := syncAtomic(existing, []byte(builtinForkSelfSkill)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.provisionBuiltinSkill(existing); err != nil || s.data.BuiltinSkillHashes[existing] != "" {
+		t.Fatal("adopted a pre-existing untracked skill", err)
+	}
 	p := filepath.Join(t.TempDir(), "skills", "forkself", "SKILL.md")
 	if err := s.provisionBuiltinSkill(p); err != nil {
 		t.Fatal(err)
@@ -373,21 +380,40 @@ func TestAIBSkillPathsForDiscoveredHarnesses(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi"))
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "COPILOT_HOME", "QWEN_HOME"} {
+		t.Setenv(key, "")
+	}
 	s, err := OpenStore(filepath.Join(t.TempDir(), "state.json"), "http://localhost")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	r := &Runtime{store: s, discovered: map[string]Harness{}, probe: func(profiles []HarnessConfig) []Harness { return []Harness{{ID: profiles[0].ID, Available: true}} }}
-	for harness, want := range map[string]string{"codex": filepath.Join(home, ".agents", "skills", "forkself", "SKILL.md"), "antigravity": filepath.Join(home, ".gemini", "config", "skills", "forkself", "SKILL.md"), "pi": filepath.Join(home, "pi", "skills", "forkself", "SKILL.md")} {
+	for harness, dir := range map[string]string{
+		"codex": ".agents", "antigravity": ".gemini/config", "pi": "pi", "claude": ".claude",
+		"opencode": ".config/opencode", "copilot": ".copilot", "qwen": ".qwen",
+	} {
+		want := filepath.Join(home, dir, "skills", "forkself", "SKILL.md")
 		got, err := builtinSkillPath(harness)
 		if err != nil || got != want {
 			t.Fatal(harness, got, want, err)
 		}
-		r.refreshProfile(HarnessConfig{ID: harness})
+		r.refreshProfile(HarnessConfig{ID: harness, Protocol: "acp", Command: "unrelated"})
+		alias := pluginByID(harness).preset
+		alias.ID = "custom-" + harness
+		r.refreshProfile(alias)
+		if _, err := os.Stat(want); !os.IsNotExist(err) {
+			t.Fatal("overridden preset must not provision native skills", harness, err)
+		}
+		r.refreshProfile(pluginByID(harness).preset)
 		raw, err := os.ReadFile(want)
 		if err != nil || string(raw) != builtinForkSelfSkill {
 			t.Fatal("discovery did not provision skill", harness, err)
 		}
+		if err := os.WriteFile(want, []byte("user edit"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r.refreshProfile(pluginByID(harness).preset)
+		assertSyncFile(t, want, "user edit")
 	}
 }

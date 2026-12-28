@@ -57,6 +57,8 @@ type Harness struct {
 	ID                string       `json:"id"`
 	Name              string       `json:"name"`
 	Protocol          string       `json:"protocol"`
+	PluginVersion     string       `json:"pluginVersion,omitempty"`
+	AccountProvider   string       `json:"accountProvider,omitempty"`
 	Available         bool         `json:"available"`
 	Reason            string       `json:"reason,omitempty"`
 	Capabilities      Capabilities `json:"capabilities"`
@@ -102,6 +104,7 @@ type NodeReport struct {
 	ScriptExecution      bool               `json:"scriptExecution"`
 	AIBRuntime           bool               `json:"aibRuntime"`
 	CloudSkills          bool               `json:"cloudSkills"`
+	SessionMCP           bool               `json:"sessionMcp"`
 	NodeStorage          bool               `json:"nodeStorage"`
 	Storage              *NodeStorageReport `json:"storage"`
 	ResourceSync         bool               `json:"resourceSync"`
@@ -421,15 +424,19 @@ func (r *Repository) Heartbeat(ctx context.Context, id, token string, report Nod
 		if err != nil {
 			return err
 		}
+		if changed {
+			out.Changes, err = m.invalidateChangedPlugins(ctx, tx, report.Harnesses, now)
+			if err != nil {
+				return err
+			}
+			out.Changes = emit(out.Changes, id, "machine", id)
+		}
 		m.NodeReport = report
 		if now.After(m.LastSeen) {
 			m.LastSeen = now
 		}
 		m.Online = m.online(now)
 		out.Machine = m
-		if changed {
-			out.Changes = changes(id, "machine", id)
-		}
 		return nil
 	})
 	if err != nil {
@@ -584,6 +591,12 @@ func validateReport(p NodeReport) error {
 	ids := make(map[string]struct{}, len(p.Harnesses))
 	for _, h := range p.Harnesses {
 		_, exists := ids[h.ID]
+		if h.PluginVersion != "" && !validHarnessPlugin(h) {
+			return invalid("Invalid external ACP harness ID, protocol or plugin version.")
+		}
+		if h.AccountProvider != "" && (!p.AccountSync || h.PluginVersion == "" || contract.PluginAccountHarness(h.AccountProvider) != h.ID) {
+			return invalid("Account provider must identify an external ACP plugin with account synchronization enabled.")
+		}
 		if exists || !contract.EntityID(h.ID).Valid() || !label(h.Name, 128) ||
 			h.Protocol != "acp" && h.Protocol != "codex-app-server" && h.Protocol != "pi-rpc" {
 			return invalid("Invalid or duplicate Node harness.")

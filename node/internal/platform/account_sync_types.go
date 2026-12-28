@@ -79,6 +79,7 @@ type AccountSyncResult struct {
 }
 
 type accountSyncRequest struct {
+	AccountProvider   string         `json:"accountProvider,omitempty"`
 	CaseExecution     *caseExecution `json:"caseExecution,omitempty"`
 	OperationID       string         `json:"operationId"`
 	Action            string         `json:"action"`

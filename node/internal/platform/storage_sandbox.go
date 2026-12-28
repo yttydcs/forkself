@@ -32,7 +32,7 @@ type NodeSandbox struct {
 }
 
 func initSandbox(cfg *Config, statePath string) (*NodeSandbox, error) {
-	s := &NodeSandbox{statePaths: []string{statePath, statePath + ".lock"}}
+	s := &NodeSandbox{statePaths: []string{statePath, statePath + ".lock", harnessPluginDir(statePath)}}
 	for _, name := range s.statePaths {
 		resolved, err := evalNodeSymlinks(name)
 		if err == nil {

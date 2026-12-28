@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -18,8 +20,9 @@ type cachedCatalog struct {
 }
 
 type catalogSnapshot struct {
-	Key      string
-	Versions map[string]uint64
+	pluginFingerprint string
+	Key               string
+	Versions          map[string]uint64
 }
 
 func catalogVersionKey(profile HarnessConfig) string {
@@ -37,7 +40,33 @@ func (r *Runtime) catalogSnapshot(profile HarnessConfig) catalogSnapshot {
 	for k, v := range r.catalogVersions {
 		versions[k] = v
 	}
-	return catalogSnapshot{Key: key, Versions: versions}
+	snapshot := catalogSnapshot{Key: key, Versions: versions}
+	if profile.external != nil {
+		snapshot.pluginFingerprint = profile.external.fingerprint
+	}
+	return snapshot
+}
+
+func (s catalogSnapshot) matchesPlugin(p HarnessConfig) bool {
+	if p.external == nil {
+		return s.pluginFingerprint == ""
+	}
+	return s.pluginFingerprint == p.external.fingerprint
+}
+
+// A plugin may use the Harness default model and publish only commands.
+// These are scoped to the inspection's project and working directory.
+func pluginCommandCatalog(p HarnessConfig, result InspectionResult, model string) bool {
+	if p.external == nil || p.Protocol != "acp" || model != "" || result.Capabilities.Models || result.Capabilities.ModelSelection ||
+		!result.Capabilities.Commands || len(result.Tokens) == 0 || result.Models == nil || len(result.Models) != 0 || result.DefaultModelID != "" {
+		return false
+	}
+	for _, token := range result.Tokens {
+		if token.Kind != "command" || token.Prefix != "/" || strings.TrimSpace(token.Name) == "" || strings.ContainsFunc(token.Name, unicode.IsControl) {
+			return false
+		}
+	}
+	return result.Catalog == nil || (result.Catalog.ModelID == "" && result.Catalog.Error == "" && result.Catalog.ErrorCode == "")
 }
 
 func staleCatalog(result InspectionResult) InspectionResult {
@@ -52,23 +81,28 @@ func staleCatalog(result InspectionResult) InspectionResult {
 }
 
 func canonicalHarnessKey(profile HarnessConfig, agentName string) string {
-	switch profile.Protocol {
-	case "codex-app-server":
-		return "codex-app-server:codex"
-	case "pi-rpc":
-		return "pi-rpc:pi"
+	if profile.external != nil {
+		return profile.Protocol + ":" + profile.ID
 	}
+	protocol, ok := lookupHarnessProtocol(profile.Protocol)
+	if !ok {
+		return ""
+	}
+	if protocol.vendor != "" {
+		return profile.Protocol + ":" + protocol.vendor
+	}
+	// Keep cache identity stricter than the account driver heuristics. A custom
+	// ACP wrapper can only identify itself through its initialize response.
 	name := strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(filepath.Base(profile.Command)), ".exe"), ".cmd")
-	known := map[string]string{"agy": "antigravity", "claude-agent-acp": "claude", "opencode": "opencode", "copilot": "copilot", "qwen": "qwen"}
-	if vendor, ok := known[name]; ok {
-		return "acp:" + vendor
+	for _, plugin := range builtinHarnessPlugins {
+		if plugin.preset.Protocol == profile.Protocol && plugin.preset.Command == name {
+			return profile.Protocol + ":" + plugin.preset.ID
+		}
 	}
-	// A custom wrapper's display name is not a reliable vendor identity.
-	// Only a native initialize response can identify an otherwise unknown ACP.
 	agent := strings.ToLower(strings.TrimSpace(agentName))
-	for _, entry := range []struct{ native, vendor string }{{"antigravity acp server", "antigravity"}, {"claude agent acp", "claude"}, {"claude-agent-acp", "claude"}, {"opencode", "opencode"}, {"qwen-code", "qwen"}} {
-		if agent == entry.native {
-			return "acp:" + entry.vendor
+	for _, plugin := range builtinHarnessPlugins {
+		if plugin.preset.Protocol == profile.Protocol && slices.Contains(plugin.acpNames, agent) {
+			return profile.Protocol + ":" + plugin.preset.ID
 		}
 	}
 	return ""
@@ -110,6 +144,13 @@ func (r *Runtime) saveCatalogSnapshot(key string, result InspectionResult, snaps
 	if r.catalogVersions[snapshot.Key] != snapshot.Versions[snapshot.Key] || result.HarnessKey != "" && r.catalogVersions[result.HarnessKey] != snapshot.Versions[result.HarnessKey] {
 		result = staleCatalog(result)
 	}
+	if result.Catalog != nil && result.Catalog.State == "ready" && !result.Capabilities.Models && result.Capabilities.Commands && strings.HasSuffix(key, "\x00") {
+		for existing := range r.catalogs {
+			if existing != key && strings.HasPrefix(existing, key) {
+				delete(r.catalogs, existing)
+			}
+		}
+	}
 	r.saveCatalogLocked(key, result)
 	return result
 }
@@ -138,7 +179,7 @@ func hasInspectionCapability(caps InspectionCapabilities) bool {
 	return caps.Models || caps.Skills || caps.Commands || caps.NativeSessions || caps.NativeHistory || caps.ModelSelection || caps.Account
 }
 
-func catalogFailure(previous InspectionResult, hasPrevious bool, modelID, attempt string, err error) InspectionResult {
+func catalogFailure(previous InspectionResult, hasPrevious bool, modelID, attempt string, err error, profile HarnessConfig) InspectionResult {
 	if !hasPrevious {
 		previous = emptyInspection("catalog")
 	}
@@ -153,6 +194,17 @@ func catalogFailure(previous InspectionResult, hasPrevious bool, modelID, attemp
 	default:
 		if failure := classifyAccountFailure(err, "", false); failure != nil && failure.Kind == "auth_required" {
 			code, message = "auth_required", "Sign in to the local Harness or synchronize its account before refreshing models."
+		}
+	}
+	if profile.external != nil {
+		switch {
+		case code == "auth_required" || code == "startup_failed" && strings.Contains(strings.ToLower(err.Error()), "api key is missing"):
+			code, message = "auth_required", "Sign in to this Harness or configure its API key on the execution device, then refresh."
+		case code == "startup_failed":
+			var startup *acpStartupError
+			if errors.As(err, &startup) && strings.HasPrefix(startup.phase, "ACP initialization failed") {
+				message = "The plugin failed before the ACP handshake completed. Check its local installation and launch arguments."
+			}
 		}
 	}
 	for _, safe := range []string{
@@ -427,7 +479,7 @@ func (r *Runtime) catalogInspection(ctx context.Context, profile HarnessConfig, 
 			snapshot catalogSnapshot
 		}
 		for _, s := range r.sessions {
-			if s.ready && !s.closed && s.harnessID == profile.ID && s.cwd == cwd && s.projectID == request.ProjectID {
+			if s.ready && !s.closed && s.catalogSnapshot.matchesPlugin(profile) && s.harnessID == profile.ID && s.cwd == cwd && s.projectID == request.ProjectID {
 				if adapter, ok := s.adapter.(catalogAdapter); ok {
 					existing = append(existing, struct {
 						adapter  catalogAdapter
@@ -439,7 +491,7 @@ func (r *Runtime) catalogInspection(ctx context.Context, profile HarnessConfig, 
 		r.mu.Unlock()
 		for _, active := range existing {
 			result, err := active.adapter.Catalog(ctx)
-			if err == nil && result.Capabilities.Models && (request.ModelID == "" || result.Catalog != nil && result.Catalog.ModelID == request.ModelID) {
+			if err == nil && (pluginCommandCatalog(profile, result, request.ModelID) || result.Capabilities.Models && (request.ModelID == "" || result.Catalog != nil && result.Catalog.ModelID == request.ModelID)) {
 				if result.HarnessKey == "" {
 					result.HarnessKey = canonicalHarnessKey(profile, "")
 				}
@@ -486,7 +538,7 @@ func (r *Runtime) catalogInspection(ctx context.Context, profile HarnessConfig, 
 			err = errors.New("native model changed while inspecting its configuration choices")
 		}
 	}
-	if err == nil && !result.Capabilities.Models {
+	if err == nil && !result.Capabilities.Models && !pluginCommandCatalog(profile, result, request.ModelID) {
 		err = errors.New("the native Harness did not publish a complete model catalog")
 		if len(result.Warnings) > 0 {
 			err = errors.New(shortText(strings.Join(result.Warnings, " "), 1024))
@@ -511,7 +563,7 @@ func (r *Runtime) catalogInspection(ctx context.Context, profile HarnessConfig, 
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			err = context.DeadlineExceeded
 		}
-		result = catalogFailure(previous, hasPrevious, request.ModelID, attempt, err)
+		result = catalogFailure(previous, hasPrevious, request.ModelID, attempt, err, profile)
 		if result.HarnessKey == "" {
 			result.HarnessKey = canonicalHarnessKey(profile, "")
 		}

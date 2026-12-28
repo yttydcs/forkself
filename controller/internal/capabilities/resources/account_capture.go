@@ -60,6 +60,11 @@ func ValidateCapturedAccountState(a *CapturedAccountState) error {
 	if a.Quotas == nil {
 		a.Quotas = []AccountQuota{}
 	}
+	if contract.PluginAccountHarness(a.Vendor) != "" && (a.Status != "authenticated" || a.StorageMode != "file" ||
+		a.AuthKind != "service_credentials" || a.Capabilities.Vendor != a.Vendor || a.Capabilities.Strategy != "file_replace" ||
+		len(a.Providers) > 0 || len(a.EnvOverrides) > 0 || len(a.Quotas) > 0 || a.QuotaStatus == "available" || a.Capabilities.CanInspectQuota) {
+		return invalidPayload("Plugin account state does not match an authenticated file credential.")
+	}
 	switch a.Status {
 	case "authenticated", "signed_out", "not_required", "unavailable":
 	default:

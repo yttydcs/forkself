@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PlatformApi } from './api'
+import { parseMachine, PlatformApi } from './api'
 import { SubscriptionAccounts } from './subscription-accounts'
-import { parseAccountSyncBindings, type AccountSyncOperation, type MachineAccountBinding, type MachineAccountState } from './account-sync-contract'
+import { accountSyncTarget, harnessVendor, parseAccountPool, parseAccountSyncBindings, parseAccountSyncOperation, type AccountSyncOperation, type MachineAccountBinding, type MachineAccountState } from './account-sync-contract'
+import { parseSubscription } from './device-resource-contract'
 import type { SubscriptionAccount } from './device-resource-contract'
 import type { LibraryLimits } from './resource-contract'
 import type { Machine } from './types'
@@ -187,7 +188,137 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('explicitly authorized plugin account sync', () => {
+  const provider = 'plugin-local-acp-1234567890abcdef1234567890abcdef'
+  const plugin = { ...machineA.harnesses[2], id: 'local-acp', name: 'Local ACP', pluginVersion: '1.0.0', accountProvider: provider }
+  const source = parseMachine({ ...machineA, harnesses: [plugin] })
+  const cloud = parseSubscription({
+    ...cloudCodex, id: 'cloud_plugin', name: '工作插件', provider, authKind: 'service_credentials', sourceHarnessId: plugin.id,
+  })
+  const target = { machineId: source.id, harnessId: plugin.id, accountProvider: provider }
+  const state: MachineAccountState = {
+    vendor: provider, status: 'authenticated', authKind: 'service_credentials', storageMode: 'file',
+    quotaStatus: 'not_applicable', quotas: [], checkedAt: codexState.checkedAt,
+    capabilities: { ...codexState.capabilities, vendor: provider, canInspectQuota: false },
+  }
+  const operation = (action: AccountSyncOperation['action']): AccountSyncOperation => ({
+    id: `op_${action}`, action, status: 'succeeded', ...target, createdAt: state.checkedAt,
+    expiresAt: '2026-12-01T01:10:00Z', result: { action, vendor: provider, supported: true, state },
+  })
+
+  it('rejects foreign, malformed, or undeclared provider identities and keeps plugins out of pools', () => {
+    expect(harnessVendor(source.harnesses[0])).toBe(provider)
+    for (const accountProvider of ['codex', 'plugin-local-acp-1', provider.replace('local-acp', 'other'), provider.toUpperCase()]) {
+      const invalid = { ...plugin, accountProvider }
+      expect(() => parseMachine({ ...machineA, harnesses: [invalid] })).toThrow(/插件账号标识/)
+      expect(() => accountSyncTarget(source.id, invalid)).toThrow(/未授权/)
+    }
+    expect(() => parseMachine({ ...machineA, harnesses: [{ ...plugin, pluginVersion: undefined }] })).toThrow(/插件账号标识/)
+    expect(() => parseSubscription({ ...cloud, provider: 'plugin-local-acp-bad' })).toThrow()
+    expect(() => parseAccountPool({ ...cloud, accountIds: [cloud.id] })).toThrow()
+  })
+
+  it('offers only exact plugin targets for cloud push and never exposes manual credential editing', async () => {
+    const api = makeApi()
+    const changed = { ...machineB, harnesses: [{ ...plugin, accountProvider: provider.replace('1234', '4321') }] }
+    vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [cloud], limits })
+    vi.spyOn(api, 'accountSyncBindings').mockResolvedValue([{
+      machineId: changed.id, harnessId: plugin.id, vendor: provider, lastObserved: state,
+      cloudAccountId: cloud.id, lastBackupId: 'old-backup', updatedAt: state.checkedAt, syncState: 'synced',
+    }])
+    const push = vi.spyOn(api, 'accountSyncPush').mockResolvedValue({ operations: [operation('push')], warnings: [] })
+    render(<SubscriptionAccounts api={api} active navigation={null} machines={[source, changed]} onDirtyChange={vi.fn()} />)
+    await screen.findByText('工作插件')
+    expect(screen.getByText('插件 local-acp · 12345678')).toBeTruthy()
+    expect(screen.getByText('插件凭据')).toBeTruthy()
+    expect(screen.queryByText(/ADC/)).toBeNull()
+    expect(screen.getByRole('button', { name: '尚未下发到任何机器' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /下发到机器/ }))
+    const dialog = within(screen.getByRole('dialog', { name: /下发账号：工作插件/ }))
+    expect(dialog.queryByLabelText(/Worker-02/)).toBeNull()
+    expect(dialog.getByLabelText(/WATCHOUT/)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: '开始下发' }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith({
+      accountId: cloud.id, expectedAccountVersion: cloud.version, targets: [target],
+    }, expect.any(AbortSignal)))
+    fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
+    const newSlot = within(screen.getByRole('article', { name: /Worker-02.*Local ACP/ }))
+    expect(newSlot.queryByRole('button', { name: /回滚/ })).toBeNull()
+    expect(newSlot.queryByRole('button', { name: /清理本机/ })).toBeNull()
+  })
+
+  it.each([
+    ['superseded', '已失效', /确认最新的设备配置/],
+    ['interrupted', '已中断', /重新探测账号状态/],
+    ['expired', '已过期', /刷新设备账号状态后重试/],
+  ] as const)('stops polling after a %s response and shows the specific outcome', async (status, label, hint) => {
+    const api = makeApi()
+    vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [cloud], limits })
+    vi.spyOn(api, 'accountSyncBindings').mockResolvedValue([])
+    const pending = parseAccountSyncOperation({ ...operation('push'), status: 'pending', result: undefined })
+    vi.spyOn(api, 'accountSyncPush').mockResolvedValue({ operations: [pending], warnings: [] })
+    const poll = vi.spyOn(api, 'accountSyncOperation').mockResolvedValueOnce(parseAccountSyncOperation({ ...pending, status }))
+    render(<SubscriptionAccounts api={api} active navigation={null} machines={[source]} onDirtyChange={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /下发到机器/ }))
+    const dialog = within(screen.getByRole('dialog', { name: /下发账号：工作插件/ }))
+    fireEvent.click(dialog.getByRole('button', { name: '开始下发' }))
+    await dialog.findByText(label)
+    expect(dialog.getByText(hint)).toBeTruthy()
+    expect(dialog.queryByText('执行中')).toBeNull()
+    expect(poll).toHaveBeenCalledTimes(1)
+  })
+
+  it('pins inspect, pull, confirmed rollback and confirmed clear to the installed plugin identity', async () => {
+    const api = makeApi()
+    vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [cloudCodex], limits })
+    vi.spyOn(api, 'accountSyncBindings').mockResolvedValue(parseAccountSyncBindings({ bindings: [{
+      ...target, vendor: provider, lastBackupId: 'backup_1', lastObserved: state, updatedAt: state.checkedAt, syncState: 'unlinked',
+    }] }))
+    const inspect = vi.spyOn(api, 'accountSyncInspect').mockResolvedValue(operation('inspect'))
+    const pull = vi.spyOn(api, 'accountSyncPull').mockResolvedValue(operation('pull'))
+    const rollback = vi.spyOn(api, 'accountSyncRollback').mockResolvedValue(operation('rollback'))
+    const clear = vi.spyOn(api, 'accountSyncClear').mockResolvedValue({ operation: operation('clear') })
+    render(<SubscriptionAccounts api={api} active navigation={null} machines={[source]} onDirtyChange={vi.fn()} />)
+    await screen.findByText('工作主号')
+    fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
+    const row = within(await screen.findByRole('article', { name: /Local ACP/ }))
+    fireEvent.click(row.getByRole('button', { name: /探测.*Local ACP/ }))
+    expect(inspect).toHaveBeenCalledWith(target, expect.any(AbortSignal))
+    await waitFor(() => expect(row.getByRole<HTMLButtonElement>('button', { name: '拉取到云端' }).disabled).toBe(false))
+    fireEvent.click(row.getByRole('button', { name: '拉取到云端' }))
+    const dialog = within(screen.getByRole('dialog', { name: '从机器拉取到云端' }))
+    expect(dialog.queryByText(/账号池/)).toBeNull()
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: /更新已有云端账号/ }).disabled).toBe(true)
+    fireEvent.click(dialog.getByRole('button', { name: '拉取到云端' }))
+    await waitFor(() => expect(pull).toHaveBeenCalledWith({ ...target, name: expect.any(String) }, expect.any(AbortSignal)))
+    fireEvent.click(row.getByRole('button', { name: /回滚/ }))
+    fireEvent.click(screen.getByRole('button', { name: '确认回滚' }))
+    await waitFor(() => expect(rollback).toHaveBeenCalledWith({ ...target, backupId: 'backup_1' }))
+    fireEvent.click(row.getByRole('button', { name: '清理本机' }))
+    expect(clear).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '确认清理' }))
+    await waitFor(() => expect(clear).toHaveBeenCalledWith(target))
+  })
+})
+
 describe('two-domain cloud & machine account synchronization UI', () => {
+  it('excludes unauthorized device plugins from account sync even when a built-in brand matches', async () => {
+    const api = makeApi()
+    vi.spyOn(api, 'subscriptionAccounts').mockResolvedValue({ entries: [cloudCodex], limits })
+    vi.spyOn(api, 'accountSyncBindings').mockResolvedValue([])
+    const profile = { ...machineA.harnesses[2], id: 'custom-claude' }
+    const plugin = { ...profile, pluginVersion: '1.0.0' }
+    expect(harnessVendor(profile)).toBe('claude')
+    expect(harnessVendor(plugin)).toBe('')
+    const machine = { ...machineA, harnesses: [machineA.harnesses[0], plugin] }
+    render(<SubscriptionAccounts api={api} active navigation={null} machines={[machine]} onDirtyChange={vi.fn()} />)
+    await screen.findByText('工作主号')
+    fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
+    expect(await screen.findByRole('article', { name: /Codex CLI/ })).toBeTruthy()
+    expect(screen.queryByRole('article', { name: /Claude ACP/ })).toBeNull()
+  })
+
   it('keeps a successful probe separate from missing sync data and retries before updating the linked account', async () => {
     const api = makeApi()
     const binding = {

@@ -50,29 +50,29 @@ func (w archiveLimitWriter) Write(p []byte) (int, error) {
 	}
 	return w.out.Write(p)
 }
+
+type nativeArchiveLayout struct {
+	env, defaultRoot, directory string
+}
+
 func nativeArchiveRoot(vendor string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	key, base, sub := "", "", "sessions"
-	switch vendor {
-	case "codex":
-		key, base = "CODEX_HOME", filepath.Join(home, ".codex")
-	case "pi":
-		key, base = "PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")
-	case "claude":
-		key, base, sub = "CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"), "projects"
-	default:
+	plugin := pluginByID(vendor)
+	if plugin == nil || plugin.archive == nil {
 		return "", nil
 	}
-	if value := os.Getenv(key); value != "" {
-		base = value
+	layout := plugin.archive
+	base := os.Getenv(layout.env)
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, filepath.FromSlash(layout.defaultRoot))
 	}
 	if !filepath.IsAbs(base) {
 		return "", errors.New("native archive directory must be absolute")
 	}
-	return filepath.Join(base, sub), nil
+	return filepath.Join(base, layout.directory), nil
 }
 func archiveGitArgs(cwd string, args ...string) []string {
 	clean := filepath.Clean(cwd)

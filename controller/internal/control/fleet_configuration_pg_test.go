@@ -12,6 +12,53 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/control/fleet"
 )
 
+func TestFleetPGHarnessPluginSyncPolicy(t *testing.T) {
+	r := fleetFor(t, fresh(t))
+	ctx := t.Context()
+	report := fleetReport("plugins")
+	report.Harnesses = append(report.Harnesses, fleet.Harness{ID: "sample", Name: "Claude compatible", Protocol: "acp", Available: true})
+	n := enroll(t, r, "owner", "plugins", report)
+	authorize := func(context.Context, pgx.Tx, string, string) error { return nil }
+	policy, _, err := r.SetConfigurationPolicy(ctx, "owner", fleet.ConfigurationPolicy{ResourceID: "rule", AutoSync: true, Scope: "all"}, authorize, now)
+	must(t, err)
+	key := fleet.SyncKey{Domain: fleet.ConfigurationSync, MachineID: n.MachineID, HarnessID: "sample", Purpose: "automatic", ResourceID: "rule"}
+	req := fleet.SyncRequest{Key: key, InstanceID: n.InstanceID, Action: "targets", Desired: json.RawMessage("{}"), PolicyVersion: &policy.Version, ExpiresAt: now.Add(time.Minute)}
+	queued, _, _, err := r.QueueSync(ctx, "owner", req, now)
+	must(t, err)
+
+	// The same device and ID now refer to an externally installed adapter.
+	// Re-evaluate the policy even for an operation already in the queue.
+	report.Harnesses[1].PluginVersion = "v2"
+	_, err = r.Heartbeat(ctx, n.MachineID, n.Token, report, now)
+	must(t, err)
+	_, err = r.SyncDelivery(ctx, n, queued.ID, now)
+	status(t, err, "ACK_STALE")
+	_, _, err = r.AcknowledgeSync(ctx, n, fleet.SyncACK{CommandID: queued.ID, Version: queued.Version, Outcome: fleet.CommandResult{OK: true}, Result: json.RawMessage(`{"action":"targets","supported":true}`)}, now)
+	status(t, err, "ACK_STALE")
+	req.ExpectedVersion = queued.Version
+	_, _, _, err = r.QueueSync(ctx, "owner", req, now)
+	status(t, err, "ACK_STALE")
+	deployments, err := r.ConfigurationDeployments(ctx, "owner", policy, now)
+	must(t, err)
+	if len(deployments) != 1 || deployments[0].HarnessID != "codex" {
+		t.Fatalf("automatic status included an unauthorized adapter: %+v", deployments)
+	}
+	policy.Scope = "harnesses"
+	policy.Harnesses = []fleet.ConfigurationHarness{{MachineID: n.MachineID, HarnessID: "sample"}}
+	policy, _, err = r.SetConfigurationPolicy(ctx, "owner", policy, authorize, now)
+	must(t, err)
+	req.PolicyVersion = &policy.Version
+	explicit, _, _, err := r.QueueSync(ctx, "owner", req, now)
+	must(t, err)
+	_, err = r.SyncDelivery(ctx, n, explicit.ID, now)
+	must(t, err)
+	deployments, err = r.ConfigurationDeployments(ctx, "owner", policy, now)
+	must(t, err)
+	if len(deployments) != 1 || deployments[0].HarnessID != "sample" || deployments[0].Status != "discovering" {
+		t.Fatalf("missing explicit plugin target: %+v", deployments)
+	}
+}
+
 func TestFleetPGConfigurationPolicyAndNativeIntent(t *testing.T) {
 	pool := fresh(t)
 	r := fleetFor(t, pool)
@@ -107,6 +154,84 @@ func TestFleetPGConfigurationPolicyAndNativeIntent(t *testing.T) {
 	must(t, err)
 	if target.AppliedVersion != second.Version || target.PendingCommandID != "" {
 		t.Fatalf("native sync target %#v", target)
+	}
+}
+
+func TestFleetPGHarnessPluginAccountSync(t *testing.T) {
+	r := fleetFor(t, fresh(t))
+	ctx := t.Context()
+	report := fleetReport("plugin-account")
+	const id = "example-with-a-long-harness-identifier"
+	const vendor = "plugin-" + id + "-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	report.Harnesses = append(report.Harnesses, fleet.Harness{ID: id, Name: "Claude", Protocol: "acp", Available: true, PluginVersion: "1", AccountProvider: vendor})
+	n := enroll(t, r, "owner", "plugin-account", report)
+	q := fleet.AccountRequest{MachineID: n.MachineID, InstanceID: n.InstanceID, HarnessID: id, Purpose: "default",
+		Action: "clear", Vendor: vendor, ExpiresAt: now.Add(time.Minute)}
+	_, _, _, err := r.QueueAccount(ctx, "someone-else", q, now)
+	status(t, err, "NOT_FOUND")
+	other := q
+	other.Vendor = "claude"
+	_, _, _, err = r.QueueAccount(ctx, "owner", other, now)
+	status(t, err, "HARNESS_UNAVAILABLE")
+	other = q
+	other.Action, other.PoolID = "push", "pool"
+	_, _, _, err = r.QueuePoolFailover(ctx, "owner", other, nil, now)
+	status(t, err, "INVALID_REQUEST")
+	other = q
+	other.HarnessID = "codex"
+	_, _, _, err = r.QueueAccount(ctx, "owner", other, now)
+	status(t, err, "HARNESS_UNAVAILABLE")
+
+	for i, action := range []string{"clear", "rollback"} {
+		q.Action = action
+		if action == "rollback" {
+			q.BackupID = "example-backup"
+		}
+		op, cmd, _, err := r.QueueAccount(ctx, "owner", q, now)
+		must(t, err)
+		if cmd.Payload["accountProvider"] != vendor || action == "rollback" && cmd.Payload["backupId"] != q.BackupID {
+			t.Fatal("owner operation lost its plugin target")
+		}
+		state, err := json.Marshal(map[string]any{"vendor": vendor, "capabilities": map[string]string{"vendor": vendor, "strategy": "file_replace"}})
+		must(t, err)
+		result, err := json.Marshal(fleet.AccountResult{Action: action, Vendor: vendor, Supported: true, Cleared: action == "clear", RolledBack: action == "rollback", State: state})
+		must(t, err)
+		ack := fleet.SyncACK{CommandID: op.ID, Version: op.Version, Outcome: fleet.CommandResult{OK: true}, Result: result}
+		plugin := report.Harnesses[1]
+		if i == 0 {
+			report.Harnesses[1].AccountProvider = ""
+		} else {
+			report.Harnesses[1].AccountProvider, report.Harnesses[1].PluginVersion = "", ""
+		}
+		_, err = r.Heartbeat(ctx, n.MachineID, n.Token, report, now)
+		must(t, err)
+		_, _, err = r.AcknowledgeSync(ctx, n, ack, now)
+		status(t, err, "ACK_STALE")
+		report.Harnesses[1] = plugin
+		report.Harnesses[1].PluginVersion = "2"
+		_, err = r.Heartbeat(ctx, n.MachineID, n.Token, report, now)
+		must(t, err)
+		if i == 1 {
+			_, _, err = r.AcknowledgeSync(ctx, n, ack, now)
+			status(t, err, "ACK_STALE")
+			q.ExpectedVersion = op.Version
+			op, _, _, err = r.QueueAccount(ctx, "owner", q, now)
+			must(t, err)
+			ack.CommandID, ack.Version = op.ID, op.Version
+		}
+		_, _, err = r.AcknowledgeSync(ctx, n, ack, now)
+		must(t, err)
+		q.ExpectedVersion, q.ExpectedBindingVersion = op.Version, q.ExpectedBindingVersion+1
+	}
+	q.Action, q.BackupID = "inspect", ""
+	op, _, _, err := r.QueueAccount(ctx, "owner", q, now)
+	must(t, err)
+	failed, _, err := r.AcknowledgeSync(ctx, n, fleet.SyncACK{CommandID: op.ID, Version: op.Version, Outcome: fleet.CommandResult{Error: "inspection unavailable"}}, now)
+	must(t, err)
+	target, err := r.SyncState(ctx, "owner", op.SyncKey)
+	must(t, err)
+	if failed.Status != "failed" || target.PendingCommandID != "" || target.AppliedVersion != q.ExpectedVersion {
+		t.Fatal("failed ACK changed the binding or left the switch pending")
 	}
 }
 

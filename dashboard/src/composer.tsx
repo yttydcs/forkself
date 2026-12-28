@@ -11,7 +11,7 @@ import { WORKSPACE_DRAG_MIME } from './workspace-window-sync'
 import { ModelPicker } from './model-picker'
 import { ComposerReviewChips } from './composer-review-chips'
 import { formatReviewMessage, type ComposerReview } from './review-citation'
-import type { ModelPickerNativeOption } from './model-picker'
+import type { ModelPickerNativeOption, ModelPickerSettingsAction } from './model-picker'
 import { ContextUsageIndicator } from './context-usage-indicator'
 import { HarnessIcon } from './harness-icon'
 import { autoApproveHint } from './harness-label'
@@ -102,6 +102,7 @@ type ComposerProps = {
   canSkipPermissions?: boolean
   autoApprove?: boolean
   onAutoApproveChange?: (next: boolean) => void
+  settingsAction?: ModelPickerSettingsAction
   confirmedConfigOptions?: Readonly<Record<string, string>>
   configurationRevision?: string
   currentNativeModelId?: string
@@ -276,6 +277,7 @@ export function Composer({
   canSkipPermissions = false,
   autoApprove = false,
   onAutoApproveChange,
+  settingsAction,
   confirmedConfigOptions,
   configurationRevision = '',
   currentNativeModelId,
@@ -941,6 +943,7 @@ export function Composer({
 
   const showQueue = queueAllowed && hasSubmittableContent && attachmentsReadyToSubmit
   const showModelPicker = Boolean(onModelChange && ((modelSelection && models.length > 0) || selectedModelId))
+  const showSettingsPicker = showModelPicker || nativeOptions.length > 0 || Boolean(settingsAction)
   const catalogStatus = describeCatalogStatus(catalog, inspectError, inspectLoading, {
     canWarmCluster: Boolean(onWarmClusterCatalog),
   })
@@ -1230,9 +1233,9 @@ export function Composer({
             </div>
           ) : null}
           <div className="composer-right-controls">
-            {harnessControl || showModelPicker || nativeOptions.length > 0 || (canSkipPermissions && onAutoApproveChange) || (!contextControls && inspectLoading) || showBottomAwaitingWorker || showBottomAwaitingCredentials || showBottomUnloadedRefresh ? (
+            {harnessControl || showSettingsPicker || (canSkipPermissions && onAutoApproveChange) || (!contextControls && inspectLoading) || showBottomAwaitingWorker || showBottomAwaitingCredentials || showBottomUnloadedRefresh ? (
               <div className="composer-model-group">
-                {showModelPicker || nativeOptions.length > 0 ? (
+                {showSettingsPicker ? (
                   <ModelPicker
                     models={models}
                     value={selectedModelId}
@@ -1243,6 +1246,7 @@ export function Composer({
                     optionsDisabled={active}
                     showModelList={showModelPicker}
                     settingsLoading={modelSettingsLoading}
+                    settingsAction={settingsAction}
                     align="end"
                     autoApproveControl={
                       canSkipPermissions && onAutoApproveChange
@@ -1260,7 +1264,8 @@ export function Composer({
                       onChange: (nextValue) => updateNativeChoices({ scope: nativeScope, values: { ...nativeValues, [option.id]: nextValue } }),
                     }))}
                   />
-                ) : !contextControls && inspectLoading ? (
+                ) : null}
+                {showModelPicker || nativeOptions.length > 0 ? null : !contextControls && inspectLoading ? (
                   <span className="composer-model-tag text-shimmer">正在读取模型与设置…</span>
                 ) : showBottomAwaitingWorker ? (
                   showBottomWarmClusterButton && onWarmClusterCatalog ? (
@@ -1277,7 +1282,7 @@ export function Composer({
                     读取模型与设置
                   </Button>
                 ) : null}
-                {!showModelPicker && nativeOptions.length === 0 && canSkipPermissions && onAutoApproveChange ? (
+                {!showSettingsPicker && canSkipPermissions && onAutoApproveChange ? (
                   <Tooltip content={autoApproveHint(Boolean(autoApprove), protocol)}>
                     <button
                       type="button"

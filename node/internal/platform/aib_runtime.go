@@ -137,24 +137,17 @@ func (r *Runtime) runtimeProfile(profile HarnessConfig, c Command) (HarnessConfi
 	return profile, nil
 }
 func builtinSkillPath(harness string) (string, error) {
-	home, err := os.UserHomeDir()
+	resources := resourcesFor(harness)
+	if resources == nil || resources.skillRoot == nil {
+		return "", nil
+	}
+	roots, err := nativeResourceRoots()
 	if err != nil {
 		return "", err
 	}
-	var root string
-	switch harness {
-	case "codex":
-		root = filepath.Join(home, ".agents", "skills")
-	case "antigravity":
-		root = filepath.Join(home, ".gemini", "config", "skills")
-	case "pi":
-		root = os.Getenv("PI_CODING_AGENT_DIR")
-		if root == "" {
-			root = filepath.Join(home, ".pi", "agent")
-		}
-		root = filepath.Join(syncExpandHome(root, home), "skills")
-	default:
-		return "", nil
+	root, _ := resources.skillRoot(roots)
+	if !filepath.IsAbs(root) {
+		return "", errors.New("native skill root must be absolute")
 	}
 	return filepath.Join(root, "forkself", "SKILL.md"), nil
 }
@@ -203,18 +196,17 @@ func (s *Store) retireManagedSkill(root, name string) error {
 func (s *Store) provisionBuiltinSkill(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := syncCheckPath(path); err != nil {
+	_, current, err := syncRead(path, false)
+	if err != nil {
 		return err
 	}
-	old, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	hash := syncHash([]byte(builtinForkSelfSkill))
-	if err == nil && syncHash(old) != hash && syncHash(old) != s.data.BuiltinSkillHashes[path] {
+	// A user-managed copy can have the same bytes as this release. Do not
+	// claim it for automatic upgrades without a prior installation record.
+	if current != "absent" && current != s.data.BuiltinSkillHashes[path] {
 		return nil
 	}
-	if err != nil || syncHash(old) != hash {
+	hash := syncHash([]byte(builtinForkSelfSkill))
+	if current != hash {
 		if err := syncAtomic(path, []byte(builtinForkSelfSkill)); err != nil {
 			return err
 		}

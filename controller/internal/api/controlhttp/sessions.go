@@ -33,6 +33,7 @@ func (h *Handler) registerSessions(r api.Registrar) {
 		return 200, map[string]any{"sessions": list}, err
 	})
 	h.account(r, "POST /api/v1/sessions", Account, true, h.startSession)
+	r.HandleHTTP("GET /api/v1/machines/{id}/commands/{commandId}/session-mcp", h.sessionMCP)
 	for _, suffix := range []string{"", "/summary"} {
 		h.account(r, "GET /api/v1/sessions/{id}"+suffix, Account, false, h.readSession)
 	}
@@ -171,7 +172,8 @@ func (h *Handler) registerSessions(r api.Registrar) {
 
 func (h *Handler) startSession(r *http.Request, a Actor, raw []byte) (int, any, error) {
 	var in struct {
-		AutomationTargetScope string `json:"automationTargetScope,omitempty"`
+		AutomationTargetScope string   `json:"automationTargetScope,omitempty"`
+		MCPResourceIDs        []string `json:"mcpResourceIds,omitempty"`
 
 		AutoApprove          bool              `json:"autoApprove,omitempty"`
 		AutomationScopes     []string          `json:"automationScopes,omitempty"`
@@ -225,6 +227,14 @@ func (h *Handler) startSession(r *http.Request, a Actor, raw []byte) (int, any, 
 	if in.HarnessID == "" || in.Cwd == "" {
 		return 0, nil, invalid("Choose a harness and working directory.")
 	}
+	if len(in.MCPResourceIDs) != 0 {
+		if err := checkSessionMCPSelection(m, in.HarnessID); err != nil {
+			return 0, nil, err
+		}
+		if _, err := h.resolveSessionMCP(r.Context(), a.Principal.UserID, m, in.HarnessID, in.MCPResourceIDs); err != nil {
+			return 0, nil, err
+		}
+	}
 	if in.HandoffMode != "" && in.HandoffMode != "handoff" && in.HandoffMode != "branch" || in.HandoffUpToSequence < 0 {
 		return 0, nil, invalid("Invalid handoff mode or sequence.")
 	}
@@ -276,7 +286,7 @@ func (h *Handler) startSession(r *http.Request, a Actor, raw []byte) (int, any, 
 	result, err := h.Control.StartSession(r.Context(), a.Principal, sessions.Start{ID: id, DeferredCluster: cluster, OwnerID: a.Principal.UserID, ProjectID: in.ProjectID, MachineID: in.MachineID, HarnessID: in.HarnessID, WorkspaceID: in.WorkspaceID, Target: sessions.Instance{MachineID: m.ID, InstanceID: m.InstanceID}, Details: sessions.Details{
 		AutoApprove: in.AutoApprove, AutomationScopes: scopes, AutomationTargetScope: in.AutomationTargetScope, Worktree: in.Worktree, WorktreeSourceCwd: source, Cwd: in.Cwd, Title: in.Title, ModelID: in.ModelID, ConfigOptions: in.ConfigOptions,
 		HandoffFromSessionID: in.HandoffFromSessionID, HandoffUpToSequence: in.HandoffUpToSequence, HandoffMode: in.HandoffMode,
-	}, OpenPayload: payload, RuntimeEndpoint: endpoint, ExpectedWorktreePath: expectedPath}, h.now())
+	}, OpenPayload: payload, RuntimeEndpoint: endpoint, ExpectedWorktreePath: expectedPath, MCPResourceIDs: in.MCPResourceIDs}, h.now())
 	return 201, result, err
 }
 

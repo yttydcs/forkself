@@ -581,20 +581,6 @@ func (r *Repository) CompleteReconciliation(ctx context.Context, lease Reconcile
 	return outcome, nil
 }
 
-func defaultManagedHarnesses() []Harness {
-	result := make([]Harness, 0, 7)
-	for _, id := range []string{"codex", "pi", "claude", "antigravity", "opencode", "copilot", "qwen"} {
-		protocol := "acp"
-		if id == "codex" {
-			protocol = "codex-app-server"
-		} else if id == "pi" {
-			protocol = "pi-rpc"
-		}
-		result = append(result, Harness{ID: id, Name: id, Protocol: protocol, Available: true, Capabilities: Capabilities{Prompt: true, Interrupt: true, Permissions: id != "pi", Inspect: true, Resume: id == "codex" || id == "pi"}})
-	}
-	return result
-}
-
 func (r *Repository) SetNodeRemoval(ctx context.Context, owner, id string, deleteStorage bool) error {
 	tag, err := pgutil.Executor(ctx, r.pool).Exec(ctx, `UPDATE aib_cp_machines
 		SET record=record || jsonb_build_object('deleteK8sStorage',coalesce((record->>'deleteK8sStorage')::bool,false) OR $3)

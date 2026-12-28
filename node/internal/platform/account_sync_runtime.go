@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"time"
 )
 
@@ -56,7 +57,7 @@ func (r *Runtime) accountSyncEngine() (*AccountSync, error) {
 // Runtime-only loader: no managed credential values enter HarnessConfig JSON,
 // profileFingerprint, the main state store, or catalog keys.
 func (r *Runtime) withAccountEnv(profile HarnessConfig) HarnessConfig {
-	if r.store == nil {
+	if r.store == nil || profile.external != nil {
 		return profile
 	}
 	harnessID := profile.ID
@@ -78,7 +79,7 @@ func (r *Runtime) accountSync(c Command) (AccountSyncResult, error) {
 	// Native file operations work even when the optional vendor executable is
 	// unavailable. CLI resolution belongs only to optional Codex inspection.
 	var profile HarnessConfig
-	for _, configured := range r.cfg.Harnesses {
+	for _, configured := range r.harnesses() {
 		if configured.ID == request.HarnessID {
 			profile = configured
 			break
@@ -86,6 +87,32 @@ func (r *Runtime) accountSync(c Command) (AccountSyncResult, error) {
 	}
 	if profile.ID == "" {
 		return AccountSyncResult{}, errors.New("Harness is not configured on this Node")
+	}
+	if profile.external != nil {
+		if r.client == nil || r.client.pluginAccounts == nil || !r.client.pluginAccounts.Load() || request.AccountProvider == "" || request.AccountProvider != accountVendor(profile) || request.CaseExecution != nil || len(request.SelectedProviders) != 0 {
+			return AccountSyncResult{}, errors.New("external account operation requires the current approved plugin and an explicit matching provider")
+		}
+		// Pin the on-disk approval through this operation, including the remote
+		// payload fetch. An install or removal may precede the next registry poll.
+		dir := harnessPluginDir(r.store.path)
+		lockPath := filepath.Join(dir, ".lock")
+		if err := syncCheckPath(lockPath); err != nil {
+			return AccountSyncResult{}, err
+		}
+		lock, err := lockState(lockPath)
+		if err != nil {
+			return AccountSyncResult{}, errors.New("Harness plugin registry unavailable or busy, retry the account operation")
+		}
+		defer lock.Close()
+		_, hash, err := readHarnessInstallations(dir)
+		if snapshot := r.pluginSnapshot.Load(); err != nil || snapshot == nil || hash != snapshot.hash || !currentAccountProvider(snapshot, profile.ID, request.AccountProvider) {
+			return AccountSyncResult{}, errors.New("Harness plugin changed, refresh the device before syncing accounts")
+		}
+		if err := verifyHarnessAdapter(profile); err != nil {
+			return AccountSyncResult{}, err
+		}
+	} else if request.AccountProvider != "" {
+		return AccountSyncResult{}, errors.New("an external account cannot be applied to a built-in Harness")
 	}
 	if request.CaseExecution != nil {
 		r.lifecycleMu.Lock()
@@ -167,4 +194,13 @@ func (r *Runtime) accountSync(c Command) (AccountSyncResult, error) {
 		r.staleResourceCatalogs(profile)
 	}
 	return result, err
+}
+
+func currentAccountProvider(snapshot *harnessSnapshot, id, provider string) bool {
+	for _, p := range snapshot.profiles {
+		if p.ID == id && p.external != nil && accountVendor(p) == provider {
+			return true
+		}
+	}
+	return false
 }

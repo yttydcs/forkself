@@ -143,10 +143,8 @@ func (r *Repository) QueueSync(ctx context.Context, owner string, req SyncReques
 		if err != nil {
 			return err
 		}
-		if req.Key.Domain == ConfigurationSync {
-			if err := checkConfigurationPolicy(ctx, tx, m, req); err != nil {
-				return err
-			}
+		if err := checkSyncPolicy(ctx, tx, m, req); err != nil {
+			return err
 		}
 		payload, err := resourceCommandPayload(req)
 		if err != nil {
@@ -335,10 +333,8 @@ func (r *Repository) AcknowledgeSyncWith(ctx context.Context, node Node, ack Syn
 		if err != nil {
 			return ackRow(err)
 		}
-		if domain == ConfigurationSync {
-			if err := checkConfigurationPolicy(ctx, tx, m, SyncRequest{Key: completed.SyncKey, PolicyVersion: completed.PolicyVersion}); err != nil {
-				return err
-			}
+		if err := checkSyncPolicy(ctx, tx, m, completed.policyRequest()); err != nil {
+			return err
 		}
 		key := completed.SyncKey
 		target, err := scanTarget(tx.QueryRow(ctx, `SELECT `+targetFields+` FROM aib_cp_fleet_sync_targets WHERE `+targetWhere+` FOR UPDATE`, key.args()...), key)
@@ -436,10 +432,8 @@ func (r *Repository) SyncDelivery(ctx context.Context, node Node, commandID stri
 		if err != nil {
 			return ackRow(err)
 		}
-		if d.Intent.Domain == ConfigurationSync {
-			if err := checkConfigurationPolicy(ctx, tx, m, SyncRequest{Key: d.Intent.SyncKey, PolicyVersion: d.Intent.PolicyVersion}); err != nil {
-				return err
-			}
+		if err := checkSyncPolicy(ctx, tx, m, d.Intent.policyRequest()); err != nil {
+			return err
 		}
 		t, err := scanTarget(tx.QueryRow(ctx, `SELECT `+targetFields+` FROM aib_cp_fleet_sync_targets WHERE `+targetWhere+` FOR SHARE`, d.Intent.SyncKey.args()...), d.Intent.SyncKey)
 		if err != nil {

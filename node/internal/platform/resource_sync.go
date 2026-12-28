@@ -29,7 +29,18 @@ var syncHarnessID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 var syncBackupFile = regexp.MustCompile(`^backup_[0-9a-f]{32}\.bin$`)
 var syncSkillName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
-type resourceSyncRoots struct{ Home, Codex, Pi string }
+type resourceSyncRoots struct {
+	Home, Codex, Pi string
+	getenv          func(string) string
+}
+
+func (roots resourceSyncRoots) env(name string) string {
+	if roots.getenv == nil {
+		return ""
+	}
+	return roots.getenv(name)
+}
+
 type resourceSyncReceipt struct {
 	Fingerprint    string            `json:"fingerprint"`
 	Vendor         string            `json:"vendor"`
@@ -61,28 +72,31 @@ type ResourceSync struct {
 	dir     string
 	resolve func() (resourceSyncRoots, error)
 	now     func() time.Time
+	scope   *externalSkillJournal
 	// Tests interrupt a transaction after the durable intent / native replacement.
 	fault func(string) error
 }
 
 func NewResourceSync(statePath string) (*ResourceSync, error) {
-	return newResourceSyncWithResolver(statePath, func() (resourceSyncRoots, error) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return resourceSyncRoots{}, errors.New("cannot resolve native user home")
-		}
-		codex := os.Getenv("CODEX_HOME")
-		if codex == "" {
-			codex = filepath.Join(home, ".codex")
-		}
-		pi := os.Getenv("PI_CODING_AGENT_DIR")
-		if pi == "" {
-			pi = filepath.Join(home, ".pi", "agent")
-		}
-		codex = syncExpandHome(codex, home)
-		pi = syncExpandHome(pi, home)
-		return resourceSyncRoots{home, codex, pi}, nil
-	})
+	return newResourceSyncWithResolver(statePath, nativeResourceRoots)
+}
+
+func nativeResourceRoots() (resourceSyncRoots, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return resourceSyncRoots{}, errors.New("cannot resolve native user home")
+	}
+	codex := os.Getenv("CODEX_HOME")
+	if codex == "" {
+		codex = filepath.Join(home, ".codex")
+	}
+	pi := os.Getenv("PI_CODING_AGENT_DIR")
+	if pi == "" {
+		pi = filepath.Join(home, ".pi", "agent")
+	}
+	codex = syncExpandHome(codex, home)
+	pi = syncExpandHome(pi, home)
+	return resourceSyncRoots{Home: home, Codex: codex, Pi: pi, getenv: os.Getenv}, nil
 }
 
 func syncExpandHome(path, home string) string {
@@ -190,40 +204,43 @@ func decodeSyncEnvelope(payload map[string]any, archive []byte) (harnessSyncRequ
 }
 
 func syncVendor(profile HarnessConfig) string {
-	base := strings.ToLower(filepath.Base(strings.ReplaceAll(profile.Command, `\`, "/")))
-	for _, suffix := range []string{".exe", ".cmd", ".bat"} {
-		base = strings.TrimSuffix(base, suffix)
+	if profile.external != nil {
+		if !validExternalSkillDir(profile.ID, profile.external.skillDir) {
+			return ""
+		}
+		return profile.ID
 	}
-	if profile.Protocol == "codex-app-server" && base == "codex" {
-		return "codex"
-	}
-	if profile.Protocol == "pi-rpc" && base == "pi" {
-		return "pi"
-	}
-	if profile.Protocol == "acp" && base == "agy" {
-		return "antigravity"
+	if plugin := pluginForCommand(profile); plugin != nil && plugin.resources != nil {
+		return plugin.preset.ID
 	}
 	return ""
 }
 
 func syncTargets(vendor string) []HarnessSyncTarget {
-	if vendor == "" {
+	return resourcesFor(vendor).targets(vendor)
+}
+
+func (resources *harnessResources) targets(vendor string) []HarnessSyncTarget {
+	if resources == nil {
 		return nil
 	}
-	targets := []HarnessSyncTarget{
-		{ID: vendor + "-user-instructions", Label: "User instructions (AGENTS.md)", Scopes: []string{"user"}, Kinds: []string{"text"}, MaxBytes: resourceSyncMaxBytes},
-		{ID: vendor + "-user-skills", Label: "User skills", Scopes: []string{"user"}, Kinds: []string{"skill", "skill_bundle"}, MaxBytes: maxNodeCloudSkillArchiveBytes},
+	var targets []HarnessSyncTarget
+	if resources.configRoot != nil {
+		targets = append(targets, HarnessSyncTarget{ID: vendor + "-user-instructions", Label: "User instructions (AGENTS.md)", Scopes: []string{"user"}, Kinds: []string{"text"}, MaxBytes: resourceSyncMaxBytes})
 	}
-	if vendor == "pi" {
-		targets = append(targets, HarnessSyncTarget{ID: "pi-user-ui-settings", Label: "User interface preferences (settings.json)", Scopes: []string{"user"}, Kinds: []string{"json"}, MaxBytes: resourceSyncMaxBytes})
+	if resources.skillRoot != nil {
+		targets = append(targets, HarnessSyncTarget{ID: vendor + "-user-skills", Label: "User skills", Scopes: []string{"user"}, Kinds: []string{"skill", "skill_bundle"}, MaxBytes: maxNodeCloudSkillArchiveBytes})
 	}
-	if vendor == "codex" {
-		targets = append(targets, HarnessSyncTarget{ID: "codex-user-settings", Label: "User preferences (config.toml)", Scopes: []string{"user"}, Kinds: []string{"text"}, MaxBytes: resourceSyncMaxBytes})
+	if settings := resources.settings; settings != nil {
+		targets = append(targets, HarnessSyncTarget{
+			ID: settings.id, Label: settings.label, Scopes: []string{"user"},
+			Kinds: []string{settings.kind}, MaxBytes: resourceSyncMaxBytes,
+		})
 	}
-	if vendor == "antigravity" {
-		targets = append(targets, HarnessSyncTarget{ID: "antigravity-user-ui-settings", Label: "User UI preferences (settings.json)", Scopes: []string{"user"}, Kinds: []string{"json"}, MaxBytes: resourceSyncMaxBytes})
+	if resources.mcpFile != "" {
+		targets = append(targets, syncMCPTarget(vendor))
 	}
-	return append(targets, syncMCPTarget(vendor))
+	return targets
 }
 
 // Incoming fragments accept documented, inert UI preferences only. The merge
@@ -312,17 +329,18 @@ func syncCodexSettings(raw []byte) error {
 	return nil
 }
 
-func syncMergeSettings(target string, old, fragment []byte) ([]byte, []string, error) {
-	if target != "pi-user-ui-settings" && target != "codex-user-settings" && target != "antigravity-user-ui-settings" {
-		return fragment, nil, nil
+func (settings *nativeSettings) merge(old, fragment []byte) ([]byte, []string, error) {
+	format := filepath.Ext(settings.filename)
+	if format != ".json" && format != ".toml" {
+		return nil, nil, errors.New("unsupported native settings format for " + settings.id)
 	}
 	var merged map[string]any
 	var incoming map[string]any
-	if target == "codex-user-settings" {
+	if format == ".toml" {
 		merged = map[string]any{}
 		if len(old) > 0 {
 			if _, err := toml.Decode(string(old), &merged); err != nil {
-				return nil, nil, errors.New("existing Codex settings are invalid TOML; repair them in the native editor")
+				return nil, nil, errors.New("existing native settings are invalid TOML; repair them in the native editor")
 			}
 		}
 		if _, err := toml.Decode(string(fragment), &incoming); err != nil {
@@ -352,7 +370,7 @@ func syncMergeSettings(target string, old, fragment []byte) ([]byte, []string, e
 	}
 	sort.Strings(keys)
 	var result []byte
-	if target == "codex-user-settings" {
+	if format == ".toml" {
 		var out bytes.Buffer
 		if err := toml.NewEncoder(&out).Encode(merged); err != nil {
 			return nil, nil, errors.New("cannot encode merged TOML preferences")
@@ -403,22 +421,18 @@ func syncSkill(content string) (string, error) {
 }
 
 func (s *ResourceSync) target(roots resourceSyncRoots, vendor string, r harnessSyncRequest) (string, string, error) {
+	resources := s.resources(vendor)
 	advertised := false
-	for _, target := range syncTargets(vendor) {
+	for _, target := range resources.targets(vendor) {
 		advertised = advertised || target.ID == r.TargetID
 	}
 	if !advertised {
 		return "", "", errors.New("target is not advertised by this harness")
 	}
-	root, label := roots.Codex, "$CODEX_HOME"
-	if vendor == "pi" {
-		root, label = roots.Pi, "$PI_CODING_AGENT_DIR"
+	var root, label, path string
+	if resources.configRoot != nil {
+		root, label = resources.configRoot(roots)
 	}
-	if vendor == "antigravity" {
-		root = filepath.Join(roots.Home, ".gemini", "config")
-		label = "~/.gemini/config"
-	}
-	var path string
 	switch r.TargetID {
 	case vendor + "-user-mcp":
 		if r.ResourceKind != "json" || r.Filename != "mcp.json" {
@@ -427,43 +441,7 @@ func (s *ResourceSync) target(roots resourceSyncRoots, vendor string, r harnessS
 		if _, err := decodeSyncMCP([]byte(r.Content), vendor); err != nil {
 			return "", "", err
 		}
-		switch vendor {
-		case "codex":
-			path, label = filepath.Join(root, "config.toml"), label+"/config.toml"
-		case "pi":
-			path, label = filepath.Join(root, "mcp.json"), label+"/mcp.json"
-		case "antigravity":
-			path, label = filepath.Join(root, "mcp_config.json"), label+"/mcp_config.json"
-		default:
-			return "", "", errors.New("this harness has no verified HTTP MCP target")
-		}
-	case "antigravity-user-ui-settings":
-		if vendor != "antigravity" || r.ResourceKind != "json" || r.Filename != "settings.json" {
-			return "", "", errors.New("Antigravity UI target accepts JSON named settings.json")
-		}
-		if err := syncAntigravitySettings([]byte(r.Content)); err != nil {
-			return "", "", err
-		}
-		path = filepath.Join(roots.Home, ".gemini", "antigravity-cli", "settings.json")
-		label = "~/.gemini/antigravity-cli/settings.json"
-	case "codex-user-settings":
-		if vendor != "codex" || r.ResourceKind != "text" || r.Filename != "config.toml" {
-			return "", "", errors.New("Codex settings target accepts TOML text named config.toml")
-		}
-		if err := syncCodexSettings([]byte(r.Content)); err != nil {
-			return "", "", err
-		}
-		path = filepath.Join(root, "config.toml")
-		label += "/config.toml"
-	case "pi-user-ui-settings":
-		if vendor != "pi" || r.ResourceKind != "json" || r.Filename != "settings.json" {
-			return "", "", errors.New("UI settings target accepts JSON named settings.json")
-		}
-		if err := syncPiSettings([]byte(r.Content)); err != nil {
-			return "", "", err
-		}
-		path = filepath.Join(root, "settings.json")
-		label += "/settings.json"
+		path, label = filepath.Join(root, resources.mcpFile), label+"/"+resources.mcpFile
 	case vendor + "-user-instructions":
 		if r.ResourceKind != "text" || r.Filename != "AGENTS.md" {
 			return "", "", errors.New("instructions target accepts text named AGENTS.md")
@@ -478,14 +456,27 @@ func (s *ResourceSync) target(roots resourceSyncRoots, vendor string, r harnessS
 		if err != nil {
 			return "", "", err
 		}
-		if !validNodeCloudSkillPath(name) {
+		if !validNodeCloudSkillPath(name) || name == resources.reservedSkill {
 			return "", "", errors.New("native skill name is a reserved path")
 		}
-		root, label = nativeSkillRoot(roots, vendor)
+		root, label = resources.skillRoot(roots)
 		path = filepath.Join(root, name, "SKILL.md")
 		label += "/" + name + "/SKILL.md"
 	default:
-		return "", "", errors.New("target is not advertised by this harness")
+		settings := resources.settings
+		if settings == nil || r.TargetID != settings.id {
+			return "", "", errors.New("target is not advertised by this harness")
+		}
+		if r.ResourceKind != settings.kind || r.Filename != settings.filename {
+			return "", "", errors.New(settings.id + " accepts " + settings.kind + " named " + settings.filename)
+		}
+		if err := settings.validate([]byte(r.Content)); err != nil {
+			return "", "", err
+		}
+		if settings.root != nil {
+			root, label = settings.root(roots)
+		}
+		path, label = filepath.Join(root, settings.filename), label+"/"+settings.filename
 	}
 	if !filepath.IsAbs(path) {
 		return "", "", errors.New("native resource root must be absolute")
@@ -612,7 +603,7 @@ func (s *ResourceSync) load() (resourceSyncDisk, error) {
 		return disk, errors.New("invalid trailing data in private sync manifest")
 	}
 	for id, r := range disk.Receipts {
-		if !syncOpaqueID.MatchString(id) || !syncValidHash(r.Fingerprint) || !filepath.IsAbs(r.Path) || (r.Vendor != "codex" && r.Vendor != "pi" && r.Vendor != "antigravity") || (r.Before != "absent" && !syncValidHash(r.Before)) || (r.After != "absent" && !syncValidHash(r.After)) || (r.BackupID != "" && !syncOpaqueID.MatchString(r.BackupID)) {
+		if !syncOpaqueID.MatchString(id) || !syncValidHash(r.Fingerprint) || !filepath.IsAbs(r.Path) || !s.acceptsReceipt(r) || (r.Before != "absent" && !syncValidHash(r.Before)) || (r.After != "absent" && !syncValidHash(r.After)) || (r.BackupID != "" && !syncOpaqueID.MatchString(r.BackupID)) {
 			return disk, errors.New("invalid sync receipt metadata")
 		}
 	}
@@ -686,13 +677,34 @@ func (s *ResourceSync) handleRequest(ctx context.Context, profile HarnessConfig,
 	if err := ctx.Err(); err != nil {
 		return HarnessSyncResult{}, errors.New("resource sync cancelled")
 	}
-	if r.Action == "targets" {
-		return HarnessSyncResult{Action: r.Action, Supported: true, Targets: syncTargets(vendor)}, nil
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var roots resourceSyncRoots
+	if r.Action != "targets" || profile.external != nil {
+		var err error
+		roots, err = s.resolve()
+		if err != nil {
+			return HarnessSyncResult{}, err
+		}
+	}
+	journal, err := s.forProfile(profile, roots)
+	if err != nil {
+		return HarnessSyncResult{}, err
+	}
+	if r.Action == "targets" {
+		return HarnessSyncResult{Action: r.Action, Supported: true, Targets: journal.resources(vendor).targets(vendor)}, nil
+	}
+	return journal.executeSync(ctx, vendor, roots, r)
+}
+
+func (s *ResourceSync) executeSync(ctx context.Context, vendor string, roots resourceSyncRoots, r harnessSyncRequest) (HarnessSyncResult, error) {
 	if err := syncCheckPath(s.dir); err != nil {
 		return HarnessSyncResult{}, err
+	}
+	if s.scope != nil {
+		if err := os.MkdirAll(s.dir, 0700); err != nil {
+			return HarnessSyncResult{}, errors.New("cannot create private plugin sync receipts")
+		}
 	}
 	lease, err := lockState(filepath.Join(s.dir, "receipts.lock"))
 	if err != nil {
@@ -700,10 +712,6 @@ func (s *ResourceSync) handleRequest(ctx context.Context, profile HarnessConfig,
 	}
 	defer lease.Close()
 	disk, err := s.load()
-	if err != nil {
-		return HarnessSyncResult{}, err
-	}
-	roots, err := s.resolve()
 	if err != nil {
 		return HarnessSyncResult{}, err
 	}
@@ -769,13 +777,16 @@ func (s *ResourceSync) handleRequest(ctx context.Context, profile HarnessConfig,
 	var output []byte
 	var changedKeys []string
 	safeToAutoApply := false
+	settings := s.resources(vendor).settings
 	switch {
 	case bundle:
 		output, err = encodeNativeSkill(r.files)
 	case r.TargetID == vendor+"-user-mcp":
 		output, safeToAutoApply, err = syncMergeMCP(vendor, old, []byte(r.Content))
+	case settings != nil && settings.id == r.TargetID:
+		output, changedKeys, err = settings.merge(old, []byte(r.Content))
 	default:
-		output, changedKeys, err = syncMergeSettings(r.TargetID, old, []byte(r.Content))
+		output = []byte(r.Content)
 	}
 	if err != nil {
 		return HarnessSyncResult{}, err

@@ -45,7 +45,8 @@ func (r *Runtime) scheduleAccountQuota(command Command, result AccountSyncResult
 		return
 	}
 	profile, err := r.profile(stringValue(command.Payload, "harnessId"))
-	if err != nil || result.Vendor != "antigravity" && result.Vendor != "codex" {
+	plugin := accountPluginFor(profile)
+	if err != nil || plugin == nil || plugin.vendor != result.Vendor || plugin.quota == nil {
 		return
 	}
 	key := accountQuotaKey{profile.ID, result.AccountID, result.State.LocalPayloadHash, command.ID}
@@ -76,7 +77,7 @@ func (r *Runtime) scheduleAccountQuota(command Command, result AccountSyncResult
 			if !r.quotaGenerationCurrent(key) || ctx.Err() != nil {
 				return
 			}
-			quota, err = engine.quotaForPush(ctx, profile, r.cfg.Roots, key.hash)
+			quota, err = plugin.quota(engine, ctx, profile, r.cfg.Roots, key.hash)
 			if err == nil {
 				break
 			}
@@ -116,16 +117,17 @@ func (r *Runtime) scheduleAccountQuota(command Command, result AccountSyncResult
 	}()
 }
 
-func (s *AccountSync) quotaForPush(ctx context.Context, profile HarnessConfig, roots []string, hash string) (antigravityQuotaResult, error) {
-	if accountVendor(profile) == "antigravity" {
-		token, err := s.quotaOAuthSnapshot(profile, hash)
-		if err != nil || token == "" {
-			return antigravityQuotaResult{}, err
-		}
-		// Never launch a token-refresh CLI here: it could modify credentials
-		// belonging to a newer push on the same Worker.
-		return s.queryAntigravityQuota(ctx, profile, accountSyncPaths{}, "", token, false)
+func (s *AccountSync) antigravityQuotaForPush(ctx context.Context, profile HarnessConfig, roots []string, hash string) (antigravityQuotaResult, error) {
+	token, err := s.quotaOAuthSnapshot(ctx, profile, hash)
+	if err != nil || token == "" {
+		return antigravityQuotaResult{}, err
 	}
+	// Never launch a token-refresh CLI here: it could modify credentials
+	// belonging to a newer push on the same Worker.
+	return s.queryAntigravityQuota(ctx, profile, accountSyncPaths{}, "", token, false)
+}
+
+func (s *AccountSync) codexQuotaForPush(ctx context.Context, profile HarnessConfig, roots []string, hash string) (antigravityQuotaResult, error) {
 	if len(roots) == 0 || s.inspectCodex == nil {
 		return antigravityQuotaResult{}, nil
 	}
@@ -138,7 +140,7 @@ func (s *AccountSync) quotaForPush(ctx context.Context, profile HarnessConfig, r
 	if !verify() {
 		return antigravityQuotaResult{}, nil
 	}
-	executable, err := resolveExecutable(profile.Command, true)
+	executable, err := resolveHarnessExecutable(profile, true)
 	if err != nil {
 		return antigravityQuotaResult{}, err
 	}
@@ -154,7 +156,7 @@ func (s *AccountSync) quotaForPush(ctx context.Context, profile HarnessConfig, r
 	return antigravityQuotaResult{Plan: result.Account.Plan, Quotas: result.Account.Quotas}, nil
 }
 
-func (s *AccountSync) quotaOAuthSnapshot(profile HarnessConfig, hash string) (string, error) {
+func (s *AccountSync) quotaOAuthSnapshot(ctx context.Context, profile HarnessConfig, hash string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	paths, err := s.resolve(profile)
@@ -165,7 +167,7 @@ func (s *AccountSync) quotaOAuthSnapshot(profile HarnessConfig, hash string) (st
 	if err != nil {
 		return "", err
 	}
-	payload, _, err := s.capture(profile, paths, env, nil)
+	payload, _, err := s.capture(ctx, profile, paths, env, nil)
 	if errors.Is(err, errAccountNotPortable) {
 		return "", nil
 	}

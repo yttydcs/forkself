@@ -52,21 +52,20 @@ func installBundle(t *testing.T, s *ResourceSync, p HarnessConfig, id string, ex
 }
 
 func TestResourceSyncBundleInstallUpgradeRollback(t *testing.T) {
-	for _, vendor := range []string{"codex", "pi", "antigravity"} {
+	for vendor, dir := range map[string]string{
+		"codex": ".agents/skills", "pi": ".pi/agent/skills", "antigravity": ".gemini/config/skills",
+		"claude": ".claude/skills", "opencode": ".config/opencode/skills", "qwen": ".qwen/skills", "copilot": ".copilot/skills",
+	} {
 		t.Run(vendor, func(t *testing.T) {
-			s, roots, p := syncFixture(t)
-			dest := filepath.Join(roots.Home, ".agents", "skills", "native-test")
-			switch vendor {
-			case "pi":
-				p.Protocol = "pi-rpc"
-				p.Command = "pi"
-				dest = filepath.Join(roots.Pi, "skills", "native-test")
-			case "antigravity":
-				p.Protocol = "acp"
-				p.Command = "agy"
-				dest = filepath.Join(roots.Home, ".gemini", "config", "skills", "native-test")
+			s, roots, _ := syncFixture(t)
+			p := pluginByID(vendor).preset
+			dest := filepath.Join(roots.Home, dir, "native-test")
+			targets := mustSync(t, s, p, syncPayload("targets", "targets", p)).Targets
+			i := slices.IndexFunc(targets, func(target HarnessSyncTarget) bool { return target.ID == vendor+"-user-skills" })
+			if i < 0 {
+				t.Fatalf("no native skill target for %s", vendor)
 			}
-			target := mustSync(t, s, p, syncPayload("targets", "targets", p)).Targets[1]
+			target := targets[i]
 			if !slices.Contains(target.Kinds, "skill_bundle") || !slices.Contains(target.Kinds, "skill") || target.MaxBytes != maxNodeCloudSkillArchiveBytes {
 				t.Fatalf("target missing bundle support: %+v", target)
 			}

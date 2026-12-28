@@ -10,6 +10,10 @@ import (
 
 func TestCommandBatchWireSize(t *testing.T) {
 	batch := newCommandBatch()
+	raw, err := json.Marshal(batch)
+	if err != nil || !strings.Contains(string(raw), `"harnessPlugins":true`) || !strings.Contains(string(raw), `"pluginAccounts":true`) || len(raw) != batch.size {
+		t.Fatalf("empty polls must advertise plugin support with an accurate size: %s, %v", raw, err)
+	}
 	add := func(content string, wantFull bool, wantCount int) {
 		t.Helper()
 		full, err := batch.add(sessions.Command{Type: "harness_sync", Payload: map[string]any{"content": content}})

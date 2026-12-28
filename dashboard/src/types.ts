@@ -137,6 +137,8 @@ export type Harness = {
   id: string
   name: string
   protocol: 'acp' | 'codex-app-server' | 'pi-rpc'
+  pluginVersion?: string
+  accountProvider?: string
   available: boolean
   reason?: string
   capabilities: Capabilities
@@ -368,6 +370,7 @@ export type Machine = {
   resourceSync?: boolean
   accountSync?: boolean
   sessionConfig?: boolean
+  sessionMcp?: boolean
   machineSettings?: boolean
   workspaceProbe?: boolean
   aibRuntime?: boolean
@@ -657,6 +660,7 @@ export type SendMessageResult = {
 
 type SessionOpenOptions = {
   harnessId: string
+  mcpResourceIds?: string[]
   resumeSessionId?: string
   projectId?: string
   modelId?: string

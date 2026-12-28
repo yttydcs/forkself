@@ -13,6 +13,10 @@ import {
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import {
+  accountAuthLabel,
+  accountSyncFailure,
+  accountSyncStatusLabels,
+  accountSyncTarget,
   authKindLabels,
   bindingKey,
   harnessVendor,
@@ -24,6 +28,8 @@ import type {
   MachineAccountState,
 } from './account-sync-contract'
 import {
+  isPluginAccountProvider,
+  subscriptionProviderLabel,
   subscriptionProviderLabels,
   subscriptionProviders,
 } from './device-resource-contract'
@@ -580,17 +586,18 @@ export function PullAccountModal({
   onClose: () => void
 }) {
   const formId = useId()
-  const vendor = observedState?.vendor || harnessVendor(harness)
+  const vendor = harness.pluginVersion ? harnessVendor(harness) : observedState?.vendor || harnessVendor(harness)
+  const plugin = isPluginAccountProvider(vendor)
   const compatibleAccounts = useMemo(
-    () => cloudAccounts.filter(account => !vendor || account.provider === vendor),
+    () => cloudAccounts.filter(account => account.provider === vendor),
     [cloudAccounts, vendor],
   )
   const linkedAccount = binding?.cloudAccountId
     ? compatibleAccounts.find(account => account.id === binding.cloudAccountId)
     : undefined
   const portableProviders = useMemo(
-    () => (observedState?.providers ?? []).filter(entry => entry.portable),
-    [observedState?.providers],
+    () => plugin ? [] : (observedState?.providers ?? []).filter(entry => entry.portable),
+    [observedState?.providers, plugin],
   )
   const nonPortableProviders = useMemo(
     () => (observedState?.providers ?? []).filter(entry => !entry.portable),
@@ -644,21 +651,20 @@ export function PullAccountModal({
     controllerRef.current = controller
     try {
       const op = await api.accountSyncPull({
-        machineId: machine.id,
-        harnessId: harness.id,
+        ...accountSyncTarget(machine.id, harness),
         ...(targetMode === 'update' && targetAccount
           ? { targetAccountId: targetAccount.id, expectedAccountVersion: targetAccount.version }
           : {
               name: name.trim(),
               ...(plan.trim() ? { plan: plan.trim() } : {}),
-              ...(pool.trim() ? { pool: pool.trim() } : {}),
+              ...(!plugin && pool.trim() ? { pool: pool.trim() } : {}),
               ...(notes.trim() ? { notes: notes.trim() } : {}),
             }),
         ...(portableProviders.length > 0 ? { selectedProviders } : {}),
       }, controller.signal)
       const finished = await api.waitAccountSyncOperation(op, { signal: controller.signal })
       if (finished.status !== 'succeeded') {
-        throw new Error(finished.error || '从机器拉取账号失败。')
+        throw new Error(accountSyncFailure(finished, '从机器拉取账号失败。'))
       }
       onCompleted(targetMode === 'update' ? '已从机器回拉并更新云端账号。' : '已将机器账号拉取并托管到云端。')
     } catch (caught) {
@@ -708,7 +714,7 @@ export function PullAccountModal({
               onClick={() => setTargetMode('new')}
             >
               <strong>保存为新云端账号</strong>
-              <span>在云端账号池创建一条新的托管账号</span>
+              <span>{plugin ? '创建仅可手动下发给同一插件的云端账号' : '在云端账号池创建一条新的托管账号'}</span>
             </button>
             <button
               type="button"
@@ -756,14 +762,16 @@ export function PullAccountModal({
                 </FormField>
               </div>
               <div className="profile-fields">
-                <FormField label="账号池 / 分组（可选）" htmlFor={`${formId}-pull-pool`}>
-                  <input
-                    id={`${formId}-pull-pool`}
-                    value={pool}
-                    placeholder="例如：默认池"
-                    onChange={event => setPool(event.target.value)}
-                  />
-                </FormField>
+                {!plugin ? (
+                  <FormField label="账号池 / 分组（可选）" htmlFor={`${formId}-pull-pool`}>
+                    <input
+                      id={`${formId}-pull-pool`}
+                      value={pool}
+                      placeholder="例如：默认池"
+                      onChange={event => setPool(event.target.value)}
+                    />
+                  </FormField>
+                ) : null}
                 <FormField label="备注（可选）" htmlFor={`${formId}-pull-notes`}>
                   <input
                     id={`${formId}-pull-notes`}
@@ -841,7 +849,7 @@ export function PushAccountModal({
 }) {
   const fixedVendor = context.kind === 'from_machine' ? harnessVendor(context.harness) : context.account.provider
   const availableCloudAccounts = useMemo(
-    () => cloudAccounts.filter(account => account.hasPayload && (!fixedVendor || account.provider === fixedVendor)),
+    () => cloudAccounts.filter(account => account.hasPayload && account.provider === fixedVendor),
     [cloudAccounts, fixedVendor],
   )
   const [selectedAccountId, setSelectedAccountId] = useState(
@@ -873,7 +881,9 @@ export function PushAccountModal({
     const vendor = account?.provider ?? ''
     return machines.flatMap(machine =>
       machine.harnesses
-        .filter(harness => harnessVendor(harness) === vendor && (harness.available || Boolean(bindingMap.get(bindingKey(machine.id, harness.id))?.cloudAccountId)))
+        .filter(harness => harnessVendor(harness) === vendor && (
+          harness.available || (!harness.pluginVersion && Boolean(bindingMap.get(bindingKey(machine.id, harness.id))?.cloudAccountId))
+        ))
         .map(harness => {
           const key = bindingKey(machine.id, harness.id)
           const blocked = machine.revoked
@@ -956,9 +966,8 @@ export function PushAccountModal({
         accountId: account.id,
         expectedAccountVersion: account.version,
         targets: chosen.map(item => ({
-          machineId: item.machine.id,
-          harnessId: item.harness.id,
-          ...(account.subProviders?.length ? { selectedProviders } : {}),
+          ...accountSyncTarget(item.machine.id, item.harness),
+          ...(!item.harness.pluginVersion && account.subProviders?.length ? { selectedProviders } : {}),
         })),
         ...(migrateOld && existingOtherBindings.length > 0
           ? {
@@ -1018,7 +1027,8 @@ export function PushAccountModal({
         {context.kind === 'from_machine' ? (
           availableCloudAccounts.length === 0 ? (
             <Notice tone="info">
-              云端暂无可用于 {harnessLabel(context.harness, context.machine.harnesses)} 的已托管凭据账号。请先在「云端账号」中添加 API Key / 凭证，或从其他已登录机器拉取入库。
+              云端暂无可用于 {harnessLabel(context.harness, context.machine.harnesses)} 的已托管凭据账号。
+              {context.harness.pluginVersion ? '请先从已授权同一插件的机器拉取账号。' : '请先在「云端账号」中添加 API Key / 凭证，或从其他已登录机器拉取入库。'}
             </Notice>
           ) : (
             <FormField label="选择云端账号" required>
@@ -1028,7 +1038,7 @@ export function PushAccountModal({
                 disabled={busy || finished}
                 options={availableCloudAccounts.map(item => ({
                   value: item.id,
-                  label: `${item.name}${item.email ? ` · ${item.email}` : ''}${item.authKind ? `（${authKindLabels[item.authKind]}）` : ''}`,
+                  label: `${item.name}${item.email ? ` · ${item.email}` : ''}${item.authKind ? `（${accountAuthLabel(item.provider, item.authKind)}）` : ''}`,
                   icon: <HarnessIcon harness={{ id: item.provider }} size={16} />,
                 }))}
                 onChange={setSelectedAccountId}
@@ -1042,7 +1052,7 @@ export function PushAccountModal({
             {context.kind === 'from_cloud' ? (
               <FormField label="选择目标机器与 Agent" hint="支持多选以批量下发至集群节点；写入前会自动在目标机器创建受保护的本地备份，可随时回滚。">
                 {candidateTargets.length === 0 ? (
-                  <p className="profile-help">当前没有包含兼容 {subscriptionProviderLabels[account.provider]} 的已接入机器。</p>
+                  <p className="profile-help">当前没有包含兼容 {subscriptionProviderLabel(account.provider)} 的已接入机器。</p>
                 ) : (
                   <div className="account-check-list">
                     {candidateTargets.map(target => {
@@ -1157,6 +1167,7 @@ export function PushAccountModal({
               const harness = machine?.harnesses.find(item => item.id === op.harnessId)
               const title = `${machine?.name || op.machineId} / ${harness ? harnessLabel(harness, machine?.harnesses ?? []) : op.harnessId}`
               const actionName = op.action === 'clear' ? '清理旧机' : '下发账号'
+              const failed = op.status !== 'pending' && op.status !== 'succeeded'
               return (
                 <div className="account-op-row" key={op.id}>
                   <div className="account-card-identity">
@@ -1168,18 +1179,18 @@ export function PushAccountModal({
                           ? '正在等待设备端写入并验证…'
                           : op.status === 'succeeded'
                             ? (op.result?.summary || '已完成。')
-                            : (op.error || '执行失败。')}
+                            : accountSyncFailure(op, '执行失败。')}
                       </p>
                       {op.result?.warnings?.length ? (
                         <p>{op.result.warnings.join(' ')}</p>
                       ) : null}
                     </div>
                   </div>
-                  <span className={`account-pill ${op.status === 'succeeded' ? 'account-pill-success' : op.status === 'failed' || op.status === 'expired' ? 'account-pill-danger' : ''}`}>
+                  <span className={`account-pill ${op.status === 'succeeded' ? 'account-pill-success' : failed ? 'account-pill-danger' : ''}`}>
                     {op.status === 'pending' ? <LoaderCircle size={12} className="account-spin" aria-hidden="true" /> : null}
                     {op.status === 'succeeded' ? <CheckCircle2 size={12} aria-hidden="true" /> : null}
-                    {op.status === 'failed' || op.status === 'expired' ? <XCircle size={12} aria-hidden="true" /> : null}
-                    {op.status === 'pending' ? '执行中' : op.status === 'succeeded' ? '成功' : '失败'}
+                    {failed ? <XCircle size={12} aria-hidden="true" /> : null}
+                    {accountSyncStatusLabels[op.status]}
                   </span>
                 </div>
               )

@@ -139,6 +139,7 @@ type Session struct {
 	ExpectedWorktreePath string `json:"-"`
 	NeedsArchiveRestore  bool   `json:"-"`
 	PortableThrough      int64  `json:"-"`
+	mcpResourceIDs       []string
 }
 
 func (s Session) AutoRepliesTo(sequence int64) bool {
@@ -154,6 +155,7 @@ func (s Session) execution() Instance {
 }
 
 type sessionMeta struct {
+	MCPResourceIDs       []string  `json:"mcpResourceIds,omitempty"`
 	WorkIntent           string    `json:"workIntent"`
 	RecoveryAttempt      bool      `json:"recoveryAttempt"`
 	CloseFailed          bool      `json:"closeFailed,omitempty"`
@@ -185,6 +187,7 @@ func scanSession(row pgx.Row) (Session, error) {
 		&s.ExecutionEpoch, &s.LastSeq, &s.LastResultSeq, &meta, &s.ActiveWorkCaseID)
 	s.Details, s.Hibernated, s.AllowNativeIDReset, s.NeedsArchiveRestore = meta.Session, meta.Hibernated, meta.AllowNativeIDReset, meta.NeedsArchiveRestore
 	s.closeFailed = meta.CloseFailed
+	s.mcpResourceIDs = meta.MCPResourceIDs
 	s.turnStarted = meta.TurnStarted
 	s.idleExitPending = meta.IdleExitPending
 	s.ConversationStart, s.autoReply = meta.ConversationStart, meta.AutoReply
@@ -214,6 +217,7 @@ func readSession(ctx context.Context, db pgutil.DB, id string, lock bool) (Sessi
 
 func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error {
 	meta := sessionMeta{AutomationScopes: s.Details.AutomationScopes, Session: s.Details, Hibernated: s.Hibernated, AllowNativeIDReset: s.AllowNativeIDReset, NeedsArchiveRestore: s.NeedsArchiveRestore, PortableThrough: s.PortableThrough, ExpectedWorktreePath: s.ExpectedWorktreePath}
+	meta.MCPResourceIDs = s.mcpResourceIDs
 	meta.WorkIntent, meta.RecoveryAttempt = s.WorkIntent, s.recoveryAttempt
 	if terminal(s.Status) || s.Status == "closing" || s.ArchivedAt != nil {
 		meta.WorkIntent, meta.RecoveryAttempt = intentStop, false
@@ -256,6 +260,7 @@ func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error
 }
 
 type Start struct {
+	MCPResourceIDs                                                             []string
 	ID, OwnerID, ProjectID, MachineID, HarnessID, WorkspaceID, ParentSessionID string
 	ResidentID                                                                 string
 	ResidentEpoch                                                              int64
@@ -362,6 +367,7 @@ func insertSession(ctx context.Context, tx pgx.Tx, in Start, now time.Time) (Ses
 		worker = in.Target.MachineID
 	}
 	meta := sessionMeta{WorkIntent: intentWait, AutomationScopes: in.Details.AutomationScopes, Session: in.Details, ExpectedWorktreePath: in.ExpectedWorktreePath}
+	meta.MCPResourceIDs = in.MCPResourceIDs
 	return scanSession(tx.QueryRow(ctx, `INSERT INTO aib_cp_sessions(id,owner_id,project_id,machine_id,harness_id,workspace_id,parent_session_id,
         resident_id,resident_epoch,status,instance_id,worker_machine_id,meta,updated_at,handoff_from_session_id)
         VALUES($1,$2,$3,$4,$5,$6,nullif($7,''),nullif($8,''),$9,'opening',$10,nullif($11,''),$12,$13,nullif($14,''))

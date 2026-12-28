@@ -316,19 +316,28 @@ func (r *Runtime) inspection(c Command) (InspectionResult, error) {
 	if err != nil {
 		return InspectionResult{}, err
 	}
-	profileHash := r.profileHash(profile.ID)
+	var profileHash string
+	if profile.external != nil {
+		profileHash = profile.external.fingerprint
+	} else {
+		profileHash = r.profileHash(profile.ID)
+	}
 	if request.NativeSessionID != "" {
-		if binding, ok := r.store.NativeBinding(profileHash, request.NativeSessionID); ok && binding.ProjectID != "" && binding.ProjectID != request.ProjectID {
+		binding, bound := r.store.NativeBinding(profileHash, request.NativeSessionID)
+		if bound && binding.ProjectID != "" && binding.ProjectID != request.ProjectID {
 			return InspectionResult{}, errors.New("native session belongs to another project")
 		}
-	}
-	if request.Kind == "native_session" && profile.Protocol == "pi-rpc" {
-		binding, ok := r.store.NativeBinding(profileHash, request.NativeSessionID)
+		protocol, ok := lookupHarnessProtocol(profile.Protocol)
 		if !ok {
-			return InspectionResult{}, errors.New("Pi history cannot be verified; only sessions previously owned by this Node can be previewed")
+			return InspectionResult{}, fmt.Errorf("unsupported Harness inspection protocol %q", profile.Protocol)
 		}
-		if _, err := validateNativeDirectory(cwd, binding.Cwd, request.ProjectID != ""); err != nil {
-			return InspectionResult{}, err
+		if request.Kind == "native_session" && !protocol.verifiesHistoryDirectory {
+			if !bound {
+				return InspectionResult{}, errors.New("native history cannot be verified; only sessions previously owned by this Node can be previewed")
+			}
+			if _, err := validateNativeDirectory(cwd, binding.Cwd, request.ProjectID != ""); err != nil {
+				return InspectionResult{}, err
+			}
 		}
 	}
 	budget := 25 * time.Second
@@ -359,19 +368,24 @@ func (r *Runtime) inspection(c Command) (InspectionResult, error) {
 	}
 	if request.Kind == "catalog" {
 		if request.SessionID != "" && !request.ForceRefresh {
-			if result, ok := r.liveSessionCatalog(ctx, request, cwd); ok {
+			if result, ok := r.liveSessionCatalog(ctx, request, cwd, profile); ok {
 				return result, nil
 			}
 		}
 		if request.AllowColdProbe && request.ModelID != "" {
 			request.ForceRefresh = true
-			return r.catalogInspection(ctx, profile, cwd, request)
 		}
 		result, err := r.catalogInspection(ctx, profile, cwd, request)
 		if err == nil && request.AllowColdProbe && !request.ForceRefresh &&
 			(result.Catalog == nil || result.Catalog.State != "ready") {
 			request.ForceRefresh = true
-			return r.catalogInspection(ctx, profile, cwd, request)
+			result, err = r.catalogInspection(ctx, profile, cwd, request)
+		}
+		if err == nil && profile.external != nil && !result.Capabilities.Models && (result.Catalog == nil || result.Catalog.State != "ready" || !pluginCommandCatalog(profile, result, request.ModelID)) {
+			if result.Catalog != nil && result.Catalog.Error != "" {
+				return InspectionResult{}, errors.New(result.Catalog.Error)
+			}
+			return InspectionResult{}, errors.New("this device plugin has no cached choices; refresh its catalog or use the local defaults")
 		}
 		return result, err
 	}
@@ -404,7 +418,7 @@ func boundedInspection(result InspectionResult, err error) (InspectionResult, er
 }
 
 func (r *Runtime) profileHash(id string) string {
-	for _, profile := range r.cfg.Harnesses {
+	for _, profile := range r.harnesses() {
 		if profile.ID == id {
 			return profileFingerprint(profile)
 		}
@@ -413,6 +427,13 @@ func (r *Runtime) profileHash(id string) string {
 }
 
 func (r *Runtime) verifyResume(profile HarnessConfig, fingerprint, cwd, projectID, nativeID string) error {
+	if profile.acpResumeDisabled() {
+		return errors.New("native session restore is disabled by this device plugin")
+	}
+	protocol, ok := lookupHarnessProtocol(profile.Protocol)
+	if !ok {
+		return fmt.Errorf("unsupported Harness resume protocol %q", profile.Protocol)
+	}
 	if binding, ok := r.store.NativeBinding(fingerprint, nativeID); ok {
 		if binding.ProjectID != "" && binding.ProjectID != projectID {
 			return errors.New("native session belongs to another project")
@@ -420,29 +441,21 @@ func (r *Runtime) verifyResume(profile HarnessConfig, fingerprint, cwd, projectI
 		if _, err := AllowedDirectory(r.cfg.Roots, binding.Cwd); err != nil {
 			return err
 		}
-		if _, err := validateNativeDirectory(cwd, binding.Cwd, projectID != ""); err != nil {
-			return err
-		}
-		if profile.Protocol != "codex-app-server" {
-			return nil
-		}
-	}
-	if profile.Protocol == "codex-app-server" {
-		return nil
-	} // Open always verifies public thread metadata.
-	if profile.Protocol == "acp" {
-		ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
-		defer cancel()
-		_, err := verifiedACPSession(ctx, profile, cwd, nativeID, projectID != "")
+		_, err := validateNativeDirectory(cwd, binding.Cwd, projectID != "")
 		return err
 	}
-	return errors.New("native session ownership cannot be verified; only sessions previously created by this Node can be resumed for this Harness")
+	if protocol.verifyUnbound == nil {
+		return errors.New("native session ownership cannot be verified; only sessions previously created by this Node can be resumed for this Harness")
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
+	defer cancel()
+	return protocol.verifyUnbound(ctx, profile, cwd, nativeID, projectID != "")
 }
 
 func (r *Runtime) profile(id string) (HarnessConfig, error) {
-	for _, profile := range r.cfg.Harnesses {
+	for _, profile := range r.harnesses() {
 		if profile.ID == id {
-			resolved, err := resolveExecutable(profile.Command, !r.cfg.DisableAutoDiscovery)
+			resolved, err := resolveHarnessExecutable(profile, !r.cfg.DisableAutoDiscovery)
 			if err != nil {
 				return HarnessConfig{}, errors.New("configured Harness executable could not be found on this machine")
 			}
@@ -454,22 +467,17 @@ func (r *Runtime) profile(id string) (HarnessConfig, error) {
 }
 
 func inspectNative(ctx context.Context, profile HarnessConfig, cwd string, request InspectionRequest) (InspectionResult, error) {
+	protocol, ok := lookupHarnessProtocol(profile.Protocol)
 	if request.Kind == "account" {
-		if profile.Protocol != "codex-app-server" {
+		if !ok || protocol.inspectAccount == nil {
 			result := emptyInspection("account")
 			result.Warnings = []string{"This Harness does not expose read-only native account inspection through its public protocol."}
 			return result, nil
 		}
-		return inspectCodexAccount(ctx, profile, cwd)
+		return protocol.inspectAccount(ctx, profile, cwd)
 	}
-	switch profile.Protocol {
-	case "codex-app-server":
-		return inspectCodex(ctx, profile, cwd, request)
-	case "acp":
-		return inspectACP(ctx, profile, cwd, request)
-	case "pi-rpc":
-		return inspectPi(ctx, profile, cwd, request)
-	default:
+	if !ok {
 		return InspectionResult{}, fmt.Errorf("unsupported Harness inspection protocol %q", profile.Protocol)
 	}
+	return protocol.inspect(ctx, profile, cwd, request)
 }

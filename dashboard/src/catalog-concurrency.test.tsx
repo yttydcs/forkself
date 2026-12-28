@@ -1,7 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import { ApiError, PlatformApi } from './api'
+import { NewConversationPage } from './new-conversation'
+import { catalogCacheKey, mergeModelCatalogResult, useCatalogCache } from './use-catalog-cache'
 import type { InspectInput, InspectResult, Machine, Operation } from './types'
 
 const capabilities = { prompt: true, interrupt: true, permissions: true, resume: true, steer: false, inspect: true }
@@ -85,6 +88,102 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+describe('ready ACP command catalogs without model selection', () => {
+  const params = { machineId: geminiMachine.id, harnessId: 'fast-agent', cwd: geminiMachine.roots[0] }
+  const key = catalogCacheKey(params.machineId, params.harnessId, params.cwd)
+  const machine: Machine = {
+    ...geminiMachine,
+    harnesses: [{ ...geminiMachine.harnesses[0], id: params.harnessId, name: 'Fast Agent', pluginVersion: '1.0' }],
+  }
+  const commands: InspectResult = {
+    kind: 'catalog',
+    capabilities: { ...readyCatalog.capabilities, commands: true, models: false, modelSelection: false },
+    catalog: { state: 'ready', activity: 'idle' },
+    models: [],
+    tokens: [{ id: 'compact', kind: 'command', prefix: '/', name: 'compact', insertText: '/compact' }],
+  }
+
+  async function startConcurrentRefresh() {
+    const api = new PlatformApi()
+    vi.spyOn(api, 'accountVerified', 'get').mockReturnValue(true)
+    const detail = deferred<InspectResult>()
+    const refresh = deferred<InspectResult>()
+    vi.spyOn(api, 'inspectAndWait')
+      .mockResolvedValueOnce(readyCatalog)
+      .mockReturnValueOnce(detail.promise)
+      .mockReturnValueOnce(refresh.promise)
+    const options = {
+      api, authPhase: 'authenticated', machinesRef: { current: [machine] },
+      identityAbortRef: { current: new AbortController() }, sessionsRef: { current: [] },
+    }
+    const { result } = renderHook(() => useCatalogCache(options))
+    await act(async () => {
+      await result.current.runInspect(params.machineId, params.harnessId, { kind: 'catalog', cwd: params.cwd })
+    })
+    act(() => { result.current.ensureCatalog({ ...params, modelId: 'gemini-2.5-flash' }) })
+    expect(result.current.catalogCache[key].modelStates?.['gemini-2.5-flash'].loading).toBe(true)
+    return { api, detail, refresh, result }
+  }
+
+  it.each(['success', 'failure'])('drops stale model settings and ignores a late %s from the same revision', async outcome => {
+    const { result, detail, refresh } = await startConcurrentRefresh()
+    act(() => { result.current.ensureCatalog(params) })
+    await act(async () => { refresh.resolve(commands) })
+    expect(result.current.catalogCache[key].result).toEqual(commands)
+    await act(async () => {
+      if (outcome === 'success') detail.resolve(flashSettings)
+      else detail.reject(new Error('stale model is gone'))
+    })
+    expect(result.current.catalogCache[key].result).toEqual(commands)
+    expect(result.current.catalogCache[key].modelStates).toBeUndefined()
+    expect(result.current.catalogCache[key].loading).toBe(false)
+  })
+
+  it.each(['auto', 'manual'])('accepts a command-only %s detail reply and does not reuse an invalidated flight after model discovery resumes', async route => {
+    const { api, result, detail, refresh } = await startConcurrentRefresh()
+    await act(async () => {
+      const modelId = 'gemini-2.5-pro'
+      if (route === 'auto') result.current.ensureCatalog({ ...params, modelId })
+      else void result.current.runInspect(params.machineId, params.harnessId, { kind: 'catalog', cwd: params.cwd, modelId })
+      refresh.resolve(commands)
+    })
+    expect(result.current.catalogCache[key].result).toEqual(commands)
+    expect(result.current.catalogCache[key].modelStates).toBeUndefined()
+    vi.mocked(api.inspectAndWait).mockResolvedValueOnce(readyCatalog)
+    await act(async () => { result.current.ensureCatalog(params) })
+    const restored = result.current.catalogCache[key].result
+    expect(restored?.models).toEqual(readyCatalog.models)
+    expect(restored?.tokens).toEqual(commands.tokens)
+    await act(async () => { detail.resolve(flashSettings) })
+    expect(result.current.catalogCache[key].result).toEqual(restored)
+  })
+
+  it('treats a command-only reply to a model request as authoritative and retains the default-model escape hatch', async () => {
+    const merged = mergeModelCatalogResult(flashSettings, commands, 'gemini-2.5-flash')
+    expect(merged).toEqual(commands)
+    expect(mergeModelCatalogResult(merged, flashSettings, 'gemini-2.5-flash')).toEqual(commands)
+    const onStart = vi.fn().mockResolvedValue(true)
+    function Page() {
+      const [draft, setDraft] = useState('')
+      return <NewConversationPage machines={[machine]} sessions={[]} projects={[]} projectDetails={{}}
+        initialModelId="gemini-2.5-flash" currentUserId={machine.ownerId} draft={draft} onDraftChange={setDraft}
+        inspectCache={{ [key]: { result: merged, loading: false } }} onLoadProject={vi.fn()} onEnsureCatalog={vi.fn()}
+        onStart={onStart} onCreateProject={vi.fn()} onOpenProject={vi.fn()} onOpenMachines={vi.fn()} onOpenHarnesses={vi.fn()} />
+    }
+    render(<Page />)
+    fireEvent.click(screen.getByRole('button', { name: '使用默认模型' }))
+    expect(screen.queryByRole('button', { name: /模型 .*Gemini/ })).toBeNull()
+    const input = screen.getByLabelText('新对话消息')
+    input.focus()
+    fireEvent.change(input, { target: { value: '/com', selectionStart: 4 } })
+    fireEvent.click(screen.getByRole('option', { name: /\/compact/ }))
+    fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
+    await waitFor(() => expect(onStart).toHaveBeenCalledOnce())
+    expect(onStart.mock.calls[0][0]).not.toHaveProperty('modelId')
+    expect(onStart.mock.calls[0][1]).toEqual({ text: '/compact' })
+  })
 })
 
 describe('shared catalogCache concurrency and abort ownership', () => {

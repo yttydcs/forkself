@@ -27,6 +27,9 @@ func accountPayloadStrategy(v string) string {
 	case "antigravity":
 		return "adc_or_file"
 	}
+	if contract.PluginAccountHarness(v) != "" {
+		return "file_replace"
+	}
 	return "none"
 }
 
@@ -75,6 +78,11 @@ func NormalizeAccountPayload(p *AccountPayloadEnvelope) (string, error) {
 	}
 	vendor, kind, form := "", "", ""
 	switch p.Format {
+	case "plugin_account_json_v1":
+		if contract.PluginAccountHarness(p.Vendor) == "" || p.ConfigFields != nil || p.Providers != nil {
+			return "", invalidPayload("Plugin credentials require a matching plugin provider and only rawJson.")
+		}
+		vendor, kind, form = p.Vendor, "service_credentials", "json"
 	case "codex_auth_json_v1":
 		vendor, form = "codex", "json"
 		if p.AuthKind != "api_key" && p.AuthKind != "oauth_session" {
@@ -116,6 +124,9 @@ func NormalizeAccountPayload(p *AccountPayloadEnvelope) (string, error) {
 		p.RawJSON, err = canonicalAccountJSON(p.RawJSON, true)
 		if err != nil {
 			return "", err
+		}
+		if p.Format == "plugin_account_json_v1" && bytes.Equal(p.RawJSON, []byte("{}")) {
+			return "", invalidPayload("Plugin credentials must contain a nonempty JSON object.")
 		}
 	}
 	if form == "providers" {
@@ -276,6 +287,9 @@ func normalizeAntigravityTokenInput(raw string) string {
 	return trimmed
 }
 func SetAccountPayloadMetadata(a *SubscriptionAccount, p *AccountPayloadEnvelope) error {
+	if p != nil && p.Format == "plugin_account_json_v1" {
+		return invalidPayload("Pull plugin credentials from a device reporting this account provider.")
+	}
 	hash, err := NormalizeAccountPayload(p)
 	if err != nil {
 		return err

@@ -243,7 +243,7 @@ func TestResourceSyncPublicSkillTargetsAndStrictNativeJSON(t *testing.T) {
 		})
 	}
 	for _, existing := range []string{`{} {"another":true}`, `{} trailing`, "// JSONC requires native repair\n{}"} {
-		if _, _, err := syncMergeSettings("pi-user-ui-settings", []byte(existing), []byte(`{"theme":"dark"}`)); err == nil {
+		if _, _, err := piResources.settings.merge([]byte(existing), []byte(`{"theme":"dark"}`)); err == nil {
 			t.Fatal("invalid native JSON was silently rewritten")
 		}
 	}
@@ -385,7 +385,11 @@ func assertSyncTestTarget(t *testing.T, s *ResourceSync, p HarnessConfig, m map[
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, _, err := s.target(roots, syncVendor(p), request)
+	journal, err := s.forProfile(p, roots)
+	if err != nil {
+		return
+	}
+	path, _, err := journal.target(roots, syncVendor(p), request)
 	if err != nil {
 		return
 	}

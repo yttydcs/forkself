@@ -181,7 +181,7 @@ func TestCatalogArchitectureClassification(t *testing.T) {
 		{errors.New("Method not found"), "unsupported"}, {unavailableModel("model omitted"), "model_unavailable"},
 		{errors.New("quota exceeded: model_unavailable"), "startup_failed"}, {errors.New("malformed response"), "startup_failed"},
 	} {
-		if got := catalogFailure(InspectionResult{}, false, "", "", tc.err); got.Catalog.ErrorCode != tc.code || got.Catalog.Activity != "failed" {
+		if got := catalogFailure(InspectionResult{}, false, "", "", tc.err, HarnessConfig{}); got.Catalog.ErrorCode != tc.code || got.Catalog.Activity != "failed" {
 			t.Fatal(tc.err, got.Catalog)
 		}
 	}

@@ -94,6 +94,13 @@ func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registra
 		if content.AccountPayload == nil {
 			return fleet.AccountSelection{}, contract.NewProblem(409, "ACCOUNT_UNAVAILABLE", "This account has no captured credentials.")
 		}
+		payload := content.AccountPayload
+		if contract.PluginAccountHarness(record.Subscription.Provider) != "" || payload.Format == "plugin_account_json_v1" {
+			hash, err := resources.NormalizeAccountPayload(payload)
+			if err != nil || resources.ValidateInventoryMetadata(record) != nil || payload.Vendor != record.Subscription.Provider || hash != record.Subscription.PayloadHash {
+				return fleet.AccountSelection{}, contract.NewProblem(409, "ACCOUNT_UNAVAILABLE", "Plugin credentials no longer match the captured account. Pull again from the source device.")
+			}
+		}
 		raw, err := json.Marshal(content.AccountPayload)
 		digest := sha256.Sum256(raw)
 		return fleet.AccountSelection{AccountID: id, AccountVersion: version, Vendor: record.Subscription.Provider, PayloadHash: hex.EncodeToString(digest[:]), Secret: raw}, err
@@ -190,6 +197,9 @@ func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registra
 		if err := resources.ValidateCapturedAccountState(state); err != nil {
 			return fleet.AccountSelection{}, err
 		}
+		if state.Vendor != payload.Vendor || payload.Format == "plugin_account_json_v1" && state.LocalPayloadHash != "" && state.LocalPayloadHash != hash {
+			return fleet.AccountSelection{}, contract.NewProblem(400, "INVALID_ARGUMENT", "Captured state does not match the account payload.")
+		}
 		snapshot, err := json.Marshal(payload)
 		if err != nil {
 			return fleet.AccountSelection{}, err
@@ -200,7 +210,7 @@ func (a *App) registerResources(c Config, h *controlhttp.Handler, r api.Registra
 		var selection fleet.AccountSelection
 		err = pgutil.WithTransaction(ctx, a.state, func(ctx context.Context, _ pgx.Tx) error {
 			selection, err = a.control.Fleet.CaptureAccount(ctx, node, id, snapshot, func(ctx context.Context, tx pgx.Tx, m fleet.Machine, harness, vendor string, target fleet.CaptureTarget) (fleet.AccountSelection, error) {
-				if payload.Vendor != vendor || state.Vendor != vendor {
+				if payload.Vendor != vendor {
 					return fleet.AccountSelection{}, contract.NewProblem(400, "INVALID_ARGUMENT", "Captured vendor does not match the requested harness.")
 				}
 				rec, err := db.SaveAccountCapture(ctx, tx, m.OwnerID, resources.AccountCapture{ID: target.AccountID, Version: target.Version, Name: target.Name, Plan: target.Plan, Notes: target.Notes, Pool: target.Pool, Tags: target.Tags, MachineID: m.ID, HarnessID: harness, Payload: payload, Hash: hash, State: state}, c.Now())

@@ -13,7 +13,17 @@ export const credentialTypes = ['api_key', 'password', 'ssh_key', 'kubeconfig'] 
 export type CredentialType = typeof credentialTypes[number]
 export const credentialTypeLabels: Record<CredentialType, string> = { api_key: 'API Key', password: '密码', ssh_key: 'SSH 私钥', kubeconfig: 'Kubeconfig' }
 export const subscriptionProviders = ['codex', 'claude', 'pi', 'opencode', 'copilot', 'qwen', 'antigravity', 'gemini', 'other'] as const
-export type SubscriptionProvider = typeof subscriptionProviders[number]
+export type PluginAccountProvider = `plugin-${string}-${string}`
+export type SubscriptionProvider = typeof subscriptionProviders[number] | PluginAccountProvider
+const pluginAccountPattern = /^plugin-([a-z][a-z0-9_-]{0,47})-([a-f0-9]{32})$/
+export function isPluginAccountProvider(value: unknown, harnessId?: string): value is PluginAccountProvider {
+  const match = typeof value === 'string' && pluginAccountPattern.exec(value)
+  return Boolean(match && (harnessId === undefined || match[1] === harnessId))
+}
+export function subscriptionProviderLabel(provider: SubscriptionProvider): string {
+  const match = pluginAccountPattern.exec(provider)
+  return match ? `插件 ${match[1]} · ${match[2].slice(0, 8)}` : subscriptionProviderLabels[provider]
+}
 export const subscriptionProviderLabels: Record<SubscriptionProvider, string> = {
   codex: 'Codex',
   claude: 'Claude',
@@ -128,7 +138,7 @@ export function parseSubscription(value: unknown): SubscriptionAccount {
   }
   return {
     ...metadata(data),
-    provider: choice(data.provider, subscriptionProviders),
+    provider: isPluginAccountProvider(data.provider) ? data.provider : choice(data.provider, subscriptionProviders),
     status,
     hasPayload,
     ...(data.authKind === undefined ? {} : { authKind: choice(data.authKind, accountAuthKinds) }),

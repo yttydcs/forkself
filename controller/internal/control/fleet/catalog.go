@@ -97,6 +97,10 @@ func (r *Repository) Catalog(ctx context.Context, machine, harness string) (Cata
 }
 
 func invalidateCatalog(ctx context.Context, tx pgx.Tx, machine, harness string, now time.Time) error {
+	return invalidateCatalogSnapshot(ctx, tx, machine, harness, now, false)
+}
+
+func invalidateCatalogSnapshot(ctx context.Context, tx pgx.Tx, machine, harness string, now time.Time, discard bool) error {
 	if _, err := lockCatalog(ctx, tx, machine, harness); err != nil {
 		return err
 	}
@@ -104,7 +108,8 @@ func invalidateCatalog(ctx context.Context, tx pgx.Tx, machine, harness string, 
 		return err
 	}
 	_, err := tx.Exec(ctx, `UPDATE aib_cp_catalog_records SET generation=generation+1,base_seq=0,
-        invalidated=true,updated_at=$3 WHERE machine_id=$1 AND harness_id=$2`, machine, harness, now)
+        invalidated=true,record=CASE WHEN $4 THEN '{}'::jsonb ELSE record END,
+        updated_at=$3 WHERE machine_id=$1 AND harness_id=$2`, machine, harness, now, discard)
 	return err
 }
 
@@ -426,7 +431,8 @@ func (r *Repository) AcknowledgeInspection(ctx context.Context, node Node, ack I
 			}
 			op.Status, op.Result = "succeeded", ack.Result
 			if op.Kind == "catalog" {
-				applied, err := applyCatalog(ctx, tx, op, model, ack.Result, now)
+				h := m.reportedHarness(op.HarnessID)
+				applied, err := applyCatalog(ctx, tx, op, model, ack.Result, now, h.PluginVersion != "" && h.Protocol == "acp")
 				if err != nil {
 					return err
 				}
@@ -489,7 +495,7 @@ func catalogModelID(model map[string]json.RawMessage) string {
 	return id
 }
 
-func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, result json.RawMessage, now time.Time) (bool, error) {
+func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, result json.RawMessage, now time.Time, externalACP bool) (bool, error) {
 	c, err := lockCatalog(ctx, tx, op.MachineID, op.HarnessID)
 	if err != nil {
 		return false, err
@@ -500,6 +506,20 @@ func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, r
 	}
 	var incoming catalogSnapshot
 	if err := json.Unmarshal(result, &incoming); err != nil || !incoming.Capabilities.Models || len(incoming.Models) == 0 || len(incoming.Models) > 4096 {
+		if externalACP && model == "" && isPluginCommandCatalog(result) {
+			// Command names can depend on the project. Only the inspection
+			// keeps them. Advance the fence even with no models to cache.
+			// A newer model-specific probe can leave base_seq unchanged.
+			tag, err := tx.Exec(ctx, `UPDATE aib_cp_catalog_records SET revision=revision+1,base_seq=$3,
+				invalidated=false,record='{}',updated_at=$4 WHERE machine_id=$1 AND harness_id=$2
+				AND NOT EXISTS (SELECT 1 FROM aib_cp_catalog_models WHERE machine_id=$1 AND harness_id=$2 AND observation_seq>$3)`,
+				op.MachineID, op.HarnessID, seq, now)
+			if err != nil || tag.RowsAffected() == 0 {
+				return false, err
+			}
+			_, err = tx.Exec(ctx, `DELETE FROM aib_cp_catalog_models WHERE machine_id=$1 AND harness_id=$2`, op.MachineID, op.HarnessID)
+			return err == nil, err
+		}
 		return false, invalid("A catalog snapshot needs a bounded model list.")
 	}
 	ids := make(map[string]bool, len(incoming.Models))
@@ -652,7 +672,7 @@ func (r *Repository) ObserveCatalog(ctx context.Context, node Node, id, event, h
 		if err != nil {
 			return err
 		}
-		applied, err = applyCatalog(ctx, tx, op, data.ModelID, raw, data.FetchedAt)
+		applied, err = applyCatalog(ctx, tx, op, data.ModelID, raw, data.FetchedAt, false)
 		if err != nil {
 			return err
 		}

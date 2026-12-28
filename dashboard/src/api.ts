@@ -110,7 +110,7 @@ import { parseConfigurationSyncState } from './configuration-sync-contract'
 import type { ConfigurationSyncSelection } from './configuration-sync-contract'
 import { ConfigurationVariablesContractError, parseConfigurationVariablesResponse } from './configuration-variables-contract'
 import type { SaveConfigurationVariablesInput } from './configuration-variables-contract'
-import { deviceTypes, parseCredentialDetail, parseCredentialResponse, parseCredentialSecret, parseCredentials, parseDeviceDetail, parseDeviceResponse, parseDevices, parseSubscriptionDetail, parseSubscriptionResponse, parseSubscriptions } from './device-resource-contract'
+import { deviceTypes, isPluginAccountProvider, parseCredentialDetail, parseCredentialResponse, parseCredentialSecret, parseCredentials, parseDeviceDetail, parseDeviceResponse, parseDevices, parseSubscriptionDetail, parseSubscriptionResponse, parseSubscriptions } from './device-resource-contract'
 import type { CredentialInput, DeviceInput, SubscriptionInput } from './device-resource-contract'
 import {
   AccountSyncContractError,
@@ -129,6 +129,7 @@ import type {
   AccountSyncPullInput,
   AccountSyncPushInput,
   AccountSyncPushResponse,
+  AccountSyncTarget,
   BindAccountPoolInput,
   BindAccountPoolResponse,
   CreateAccountPoolInput,
@@ -381,10 +382,17 @@ export function parseCapabilities(value: unknown): Capabilities {
 function parseHarness(value: unknown): Harness {
   const data = object(value, 'Harness')
   if (!['acp', 'codex-app-server', 'pi-rpc'].includes(String(data.protocol))) throw new ApiError('Controller 返回了不支持的 Harness 协议。', 0, 'INVALID_RESPONSE')
+  const id = string(data.id, 'Harness ID')
+  const accountProvider = optionalString(data.accountProvider, 'Harness 插件账号标识')
+  if (accountProvider !== undefined && (!data.pluginVersion || data.protocol !== 'acp' || !isPluginAccountProvider(accountProvider, id))) {
+    throw new ApiError('Controller 返回的 Harness 插件账号标识无效。', 0, 'INVALID_RESPONSE')
+  }
   return {
-    id: string(data.id, 'Harness ID'),
+    id,
     name: string(data.name, 'Harness 名称'),
     protocol: data.protocol as Harness['protocol'],
+    ...(data.pluginVersion === undefined ? {} : { pluginVersion: identifier(data.pluginVersion, 'Harness 插件版本') }),
+    ...(accountProvider === undefined ? {} : { accountProvider }),
     available: boolean(data.available, 'Harness 可用性'),
     reason: optionalString(data.reason, '不可用原因'),
     capabilities: parseCapabilities(data.capabilities),
@@ -571,6 +579,7 @@ export function parseMachine(value: unknown): Machine {
     ...(data.resourceSync === undefined ? {} : { resourceSync: boolean(data.resourceSync, '资源同步能力') }),
     ...(data.accountSync === undefined ? {} : { accountSync: boolean(data.accountSync, '账号同步能力') }),
     ...(data.sessionConfig === undefined ? {} : { sessionConfig: boolean(data.sessionConfig, '原生配置能力') }),
+    ...(data.sessionMcp === undefined ? {} : { sessionMcp: boolean(data.sessionMcp, '会话 MCP 能力') }),
     ...(data.machineSettings === undefined ? {} : { machineSettings: boolean(data.machineSettings, '设备设置能力') }),
     ...(data.workspaceProbe === undefined ? {} : { workspaceProbe: boolean(data.workspaceProbe, '目录探测能力') }),
     ...(data.aibRuntime === undefined ? {} : { aibRuntime: boolean(data.aibRuntime, '协作运行时能力') }),
@@ -2606,7 +2615,7 @@ export class PlatformApi {
   async accountSyncBindings(signal?: AbortSignal): Promise<MachineAccountBinding[]> {
     return this.request('/account-sync/bindings', undefined, signal, value => this.accountSyncContract(() => parseAccountSyncBindings(value)))
   }
-  async accountSyncInspect(input: { machineId: string; harnessId: string }, signal?: AbortSignal): Promise<AccountSyncOperation> {
+  async accountSyncInspect(input: AccountSyncTarget, signal?: AbortSignal): Promise<AccountSyncOperation> {
     return this.request('/account-sync/inspect', input, signal, value => this.accountSyncContract(() => parseAccountSyncOperationResponse(value)))
   }
   async accountSyncPull(input: AccountSyncPullInput, signal?: AbortSignal): Promise<AccountSyncOperation> {
@@ -2615,10 +2624,10 @@ export class PlatformApi {
   async accountSyncPush(input: AccountSyncPushInput, signal?: AbortSignal): Promise<AccountSyncPushResponse> {
     return this.request('/account-sync/push', input, signal, value => this.accountSyncContract(() => parseAccountSyncPushResponse(value)))
   }
-  async accountSyncRollback(input: { machineId: string; harnessId: string; backupId?: string }, signal?: AbortSignal): Promise<AccountSyncOperation> {
+  async accountSyncRollback(input: AccountSyncTarget & { backupId?: string }, signal?: AbortSignal): Promise<AccountSyncOperation> {
     return this.request('/account-sync/rollback', input, signal, value => this.accountSyncContract(() => parseAccountSyncOperationResponse(value)))
   }
-  async accountSyncClear(input: { machineId: string; harnessId: string; unbindOnly?: boolean }, signal?: AbortSignal): Promise<AccountSyncClearResponse> {
+  async accountSyncClear(input: AccountSyncTarget & { unbindOnly?: boolean }, signal?: AbortSignal): Promise<AccountSyncClearResponse> {
     return this.request('/account-sync/clear', input, signal, value => this.accountSyncContract(() => parseAccountSyncClearResponse(value)))
   }
   async accountSyncOperation(id: string, signal?: AbortSignal): Promise<AccountSyncOperation> {

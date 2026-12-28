@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const acpInitialCommandsWait = 300 * time.Millisecond
+
 func inspectACP(ctx context.Context, profile HarnessConfig, cwd string, request InspectionRequest) (result InspectionResult, err error) {
 	result = emptyInspection(request.Kind)
 	if request.Kind == "catalog" {
@@ -39,6 +41,9 @@ func inspectACP(ctx context.Context, profile HarnessConfig, cwd string, request 
 				return result, openErr
 			}
 		}
+		if err = acp.waitForInitialCommands(ctx); err != nil {
+			return result, err
+		}
 		result, err = acp.Catalog(ctx)
 		result.HarnessKey = canonicalHarnessKey(profile, acp.agentName)
 		if !acp.canClose {
@@ -54,7 +59,7 @@ func inspectACP(ctx context.Context, profile HarnessConfig, cwd string, request 
 	caps := objectValue(initialized, "agentCapabilities")
 	_, canList := objectValue(caps, "sessionCapabilities")["list"]
 	result.Capabilities.NativeSessions = canList
-	result.Capabilities.NativeHistory = canList && boolValue(caps, "loadSession")
+	result.Capabilities.NativeHistory = canList && !profile.acpResumeDisabled() && boolValue(caps, "loadSession")
 	if !canList {
 		return result, errors.New("this ACP Harness does not advertise native session listing")
 	}
@@ -219,9 +224,9 @@ func (a *ACP) Catalog(context.Context) (InspectionResult, error) {
 		}
 	}
 	result.HarnessKey = canonicalHarnessKey(a.profile, a.agentName)
-	if !result.Capabilities.Models {
+	if !result.Capabilities.Models && !pluginCommandCatalog(a.profile, result, "") {
 		result.Warnings = append(result.Warnings, "This ACP session did not advertise model choices; native defaults remain in effect.")
-	} else if !result.Capabilities.ModelSelection {
+	} else if result.Capabilities.Models && !result.Capabilities.ModelSelection {
 		result.Warnings = append(result.Warnings, "This ACP Harness publishes legacy model metadata but did not advertise configOptions model selection; native defaults remain in effect.")
 	}
 	return result, nil
@@ -535,6 +540,28 @@ func (a *ACP) applySessionConfig(ctx context.Context, modelID string, selected m
 	return nativeConfigFailure(err, restored, current)
 }
 
+// ACP may announce commands after session/new, or never announce them. Only a
+// cold catalog probe waits before closing its temporary session.
+func (a *ACP) waitForInitialCommands(ctx context.Context) error {
+	a.mu.Lock()
+	if a.inspectionCaps.Commands {
+		a.mu.Unlock()
+		return ctx.Err()
+	}
+	if a.commandsReady == nil {
+		a.commandsReady = make(chan struct{})
+	}
+	ready := a.commandsReady
+	a.mu.Unlock()
+
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	case <-time.After(acpInitialCommandsWait):
+	}
+	return ctx.Err()
+}
+
 func (a *ACP) acceptCommands(values []any) {
 	tokens := []InputToken{}
 	for _, raw := range values {
@@ -551,6 +578,10 @@ func (a *ACP) acceptCommands(values []any) {
 	a.mu.Lock()
 	a.tokens = tokens
 	a.inspectionCaps.Commands = true
+	if a.commandsReady != nil {
+		close(a.commandsReady)
+		a.commandsReady = nil
+	}
 	a.mu.Unlock()
 }
 

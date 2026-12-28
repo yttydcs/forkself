@@ -35,7 +35,7 @@ func (r *Runtime) observeCatalog(id string, session *ownedSession, adapter catal
 		return
 	}
 	profile, err := r.profile(session.harnessID)
-	if err != nil {
+	if err != nil || !session.catalogSnapshot.matchesPlugin(profile) {
 		return
 	}
 	if result.HarnessKey == "" {
@@ -76,9 +76,9 @@ func (r *Runtime) observeCatalog(id string, session *ownedSession, adapter catal
 	}
 }
 
-func (r *Runtime) liveSessionCatalog(ctx context.Context, request InspectionRequest, cwd string) (InspectionResult, bool) {
+func (r *Runtime) liveSessionCatalog(ctx context.Context, request InspectionRequest, cwd string, profile HarnessConfig) (InspectionResult, bool) {
 	session, err := r.session(request.SessionID)
-	if err != nil || session.harnessID != request.HarnessID || session.projectID != request.ProjectID || !sameDirectory(session.cwd, cwd) {
+	if err != nil || !session.catalogSnapshot.matchesPlugin(profile) || session.harnessID != request.HarnessID || session.projectID != request.ProjectID || !sameDirectory(session.cwd, cwd) {
 		return InspectionResult{}, false
 	}
 	adapter, ok := session.adapter.(catalogAdapter)
@@ -88,7 +88,7 @@ func (r *Runtime) liveSessionCatalog(ctx context.Context, request InspectionRequ
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	result, err := adapter.Catalog(ctx)
-	if err != nil || !result.Capabilities.Models || len(result.Models) == 0 {
+	if err != nil || ((!result.Capabilities.Models || len(result.Models) == 0) && !pluginCommandCatalog(profile, result, request.ModelID)) {
 		return InspectionResult{}, false
 	}
 	if request.ModelID != "" {
@@ -106,10 +106,6 @@ func (r *Runtime) liveSessionCatalog(ctx context.Context, request InspectionRequ
 		}
 	}
 	if result.HarnessKey == "" {
-		profile, err := r.profile(request.HarnessID)
-		if err != nil {
-			return InspectionResult{}, false
-		}
 		result.HarnessKey = canonicalHarnessKey(profile, "")
 	}
 	if result.Catalog == nil {

@@ -85,8 +85,19 @@ func (r *Repository) ConfigurationPolicy(ctx context.Context, owner, resource st
 	return p, err
 }
 
-func checkConfigurationPolicy(ctx context.Context, tx pgx.Tx, m Machine, req SyncRequest) error {
-	if req.PolicyVersion == nil {
+func checkSyncPolicy(ctx context.Context, tx pgx.Tx, m Machine, req SyncRequest) error {
+	if req.Key.Domain == AccountSync {
+		var desired accountIntent
+		if json.Unmarshal(req.Desired, &desired) != nil || !m.matchesAccountProvider(req.Key.HarnessID, desired.Vendor) {
+			return staleACK()
+		}
+		return nil
+	}
+	h := m.reportedHarness(req.Key.HarnessID)
+	if h.PluginVersion != "" && !pluginSyncAllowed(req) {
+		return staleACK()
+	}
+	if req.Key.Domain != ConfigurationSync || req.PolicyVersion == nil {
 		return nil
 	}
 	var p ConfigurationPolicy
@@ -98,15 +109,22 @@ func checkConfigurationPolicy(ctx context.Context, tx pgx.Tx, m Machine, req Syn
 	if err != nil {
 		return err
 	}
-	if !p.AutoSync || !p.Matches(m.ID, req.Key.HarnessID) {
+	if !p.AutoSync || !p.Matches(m.ID, h) {
 		return staleACK()
 	}
 	return nil
 }
 
-func (p ConfigurationPolicy) Matches(machine, harness string) bool {
-	return p.Scope == "all" || p.Scope == "machines" && slices.Contains(p.MachineIDs, machine) ||
-		p.Scope == "harnesses" && slices.Contains(p.Harnesses, ConfigurationHarness{MachineID: machine, HarnessID: harness})
+func (p ConfigurationPolicy) Matches(machine string, harness Harness) bool {
+	if harness.ID == "" {
+		return false
+	}
+	if p.Scope == "harnesses" {
+		return slices.Contains(p.Harnesses, ConfigurationHarness{MachineID: machine, HarnessID: harness.ID})
+	}
+	// Existing machine-wide policies do not grant a newly installed adapter
+	// access to private resources. Only explicit device + harness pairs do.
+	return harness.PluginVersion == "" && (p.Scope == "all" || p.Scope == "machines" && slices.Contains(p.MachineIDs, machine))
 }
 
 const (

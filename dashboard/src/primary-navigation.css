@@ -245,6 +245,13 @@
 .new-chat-catalog-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px; line-height: 1.7; margin-top: 4px }
 .new-chat-catalog-status.is-warning { color: var(--warning-foreground, var(--muted-foreground)) }
 .new-chat-catalog-status.is-error { color: var(--danger, #c2410c) }
+.session-mcp-list { display: grid; gap: 2px; max-height: min(36dvh, 320px); overflow: auto; overscroll-behavior: contain }
+.session-mcp-list label { display: flex; gap: 10px; align-items: center; min-width: 0; padding: 8px; border-radius: 6px; cursor: pointer; font-size: 13px }
+.session-mcp-list label:hover, .session-mcp-list label:focus-within { background: var(--chrome-subtle) }
+.session-mcp-list label:has(input:disabled) { color: var(--muted-foreground); cursor: not-allowed }
+.session-mcp-list input { flex-shrink: 0; accent-color: var(--foreground) }
+.session-mcp-list span { overflow-wrap: anywhere }
+.session-mcp-list small { display: block; margin-top: 2px; color: var(--muted-foreground) }
 .new-chat-catalog-warning { color: var(--muted-foreground) }
 @media (min-width: 768px) and (max-height: 560px) {
   .primary-navigation { padding-block: 8px; gap: 4px }

@@ -157,8 +157,12 @@ func (r *Repository) queueAccountTx(ctx context.Context, tx pgx.Tx, owner string
 	if err := validateSync(req, now); err != nil {
 		return SyncIntent{}, Command{}, nil, err
 	}
-	if !label(q.Vendor, 64) || q.ExpectedBindingVersion < 0 {
+	plugin := contract.PluginAccountHarness(q.Vendor) != ""
+	if (!plugin && !label(q.Vendor, 64)) || q.ExpectedBindingVersion < 0 {
 		return SyncIntent{}, Command{}, nil, invalid("Invalid account vendor or binding revision.")
+	}
+	if plugin && (q.Purpose != "default" || q.execution != nil || q.PoolID != "" || q.SelectedProviders != nil || q.Capture != nil && q.Capture.Pool != "") {
+		return SyncIntent{}, Command{}, nil, invalid("Plugin accounts require explicit synchronization without pools or provider selection.")
 	}
 	var op SyncIntent
 	var cmd Command
@@ -166,6 +170,9 @@ func (r *Repository) queueAccountTx(ctx context.Context, tx pgx.Tx, owner string
 		m, err := syncMachine(ctx, tx, owner, k, q.InstanceID, now)
 		if err != nil {
 			return err
+		}
+		if !m.matchesAccountProvider(q.HarnessID, q.Vendor) {
+			return conflict("HARNESS_UNAVAILABLE", "The harness account provider is unavailable or changed. Reload the device.")
 		}
 		if q.Action != "inspect" {
 			var busy bool
@@ -209,6 +216,9 @@ func (r *Repository) queueAccountTx(ctx context.Context, tx pgx.Tx, owner string
 			return err
 		}
 		payload := map[string]any{"operationId": "", "action": q.Action, "harnessId": q.HarnessID}
+		if plugin {
+			payload["accountProvider"] = q.Vendor
+		}
 		if q.execution != nil {
 			payload["caseExecution"] = q.execution
 		}
@@ -246,6 +256,7 @@ type AccountResult struct {
 	AccountID      string          `json:"accountId,omitempty"`
 	AccountVersion int64           `json:"accountVersion,omitempty"`
 	BackupID       string          `json:"backupId,omitempty"`
+	PushMode       string          `json:"pushMode,omitempty"`
 	State          json.RawMessage `json:"state,omitempty"`
 }
 
@@ -259,6 +270,18 @@ func applyAccount(ctx context.Context, tx pgx.Tx, m Machine, v SyncIntent, raw j
 		desired.Action == "push" && (!ack.Applied || ack.AccountID != desired.AccountID || ack.AccountVersion != desired.AccountVersion) ||
 		desired.Action == "clear" && !ack.Cleared || desired.Action == "rollback" && !ack.RolledBack {
 		return invalid("Account synchronization ACK does not match the reserved operation.")
+	}
+	plugin := contract.PluginAccountHarness(desired.Vendor) != ""
+	if plugin {
+		var state struct {
+			Vendor       string
+			Capabilities struct{ Vendor, Strategy string }
+		}
+		if !ack.Supported || json.Unmarshal(ack.State, &state) != nil || state.Vendor != desired.Vendor ||
+			state.Capabilities.Vendor != desired.Vendor || state.Capabilities.Strategy != "file_replace" ||
+			ack.Action == "push" && ack.PushMode != "native_file" {
+			return invalid("Plugin synchronization ACK does not match the expected credential provider.")
+		}
 	}
 	k := v.SyncKey
 	b, err := readBinding(ctx, tx, k, true)
@@ -283,6 +306,9 @@ func applyAccount(ctx context.Context, tx pgx.Tx, m Machine, v SyncIntent, raw j
 		if received.AccountID == "" {
 			return staleACK()
 		}
+		if plugin && (ack.AccountID != received.AccountID || ack.AccountVersion != received.AccountVersion) {
+			return invalid("Plugin synchronization ACK does not match the captured account.")
+		}
 		b.AccountID, b.AccountVersion, b.PoolID, b.PayloadHash = received.AccountID, received.AccountVersion, "", received.PayloadHash
 	} else if desired.Action == "push" {
 		b.AccountID, b.AccountVersion, b.PoolID, b.PayloadHash = desired.AccountID, desired.AccountVersion, desired.PoolID, desired.PayloadHash
@@ -291,11 +317,17 @@ func applyAccount(ctx context.Context, tx pgx.Tx, m Machine, v SyncIntent, raw j
 	}
 	var details struct {
 		BindingGeneration string `json:"bindingGeneration"`
+		Vendor            string `json:"vendor"`
 	}
 	if err := json.Unmarshal(b.Details, &details); err != nil && b.Version != 0 {
 		return err
 	}
 	switch desired.Action {
+	case "inspect":
+		// An adapter replacement can reuse a harness ID but never its binding.
+		if details.Vendor != desired.Vendor && (plugin || contract.PluginAccountHarness(details.Vendor) != "") {
+			b.AccountID, b.AccountVersion, b.PoolID, b.PayloadHash, details.BindingGeneration = "", 0, "", "", ""
+		}
 	case "push":
 		details.BindingGeneration = v.ID
 	case "pull", "clear", "rollback":
@@ -342,6 +374,9 @@ func (r *Repository) CaptureAccount(ctx context.Context, node Node, id string, s
 		if err != nil {
 			return ackRow(err)
 		}
+		if err := checkSyncPolicy(ctx, tx, m, op.policyRequest()); err != nil {
+			return err
+		}
 		target, err := scanTarget(tx.QueryRow(ctx, `SELECT `+targetFields+` FROM aib_cp_fleet_sync_targets WHERE `+targetWhere+` FOR UPDATE`, op.SyncKey.args()...), op.SyncKey)
 		if err != nil {
 			return ackRow(err)
@@ -376,7 +411,8 @@ func (r *Repository) CaptureAccount(ctx context.Context, node Node, id string, s
 		if err != nil {
 			return err
 		}
-		if !contract.EntityID(captured.AccountID).Valid() || captured.AccountVersion < 1 || captured.PayloadHash != hashToken(string(snapshot)) {
+		if !contract.EntityID(captured.AccountID).Valid() || captured.AccountVersion < 1 || captured.PayloadHash != hashToken(string(snapshot)) ||
+			contract.PluginAccountHarness(desired.Vendor) != "" && captured.Vendor != desired.Vendor {
 			return invalid("Account storage did not confirm the captured credential.")
 		}
 		_, err = tx.Exec(ctx, `UPDATE aib_cp_fleet_sync_intents SET captured_account_id=$2,captured_version=$3,captured_hash=$4,
@@ -413,6 +449,9 @@ func (r *Repository) RecordQuota(ctx context.Context, node Node, q QuotaObservat
 		m, err := requiredNode(ctx, tx, node, now, false)
 		if err != nil {
 			return err
+		}
+		if m.reportedHarness(q.HarnessID).PluginVersion != "" {
+			return nil
 		}
 		b, err := readBinding(ctx, tx, accountKey(m.ID, q.HarnessID, "default"), true)
 		if err != nil {
@@ -470,6 +509,9 @@ func (r *Repository) SetBindingPool(ctx context.Context, owner string, key SyncK
 		if err := supportsHarness(m, key.HarnessID, "sync"); err != nil {
 			return err
 		}
+		if m.reportedHarness(key.HarnessID).PluginVersion != "" {
+			return conflict("HARNESS_UNAVAILABLE", "External harness plugins do not support account pools.")
+		}
 		target, err := lockSyncTarget(ctx, tx, m, key, now)
 		if err != nil {
 			return err
@@ -511,9 +553,30 @@ func (r *Repository) SetBindingPool(ctx context.Context, owner string, key SyncK
 	return current, active, err
 }
 
+// AccountSyncProvider is for owner-initiated sync only. Pool failover and
+// automatic Case/cluster bindings use AccountVendor and remain built-in only.
+func AccountSyncProvider(machine Machine, id string) string {
+	h := machine.reportedHarness(id)
+	if h.PluginVersion == "" && h.AccountProvider == "" {
+		return AccountVendor(machine, id)
+	}
+	if machine.AccountSync && h.Available && validHarnessPlugin(h) && contract.PluginAccountHarness(h.AccountProvider) == id {
+		return h.AccountProvider
+	}
+	return ""
+}
+
+func (m Machine) matchesAccountProvider(id, vendor string) bool {
+	h := m.reportedHarness(id)
+	if h.PluginVersion == "" && h.AccountProvider == "" && !strings.HasPrefix(vendor, "plugin-") {
+		return true
+	}
+	return vendor != "" && AccountSyncProvider(m, id) == vendor
+}
+
 func AccountVendor(machine Machine, id string) string {
 	for _, h := range machine.Harnesses {
-		if h.ID != id || !h.Available {
+		if h.ID != id || !h.Available || h.PluginVersion != "" {
 			continue
 		}
 		switch h.Protocol {

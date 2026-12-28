@@ -52,6 +52,9 @@ func run() error {
 	}
 	configPath := platform.ConfigEnv("FORKSELF_NODE_CONFIG")
 	statePath := platform.ConfigEnv("FORKSELF_NODE_STATE")
+	if len(args) > 0 && args[0] == "plugin" {
+		return platform.RunHarnessPlugin(args[1:], configPath, statePath, os.Stdout)
+	}
 	if configPath == "" || statePath == "" {
 		return fmt.Errorf("set FORKSELF_NODE_CONFIG and FORKSELF_NODE_STATE to separate local JSON configuration/private state paths")
 	}

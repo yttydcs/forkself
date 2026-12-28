@@ -21,6 +21,13 @@ export type ModelPickerAutoApproveControl = {
   onChange: (next: boolean) => void
 }
 
+export type ModelPickerSettingsAction = {
+  label: string
+  summary: string
+  disabled?: boolean
+  onOpen: () => void
+}
+
 type NativeOptionRole = 'thought' | 'mode' | 'other'
 
 function classifyNativeOption(option: Pick<NativeConfigOption, 'id' | 'category' | 'name'>): NativeOptionRole {
@@ -216,6 +223,7 @@ export function ModelPicker({
   nativeOptions = [],
   settingsLoading = false,
   autoApproveControl,
+  settingsAction,
   align = 'start',
 }: {
   models: readonly Model[]
@@ -229,6 +237,7 @@ export function ModelPicker({
   nativeOptions?: readonly ModelPickerNativeOption[]
   settingsLoading?: boolean
   autoApproveControl?: ModelPickerAutoApproveControl
+  settingsAction?: ModelPickerSettingsAction
   align?: 'start' | 'end'
 }) {
   const [open, setOpen] = useState(false)
@@ -270,10 +279,11 @@ export function ModelPicker({
     }
   }
   const hasNativeOptions = nativeOptions.length > 0
-  const hasReasoningPanel = hasNativeOptions || settingsLoading || hasAutoApprove
+  const hasReasoningPanel = hasNativeOptions || settingsLoading || hasAutoApprove || Boolean(settingsAction)
+  const settingsLabel = settingsAction ? '运行设置' : '推理与设置'
   const baseAriaLabel = showModelList
     ? (summaryParts.length > 0 ? `模型 ${label} · ${summaryParts.map(part => part.text).join(' · ')}` : `模型 ${label}`)
-    : (nativeOptions.map(entry => `${entry.option.name} ${choiceDisplayName(entry)}`).join(' · ') || '推理与设置')
+    : (nativeOptions.map(entry => `${entry.option.name} ${choiceDisplayName(entry)}`).join(' · ') || settingsLabel)
   const triggerAriaLabel = autoApproveEnabled ? `${baseAriaLabel} · 已开启跳过审批` : baseAriaLabel
   const tooltipParts: string[] = []
   if (showModelList) tooltipParts.push(`模型：${label}`)
@@ -284,6 +294,7 @@ export function ModelPicker({
     tooltipParts.push('跳过审批：已开启')
     if (autoApproveControl?.protocol === 'codex-app-server') tooltipParts.push(codexDesktopApprovalHint)
   }
+  if (settingsAction) tooltipParts.push(`${settingsAction.label}：${settingsAction.summary}`)
   const tooltipContent = tooltipParts.join(' · ') || '模型与推理设置'
   const triggerIcon = showModelList
     ? <Cpu size={13} />
@@ -327,7 +338,7 @@ export function ModelPicker({
       search.current?.focus({ preventScroll: true })
     } else {
       const firstControl = popup.current?.querySelector<HTMLElement>(
-        '.model-picker-slider-input:not(:disabled), .model-picker-segment.is-active:not(:disabled), .model-picker-segment:not(:disabled), .model-picker-auto-approve:not(:disabled)',
+        '.model-picker-slider-input:not(:disabled), .model-picker-segment.is-active:not(:disabled), .model-picker-segment:not(:disabled), .model-picker-auto-approve:not(:disabled), .model-picker-settings-action:not(:disabled)',
       )
       if (firstControl) firstControl.focus({ preventScroll: true })
       else if (showModelList) search.current?.focus({ preventScroll: true })
@@ -457,7 +468,7 @@ export function ModelPicker({
             </>
           ) : (
             <span className="model-picker-trigger-name">
-              {summaryParts.map(part => part.text).join(' · ') || nativeOptions[0]?.option.name || '推理设置'}
+              {summaryParts.map(part => part.text).join(' · ') || nativeOptions[0]?.option.name || (settingsAction ? settingsLabel : '推理设置')}
             </span>
           )}
           {autoApproveEnabled ? (
@@ -570,6 +581,21 @@ export function ModelPicker({
             </div>
           ) : null}
           {autoApproveControl && firstModeIndex < 0 ? renderPlatformGroup(false, hasNativeOptions || settingsLoading) : null}
+          {settingsAction ? (
+            <Button
+              className="model-picker-settings-action"
+              size="sm"
+              aria-haspopup="dialog"
+              disabled={settingsAction.disabled}
+              onClick={() => {
+                closePicker(true)
+                settingsAction.onOpen()
+              }}
+            >
+              {settingsAction.label}
+              <span>{settingsAction.summary}</span>
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>, host) : null}

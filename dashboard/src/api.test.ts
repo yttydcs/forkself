@@ -1461,6 +1461,21 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     revoked: false,
   }
 
+  it('only accepts an explicit boolean for per-session MCP support and sends resource IDs only on open', async () => {
+    expect(parseMachine(baseMachine).sessionMcp).toBeUndefined()
+    expect(parseMachine({ ...baseMachine, sessionMcp: true }).sessionMcp).toBe(true)
+    expect(parseMachine({ ...baseMachine, sessionMcp: false }).sessionMcp).toBe(false)
+    expect(() => parseMachine({ ...baseMachine, sessionMcp: 'true' })).toThrow(ApiError)
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => url.endsWith('/sessions') && init?.method === 'POST'
+      ? response({ ...session, harnessId: 'opencode', status: 'idle' })
+      : response({ commandId: 'cmd-1' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example')
+    await api.startConversation({ machineId: session.machineId, harnessId: 'opencode', cwd: session.cwd, mcpResourceIds: ['cfg-1'] }, 'hello')
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ mcpResourceIds: ['cfg-1'] })
+    expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ text: 'hello' })
+  })
+
   it('parses machine OTA version, mode, status and error fields and rejects invalid enums', () => {
     const parsed = parseMachine({
       ...baseMachine,

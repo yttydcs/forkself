@@ -19,7 +19,9 @@ import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import { AccountPoolsPanel, BindSlotPoolModal } from './account-pools-panel'
 import {
-  authKindLabels,
+  accountAuthLabel,
+  accountSyncFailure,
+  accountSyncTarget,
   bindingKey,
   defaultStrategyForVendor,
   harnessVendor,
@@ -44,7 +46,8 @@ import {
 } from './account-sync-modals'
 import type { PushModalContext } from './account-sync-modals'
 import {
-  subscriptionProviderLabels,
+  isPluginAccountProvider,
+  subscriptionProviderLabel,
   subscriptionProviders,
 } from './device-resource-contract'
 import type {
@@ -459,9 +462,9 @@ function SubscriptionAccountsContent({
   const [pullTarget, setPullTarget] = useState<MachineSlot | null>(null)
   const [pushContext, setPushContext] = useState<PushModalContext | null>(null)
   const [bindSlotTarget, setBindSlotTarget] = useState<MachineSlot | null>(null)
-  const [rollbackTarget, setRollbackTarget] = useState<{ slot: MachineSlot; backupId: string } | null>(null)
-  const [rollbackBusy, setRollbackBusy] = useState(false)
-  const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const [localAction, setLocalAction] = useState<{ type: 'rollback'; slot: MachineSlot; backupId: string } | { type: 'clear'; slot: MachineSlot } | null>(null)
+  const [localBusy, setLocalBusy] = useState(false)
+  const [localError, setLocalError] = useState<string | null>(null)
 
   const [pools, setPools] = useState<AccountPool[]>([])
   const [poolsLoading, setPoolsLoading] = useState(false)
@@ -508,8 +511,8 @@ function SubscriptionAccountsContent({
     setPullTarget(null)
     setPushContext(null)
     setBindSlotTarget(null)
-    setRollbackTarget(null)
-    setRollbackError(null)
+    setLocalAction(null)
+    setLocalError(null)
     setListError(null)
     setModalError(null)
     setDeleteError(null)
@@ -539,6 +542,7 @@ function SubscriptionAccountsContent({
   const slots = useMemo<MachineSlot[]>(
     () => ownedMachines.flatMap(machine =>
       machine.harnesses
+        .filter(harness => !harness.pluginVersion || (harness.available && machine.accountSync && Boolean(harnessVendor(harness))))
         .filter(harness => harness.available || bindings.some(b => b.machineId === machine.id && b.harnessId === harness.id && (Boolean(b.cloudAccountId) || b.lastObserved?.status === 'authenticated')))
         .map(harness => ({
           key: bindingKey(machine.id, harness.id),
@@ -668,7 +672,7 @@ function SubscriptionAccountsContent({
 
   const editor = useProfileEditor(api, adapter, active)
   const modalDirty = Boolean(modal) && isCloudDraftDirty(draft, initialDraft)
-  const busy = editor.busy || rollbackBusy || poolBusy || slotBindBusy
+  const busy = editor.busy || localBusy || poolBusy || slotBindBusy
   const dirty = modalDirty || poolDirty
 
   useEffect(() => { onDirtyChange(dirty || busy) }, [dirty, busy, onDirtyChange])
@@ -680,10 +684,30 @@ function SubscriptionAccountsContent({
     () => new Map(slots.map(slot => [slot.key, slot])),
     [slots],
   )
+  // A reinstalled plugin can keep the same Harness ID while changing its credential store.
+  const currentBindings = useMemo(() => bindings.filter(item => {
+    const vendor = slotByKey.get(bindingKey(item.machineId, item.harnessId))?.vendor
+    return item.vendor === vendor || (!isPluginAccountProvider(vendor) && !isPluginAccountProvider(item.vendor))
+  }), [bindings, slotByKey])
   const bindingByKey = useMemo(
-    () => new Map(bindings.map(item => [bindingKey(item.machineId, item.harnessId), item])),
-    [bindings],
+    () => new Map(currentBindings.map(item => [bindingKey(item.machineId, item.harnessId), item])),
+    [currentBindings],
   )
+  const observedByKey = useMemo(() => {
+    const map = new Map<string, MachineAccountState>()
+    for (const slot of slots) {
+      const local = localStates[slot.key]
+      const bound = bindingByKey.get(slot.key)?.lastObserved
+      if (slot.harness.pluginVersion) {
+        if (bound?.vendor === slot.vendor) map.set(slot.key, bound)
+        if (local?.vendor === slot.vendor && (!bound || Date.parse(local.checkedAt) > Date.parse(bound.checkedAt))) map.set(slot.key, local)
+      } else {
+        const state = local && !isPluginAccountProvider(local.vendor) ? local : bound
+        if (state && !isPluginAccountProvider(state.vendor)) map.set(slot.key, state)
+      }
+    }
+    return map
+  }, [slots, localStates, bindingByKey])
   const accountById = useMemo(
     () => new Map(editor.entries.map(item => [item.id, item])),
     [editor.entries],
@@ -698,14 +722,28 @@ function SubscriptionAccountsContent({
   )
   const bindingsByAccount = useMemo(() => {
     const map = new Map<string, MachineAccountBinding[]>()
-    for (const binding of bindings) {
+    for (const binding of currentBindings) {
       if (!binding.cloudAccountId) continue
       const list = map.get(binding.cloudAccountId) ?? []
       list.push(binding)
       map.set(binding.cloudAccountId, list)
     }
     return map
-  }, [bindings])
+  }, [currentBindings])
+
+  const providerOptions = useMemo(() => {
+    const providers = new Set<SubscriptionProvider>(subscriptionProviders)
+    for (const entry of editor.entries) providers.add(entry.provider)
+    for (const slot of slots) if (slot.vendor) providers.add(slot.vendor)
+    return [
+      { value: '', label: '全部 Agent' },
+      ...[...providers].map(value => ({
+        value,
+        label: subscriptionProviderLabel(value),
+        icon: <HarnessIcon harness={{ id: value }} size={15} />,
+      })),
+    ]
+  }, [editor.entries, slots])
 
   const query = filter.trim().toLowerCase()
   const hasCloudFilter = Boolean(query || providerFilter || credentialFilter)
@@ -721,7 +759,7 @@ function SubscriptionAccountsContent({
       entry.pool ?? '',
       ...(entry.tags ?? []),
       ...(entry.subProviders ?? []),
-      subscriptionProviderLabels[entry.provider],
+      subscriptionProviderLabel(entry.provider),
     ].join(' ').toLowerCase()
     return haystack.includes(query)
   }), [credentialFilter, editor.entries, providerFilter, query])
@@ -731,18 +769,18 @@ function SubscriptionAccountsContent({
     if (providerFilter && slot.vendor !== providerFilter) return false
     if (!query) return true
     const binding = bindingByKey.get(slot.key)
-    const state = localStates[slot.key] ?? binding?.lastObserved
+    const state = observedByKey.get(slot.key)
     const linked = binding?.cloudAccountId ? accountById.get(binding.cloudAccountId) : undefined
     const haystack = [
       slot.machine.name,
       harnessLabel(slot.harness, slot.machine.harnesses),
-      slot.vendor ? subscriptionProviderLabels[slot.vendor] : '',
+      slot.vendor ? subscriptionProviderLabel(slot.vendor) : '',
       state?.email ?? '',
       state?.plan ?? '',
       linked?.name ?? '',
     ].join(' ').toLowerCase()
     return haystack.includes(query)
-  }), [accountById, bindingByKey, localStates, machineFilter, providerFilter, query, slots])
+  }), [accountById, bindingByKey, observedByKey, machineFilter, providerFilter, query, slots])
 
   const groupedByMachine = useMemo(() => {
     const groups = new Map<string, { machine: Machine; slots: MachineSlot[] }>()
@@ -758,7 +796,7 @@ function SubscriptionAccountsContent({
     const groups = new Map<string, { vendor: SubscriptionProvider | ''; title: string; slots: MachineSlot[] }>()
     for (const slot of visibleSlots) {
       const key = slot.vendor || slot.harness.id
-      const title = slot.vendor ? subscriptionProviderLabels[slot.vendor] : harnessLabel(slot.harness, slot.machine.harnesses)
+      const title = slot.vendor ? subscriptionProviderLabel(slot.vendor) : harnessLabel(slot.harness, slot.machine.harnesses)
       const existing = groups.get(key)
       if (existing) existing.slots.push(slot)
       else groups.set(key, { vendor: slot.vendor, title, slots: [slot] })
@@ -778,7 +816,7 @@ function SubscriptionAccountsContent({
   }
 
   function openEdit(account: SubscriptionAccount) {
-    if (busy) return
+    if (busy || isPluginAccountProvider(account.provider)) return
     const preview = cloudDraftFromAccount({ ...account, notes: '' })
     setDraft(preview)
     setInitialDraft(preview)
@@ -894,11 +932,11 @@ function SubscriptionAccountsContent({
     })
     try {
       if (slot.machine.accountSync) {
-        const op = await api.accountSyncInspect({ machineId: slot.machine.id, harnessId: slot.harness.id }, controller.signal)
+        const op = await api.accountSyncInspect(accountSyncTarget(slot.machine.id, slot.harness), controller.signal)
         const finished = await api.waitAccountSyncOperation(op, { signal: controller.signal })
         if (controller.signal.aborted || !mounted.current || api.identityKey !== identityRef.current) return
         if (finished.status !== 'succeeded') {
-          throw new Error(finished.error || '探测设备账号失败。')
+          throw new Error(accountSyncFailure(finished, '探测设备账号失败。'))
         }
         const observed = finished.result?.state
         if (observed) {
@@ -1027,30 +1065,34 @@ function SubscriptionAccountsContent({
     }
   }
 
-  async function confirmRollback() {
-    if (!rollbackTarget || rollbackBusy) return
-    setRollbackBusy(true)
-    setRollbackError(null)
+  async function confirmLocalAction() {
+    if (!localAction || localBusy) return
+    setLocalBusy(true)
+    setLocalError(null)
     try {
-      const op = await api.accountSyncRollback({
-        machineId: rollbackTarget.slot.machine.id,
-        harnessId: rollbackTarget.slot.harness.id,
-        backupId: rollbackTarget.backupId,
-      })
+      const { slot } = localAction
+      const target = accountSyncTarget(slot.machine.id, slot.harness)
+      const op = localAction.type === 'clear'
+        ? (await api.accountSyncClear(target)).operation
+        : await api.accountSyncRollback({ ...target, backupId: localAction.backupId })
+      if (!op) throw new Error('未收到设备清理任务，请刷新账号状态。')
       const finished = await api.waitAccountSyncOperation(op)
       if (finished.status !== 'succeeded') {
-        throw new Error(finished.error || '回滚失败。')
+        throw new Error(accountSyncFailure(finished, localAction.type === 'clear' ? '清理失败。' : '回滚失败。'))
       }
-      if (finished.result?.state) {
-        setLocalStates(current => ({ ...current, [rollbackTarget.slot.key]: finished.result!.state! }))
-      }
-      setRollbackTarget(null)
-      toast.success('已恢复该设备上次下发前的本地账号凭据。')
+      setLocalStates(current => {
+        const next = { ...current }
+        if (finished.result?.state) next[slot.key] = finished.result.state
+        else delete next[slot.key]
+        return next
+      })
+      setLocalAction(null)
+      toast.success(localAction.type === 'clear' ? '已清理本地凭据并解除关联，云端账号已保留。' : '已恢复该设备上次下发前的本地账号凭据。')
       void loadBindings()
     } catch (caught) {
-      setRollbackError(errorMessage(caught))
+      setLocalError(errorMessage(caught))
     } finally {
-      setRollbackBusy(false)
+      setLocalBusy(false)
     }
   }
 
@@ -1062,7 +1104,7 @@ function SubscriptionAccountsContent({
 
   function renderMachineSlotRow(slot: MachineSlot, showMachineName: boolean) {
     const binding = bindingByKey.get(slot.key)
-    const state = localStates[slot.key] ?? binding?.lastObserved
+    const state = observedByKey.get(slot.key)
     const linkedCloud = binding?.cloudAccountId ? accountById.get(binding.cloudAccountId) : undefined
     const boundPool = binding?.poolId ? poolById.get(binding.poolId) : undefined
     const compatiblePools = slot.vendor ? pools.filter(pool => pool.provider === slot.vendor) : []
@@ -1146,6 +1188,7 @@ function SubscriptionAccountsContent({
 
               <MetaRow
                 items={[
+                  isPluginAccountProvider(slot.vendor) ? subscriptionProviderLabel(slot.vendor) : null,
                   syncStrategyLabels[strategy],
                   state?.authType ? `认证：${authTypeDisplay(state.authType)}` : null,
                   state?.email,
@@ -1221,11 +1264,25 @@ function SubscriptionAccountsContent({
                 disabled={busy}
                 title="恢复上次下发前自动备份的本机凭据"
                 onClick={() => {
-                  setRollbackError(null)
-                  setRollbackTarget({ slot, backupId: binding.lastBackupId! })
+                  setLocalError(null)
+                  setLocalAction({ type: 'rollback', slot, backupId: binding.lastBackupId! })
                 }}
               >
                 <RotateCcw size={14} />回滚
+              </Button>
+            ) : null}
+            {slot.harness.pluginVersion && slot.machine.online && slot.machine.accountSync && state?.status === 'authenticated' ? (
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={busy || isProbing}
+                title="清理这台设备上的插件凭据，保留云端账号"
+                onClick={() => {
+                  setLocalError(null)
+                  setLocalAction({ type: 'clear', slot })
+                }}
+              >
+                <Trash2 size={14} />清理本机
               </Button>
             ) : null}
             <Button
@@ -1415,14 +1472,7 @@ function SubscriptionAccountsContent({
                   label="筛选 Agent"
                   placeholder="全部 Agent"
                   value={providerFilter}
-                  options={[
-                    { value: '', label: '全部 Agent' },
-                    ...subscriptionProviders.map(value => ({
-                      value,
-                      label: subscriptionProviderLabels[value],
-                      icon: <HarnessIcon harness={{ id: value }} size={15} />,
-                    })),
-                  ]}
+                  options={providerOptions}
                   onChange={setProviderFilter}
                 />
                 <SelectControl
@@ -1479,7 +1529,7 @@ function SubscriptionAccountsContent({
                                 ) : null}
                                 <span className={`account-pill ${entry.hasPayload ? 'account-pill-success' : ''}`}>
                                   {entry.hasPayload
-                                    ? authKindLabels[entry.authKind ?? 'api_key']
+                                    ? accountAuthLabel(entry.provider, entry.authKind ?? 'api_key')
                                     : '仅记录 · 无凭据'}
                                 </span>
                                 {entry.pool ? <span className="account-pill account-pill-accent">分组：{entry.pool}</span> : null}
@@ -1493,7 +1543,7 @@ function SubscriptionAccountsContent({
                               </div>
                               <MetaRow
                                 items={[
-                                  subscriptionProviderLabels[entry.provider],
+                                  subscriptionProviderLabel(entry.provider),
                                   showEmailInMeta ? entry.email : null,
                                   entry.subProviders?.length ? `Provider：${entry.subProviders.join(', ')}` : null,
                                 ]}
@@ -1531,7 +1581,9 @@ function SubscriptionAccountsContent({
                                 <ArrowDownToLine size={14} />下发到机器
                               </Button>
                             ) : null}
-                            <Button variant="quiet" size="sm" onClick={() => openEdit(entry)} disabled={busy}>编辑</Button>
+                            {!isPluginAccountProvider(entry.provider) ? (
+                              <Button variant="quiet" size="sm" onClick={() => openEdit(entry)} disabled={busy}>编辑</Button>
+                            ) : null}
                             <Button
                               variant="quiet"
                               className="icon-button"
@@ -1632,14 +1684,7 @@ function SubscriptionAccountsContent({
                   label="筛选 Agent"
                   placeholder="全部 Agent"
                   value={providerFilter}
-                  options={[
-                    { value: '', label: '全部 Agent' },
-                    ...subscriptionProviders.map(value => ({
-                      value,
-                      label: subscriptionProviderLabels[value],
-                      icon: <HarnessIcon harness={{ id: value }} size={15} />,
-                    })),
-                  ]}
+                  options={providerOptions}
                   onChange={setProviderFilter}
                 />
                 <div className="account-view-toggle" role="group" aria-label="分组方式">
@@ -1760,7 +1805,7 @@ function SubscriptionAccountsContent({
           api={api}
           machine={pullTarget.machine}
           harness={pullTarget.harness}
-          observedState={localStates[pullTarget.key] ?? bindingByKey.get(pullTarget.key)?.lastObserved}
+          observedState={observedByKey.get(pullTarget.key)}
           binding={bindingByKey.get(pullTarget.key)}
           cloudAccounts={editor.entries}
           onCompleted={message => {
@@ -1778,7 +1823,7 @@ function SubscriptionAccountsContent({
           context={pushContext}
           cloudAccounts={editor.entries}
           machines={ownedMachines}
-          bindings={bindings}
+          bindings={currentBindings}
           onCompleted={message => {
             setPushContext(null)
             toast.success(message)
@@ -1830,17 +1875,19 @@ function SubscriptionAccountsContent({
         onConfirm={confirmDelete}
       />
       <ConfirmDialog
-        open={Boolean(rollbackTarget && active)}
-        title="回滚上次下发的本地凭据？"
-        description={rollbackTarget
-          ? `将把「${rollbackTarget.slot.machine.name} / ${harnessLabel(rollbackTarget.slot.harness, rollbackTarget.slot.machine.harnesses)}」恢复到上次下发前自动保存的本地备份。`
+        open={Boolean(localAction && active)}
+        title={localAction?.type === 'clear' ? '清理这台设备上的插件凭据？' : '回滚上次下发的本地凭据？'}
+        description={localAction
+          ? localAction.type === 'clear'
+            ? `将移除「${localAction.slot.machine.name} / ${localAction.slot.harness.id}」的本地登录凭据并解除关联。云端账号和其他设备不会受影响。`
+            : `将把「${localAction.slot.machine.name} / ${harnessLabel(localAction.slot.harness, localAction.slot.machine.harnesses)}」恢复到上次下发前自动保存的本地备份。`
           : undefined}
-        confirmLabel="确认回滚"
-        variant="primary"
-        busy={rollbackBusy}
-        error={rollbackError}
-        onCancel={() => { if (!rollbackBusy) { setRollbackTarget(null); setRollbackError(null) } }}
-        onConfirm={confirmRollback}
+        confirmLabel={localAction?.type === 'clear' ? '确认清理' : '确认回滚'}
+        variant={localAction?.type === 'clear' ? 'danger' : 'primary'}
+        busy={localBusy}
+        error={localError}
+        onCancel={() => { if (!localBusy) { setLocalAction(null); setLocalError(null) } }}
+        onConfirm={confirmLocalAction}
       />
     </>
   )

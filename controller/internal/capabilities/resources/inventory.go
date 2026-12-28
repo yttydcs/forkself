@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 // These are connection profiles, not Node registrations. They never advertise
@@ -108,9 +110,12 @@ func validSubscriptionAccount(value *SubscriptionAccount) bool {
 	case "codex", "antigravity", "gemini", "claude", "pi", "opencode", "copilot", "qwen", "other":
 
 	default:
-
-		return false
-
+		harness := contract.PluginAccountHarness(value.Provider)
+		if harness == "" || value.SourceHarnessID != harness || !contract.EntityID(value.SourceMachineID).Valid() ||
+			value.SourceKind != "pulled" || value.PulledAt == nil || !value.HasPayload || value.AuthKind != "service_credentials" ||
+			value.SyncStrategy != "file_replace" || len(value.SubProviders) != 0 || value.Pool != "" {
+			return false
+		}
 	}
 
 	if value.Email != "" {

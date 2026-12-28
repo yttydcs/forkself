@@ -1,0 +1,58 @@
+[
+  {
+    "id": "codex",
+    "name": "Codex",
+    "protocol": "codex-app-server",
+    "command": "codex",
+    "skillSync": true,
+    "mcpSync": true
+  },
+  {
+    "id": "antigravity",
+    "name": "Antigravity CLI",
+    "protocol": "acp",
+    "command": "agy",
+    "skillSync": true,
+    "mcpSync": true
+  },
+  {
+    "id": "claude",
+    "name": "Claude ACP",
+    "protocol": "acp",
+    "command": "claude-agent-acp",
+    "skillSync": true,
+    "mcpSync": false
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "protocol": "acp",
+    "command": "opencode",
+    "skillSync": true,
+    "mcpSync": false
+  },
+  {
+    "id": "copilot",
+    "name": "Copilot CLI",
+    "protocol": "acp",
+    "command": "copilot",
+    "skillSync": true,
+    "mcpSync": false
+  },
+  {
+    "id": "qwen",
+    "name": "Qwen Code",
+    "protocol": "acp",
+    "command": "qwen",
+    "skillSync": true,
+    "mcpSync": false
+  },
+  {
+    "id": "pi",
+    "name": "Pi",
+    "protocol": "pi-rpc",
+    "command": "pi",
+    "skillSync": true,
+    "mcpSync": true
+  }
+]

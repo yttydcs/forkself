@@ -127,7 +127,7 @@ func (c *Config) Validate() error {
 		if h.Name == "" || h.Command == "" || strings.ContainsAny(h.Command, "\x00\r\n") {
 			return fmt.Errorf("harness %q needs a name and executable", h.ID)
 		}
-		if h.Protocol != "acp" && h.Protocol != "codex-app-server" && h.Protocol != "pi-rpc" {
+		if _, ok := lookupHarnessProtocol(h.Protocol); !ok {
 			return fmt.Errorf("harness %q has unsupported protocol", h.ID)
 		}
 		if _, err := h.startupTimeout(); err != nil {
@@ -188,18 +188,6 @@ func AllowedDirectory(roots []string, p string) (string, error) {
 	return "", errors.New("cwd is outside locally configured roots after symlink resolution")
 }
 
-func Presets() []HarnessConfig {
-	return []HarnessConfig{
-		{ID: "codex", Name: "Codex", Protocol: "codex-app-server", Command: "codex", Args: []string{"app-server", "--listen", "stdio://"}},
-		{ID: "antigravity", Name: "Antigravity CLI", Protocol: "acp", Command: "agy", Args: []string{"acp"}},
-		{ID: "claude", Name: "Claude ACP", Protocol: "acp", Command: "claude-agent-acp", Args: []string{}},
-		{ID: "opencode", Name: "OpenCode", Protocol: "acp", Command: "opencode", Args: []string{"acp"}},
-		{ID: "copilot", Name: "Copilot CLI", Protocol: "acp", Command: "copilot", Args: []string{"--acp", "--stdio"}},
-		{ID: "qwen", Name: "Qwen Code", Protocol: "acp", Command: "qwen", Args: []string{"--acp"}},
-		{ID: "pi", Name: "Pi", Protocol: "pi-rpc", Command: "pi", Args: []string{"--mode", "rpc"}, StartupTimeoutSeconds: 120},
-	}
-}
-
 func (h HarnessConfig) startupTimeout() (time.Duration, error) {
 	seconds := h.StartupTimeoutSeconds
 	if seconds < 0 || seconds > 180 {
@@ -209,29 +197,4 @@ func (h HarnessConfig) startupTimeout() (time.Duration, error) {
 		seconds = 30
 	}
 	return time.Duration(seconds) * time.Second, nil
-}
-
-func Discover(configs []HarnessConfig) []Harness {
-	return discoverProfiles(configs, true)
-}
-
-func discoverProfiles(configs []HarnessConfig, automatic bool) []Harness {
-	result := make([]Harness, 0, len(configs))
-	for _, c := range configs {
-		h := Harness{ID: c.ID, Name: c.Name, Protocol: c.Protocol, Reason: "Executable found; login/provider readiness is unverified until session startup.", Capabilities: Capabilities{Prompt: true, Interrupt: true, Permissions: c.Protocol != "pi-rpc", Resume: c.Protocol == "codex-app-server" || c.Protocol == "pi-rpc"}}
-		_, err := resolveExecutable(c.Command, automatic)
-		h.Available = err == nil
-		h.Capabilities.Inspect = h.Available
-		if err != nil {
-			h.Reason = "Executable not found; install and sign in locally, then configure its executable path."
-			if c.ID == "claude" && c.Command == "claude-agent-acp" {
-				if _, nativeErr := resolveExecutable("claude", automatic); nativeErr == nil {
-					h.Reason = "Claude CLI was found, but its public ACP adapter is missing; install/configure claude-agent-acp locally."
-				}
-			}
-			h.Capabilities = Capabilities{}
-		}
-		result = append(result, h)
-	}
-	return result
 }

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { isDirectoryWithinRoots, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import { NewConversationPage } from './new-conversation'
 import type { InspectResult, Machine, Project, ProjectDetail } from './types'
@@ -55,6 +55,115 @@ const inspectCatalog: InspectResult = {
   models: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex', isDefault: true }, { id: 'o4-mini', name: 'o4-mini' }],
   tokens: [{ id: 's-1', kind: 'skill', prefix: '$', name: 'lint', insertText: '$lint' }],
 }
+
+describe('new session HTTP MCP settings', () => {
+  beforeAll(() => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+  })
+  const machine: Machine = {
+    ...ownedMachine,
+    sessionMcp: true,
+    harnesses: [
+      { id: 'opencode', name: 'OpenCode', protocol: 'acp', available: true, capabilities },
+      { id: 'qwen', name: 'Qwen Code', protocol: 'acp', available: true, capabilities },
+      ...ownedMachine.harnesses,
+    ],
+  }
+  const options = Array.from({ length: 9 }, (_, i) => ({ id: 'cfg-' + i, name: '服务 ' + i, filename: i + '.json', category: 'mcp', kind: 'json' }))
+  const response = { configurations: [...options,
+    { id: 'other', name: '普通配置', category: 'general', kind: 'json' },
+    { id: 'text', name: '文本配置', category: 'mcp', kind: 'text' },
+  ] }
+  function props() {
+    return {
+      machines: [machine, { ...machine, id: 'm-2', name: '备用设备' }],
+      sessions: [], projects: [project], projectDetails: details, currentUserId: machine.ownerId,
+      initialMachineId: machine.id, draft: '查看状态', onDraftChange: vi.fn(), inspectCache: {},
+      onLoadProject: vi.fn(), onEnsureCatalog: vi.fn(), onStart: vi.fn().mockResolvedValue(false),
+      onCreateProject: vi.fn(), onOpenProject: vi.fn(), onOpenMachines: vi.fn(), onOpenHarnesses: vi.fn(),
+      mcpApi: { configurations: vi.fn().mockResolvedValue(response), configuration: vi.fn(), configurationVariables: vi.fn() },
+    }
+  }
+  function openPicker() {
+    fireEvent.click(screen.getByRole('button', { name: /^(运行设置|模型 GPT-5 Codex)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^HTTP MCP/ }))
+  }
+
+  it('uses the model settings menu and submits at most eight personal MCP JSON IDs with no credential reads', async () => {
+    const input = props()
+    const cache = { 'm-1::opencode::C:\\Projects\\repo-a::p-1': { result: inspectCatalog, loading: false } }
+    render(<NewConversationPage {...input} initialProjectId="p-1" inspectCache={cache} />)
+    fireEvent.click(screen.getByRole('button', { name: /模型 GPT-5 Codex/ }))
+    expect(input.mcpApi.configurations).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /^HTTP MCP/ }))
+    const checks = await screen.findAllByRole<HTMLInputElement>('checkbox')
+    expect(checks).toHaveLength(9)
+    expect(checks.every(item => !item.checked)).toBe(true)
+    checks.slice(0, 8).forEach(item => fireEvent.click(item))
+    expect(checks[8].disabled).toBe(true)
+    fireEvent.click(checks[0])
+    expect(checks[8].disabled).toBe(false)
+    fireEvent.click(checks[8])
+    fireEvent.click(screen.getByRole('button', { name: '确认' }))
+    fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
+    await waitFor(() => expect(input.onStart).toHaveBeenCalledOnce())
+    const [request, message] = input.onStart.mock.calls[0]
+    expect(request).toMatchObject({ projectId: project.id, harnessId: 'opencode', autoApprove: false, mcpResourceIds: options.slice(1).map(item => item.id) })
+    expect(message).not.toHaveProperty('mcpResourceIds')
+    expect(input.mcpApi.configuration).not.toHaveBeenCalled()
+    expect(input.mcpApi.configurationVariables).not.toHaveBeenCalled()
+  })
+
+  it('does not offer MCP on unadvertised, shared, cluster, non-ACP, or resume targets', () => {
+    const input = props()
+    const view = render(<NewConversationPage {...input} />)
+    expect(screen.getByRole('button', { name: '运行设置' })).toBeTruthy()
+    for (const target of [
+      { ...machine, sessionMcp: undefined }, { ...machine, sessionMcp: false },
+      { ...machine, ownerId: 'other' }, { ...machine, ownerId: undefined },
+      { ...machine, kind: 'kubernetes_cluster' as const }, { ...ownedMachine, sessionMcp: true },
+    ]) {
+      view.rerender(<NewConversationPage key={JSON.stringify(target)} {...input} machines={[target]} initialProjectId="p-1" />)
+      expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull()
+    }
+    view.rerender(<NewConversationPage {...input} resumeSessionId="native" />)
+    expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull()
+    expect(input.mcpApi.configurations).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['对话范围', '共享项目', '个人对话'],
+    ['执行机器', '备用设备', '开发电脑'],
+    ['Harness', 'Qwen Code CLI', 'OpenCode CLI'],
+  ])('discards the selection even after returning to the same %s', async (label, target, original) => {
+    const input = props()
+    render(<NewConversationPage {...input} />)
+    openPicker()
+    fireEvent.click((await screen.findAllByRole('checkbox'))[0])
+    fireEvent.click(screen.getByRole('button', { name: '确认' }))
+    for (const name of [target, original]) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp('^' + label + ' ') }))
+      fireEvent.click(screen.getByRole('option', { name }))
+    }
+    fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
+    await waitFor(() => expect(input.onStart).toHaveBeenCalledOnce())
+    expect(input.onStart.mock.calls[0][0]).not.toHaveProperty('mcpResourceIds')
+  })
+
+  it('supports retry and cancellation without adding MCP to the conversation', async () => {
+    const input = props()
+    input.mcpApi.configurations.mockRejectedValueOnce(new Error('unavailable'))
+    render(<NewConversationPage {...input} />)
+    openPicker()
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }))
+    fireEvent.click((await screen.findAllByRole('checkbox'))[0])
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
+    await waitFor(() => expect(input.onStart).toHaveBeenCalledOnce())
+    expect(input.onStart.mock.calls[0][0]).not.toHaveProperty('mcpResourceIds')
+  })
+})
 
 describe('NewConversationPage', () => {
   it('submits the ready local preview separately even while the parent snapshot still says uploading', async () => {

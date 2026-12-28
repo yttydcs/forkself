@@ -22,6 +22,7 @@ import {
   accountPoolProviders,
   accountPoolStrategyLabels,
   accountPoolStrategyOptionLabels,
+  accountSyncFailure,
   bindingKey,
 } from './account-sync-contract'
 import type {
@@ -755,7 +756,7 @@ export function BindSlotPoolModal({
         const finished = await api.waitAccountSyncOperation(response.operation, { signal: controller.signal })
         if (isStale()) return
         if (finished.status !== 'succeeded') {
-          throw new Error(finished.error || '账号池已绑定，但立即下发最优账号失败。')
+          throw new Error(accountSyncFailure(finished, '账号池已绑定，但立即下发最优账号失败。'))
         }
       }
       if (isStale()) return

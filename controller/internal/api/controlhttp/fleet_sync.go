@@ -1,6 +1,7 @@
 package controlhttp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,6 +99,7 @@ func (h *Handler) registerFleetSync(r api.Registrar) {
 			return 0, nil, missing()
 		}
 		var desired struct {
+			Vendor         string `json:"vendor"`
 			AccountID      string `json:"accountId"`
 			AccountVersion int64  `json:"accountVersion"`
 			PayloadHash    string `json:"payloadHash"`
@@ -113,28 +115,50 @@ func (h *Handler) registerFleetSync(r api.Registrar) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if current.PayloadHash != desired.PayloadHash {
+		if current.PayloadHash != desired.PayloadHash || current.Vendor != desired.Vendor ||
+			contract.PluginAccountHarness(desired.Vendor) != "" && (fleet.AccountSyncProvider(machine, value.Intent.HarnessID) != desired.Vendor || !bytes.Equal(current.Secret, value.Secret)) {
 			return 0, nil, problem(409, "RESOURCE_CHANGED", "The account changed. Request a new push.")
 		}
 		return 200, map[string]any{"accountId": current.AccountID, "accountVersion": current.AccountVersion, "payload": json.RawMessage(value.Secret)}, nil
 	})
 	h.node(r, "POST /api/v1/machines/{id}/account-sync/{opId}/payload", api.BodyPolicy{Limit: 256 << 10}, func(req *http.Request, node fleet.Node, raw []byte) (int, any, error) {
 		var input struct {
-			Payload *resources.AccountPayloadEnvelope `json:"payload"`
-			State   *resources.CapturedAccountState   `json:"state"`
+			Payload json.RawMessage                 `json:"payload"`
+			State   *resources.CapturedAccountState `json:"state"`
 		}
 		if err := decode(raw, &input); err != nil {
 			return 0, nil, err
 		}
-		result, err := h.CaptureAccount(req.Context(), node, req.PathValue("opId"), input.Payload, input.State)
+		payload, err := decodeAccountSnapshot(input.Payload)
+		if err != nil {
+			return 0, nil, err
+		}
+		result, err := h.CaptureAccount(req.Context(), node, req.PathValue("opId"), payload, input.State)
 		return 200, map[string]any{"ok": true, "accountId": result.AccountID, "accountVersion": result.AccountVersion, "payloadHash": result.PayloadHash}, err
 	})
+}
+
+func decodeAccountSnapshot(raw json.RawMessage) (*resources.AccountPayloadEnvelope, error) {
+	var p resources.AccountPayloadEnvelope
+	if err := decode(raw, &p); err != nil {
+		return nil, err
+	}
+	if p.Format == "plugin_account_json_v1" {
+		// Even an empty token or null configFields is outside this wire format.
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || len(fields) != 5 || fields["version"] == nil || fields["vendor"] == nil ||
+			fields["format"] == nil || fields["authKind"] == nil || fields["rawJson"] == nil {
+			return nil, invalid("Plugin account payloads accept only version, vendor, format, authKind and rawJson.")
+		}
+	}
+	return &p, nil
 }
 
 func (h *Handler) accountSync(action string) Endpoint {
 	type target struct {
 		MachineID         string   `json:"machineId"`
 		HarnessID         string   `json:"harnessId"`
+		AccountProvider   string   `json:"accountProvider,omitempty"`
 		SelectedProviders []string `json:"selectedProviders,omitempty"`
 	}
 	return func(r *http.Request, a Actor, raw []byte) (int, any, error) {
@@ -177,9 +201,22 @@ func (h *Handler) accountSync(action string) Endpoint {
 			if err != nil {
 				return 0, nil, err
 			}
-			vendor := fleet.AccountVendor(machine, t.HarnessID)
+			if machine.OwnerID != user {
+				return 0, nil, missing()
+			}
+			vendor := fleet.AccountSyncProvider(machine, t.HarnessID)
 			if vendor == "" {
 				return 0, nil, problem(422, "HARNESS_UNAVAILABLE", "The harness does not support account synchronization.")
+			}
+			expectedProvider := ""
+			if contract.PluginAccountHarness(vendor) != "" {
+				expectedProvider = vendor
+				if in.SelectedProviders != nil {
+					return 0, nil, invalid("Plugin accounts cannot select sub-providers.")
+				}
+			}
+			if t.AccountProvider != expectedProvider {
+				return 0, nil, problem(409, "HARNESS_UNAVAILABLE", "The account provider changed. Refresh the device before synchronizing.")
 			}
 			binding, err := repo.Binding(ctx, user, machine.ID, t.HarnessID, "default")
 			if err != nil {

@@ -340,11 +340,14 @@ type commandBatch struct {
 	Commands        []json.RawMessage `json:"commands"`
 	TokenUsage      bool              `json:"tokenUsage"`
 	NativeQuestions bool              `json:"nativeQuestions"`
+	SessionMCP      bool              `json:"sessionMcp"`
+	HarnessPlugins  bool              `json:"harnessPlugins"`
+	PluginAccounts  bool              `json:"pluginAccounts"`
 	size            int
 }
 
 func newCommandBatch() commandBatch {
-	return commandBatch{Commands: []json.RawMessage{}, TokenUsage: true, NativeQuestions: true, size: len(`{"commands":[],"tokenUsage":true,"nativeQuestions":true}`)}
+	return commandBatch{Commands: []json.RawMessage{}, TokenUsage: true, NativeQuestions: true, SessionMCP: true, HarnessPlugins: true, PluginAccounts: true, size: len(`{"commands":[],"tokenUsage":true,"nativeQuestions":true,"sessionMcp":true,"harnessPlugins":true,"pluginAccounts":true}`)}
 }
 
 func (b *commandBatch) add(c sessions.Command) (bool, error) {

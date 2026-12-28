@@ -29,6 +29,9 @@
 .model-picker-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); color: var(--destructive) }
 .model-picker-reasoning { flex-shrink: 0; padding: 10px 12px 11px; background: var(--surface-subtle); display: grid; gap: 10px }
 .model-picker-reasoning.has-divider { border-top: 1px solid var(--border) }
+.model-picker-reasoning:has(.model-picker-settings-action) { flex-shrink: 1; overflow: auto; overscroll-behavior: contain }
+.model-picker-reasoning .model-picker-settings-action { justify-content: space-between }
+.model-picker-settings-action > span { color: var(--muted-foreground); font-weight: 400 }
 .model-picker-option-group { display: grid; gap: 6px; min-width: 0 }
 .model-picker-option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; font-size: 11px; font-weight: 500; color: var(--muted-foreground) }
 .model-picker-option-title { display: inline-flex; align-items: center; gap: 5px; min-width: 0 }

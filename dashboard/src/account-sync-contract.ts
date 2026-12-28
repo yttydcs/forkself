@@ -2,12 +2,14 @@ import { isPlainObject } from './shared/contract-validators'
 import {
   accountAuthKinds,
   accountSyncStrategies,
+  isPluginAccountProvider,
   subscriptionProviders,
 } from './device-resource-contract'
 import type {
   AccountAuthKind,
   AccountQuotaSummary,
   AccountSyncStrategy,
+  PluginAccountProvider,
   SubscriptionProvider,
 } from './device-resource-contract'
 export type { AccountQuotaSummary } from './device-resource-contract'
@@ -21,7 +23,8 @@ export type AccountStorageMode = 'file' | 'keyring' | 'env' | 'managed_env' | 'n
 export type AccountLoginStatus = 'authenticated' | 'signed_out' | 'not_required' | 'unavailable'
 export type AccountBindingSyncState = 'unlinked' | 'synced' | 'local_drifted' | 'cloud_outdated' | 'env_overridden'
 export type AccountSyncAction = 'inspect' | 'pull' | 'push' | 'rollback' | 'clear'
-export type AccountSyncOperationStatus = 'pending' | 'succeeded' | 'failed' | 'expired'
+const accountSyncStatuses = ['pending', 'succeeded', 'failed', 'expired', 'superseded', 'interrupted'] as const
+export type AccountSyncOperationStatus = typeof accountSyncStatuses[number]
 
 export type AccountDriverCapabilities = {
   vendor: SubscriptionProvider | ''
@@ -196,9 +199,13 @@ export type AccountSyncOperation = {
   error?: string
 }
 
-export type AccountSyncPullInput = {
+export type AccountSyncTarget = {
   machineId: string
   harnessId: string
+  accountProvider?: PluginAccountProvider
+}
+
+export type AccountSyncPullInput = AccountSyncTarget & {
   targetAccountId?: string
   expectedAccountVersion?: number
   name?: string
@@ -209,9 +216,7 @@ export type AccountSyncPullInput = {
   selectedProviders?: string[]
 }
 
-export type AccountSyncPushTarget = {
-  machineId: string
-  harnessId: string
+export type AccountSyncPushTarget = AccountSyncTarget & {
   selectedProviders?: string[]
 }
 
@@ -247,6 +252,10 @@ export const authKindLabels: Record<AccountAuthKind, string> = {
   service_credentials: '服务凭证 (ADC)',
 }
 
+export function accountAuthLabel(provider: SubscriptionProvider, kind: AccountAuthKind): string {
+  return isPluginAccountProvider(provider) ? '插件凭据' : authKindLabels[kind]
+}
+
 export const syncStrategyLabels: Record<AccountSyncStrategy, string> = {
   file_replace: '原生凭据文件同步',
   json_provider_merge: '按 Provider 精准合并',
@@ -263,6 +272,25 @@ export const storageModeLabels: Record<AccountStorageMode, string> = {
   managed_env: '平台托管环境变量',
   none: '未检测到本地凭据',
   unknown: '存储方式未知',
+}
+
+export const accountSyncStatusLabels: Record<AccountSyncOperationStatus, string> = {
+  pending: '执行中',
+  succeeded: '成功',
+  failed: '失败',
+  expired: '已过期',
+  superseded: '已失效',
+  interrupted: '已中断',
+}
+
+export function accountSyncFailure(operation: AccountSyncOperation, fallback: string): string {
+  if (operation.error) return operation.error
+  switch (operation.status) {
+    case 'expired': return '账号同步请求已过期，请刷新设备账号状态后重试。'
+    case 'superseded': return '账号同步请求已失效，请刷新并确认最新的设备配置。'
+    case 'interrupted': return '设备实例已切换，账号同步已中断，请重新探测账号状态。'
+    default: return fallback
+  }
 }
 
 export const syncStateLabels: Record<AccountBindingSyncState, string> = {
@@ -298,7 +326,12 @@ export const accountHealthStatusLabels: Record<AccountHealthStatus, string> = {
   auth_invalid: '凭据异常',
 }
 
-export function harnessVendor(harness: Pick<Harness, 'id' | 'name' | 'protocol'>): SubscriptionProvider | '' {
+export function harnessVendor(harness: Pick<Harness, 'id' | 'name' | 'protocol' | 'pluginVersion' | 'accountProvider'>): SubscriptionProvider | '' {
+  // A plugin's display name never grants access to a built-in's credentials.
+  if (harness.pluginVersion || harness.accountProvider !== undefined) {
+    return harness.pluginVersion && harness.protocol === 'acp' && isPluginAccountProvider(harness.accountProvider, harness.id)
+      ? harness.accountProvider : ''
+  }
   if (harness.protocol === 'codex-app-server') return 'codex'
   if (harness.protocol === 'pi-rpc') return 'pi'
   const brand = harnessBrand(harness)
@@ -310,7 +343,16 @@ export function harnessVendor(harness: Pick<Harness, 'id' | 'name' | 'protocol'>
   return ''
 }
 
+export function accountSyncTarget(machineId: string, harness: Harness): AccountSyncTarget {
+  const target = { machineId, harnessId: harness.id }
+  if (!harness.pluginVersion && harness.accountProvider === undefined) return target
+  const vendor = harnessVendor(harness)
+  if (!isPluginAccountProvider(vendor)) throw new AccountSyncContractError('此插件未授权账号同步。')
+  return { ...target, accountProvider: vendor }
+}
+
 export function defaultStrategyForVendor(vendor: SubscriptionProvider | ''): AccountSyncStrategy {
+  if (isPluginAccountProvider(vendor)) return 'file_replace'
   switch (vendor) {
     case 'codex': return 'file_replace'
     case 'pi':
@@ -358,7 +400,7 @@ function asStringList(value: unknown): string[] | undefined {
 function asVendor(value: unknown): SubscriptionProvider | '' {
   if (value === undefined || value === '') return ''
   const v = asString(value)
-  if (!(subscriptionProviders as readonly string[]).includes(v)) throw new AccountSyncContractError()
+  if (!isPluginAccountProvider(v) && !(subscriptionProviders as readonly string[]).includes(v)) throw new AccountSyncContractError()
   return v as SubscriptionProvider
 }
 function asChoice<T extends string>(value: unknown, allowed: readonly T[]): T {
@@ -481,7 +523,7 @@ export function parseAccountSyncOperation(value: unknown): AccountSyncOperation 
   return {
     id: asString(data.id),
     action: asChoice(data.action, ['inspect', 'pull', 'push', 'rollback', 'clear'] as const),
-    status: asChoice(data.status, ['pending', 'succeeded', 'failed', 'expired'] as const),
+    status: asChoice(data.status, accountSyncStatuses),
     machineId: asString(data.machineId),
     harnessId: asString(data.harnessId),
     accountId: asOptString(data.accountId),

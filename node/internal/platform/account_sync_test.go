@@ -254,6 +254,12 @@ func TestAccountSyncPiModelsNativeHash(t *testing.T) {
 	if err != nil || state.LocalPayloadHash == hash {
 		t.Fatal("Pi model configuration drift was hidden", err)
 	}
+	if _, err := f.engine.Rollback(t.Context(), profile, result.BackupID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if string(readAccountFixture(t, paths.Config)) != models {
+		t.Fatal("rollback did not restore the original Pi models file")
+	}
 }
 
 func TestAccountSyncProviderPartialPullMergeClearAndDrift(t *testing.T) {

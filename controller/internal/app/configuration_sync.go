@@ -67,7 +67,7 @@ func (a *App) reconcileConfigurations(ctx context.Context, c Config, load contro
 				if limit == 0 {
 					break
 				}
-				if !h.Available || !t.policy.Matches(m.ID, h.ID) {
+				if !h.Available || !t.policy.Matches(m.ID, h) {
 					continue
 				}
 				limit--

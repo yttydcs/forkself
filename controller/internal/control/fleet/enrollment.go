@@ -67,8 +67,10 @@ func (r *Repository) Register(ctx context.Context, enrollment, name string, repo
 		}
 		// Managed provisioning and registration take the parent machine row
 		// before consuming its enrollment, including concurrent revocation.
+		var current Machine
 		if managed != "" {
-			if _, err := readOwner(ctx, tx, owner, managed, now, true); err != nil {
+			current, err = readOwner(ctx, tx, owner, managed, now, true)
+			if err != nil {
 				return err
 			}
 		}
@@ -87,6 +89,10 @@ func (r *Repository) Register(ctx context.Context, enrollment, name string, repo
 				return err
 			}
 			out.Retired = previous
+			out.Changes, err = current.invalidateChangedPlugins(ctx, tx, report.Harnesses, now)
+			if err != nil {
+				return err
+			}
 		} else {
 			if cluster != "" && (report.Capacity != 1 || !report.AccountSync || !report.AIBRuntime) {
 				return invalid("Cluster workers require capacity one, accountSync and aibRuntime.")
