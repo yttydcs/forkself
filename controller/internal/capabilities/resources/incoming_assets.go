@@ -3,6 +3,7 @@ package resources
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"maps"
 	"time"
 
@@ -21,7 +22,7 @@ func (s *Store) DecodeAsset(name, encoded string) ([]byte, error) {
 	}
 	limit := s.Limits().MaxAssetBytes
 	tooLarge := func() error {
-		return problem(413, "RESOURCE_TOO_LARGE", "Asset content exceeds the configured byte limit.")
+		return problem(413, "RESOURCE_TOO_LARGE", fmt.Sprintf("单个附件大小不能超过 %s，可由管理员在「配置 → 系统设置」调高上限。", FormatQuotaBytes(limit)))
 	}
 	if int64(len(encoded)) > (limit+2)/3*4 {
 		return nil, tooLarge()

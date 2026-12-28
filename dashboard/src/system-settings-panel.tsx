@@ -19,6 +19,7 @@ import { SectionRail } from './section-rail'
 import { formatBytes } from './storage-helpers'
 import { EnsureToastProvider, useToast } from './toast'
 import type {
+  AttachmentQuotaSettings,
   NodeReleaseSummary,
   NodeUpdateChannel,
   NodeUpdateRolloutMode,
@@ -56,6 +57,55 @@ type Props = {
   onSettingsChanged?: (settings: SystemSettings) => void
   onDirtyChange: (dirty: boolean) => void
   onBusyChange?: (busy: boolean) => void
+}
+
+const MIB = 1024 * 1024
+const MAX_SINGLE_ASSET_MIB = 64
+const MAX_ACCOUNT_QUOTA_MIB = 1048576
+const MAX_ACCOUNT_ASSETS_LIMIT = 500000
+
+type QuotaDraftInputs = {
+  maxAssetMiB: string
+  maxAccountMiB: string
+  maxAssets: string
+}
+
+const DEFAULT_QUOTA_INPUTS: QuotaDraftInputs = {
+  maxAssetMiB: '16',
+  maxAccountMiB: '10240',
+  maxAssets: '50000',
+}
+
+function toQuotaInputs(quota?: AttachmentQuotaSettings): QuotaDraftInputs {
+  if (!quota) return DEFAULT_QUOTA_INPUTS
+  return {
+    maxAssetMiB: String(Math.max(1, Math.round(quota.maxAssetBytes / MIB))),
+    maxAccountMiB: quota.maxAccountBytes === 0 ? '0' : String(Math.max(1, Math.round(quota.maxAccountBytes / MIB))),
+    maxAssets: String(quota.maxAssets),
+  }
+}
+
+function sameQuotaInputs(left: QuotaDraftInputs, right: QuotaDraftInputs): boolean {
+  return (
+    left.maxAssetMiB.trim() === right.maxAssetMiB.trim() &&
+    left.maxAccountMiB.trim() === right.maxAccountMiB.trim() &&
+    left.maxAssets.trim() === right.maxAssets.trim()
+  )
+}
+
+function formatQuotaSummary(inputs: QuotaDraftInputs): string {
+  const single = /^\d+$/.test(inputs.maxAssetMiB.trim()) ? `${Number(inputs.maxAssetMiB.trim())} MiB` : '—'
+  const capNum = /^\d+$/.test(inputs.maxAccountMiB.trim()) ? Number(inputs.maxAccountMiB.trim()) : -1
+  const capText = capNum === 0
+    ? '不限容量'
+    : capNum >= 1024 && capNum % 1024 === 0
+      ? `${capNum / 1024} GiB`
+      : capNum > 0
+        ? `${capNum.toLocaleString()} MiB`
+        : '—'
+  const countNum = /^\d+$/.test(inputs.maxAssets.trim()) ? Number(inputs.maxAssets.trim()) : -1
+  const countText = countNum === 0 ? '不限数量' : countNum > 0 ? `${countNum.toLocaleString()} 个` : '—'
+  return `单文件 ${single} · 每账号 ${capText} · ${countText}`
 }
 
 const DEFAULT_NODE_UPDATE: NodeUpdateSettingsInput = {
@@ -159,6 +209,7 @@ function SystemSettingsContent({
 
   const [settings, setSettings] = useState<SystemSettings | null>(null)
   const [draft, setDraft] = useState<NodeUpdateSettingsInput>(DEFAULT_NODE_UPDATE)
+  const [quotaInputs, setQuotaInputs] = useState<QuotaDraftInputs>(DEFAULT_QUOTA_INPUTS)
   const [intervalInput, setIntervalInput] = useState('30')
   const [releases, setReleases] = useState<NodeReleaseSummary[]>([])
   const [releasesTargetVersion, setReleasesTargetVersion] = useState('')
@@ -200,6 +251,7 @@ function SystemSettingsContent({
   useEffect(() => {
     setSettings(null)
     setDraft(DEFAULT_NODE_UPDATE)
+    setQuotaInputs(DEFAULT_QUOTA_INPUTS)
     setIntervalInput('30')
     setReleases([])
     setReleasesTargetVersion('')
@@ -211,12 +263,14 @@ function SystemSettingsContent({
     setDrawer(false)
   }, [identity])
 
+  const baselineQuotaInputs = toQuotaInputs(settings?.attachmentQuota)
+  const quotaDirty = Boolean(settings && !sameQuotaInputs(quotaInputs, baselineQuotaInputs))
   const intervalDirty = Boolean(
     settings &&
     draft.autoCheck &&
     intervalInput.trim() !== String(settings.nodeUpdate.checkIntervalMinutes),
   )
-  const isDirty = Boolean(settings && (!sameNodeUpdate(draft, settings.nodeUpdate) || intervalDirty))
+  const isDirty = Boolean(settings && (!sameNodeUpdate(draft, settings.nodeUpdate) || intervalDirty || quotaDirty))
   const busy = saving || syncBusy || uploadBusy || deleteBusy
 
   useEffect(() => { onDirtyChange(isDirty || busy); return () => onDirtyChange(false) }, [isDirty, busy, onDirtyChange])
@@ -234,6 +288,7 @@ function SystemSettingsContent({
       setSettings(settingsRes.settings)
       const editable = toEditableNodeUpdate(settingsRes.settings.nodeUpdate)
       setDraft(editable)
+      setQuotaInputs(toQuotaInputs(settingsRes.settings.attachmentQuota))
       setIntervalInput(String(editable.checkIntervalMinutes))
       setReleases(releasesRes.releases)
       setReleasesTargetVersion(releasesRes.targetVersion)
@@ -263,6 +318,7 @@ function SystemSettingsContent({
     nextNodeUpdate: NodeUpdateSettingsInput,
     successText: string,
     preserveOtherDraftFields = false,
+    nextAttachmentQuota?: AttachmentQuotaSettings,
   ) {
     if (!settings || busy) return false
     const trimmedTarget = nextNodeUpdate.targetVersion.trim()
@@ -290,6 +346,7 @@ function SystemSettingsContent({
       const res = await api.saveSystemSettings({
         expectedVersion: settings.version,
         nodeUpdate: payload,
+        ...(nextAttachmentQuota ? { attachmentQuota: nextAttachmentQuota } : {}),
       })
       if (!alive.current || api.identityKey !== identity) return false
       setSettings(res.settings)
@@ -299,7 +356,10 @@ function SystemSettingsContent({
           ? { ...current, targetVersion: editable.targetVersion }
           : editable,
       )
-      if (!preserveOtherDraftFields) setIntervalInput(String(editable.checkIntervalMinutes))
+      if (!preserveOtherDraftFields) {
+        setIntervalInput(String(editable.checkIntervalMinutes))
+        setQuotaInputs(toQuotaInputs(res.settings.attachmentQuota ?? nextAttachmentQuota))
+      }
       setReleasesTargetVersion(res.settings.nodeUpdate.targetVersion)
       onSettingsChangedRef.current?.(res.settings)
       toast.success(successText)
@@ -327,7 +387,51 @@ function SystemSettingsContent({
     } else if (!Number.isInteger(checkIntervalMinutes) || checkIntervalMinutes < 5 || checkIntervalMinutes > 1440) {
       checkIntervalMinutes = settings.nodeUpdate.checkIntervalMinutes || 30
     }
-    await persistSettings({ ...draft, checkIntervalMinutes }, '系统设置已保存。')
+
+    let nextAttachmentQuota: AttachmentQuotaSettings | undefined
+    if (settings.attachmentQuota !== undefined || quotaDirty) {
+      const rawAsset = quotaInputs.maxAssetMiB.trim()
+      const rawAccount = quotaInputs.maxAccountMiB.trim()
+      const rawCount = quotaInputs.maxAssets.trim()
+      if (!/^\d+$/.test(rawAsset)) {
+        setSaveError(`单个附件上限须为 1 到 ${MAX_SINGLE_ASSET_MIB} 之间的整数（MiB）。`)
+        return
+      }
+      const assetMiB = Number(rawAsset)
+      if (assetMiB < 1 || assetMiB > MAX_SINGLE_ASSET_MIB) {
+        setSaveError(`单个附件上限须为 1 到 ${MAX_SINGLE_ASSET_MIB} 之间的整数（MiB）。`)
+        return
+      }
+      if (!/^\d+$/.test(rawAccount)) {
+        setSaveError('每账号附件总容量须为 0（不限）到 1048576 之间的整数（MiB）。')
+        return
+      }
+      const accountMiB = Number(rawAccount)
+      if (accountMiB < 0 || accountMiB > MAX_ACCOUNT_QUOTA_MIB) {
+        setSaveError('每账号附件总容量须为 0（不限）到 1048576 之间的整数（MiB）。')
+        return
+      }
+      if (accountMiB > 0 && accountMiB < assetMiB) {
+        setSaveError('每账号附件总容量不能小于单个附件上限（填 0 表示不限制）。')
+        return
+      }
+      if (!/^\d+$/.test(rawCount)) {
+        setSaveError(`每账号附件数量须为 0（不限）到 ${MAX_ACCOUNT_ASSETS_LIMIT} 之间的整数。`)
+        return
+      }
+      const maxAssets = Number(rawCount)
+      if (maxAssets < 0 || maxAssets > MAX_ACCOUNT_ASSETS_LIMIT) {
+        setSaveError(`每账号附件数量须为 0（不限）到 ${MAX_ACCOUNT_ASSETS_LIMIT} 之间的整数。`)
+        return
+      }
+      nextAttachmentQuota = {
+        maxAssetBytes: assetMiB * MIB,
+        maxAccountBytes: accountMiB * MIB,
+        maxAssets,
+      }
+    }
+
+    await persistSettings({ ...draft, checkIntervalMinutes }, '系统设置已保存。', false, nextAttachmentQuota)
   }
 
   async function handleFormSubmit(event: FormEvent) {
@@ -524,6 +628,7 @@ function SystemSettingsContent({
                   if (settings) {
                     const editable = toEditableNodeUpdate(settings.nodeUpdate)
                     setDraft(editable)
+                    setQuotaInputs(toQuotaInputs(settings.attachmentQuota))
                     setIntervalInput(String(editable.checkIntervalMinutes))
                   }
                   setSaveError(null)
@@ -803,6 +908,82 @@ function SystemSettingsContent({
                       disabled={busy || !settings}
                       onChange={event => setDraft(current => ({ ...current, defaultWorkerImage: event.target.value }))}
                     />
+                  </div>
+                </div>
+              </section>
+
+              <section className="system-settings-section" aria-label="附件与存储配额">
+                <div className="system-settings-section-head">
+                  <h2>附件与存储配额</h2>
+                  {settings ? (
+                    <div className="system-settings-inline-meta">
+                      <span>{formatQuotaSummary(quotaInputs)}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="system-settings-group">
+                  <div className="system-settings-row">
+                    <div className="system-settings-row-copy">
+                      <label htmlFor={`${formId}-max-asset-mib`}>单个附件上限</label>
+                      <span>会话上传、粘贴图片或分身自动交付单个文件的最大体积（支持 1～64 MiB）。</span>
+                    </div>
+                    <div className="system-settings-interval-control">
+                      <Input
+                        id={`${formId}-max-asset-mib`}
+                        className="w-28 font-mono text-xs text-right tabular-nums"
+                        type="number"
+                        min={1}
+                        max={MAX_SINGLE_ASSET_MIB}
+                        step={1}
+                        value={quotaInputs.maxAssetMiB}
+                        disabled={busy || !settings}
+                        onChange={event => setQuotaInputs(current => ({ ...current, maxAssetMiB: event.target.value }))}
+                      />
+                      <span className="text-xs text-muted-foreground">MiB</span>
+                    </div>
+                  </div>
+
+                  <div className="system-settings-row">
+                    <div className="system-settings-row-copy">
+                      <label htmlFor={`${formId}-max-account-mib`}>每账号附件总容量</label>
+                      <span>填 0 表示不限制；包含该账号在个人与各项目会话中的全部附件（默认 10240 MiB 即 10 GiB）。</span>
+                    </div>
+                    <div className="system-settings-interval-control">
+                      <Input
+                        id={`${formId}-max-account-mib`}
+                        className="w-28 font-mono text-xs text-right tabular-nums"
+                        type="number"
+                        min={0}
+                        max={MAX_ACCOUNT_QUOTA_MIB}
+                        step={1}
+                        value={quotaInputs.maxAccountMiB}
+                        disabled={busy || !settings}
+                        onChange={event => setQuotaInputs(current => ({ ...current, maxAccountMiB: event.target.value }))}
+                      />
+                      <span className="text-xs text-muted-foreground">MiB</span>
+                    </div>
+                  </div>
+
+                  <div className="system-settings-row">
+                    <div className="system-settings-row-copy">
+                      <label htmlFor={`${formId}-max-assets`}>每账号附件数量</label>
+                      <span>填 0 表示不限制；单账号累计可保存的附件个数上限（默认 50,000 个）。</span>
+                    </div>
+                    <div className="system-settings-interval-control">
+                      <Input
+                        id={`${formId}-max-assets`}
+                        className="w-28 font-mono text-xs text-right tabular-nums"
+                        type="number"
+                        min={0}
+                        max={MAX_ACCOUNT_ASSETS_LIMIT}
+                        step={1}
+                        value={quotaInputs.maxAssets}
+                        disabled={busy || !settings}
+                        onChange={event => setQuotaInputs(current => ({ ...current, maxAssets: event.target.value }))}
+                      />
+                      <span className="text-xs text-muted-foreground">个</span>
+                    </div>
                   </div>
                 </div>
               </section>

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yttydcs/forkself/controller/internal/api"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control/identity"
 	"github.com/yttydcs/forkself/controller/internal/control/workspaces"
@@ -213,33 +214,69 @@ func (h *Handler) registerProjects(r api.Registrar) {
 		project, err := ids.Project(req.Context(), a.Principal, id, h.now())
 		return 200, map[string]any{"ok": true, "project": project}, err
 	})
+	withEffectiveQuota := func(settings identity.SystemSettings) identity.SystemSettings {
+		if settings.AttachmentQuota == nil && h.FileAssets != nil {
+			lim := h.FileAssets.Limits()
+			settings.AttachmentQuota = &identity.AttachmentQuotaSettings{
+				MaxAssetBytes:   lim.MaxAssetBytes,
+				MaxAccountBytes: lim.MaxAccountBytes,
+				MaxAssets:       lim.MaxAssets,
+			}
+		}
+		return settings
+	}
 	h.platformAccount(r, "GET /api/v1/system-settings", Account, false, settingsCapability, func(req *http.Request, _ runtimeActor, _ []byte) (int, any, error) {
 		settings, err := ids.Settings(req.Context())
-		return 200, map[string]any{"settings": settings}, err
+		if err != nil {
+			return 0, nil, err
+		}
+		return 200, map[string]any{"settings": withEffectiveQuota(settings)}, nil
 	})
 	h.platformAccount(r, "PUT /api/v1/system-settings", SiteAdmin, true, settingsCapability, func(req *http.Request, a runtimeActor, raw []byte) (int, any, error) {
 		var in struct {
-			ExpectedVersion int64           `json:"expectedVersion"`
-			NodeUpdate      json.RawMessage `json:"nodeUpdate"`
+			ExpectedVersion int64                             `json:"expectedVersion"`
+			NodeUpdate      json.RawMessage                   `json:"nodeUpdate"`
+			AttachmentQuota *identity.AttachmentQuotaSettings `json:"attachmentQuota,omitempty"`
 		}
 		if err := decode(raw, &in); err != nil {
 			return 0, nil, err
+		}
+		if len(in.NodeUpdate) == 0 && in.AttachmentQuota == nil {
+			return 0, nil, invalid("Provide nodeUpdate or attachmentQuota.")
 		}
 		current, err := ids.Settings(req.Context())
 		if err != nil {
 			return 0, nil, err
 		}
-		if err = decode(in.NodeUpdate, &current.NodeUpdate); err != nil {
-			return 0, nil, err
+		if len(in.NodeUpdate) > 0 {
+			if err = decode(in.NodeUpdate, &current.NodeUpdate); err != nil {
+				return 0, nil, err
+			}
+		}
+		setQuota := in.AttachmentQuota != nil
+		if setQuota {
+			if err = identity.ValidateAttachmentQuota(*in.AttachmentQuota); err != nil {
+				return 0, nil, err
+			}
 		}
 		var settings identity.SystemSettings
 		if a.secret != "" {
 			tx := pgutil.CurrentTransaction(req.Context(), h.mutation.Pool)
-			settings, err = ids.UpdateRuntimeSettingsTx(req.Context(), tx, a.source.OwnerID, in.ExpectedVersion, current.NodeUpdate, h.now())
+			settings, err = ids.UpdateRuntimeFullSettingsTx(req.Context(), tx, a.source.OwnerID, in.ExpectedVersion, current.NodeUpdate, in.AttachmentQuota, setQuota, h.now())
 		} else {
-			settings, err = ids.UpdateSettings(req.Context(), a.account.Principal, in.ExpectedVersion, current.NodeUpdate, h.now())
+			settings, err = ids.UpdateFullSettings(req.Context(), a.account.Principal, in.ExpectedVersion, current.NodeUpdate, in.AttachmentQuota, setQuota, h.now())
 		}
-		return 200, map[string]any{"settings": settings}, err
+		if err != nil {
+			return 0, nil, err
+		}
+		if setQuota && settings.AttachmentQuota != nil && h.FileAssets != nil {
+			nextLimits, applyErr := resources.ApplyAttachmentQuota(h.FileAssets.Limits(), settings.AttachmentQuota.MaxAssetBytes, settings.AttachmentQuota.MaxAccountBytes, settings.AttachmentQuota.MaxAssets)
+			if applyErr != nil {
+				return 0, nil, applyErr
+			}
+			h.FileAssets.SetLimits(nextLimits)
+		}
+		return 200, map[string]any{"settings": withEffectiveQuota(settings)}, nil
 	})
 }
 

@@ -3,6 +3,7 @@ package resources
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"net/http"
 	"slices"
@@ -11,11 +12,17 @@ import (
 	"unicode/utf8"
 )
 
-const DefaultMaxAssets = 1000
+const DefaultMaxAssetBytes = 16 << 20
+
+const DefaultMaxConfigurationBytes = 256 << 10
+
+const DefaultMaxAccountBytes = 10 << 30
+
+const DefaultMaxAssets = 50000
 
 const MaximumConfigurations = 1000
 
-const MaximumResources = 10000
+const MaximumResources = 500000
 
 const MaximumReplays = 20000
 
@@ -120,7 +127,7 @@ func ValidateModelPins(preferences ModelPinPreferences) error {
 }
 
 func ConfigureLimits(maxAsset, maxConfig, maxAccount int64, maxAssets int) (Limits, error) {
-	limits := Limits{16 << 20, 256 << 10, 256 << 20, DefaultMaxAssets, MaximumConfigurations}
+	limits := Limits{DefaultMaxAssetBytes, DefaultMaxConfigurationBytes, DefaultMaxAccountBytes, DefaultMaxAssets, MaximumConfigurations}
 	if maxAssets < 0 || maxAssets > MaximumResources {
 		return limits, errors.New("account asset count must be positive and within the global resource limit")
 	}
@@ -140,6 +147,44 @@ func ConfigureLimits(maxAsset, maxConfig, maxAccount int64, maxAssets int) (Limi
 		return limits, errors.New("resource limits require asset bytes 1..64MiB, configuration bytes 1..1MiB and account bytes 1..1TiB")
 	}
 	return limits, nil
+}
+
+// ApplyAttachmentQuota updates attachment limits dynamically; 0 for maxAccountBytes or maxAssets means unlimited.
+func ApplyAttachmentQuota(base Limits, maxAssetBytes, maxAccountBytes int64, maxAssets int) (Limits, error) {
+	next := base
+	if maxAssetBytes < 1 || maxAssetBytes > 64<<20 {
+		return base, invalid("单个附件大小上限须在 1 B 到 64 MiB 之间。")
+	}
+	if maxAccountBytes < 0 || maxAccountBytes > 1<<40 {
+		return base, invalid("每账号附件总容量须在 0（不限）到 1 TiB 之间。")
+	}
+	if maxAccountBytes > 0 && maxAccountBytes < maxAssetBytes {
+		return base, invalid("每账号附件总容量不能小于单个附件大小上限（设为 0 表示不限制）。")
+	}
+	if maxAssets < 0 || maxAssets > MaximumResources {
+		return base, invalid("每账号附件数量上限须在 0（不限）到 500,000 个之间。")
+	}
+	next.MaxAssetBytes = maxAssetBytes
+	next.MaxAccountBytes = maxAccountBytes
+	next.MaxAssets = maxAssets
+	return next, nil
+}
+
+func FormatQuotaBytes(b int64) string {
+	switch {
+	case b >= 1<<30 && b%(1<<30) == 0:
+		return fmt.Sprintf("%d GiB", b/(1<<30))
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(b)/float64(1<<30))
+	case b >= 1<<20 && b%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", b/(1<<20))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(b)/float64(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(b)/float64(1<<10))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
 }
 
 func ValidFilename(name string) bool { return contract.ValidFilename(name) }

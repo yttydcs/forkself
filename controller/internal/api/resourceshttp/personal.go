@@ -75,7 +75,11 @@ func (s *Handler) Personal(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				writeError(w, problem(413, "RESOURCE_TOO_LARGE", "The resource request exceeds the configured size limit."))
+				if assets && r.PathValue("id") == "" {
+					writeError(w, problem(413, "RESOURCE_TOO_LARGE", fmt.Sprintf("单个附件大小不能超过 %s，可由管理员在「配置 → 系统设置」调高上限。", resources.FormatQuotaBytes(s.resources.Limits().MaxAssetBytes))))
+				} else {
+					writeError(w, problem(413, "RESOURCE_TOO_LARGE", "The resource request exceeds the configured size limit."))
+				}
 			} else {
 				writeError(w, invalid("Unable to read the resource request."))
 			}

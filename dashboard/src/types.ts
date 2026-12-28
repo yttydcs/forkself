@@ -268,15 +268,23 @@ export type NodeUpdateSettings = NodeUpdateSettingsInput & {
   latestAvailableVersion?: string
 }
 
+export type AttachmentQuotaSettings = {
+  maxAssetBytes: number
+  maxAccountBytes: number
+  maxAssets: number
+}
+
 export type SystemSettings = {
   version: number
   updatedAt?: string
   nodeUpdate: NodeUpdateSettings
+  attachmentQuota?: AttachmentQuotaSettings
 }
 
 export type SaveSystemSettingsInput = {
   expectedVersion: number
   nodeUpdate: NodeUpdateSettingsInput
+  attachmentQuota?: AttachmentQuotaSettings
 }
 
 export type NodeReleaseArtifact = {

@@ -298,7 +298,7 @@ import type {
   WorkspaceDiffResponse,
   WorkspaceMergeBackResult,
 } from './workspace-contract'
-import type { AccountInput, AuthResponse, AuthStatus, BrowserSession, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, CreateSessionInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionInboxItem, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { AccountInput, AuthResponse, AuthStatus, AttachmentQuotaSettings, BrowserSession, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, CreateSessionInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionInboxItem, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -619,13 +619,28 @@ export function parseNodeUpdateSettings(value: unknown): NodeUpdateSettings {
   }
 }
 
+function parseAttachmentQuotaSettings(value: unknown): AttachmentQuotaSettings {
+  const data = object(value, '附件配额设置')
+  const maxAssetBytes = number(data.maxAssetBytes, '单个附件上限')
+  const maxAccountBytes = number(data.maxAccountBytes, '每账号附件总容量')
+  const maxAssets = number(data.maxAssets, '每账号附件数量')
+  if (maxAssetBytes < 1) {
+    throw new ApiError('Controller 返回的单个附件上限无效。', 0, 'INVALID_RESPONSE')
+  }
+  return { maxAssetBytes, maxAccountBytes, maxAssets }
+}
+
 export function parseSystemSettings(value: unknown): SystemSettings {
   const outer = object(value, '系统设置')
   const data = outer.settings !== undefined ? object(outer.settings, '系统设置') : outer
   const updatedAt = nonEmptyOptionalString(data.updatedAt, '系统设置更新时间')
+  const attachmentQuota = data.attachmentQuota === undefined || data.attachmentQuota === null
+    ? undefined
+    : parseAttachmentQuotaSettings(data.attachmentQuota)
   return {
     version: data.version === undefined || data.version === null ? 0 : number(data.version, '系统设置版本'),
     ...(updatedAt ? { updatedAt } : {}),
+    ...(attachmentQuota ? { attachmentQuota } : {}),
     nodeUpdate: data.nodeUpdate === undefined || data.nodeUpdate === null
       ? {
           channel: 'dev',
@@ -2184,7 +2199,7 @@ export class PlatformApi {
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) {
       throw new ApiError('系统设置版本无效。', 400, 'INVALID_SYSTEM_SETTINGS')
     }
-    const { nodeUpdate } = input
+    const { nodeUpdate, attachmentQuota } = input
     const body: SaveSystemSettingsInput = {
       expectedVersion: input.expectedVersion,
       nodeUpdate: {
@@ -2198,6 +2213,15 @@ export class PlatformApi {
         checkIntervalMinutes: nodeUpdate.checkIntervalMinutes,
         autoSetTarget: nodeUpdate.autoSetTarget,
       },
+      ...(attachmentQuota
+        ? {
+            attachmentQuota: {
+              maxAssetBytes: attachmentQuota.maxAssetBytes,
+              maxAccountBytes: attachmentQuota.maxAccountBytes,
+              maxAssets: attachmentQuota.maxAssets,
+            },
+          }
+        : {}),
     }
     return this.request('/system-settings', body, signal, value => ({ settings: parseSystemSettings(value) }), { method: 'PUT' })
   }

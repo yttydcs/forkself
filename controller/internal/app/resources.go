@@ -40,6 +40,18 @@ func (a *App) openResources(key cipher.AEAD, c Config) (*resources.Store, error)
 	if err != nil {
 		return nil, err
 	}
+	if a.control != nil && a.control.Identity != nil {
+		settings, err := a.control.Identity.Settings(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		if q := settings.AttachmentQuota; q != nil {
+			limits, err = resources.ApplyAttachmentQuota(limits, q.MaxAssetBytes, q.MaxAccountBytes, q.MaxAssets)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	return resources.OpenStore(a.state, key, limits, func(p string) bool { return filepath.IsAbs(p) || len(p) > 2 && p[1] == ':' }, resourceshttp.Ledger{Pool: a.state})
 }
 

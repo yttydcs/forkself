@@ -69,7 +69,7 @@ export function parseAssetResponse(value: unknown): Asset { return parseAsset(re
 export function parseConfigurationResponse(value: unknown): Configuration { return parseConfiguration(record(value).configuration) }
 export function parseLibraryLimits(value: unknown): LibraryLimits {
   const data = record(value)
-  return { maxAssetBytes: integer(data.maxAssetBytes, 1), maxConfigurationBytes: integer(data.maxConfigurationBytes, 1), maxAccountBytes: integer(data.maxAccountBytes, 1), maxAssets: integer(data.maxAssets, 1), maxConfigurations: integer(data.maxConfigurations, 1) }
+  return { maxAssetBytes: integer(data.maxAssetBytes, 1), maxConfigurationBytes: integer(data.maxConfigurationBytes, 1), maxAccountBytes: integer(data.maxAccountBytes, 0), maxAssets: integer(data.maxAssets, 0), maxConfigurations: integer(data.maxConfigurations, 1) }
 }
 export function parseAssets(value: unknown): { assets: Asset[]; limits: LibraryLimits } { const data = record(value); if (!Array.isArray(data.assets)) throw new ResourceContractError('资产列表无效。'); return { assets: data.assets.map(parseAsset), limits: parseLibraryLimits(data.limits) } }
 export function parseConfigurations(value: unknown): { configurations: Configuration[]; limits: LibraryLimits } { const data = record(value); if (!Array.isArray(data.configurations)) throw new ResourceContractError('配置列表无效。'); return { configurations: data.configurations.map(parseConfiguration), limits: parseLibraryLimits(data.limits) } }

@@ -10,17 +10,53 @@ import (
 
 func TestConfigureAssetLimit(t *testing.T) {
 	for _, tc := range []struct{ limit, want int }{
-		{0, 1000}, {1, 1}, {5000, 5000}, {MaximumResources, MaximumResources},
+		{0, DefaultMaxAssets}, {1, 1}, {5000, 5000}, {MaximumResources, MaximumResources},
 	} {
 		limits, err := ConfigureLimits(0, 0, 0, tc.limit)
 		if err != nil || limits.MaxAssets != tc.want {
 			t.Errorf("limit %d: got %d, %v; want %d", tc.limit, limits.MaxAssets, err, tc.want)
+		}
+		if limits.MaxAccountBytes != DefaultMaxAccountBytes {
+			t.Errorf("default max account bytes: got %d; want %d", limits.MaxAccountBytes, DefaultMaxAccountBytes)
 		}
 	}
 	for _, limit := range []int{-1, MaximumResources + 1} {
 		if _, err := ConfigureLimits(0, 0, 0, limit); err == nil {
 			t.Errorf("accepted invalid asset limit %d", limit)
 		}
+	}
+}
+
+func TestDynamicUnlimitedAttachmentQuota(t *testing.T) {
+	base, err := ConfigureLimits(0, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlimited, err := ApplyAttachmentQuota(base, 32<<20, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unlimited.MaxAssetBytes != 32<<20 || unlimited.MaxAccountBytes != 0 || unlimited.MaxAssets != 0 {
+		t.Fatalf("unexpected unlimited quota %+v", unlimited)
+	}
+	store := Store{}
+	store.SetLimits(unlimited)
+	state := State{Records: map[string]Record{
+		"a1": {ID: "a1", OwnerID: "alice", Kind: "asset", Size: 500 << 20},
+	}}
+	if err := store.CheckQuota(state, Record{ID: "a2", OwnerID: "alice", Kind: "asset", Size: 32 << 20}); err != nil {
+		t.Fatalf("expected unlimited account bytes/assets to allow upload, got %v", err)
+	}
+	tight, err := ApplyAttachmentQuota(base, 16<<20, 64<<20, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetLimits(tight)
+	if err := store.CheckQuota(state, Record{ID: "a2", OwnerID: "alice", Kind: "asset", Size: 1}); err == nil {
+		t.Fatal("expected quota error after tightening dynamic limits")
+	}
+	if _, err := ApplyAttachmentQuota(base, 32<<20, 16<<20, 100); err == nil {
+		t.Fatal("expected error when account bytes < single asset bytes")
 	}
 }
 

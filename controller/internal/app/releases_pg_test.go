@@ -86,3 +86,45 @@ func TestAppPostgresUpstreamNodeRelease(t *testing.T) {
 		t.Fatal(current.NodeUpdate)
 	}
 }
+
+func TestSystemSettingsAttachmentQuotaPG(t *testing.T) {
+	cfg := appTestConfig(t, testkit.Postgres(t))
+	cfg.Now = time.Now
+	a, owner := serveApp(t, cfg)
+	owner.signIn("Quota Admin", "quota-admin@example.test", "")
+
+	_, got := owner.request("GET", "/api/v1/system-settings", "", "", "", 200)
+	settingsObj := got["settings"].(map[string]any)
+	quotaObj := settingsObj["attachmentQuota"].(map[string]any)
+	if quotaObj["maxAccountBytes"] != float64(10<<30) || quotaObj["maxAssets"] != float64(50000) {
+		t.Fatalf("unexpected default attachmentQuota: %+v", quotaObj)
+	}
+
+	// Tighten quota dynamically to maxAssets=1 and verify immediate enforcement + Chinese hint.
+	tightBody := `{"expectedVersion":1,"attachmentQuota":{"maxAssetBytes":1048576,"maxAccountBytes":2097152,"maxAssets":1}}`
+	owner.request("PUT", "/api/v1/system-settings", tightBody, "", "5a2b8d2f-97ab-4bc7-8c00-000000000011", 200)
+
+	owner.request("POST", "/api/v1/assets", `{"name":"a.txt","contentBase64":"aGVsbG8="}`, "", "5a2b8d2f-97ab-4bc7-8c00-000000000012", 201)
+	_, quotaErr := owner.request("POST", "/api/v1/assets", `{"name":"b.txt","contentBase64":"aGVsbG8="}`, "", "5a2b8d2f-97ab-4bc7-8c00-000000000013", 507)
+	errDetail := quotaErr["error"].(map[string]any)
+	if errDetail["code"] != "RESOURCE_QUOTA" || !strings.Contains(errDetail["message"].(string), "系统设置") {
+		t.Fatalf("expected localized RESOURCE_QUOTA error, got %+v", quotaErr)
+	}
+
+	// Set maxAccountBytes=0 and maxAssets=0 (unlimited) and verify immediate recovery & restart persistence.
+	unlimitedBody := `{"expectedVersion":2,"attachmentQuota":{"maxAssetBytes":16777216,"maxAccountBytes":0,"maxAssets":0}}`
+	owner.request("PUT", "/api/v1/system-settings", unlimitedBody, "", "5a2b8d2f-97ab-4bc7-8c00-000000000014", 200)
+	owner.request("POST", "/api/v1/assets", `{"name":"b.txt","contentBase64":"aGVsbG8="}`, "", "5a2b8d2f-97ab-4bc7-8c00-000000000015", 201)
+
+	a.Close()
+	restartedApp, restarted := serveApp(t, cfg)
+	restarted.cookie = owner.cookie
+	_, afterRestart := restarted.request("GET", "/api/v1/system-settings", "", "", "", 200)
+	afterQuota := afterRestart["settings"].(map[string]any)["attachmentQuota"].(map[string]any)
+	if afterQuota["maxAccountBytes"] != float64(0) || afterQuota["maxAssets"] != float64(0) {
+		t.Fatalf("persisted unlimited quota missing from GET /system-settings after restart: %+v", afterQuota)
+	}
+	if lim := restartedApp.resources.Limits(); lim.MaxAccountBytes != 0 || lim.MaxAssets != 0 || lim.MaxAssetBytes != 16<<20 {
+		t.Fatalf("persisted unlimited quota did not survive restart: %+v", lim)
+	}
+}

@@ -42,7 +42,7 @@ func TestAccountAssetLimitEnvironment(t *testing.T) {
 	for _, tc := range []struct {
 		raw  string
 		want int
-	}{{"", 0}, {"1", 1}, {"5000", 5000}, {"10000", 10000}} {
+	}{{"", 0}, {"1", 1}, {"5000", 5000}, {"500000", 500000}} {
 		env["FORKSELF_MAX_ACCOUNT_ASSETS"] = tc.raw
 		c, err := readEnvironment(get)
 		require(t, err)
@@ -50,7 +50,7 @@ func TestAccountAssetLimitEnvironment(t *testing.T) {
 			t.Fatalf("asset limit %q produced %d", tc.raw, c.MaxAccountAssets)
 		}
 	}
-	for _, raw := range []string{"0", "-1", "1.5", "none", "10001", "99999999999999999999"} {
+	for _, raw := range []string{"0", "-1", "1.5", "none", "500001", "99999999999999999999"} {
 		env["FORKSELF_MAX_ACCOUNT_ASSETS"] = raw
 		if _, err := readEnvironment(get); err == nil {
 			t.Fatalf("accepted invalid account asset count %q", raw)

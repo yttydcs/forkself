@@ -401,4 +401,60 @@ describe('ConfigurationWorkspace admin pages', () => {
     fireEvent.click(item)
     await screen.findByRole('heading', { name: '系统设置' })
   })
+
+  it('edits and validates attachment storage quota including 0 for unlimited', async () => {
+    const { api, systemSettings, saveSystemSettings } = makeAdminApi()
+    systemSettings.mockResolvedValue({
+      settings: {
+        ...initialSettings,
+        attachmentQuota: {
+          maxAssetBytes: 16 * 1024 * 1024,
+          maxAccountBytes: 10240 * 1024 * 1024,
+          maxAssets: 50000,
+        },
+      },
+    })
+    saveSystemSettings.mockImplementation(async (input) => ({
+      settings: {
+        version: input.expectedVersion + 1,
+        updatedAt: '2026-12-28T05:30:00Z',
+        nodeUpdate: input.nodeUpdate,
+        ...(input.attachmentQuota ? { attachmentQuota: input.attachmentQuota } : {}),
+      },
+    }))
+
+    render(<SystemSettingsPanel api={api} active navigation={<div />} onDirtyChange={vi.fn()} />)
+
+    const singleInput = await screen.findByLabelText('单个附件上限') as HTMLInputElement
+    const totalInput = screen.getByLabelText('每账号附件总容量') as HTMLInputElement
+    const countInput = screen.getByLabelText('每账号附件数量') as HTMLInputElement
+    expect(singleInput.value).toBe('16')
+    expect(totalInput.value).toBe('10240')
+    expect(countInput.value).toBe('50000')
+    expect(screen.getByText('单文件 16 MiB · 每账号 10 GiB · 50,000 个')).toBeTruthy()
+
+    // Total capacity > 0 but smaller than single attachment limit must show friendly validation error
+    fireEvent.change(singleInput, { target: { value: '32' } })
+    fireEvent.change(totalInput, { target: { value: '16' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    expect(await screen.findByText(/每账号附件总容量不能小于单个附件上限/)).toBeTruthy()
+    expect(saveSystemSettings).not.toHaveBeenCalled()
+
+    // Setting 0 for total capacity & attachment count means unlimited
+    fireEvent.change(totalInput, { target: { value: '0' } })
+    fireEvent.change(countInput, { target: { value: '0' } })
+    expect(screen.getByText('单文件 32 MiB · 每账号 不限容量 · 不限数量')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    await waitFor(() => expect(saveSystemSettings).toHaveBeenCalledWith({
+      expectedVersion: 2,
+      nodeUpdate: expect.objectContaining({ targetVersion: 'dev-21-2b4851b' }),
+      attachmentQuota: {
+        maxAssetBytes: 32 * 1024 * 1024,
+        maxAccountBytes: 0,
+        maxAssets: 0,
+      },
+    }))
+    await waitFor(() => expect(screen.getByText('配置版本 v3')).toBeTruthy())
+  })
 })

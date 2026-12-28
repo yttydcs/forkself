@@ -13,6 +13,7 @@ import (
 
 type Store struct {
 	mu           sync.Mutex
+	limitsMu     sync.RWMutex
 	validatePath func(string) bool
 	ledger       ReplayLedger
 	pg           *pgxpool.Pool
@@ -198,6 +199,7 @@ func (s *Store) RemoveUnreferenced(id string) {
 }
 
 func (s *Store) CheckQuota(next State, candidate Record) error {
+	limits := s.Limits()
 	var bytes int64
 	assets, configurations := 0, 0
 	profiles := map[string]int{}
@@ -223,16 +225,22 @@ func (s *Store) CheckQuota(next State, candidate Record) error {
 	}
 	for _, count := range profiles {
 		if count > MaximumConfigurations {
-			return problem(507, "RESOURCE_QUOTA", "The private device, credential or subscription-account profile quota is full.")
+			return problem(507, "RESOURCE_QUOTA", "私有设备、凭据或订阅账号数量已达上限（1,000 项），请清理不再使用的条目后重试。")
 		}
 	}
 	// Lowering the limit must not block unrelated configuration writes or replacements.
 	previous := next.Records[candidate.ID]
-	if candidate.Kind == "asset" && (previous.Kind != "asset" || previous.OwnerID != candidate.OwnerID) && assets > s.limits.MaxAssets {
-		return problem(507, "RESOURCE_QUOTA", "Account attachment count limit reached. Remove unused attachments or raise FORKSELF_MAX_ACCOUNT_ASSETS.")
+	if limits.MaxAssets > 0 && candidate.Kind == "asset" && (previous.Kind != "asset" || previous.OwnerID != candidate.OwnerID) && assets > limits.MaxAssets {
+		return problem(507, "RESOURCE_QUOTA", fmt.Sprintf("账号附件数量已达上限（上限 %d 个），请清理不再使用的附件，或由管理员在「配置 → 系统设置」调高配额。", limits.MaxAssets))
 	}
-	if bytes+candidate.Size > s.limits.MaxAccountBytes || configurations > MaximumConfigurations || len(next.Records) >= MaximumResources && previous.ID == "" {
-		return problem(507, "RESOURCE_QUOTA", "Personal storage quota is full; delete unused files or configurations before retrying.")
+	if configurations > MaximumConfigurations {
+		return problem(507, "RESOURCE_QUOTA", "个人配置项数量已达上限（1,000 项），请清理不再使用的配置后重试。")
+	}
+	if limits.MaxAccountBytes > 0 && bytes+candidate.Size > limits.MaxAccountBytes {
+		return problem(507, "RESOURCE_QUOTA", fmt.Sprintf("账号附件与资源存储空间已满（已用 %s / 上限 %s），请清理不再使用的文件，或由管理员在「配置 → 系统设置」调高配额。", FormatQuotaBytes(bytes), FormatQuotaBytes(limits.MaxAccountBytes)))
+	}
+	if len(next.Records) >= MaximumResources && previous.ID == "" {
+		return problem(507, "RESOURCE_QUOTA", fmt.Sprintf("平台资源记录总数已达系统保护上限（%d 条），请清理历史无用附件后重试。", MaximumResources))
 	}
 	return nil
 }
@@ -243,7 +251,16 @@ func (s *Store) Lock()          { s.mu.Lock() }
 func (s *Store) Unlock()        { s.mu.Unlock() }
 func (s *Store) TryLock() bool  { return s.mu.TryLock() }
 func (s *Store) Current() State { return s.state }
-func (s *Store) Limits() Limits { return s.limits }
+func (s *Store) Limits() Limits {
+	s.limitsMu.RLock()
+	defer s.limitsMu.RUnlock()
+	return s.limits
+}
+func (s *Store) SetLimits(next Limits) {
+	s.limitsMu.Lock()
+	s.limits = next
+	s.limitsMu.Unlock()
+}
 
 func (s *Store) AcquireWriteSlot() bool {
 	select {
