@@ -3170,8 +3170,7 @@
   opacity: 0.72;
   transition: opacity 140ms ease;
 }
-.message-assistant:hover .message-actions-bar,
-.message-assistant:focus-within .message-actions-bar,
+.message:is(.message-user, .message-assistant):is(:hover, :focus-within) .message-actions-bar,
 .message-actions-bar:hover {
   opacity: 1;
 }

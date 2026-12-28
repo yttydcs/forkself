@@ -21,6 +21,41 @@ beforeAll(() => {
 })
 
 describe('streaming conversation history', () => {
+  it('copies only the original user Markdown below the bubble, without attachment, handoff or sender metadata', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const text = '请检查 **这个方案**\n\n    npm test\n'
+    const attachment = { assetId: 'asset_img', name: 'layout.png', mediaType: 'image/png', size: 48210, previewable: true }
+    const events = [
+      event(1, 'user_message', text, {
+        senderName: '张三',
+        handoffFrom: { id: 'original', title: '原始任务', mode: 'branch' },
+        attachments: [attachment],
+      }),
+      event(2, 'user_message', '  ', { attachments: [attachment] }),
+      event(3, 'user_message', '内部任务', { source: 'work_case' }),
+      event(4, 'user_message', '协作请求', { source: 'runtime', senderSessionId: 'another' }),
+      event(5, 'user_message', '定时检查', { source: 'timer' }),
+      event(6, 'user_message', '平台提示', { notification: true }),
+    ]
+    render(<Conversation {...baseProps} session={{ ...session, status: 'running' }} events={events} busy onAction={vi.fn()} />)
+    const copy = screen.getByRole('button', { name: '复制消息' })
+    expect(copy.closest('.message-user > .message-content + .message-actions-bar')).toBeTruthy()
+    fireEvent.click(copy)
+    await screen.findByText('已复制消息内容')
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
+    expect(copy.className).toContain('is-copied')
+  })
+
+  it('keeps the user copy action available after a clipboard failure', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
+    render(<Conversation {...baseProps} session={session} events={[event(1, 'user_message', '继续')]} busy={false} onAction={vi.fn()} />)
+    const copy = screen.getByRole('button', { name: '复制消息' })
+    fireEvent.click(copy)
+    await screen.findByText('复制失败，请手动选择复制。')
+    expect(copy.className).not.toContain('is-copied')
+  })
+
   it('skips unchanged rows while typing and streaming but refreshes their actions and access', () => {
     const sender = vi.fn(() => '读者')
     const initial = [
@@ -2337,7 +2372,7 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     // Branched provenance chip renders mode='branch' and upToSequence
     expect(screen.getByRole('button', { name: /分支自 原需求会话 · #8/ })).toBeTruthy()
 
-    // Action bar renders ONLY on the settled assistant_message (seq 4), not on streaming delta (seq 6) or user messages
+    // Only settled replies have the reply toolbar. User messages have a standalone copy button.
     const toolbars = screen.getAllByRole('toolbar', { name: '回复快捷操作' })
     expect(toolbars).toHaveLength(1)
     const bar = within(toolbars[0])

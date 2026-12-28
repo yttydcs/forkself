@@ -1583,23 +1583,7 @@ export type HandoffTriggerOptions = {
   upToSequence?: number
 }
 
-const AssistantMessageActions = memo(function AssistantMessageActions({
-  text,
-  sequence,
-  onBranch,
-  onHandoff,
-  onHandoffCase,
-  onSaveMemory,
-  disabled = false,
-}: {
-  text: string
-  sequence: number
-  onBranch?: (target: { upToSequence: number; previewText: string }) => void
-  onHandoff?: ConversationProps['onHandoff']
-  onHandoffCase?: ConversationProps['onHandoffCase']
-  onSaveMemory?: (text: string) => void
-  disabled?: boolean
-}) {
+function MessageCopyButton({ text, author }: { text: string; author: 'user' | 'assistant' }) {
   const toast = useToast()
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
@@ -1617,24 +1601,46 @@ const AssistantMessageActions = memo(function AssistantMessageActions({
         setCopied(false)
         copyTimerRef.current = null
       }, 1500)
-      toast.success('已复制回复内容')
+      toast.success(author === 'user' ? '已复制消息内容' : '已复制回复内容')
     } catch {
       toast.error('复制失败，请手动选择复制。')
     }
   }
 
   return (
+    <Tooltip content={copied ? '已复制' : '复制 Markdown 原文'}>
+      <button
+        type="button"
+        className={`message-action-btn${copied ? ' is-copied' : ''}`}
+        aria-label={author === 'user' ? '复制消息' : '复制回复'}
+        onClick={() => void handleCopy()}
+      >
+        {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+      </button>
+    </Tooltip>
+  )
+}
+
+const AssistantMessageActions = memo(function AssistantMessageActions({
+  text,
+  sequence,
+  onBranch,
+  onHandoff,
+  onHandoffCase,
+  onSaveMemory,
+  disabled = false,
+}: {
+  text: string
+  sequence: number
+  onBranch?: (target: { upToSequence: number; previewText: string }) => void
+  onHandoff?: ConversationProps['onHandoff']
+  onHandoffCase?: ConversationProps['onHandoffCase']
+  onSaveMemory?: (text: string) => void
+  disabled?: boolean
+}) {
+  return (
     <div className="message-actions-bar" role="toolbar" aria-label="回复快捷操作">
-      <Tooltip content={copied ? '已复制' : '复制 Markdown 原文'}>
-        <button
-          type="button"
-          className={`message-action-btn${copied ? ' is-copied' : ''}`}
-          aria-label="复制回复"
-          onClick={() => void handleCopy()}
-        >
-          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-        </button>
-      </Tooltip>
+      <MessageCopyButton text={text} author="assistant" />
       {onBranch ? (
         <Tooltip content="从本条回复创建分支会话">
           <button
@@ -2151,6 +2157,11 @@ const TranscriptMessage = memo(function TranscriptMessage({
             </div>
           ) : null}
         </div>
+        {item.role === 'user' && !isCollaboration && item.text.trim() ? (
+          <div className="message-actions-bar">
+            <MessageCopyButton text={item.text} author="user" />
+          </div>
+        ) : null}
       </article>
       {foundAssistantResources.length > 0 ? (
         <ChatResourceCardGroup
