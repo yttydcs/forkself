@@ -495,6 +495,75 @@ func catalogModelID(model map[string]json.RawMessage) string {
 	return id
 }
 
+// A completed inspection can describe an empty cache or a failed refresh.
+// Keep that diagnostic on the operation without publishing it as a fresh
+// machine snapshot or advancing the observation fence.
+func catalogForCache(raw json.RawMessage, model string) (catalogSnapshot, bool, error) {
+	var result struct {
+		catalogSnapshot
+		Catalog  struct{ State, Activity, ModelID, Error, ErrorCode, FetchedAt string }
+		Warnings []string
+	}
+	if err := json.Unmarshal(raw, &result); err != nil || result.Kind != "catalog" {
+		return catalogSnapshot{}, false, invalid("Invalid catalog response.")
+	}
+	incoming, meta := result.catalogSnapshot, result.Catalog
+	switch meta.State {
+	case "unloaded":
+		if meta.ModelID != model || meta.FetchedAt != "" || meta.Activity != "" && meta.Activity != "failed" ||
+			(meta.Activity == "failed" || meta.ErrorCode != "") && !label(meta.Error, 4096) ||
+			!slices.ContainsFunc(result.Warnings, func(w string) bool { return label(w, 4096) }) {
+			return catalogSnapshot{}, false, invalid("Invalid unloaded catalog response.")
+		}
+		if len(incoming.Models) == 0 {
+			var empty struct {
+				Capabilities           struct{ Models *bool }
+				Tokens, NativeSessions []json.RawMessage
+			}
+			var zero catalogSnapshot
+			if json.Unmarshal(raw, &empty) != nil || empty.Capabilities.Models == nil || incoming.Capabilities != zero.Capabilities ||
+				incoming.Models == nil || incoming.DefaultModelID != "" || len(incoming.ConfigOptions) != 0 ||
+				len(empty.Tokens) != 0 || len(empty.NativeSessions) != 0 {
+				return catalogSnapshot{}, false, invalid("Invalid empty catalog response.")
+			}
+			return incoming, false, nil
+		}
+		// A model-specific cache miss can include the base list without options.
+		if model == "" || meta.Error != "" || len(incoming.ConfigOptions) != 0 {
+			return catalogSnapshot{}, false, invalid("Unexpected models in an unloaded catalog.")
+		}
+	case "stale":
+		if model != "" && meta.ModelID != "" && meta.ModelID != model {
+			return catalogSnapshot{}, false, invalid("Stale catalog model does not match.")
+		}
+	case "", "ready": // Session observations and older Nodes omit the metadata.
+		if meta.Activity == "failed" || meta.ErrorCode != "" || meta.Error != "" {
+			return catalogSnapshot{}, false, invalid("A failed refresh cannot publish a catalog.")
+		}
+	default:
+		return catalogSnapshot{}, false, invalid("Unknown catalog state.")
+	}
+	if !incoming.Capabilities.Models || len(incoming.Models) == 0 || len(incoming.Models) > 4096 {
+		return catalogSnapshot{}, false, invalid("A catalog snapshot needs a bounded model list.")
+	}
+	ids := make(map[string]bool, len(incoming.Models))
+	for _, m := range incoming.Models {
+		id := catalogModelID(m)
+		if !label(id, 256) || ids[id] {
+			return catalogSnapshot{}, false, invalid("Invalid or duplicate catalog model.")
+		}
+		if meta.State == "unloaded" && len(m["configOptions"]) != 0 {
+			return catalogSnapshot{}, false, invalid("Unloaded model options must be absent.")
+		}
+		ids[id] = true
+		delete(m, "configOptionsLoaded")
+	}
+	if model != "" && !ids[model] && meta.State != "unloaded" {
+		return catalogSnapshot{}, false, invalid("Catalog response lacks the requested model.")
+	}
+	return incoming, meta.State == "" || meta.State == "ready", nil
+}
+
 func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, result json.RawMessage, now time.Time, externalACP bool) (bool, error) {
 	c, err := lockCatalog(ctx, tx, op.MachineID, op.HarnessID)
 	if err != nil {
@@ -504,8 +573,8 @@ func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, r
 	if c.Generation != op.Generation || seq <= c.BaseSeq || model != "" && c.BaseSeq != op.BaseSeq {
 		return false, nil
 	}
-	var incoming catalogSnapshot
-	if err := json.Unmarshal(result, &incoming); err != nil || !incoming.Capabilities.Models || len(incoming.Models) == 0 || len(incoming.Models) > 4096 {
+	incoming, publish, err := catalogForCache(result, model)
+	if err != nil {
 		if externalACP && model == "" && isPluginCommandCatalog(result) {
 			// Command names can depend on the project. Only the inspection
 			// keeps them. Advance the fence even with no models to cache.
@@ -520,16 +589,10 @@ func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, r
 			_, err = tx.Exec(ctx, `DELETE FROM aib_cp_catalog_models WHERE machine_id=$1 AND harness_id=$2`, op.MachineID, op.HarnessID)
 			return err == nil, err
 		}
-		return false, invalid("A catalog snapshot needs a bounded model list.")
+		return false, err
 	}
-	ids := make(map[string]bool, len(incoming.Models))
-	for _, m := range incoming.Models {
-		id := catalogModelID(m)
-		if !label(id, 256) || ids[id] {
-			return false, invalid("Invalid or duplicate catalog model.")
-		}
-		ids[id] = true
-		delete(m, "configOptionsLoaded")
+	if !publish {
+		return false, nil
 	}
 	if model != "" {
 		i := slices.IndexFunc(incoming.Models, func(m map[string]json.RawMessage) bool { return catalogModelID(m) == model })
