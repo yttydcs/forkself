@@ -101,6 +101,88 @@ func (r *Repository) CreateProject(ctx context.Context, p Principal, config Proj
 	return project, nil
 }
 
+func validateRuntimeProjectConfig(config ProjectConfig) error {
+	if config.GitCredentialID != "" || len(config.GitCredentialIDs) > 0 || len(config.AccountPoolIDs) > 0 ||
+		len(config.MemoryLibraryIDs) > 0 || len(config.MemoryLibraryWriteIDs) > 0 || config.SuperAgentSessionID != "" {
+		return contract.NewProblem(400, "INVALID_REQUEST", "Credentials, memory libraries and coordinator bindings require account settings.")
+	}
+	if len(config.Description) > 2048 {
+		return contract.NewProblem(400, "INVALID_REQUEST", "Project description exceeds 2048 bytes.")
+	}
+	return nil
+}
+
+func (r *Repository) CreateRuntimeProjectTx(ctx context.Context, tx pgx.Tx, userID string, config ProjectConfig, now time.Time) (Project, error) {
+	config.Name = strings.TrimSpace(config.Name)
+	config.Description = strings.TrimSpace(config.Description)
+	if config.Name == "" || len(config.Name) > 256 || !validProjectAliases(config.Aliases) {
+		return Project{}, contract.NewProblem(400, "INVALID_REQUEST", "Provide a project name and unique nonempty aliases.")
+	}
+	if err := validateRuntimeProjectConfig(config); err != nil {
+		return Project{}, err
+	}
+	var existingUser string
+	if err := tx.QueryRow(ctx, `SELECT id FROM aib_cp_users WHERE id=$1 FOR SHARE`, userID).Scan(&existingUser); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Project{}, unauthorized()
+		}
+		return Project{}, err
+	}
+	project := Project{ID: "project_" + randomHex(16), OwnerID: userID, MyRole: Owner, ProjectConfig: config, CreatedAt: now, UpdatedAt: now}
+	if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_projects(id,owner_id,record,created_at,updated_at) VALUES($1,$2,$3,$4,$4)`,
+		project.ID, project.OwnerID, config, now); err != nil {
+		return Project{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_logical_workspaces(project_id,id,kind,name,created_at)
+		VALUES($1,aib_cp_logical_id($1),'main','Main',$2)`, project.ID, now); err != nil {
+		return Project{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO aib_cp_project_members(project_id,user_id,role,joined_at) VALUES($1,$2,'owner',$3)`, project.ID, project.OwnerID, now); err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+func (r *Repository) RuntimeProjectTx(ctx context.Context, db pgutil.DB, userID, id string) (Project, error) {
+	var project Project
+	err := db.QueryRow(ctx, `SELECT p.id,p.owner_id,p.record,p.created_at,p.updated_at,m.role
+        FROM aib_cp_projects p JOIN aib_cp_project_members m ON m.project_id=p.id
+        WHERE p.id=$1 AND m.user_id=$2`, id, userID).Scan(&project.ID, &project.OwnerID, &project.ProjectConfig, &project.CreatedAt, &project.UpdatedAt, &project.MyRole)
+	return project, notFound(err)
+}
+
+func (r *Repository) UpdateRuntimeProjectRepoTx(ctx context.Context, tx pgx.Tx, userID, id string, manifest *RepoManifest, setManifest bool, description *string, now time.Time) (Project, error) {
+	if _, err := authorizeProject(ctx, tx, userID, id, Admin); err != nil {
+		return Project{}, err
+	}
+	project, err := r.RuntimeProjectTx(ctx, tx, userID, id)
+	if err != nil {
+		return Project{}, err
+	}
+	if setManifest {
+		if manifest != nil {
+			manifest.PrimaryRemoteURL = strings.TrimSpace(manifest.PrimaryRemoteURL)
+			manifest.DefaultBranch = strings.TrimSpace(manifest.DefaultBranch)
+			if manifest.PrimaryRemoteURL == "" && manifest.DefaultBranch == "" && len(manifest.Subrepos) == 0 {
+				manifest = nil
+			}
+		}
+		project.RepoManifest = manifest
+	}
+	if description != nil {
+		clean := strings.TrimSpace(*description)
+		if len(clean) > 2048 {
+			return Project{}, contract.NewProblem(400, "INVALID_REQUEST", "Project description exceeds 2048 bytes.")
+		}
+		project.Description = clean
+	}
+	if _, err := tx.Exec(ctx, `UPDATE aib_cp_projects SET record=$2,updated_at=$3 WHERE id=$1`, id, project.ProjectConfig, now); err != nil {
+		return Project{}, err
+	}
+	project.UpdatedAt = now
+	return project, nil
+}
+
 func (r *Repository) Project(ctx context.Context, p Principal, id string, now time.Time) (Project, error) {
 	db := pgutil.Executor(ctx, r.pool)
 	user, _, _, err := checkModule(ctx, db, p, "", now, false)
@@ -256,45 +338,60 @@ type Location struct {
 	CreatedAt            time.Time  `json:"createdAt"`
 }
 
+func ensureLocationTx(ctx context.Context, tx pgx.Tx, v Location, windows bool, now time.Time) (Location, error) {
+	rows, err := tx.Query(ctx, `select record from aib_cp_bound_locations where project_id=$1 and machine_id=$2 order by id`, v.ProjectID, v.MachineID)
+	if err != nil {
+		return Location{}, err
+	}
+	defer rows.Close()
+	target, ok := contract.MachinePath(v.Cwd, windows)
+	if !ok {
+		return Location{}, contract.NewProblem(400, "INVALID_REQUEST", "Invalid location directory.")
+	}
+	for rows.Next() {
+		var existing Location
+		if err := rows.Scan(&existing); err != nil {
+			return Location{}, err
+		}
+		if cwd, ok := contract.MachinePath(existing.Cwd, windows); ok && cwd == target {
+			return existing, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Location{}, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO aib_cp_locations(id,project_id,machine_id,record,updated_at)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET machine_id=excluded.machine_id,
+            record=excluded.record,updated_at=excluded.updated_at WHERE aib_cp_locations.project_id=excluded.project_id
+            AND aib_cp_locations.record->>'autoDirectory' IS DISTINCT FROM 'true'`,
+		v.ID, v.ProjectID, v.MachineID, v, now)
+	if err == nil && tag.RowsAffected() == 0 {
+		return Location{}, notFound(pgx.ErrNoRows)
+	}
+	return v, err
+}
+
 func (r *Repository) EnsureLocation(ctx context.Context, p Principal, v Location, windows bool, now time.Time) (Location, error) {
 	if !contract.EntityID(v.ID).Valid() || !contract.EntityID(v.MachineID).Valid() || v.Cwd == "" {
 		return Location{}, contract.NewProblem(400, "INVALID_REQUEST", "A location needs a machine and directory.")
 	}
+	var out Location
 	err := r.WithProjectWrite(ctx, p, v.ProjectID, Admin, now, func(tx pgx.Tx) error {
-		// WithProjectWrite holds the project lock across the lookup and insert.
-		rows, err := tx.Query(ctx, `select record from aib_cp_bound_locations where project_id=$1 and machine_id=$2 order by id`, v.ProjectID, v.MachineID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		target, ok := contract.MachinePath(v.Cwd, windows)
-		if !ok {
-			return contract.NewProblem(400, "INVALID_REQUEST", "Invalid location directory.")
-		}
-		for rows.Next() {
-			var existing Location
-			if err := rows.Scan(&existing); err != nil {
-				return err
-			}
-			if cwd, ok := contract.MachinePath(existing.Cwd, windows); ok && cwd == target {
-				v = existing
-				return nil
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO aib_cp_locations(id,project_id,machine_id,record,updated_at)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET machine_id=excluded.machine_id,
-            record=excluded.record,updated_at=excluded.updated_at WHERE aib_cp_locations.project_id=excluded.project_id
-            AND aib_cp_locations.record->>'autoDirectory' IS DISTINCT FROM 'true'`,
-			v.ID, v.ProjectID, v.MachineID, v, now)
-		if err == nil && tag.RowsAffected() == 0 {
-			return notFound(pgx.ErrNoRows)
-		}
-		return err
+		var txErr error
+		out, txErr = ensureLocationTx(ctx, tx, v, windows, now)
+		return txErr
 	})
-	return v, err
+	return out, err
+}
+
+func (r *Repository) EnsureRuntimeLocationTx(ctx context.Context, tx pgx.Tx, userID string, v Location, windows bool, now time.Time) (Location, error) {
+	if !contract.EntityID(v.ID).Valid() || !contract.EntityID(v.MachineID).Valid() || v.Cwd == "" {
+		return Location{}, contract.NewProblem(400, "INVALID_REQUEST", "A location needs a machine and directory.")
+	}
+	if _, err := authorizeProject(ctx, tx, userID, v.ProjectID, Admin); err != nil {
+		return Location{}, err
+	}
+	return ensureLocationTx(ctx, tx, v, windows, now)
 }
 
 func (r *Repository) Locations(ctx context.Context, p Principal, project string, now time.Time) ([]Location, error) {

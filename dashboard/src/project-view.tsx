@@ -370,13 +370,16 @@ function WorkspaceDirectoryBrowser({
 
   if (!machine || !machineOnline) return null
 
+  const rootDisplayLabel = currentDir
+    || (effectiveRoots.length === 1 ? effectiveRoots[0] : '机器可用目录')
+
   return (
     <div className="dir-browser" aria-label="远程目录浏览器">
       <div className="dir-browser-toolbar">
-        <Tooltip content={currentDir || effectiveRoots.join(', ')}>
+        <Tooltip content={currentDir || effectiveRoots.join(' · ')}>
           <div className="dir-browser-path mono">
             <Folder size={13} aria-hidden="true" />
-            <span>{currentDir || '允许根目录'}</span>
+            <span>{rootDisplayLabel}</span>
           </div>
         </Tooltip>
         <div className="dir-browser-actions">
@@ -3919,11 +3922,21 @@ function ProjectViewInner({
   )
 }
 
+export type AgentProjectBootstrapInput = {
+  machineId: string
+  harnessId: string
+  cwd?: string
+  prompt: string
+}
+
+type CreateProjectMode = 'agent' | 'local' | 'git' | 'blank'
+
 type CreateProjectModalProps = {
   close: () => void
   machines?: readonly Machine[]
   currentUserId?: string
   onProbeWorkspace?: (machineId: string, input?: { cwd?: string; projectId?: string }, signal?: AbortSignal) => Promise<WorkspaceProbeResponse>
+  onStartAgentBootstrap?: (input: AgentProjectBootstrapInput) => Promise<boolean>
   onCreate: (name: string, extra?: Omit<CreateProjectInput, 'name'>) => Promise<void>
 }
 
@@ -3931,6 +3944,13 @@ type SameRemoteMatch = {
   key: string
   machine: Machine
   entry: WorkspaceProbeEntry
+}
+
+function buildAgentBootstrapPrompt(rawPrompt: string): string {
+  const trimmed = rawPrompt.trim()
+  if (!trimmed) return ''
+  if (/forkself\s+project/i.test(trimmed)) return trimmed
+  return `${trimmed}\n\n请通过 ForkSelf 平台命令（申请 projects.manage 授权后使用 forkself project）完成项目创建与仓库或目录绑定；如果是代码仓库，请顺带浏览目录结构与说明文档，为新项目写入第一篇精炼的「项目总览」知识库。`
 }
 
 export function CreateProjectModal(props: CreateProjectModalProps) {
@@ -3948,6 +3968,7 @@ function CreateProjectModalInner({
   machines = EMPTY_MACHINES,
   currentUserId,
   onProbeWorkspace,
+  onStartAgentBootstrap,
   onCreate,
 }: CreateProjectModalProps) {
   const toast = useToast()
@@ -3956,6 +3977,7 @@ function CreateProjectModalInner({
   const manualPathId = useId()
   const directRepoUrlId = useId()
   const directRepoBranchId = useId()
+  const agentPromptId = useId()
 
   const ownedMachines = useMemo(
     () => (currentUserId ? machines.filter((machine) => !machine.ownerId || machine.ownerId === currentUserId) : machines),
@@ -3965,7 +3987,19 @@ function CreateProjectModalInner({
     () => ownedMachines.filter((machine) => machine.online && !machine.revoked),
     [ownedMachines],
   )
+  const agentCapableMachines = useMemo(
+    () => onlineOwnedMachines.filter((machine) => machine.harnesses.some((h) => h.available && h.capabilities.prompt)),
+    [onlineOwnedMachines],
+  )
   const canBrowse = Boolean(onProbeWorkspace && onlineOwnedMachines.length > 0)
+  const canAgentBootstrap = Boolean(onStartAgentBootstrap && agentCapableMachines.length > 0)
+
+  const [mode, setMode] = useState<CreateProjectMode>(() => {
+    if (canAgentBootstrap) return 'agent'
+    if (canBrowse) return 'local'
+    if (machines.length > 0) return 'git'
+    return 'blank'
+  })
 
   const [name, setName] = useState('')
   const [nameAutoFilled, setNameAutoFilled] = useState(true)
@@ -3980,8 +4014,26 @@ function CreateProjectModalInner({
   const [sameRemoteMatches, setSameRemoteMatches] = useState<SameRemoteMatch[]>([])
   const [pairedKeys, setPairedKeys] = useState<Set<string>>(new Set())
   const [pairingLoading, setPairingLoading] = useState(false)
+
+  const [agentMachineId, setAgentMachineId] = useState(() => agentCapableMachines[0]?.id ?? '')
+  const [agentHarnessId, setAgentHarnessId] = useState('')
+  const [agentPrompt, setAgentPrompt] = useState('')
+  const [agentSelectedCwd, setAgentSelectedCwd] = useState('')
+  const [detectedRepos, setDetectedRepos] = useState<WorkspaceProbeEntry[]>([])
+
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const effectiveMode: CreateProjectMode = useMemo(() => {
+    if (mode === 'agent' && !canAgentBootstrap) {
+      if (canBrowse) return 'local'
+      return machines.length > 0 ? 'git' : 'blank'
+    }
+    if (mode === 'local' && !canBrowse) {
+      return machines.length > 0 ? 'git' : 'blank'
+    }
+    return mode
+  }, [mode, canAgentBootstrap, canBrowse, machines.length])
 
   const effectiveMachineId = useMemo(() => {
     if (selectedMachineId && onlineOwnedMachines.some((m) => m.id === selectedMachineId)) return selectedMachineId
@@ -3989,6 +4041,49 @@ function CreateProjectModalInner({
   }, [selectedMachineId, onlineOwnedMachines])
 
   const selectedMachine = onlineOwnedMachines.find((m) => m.id === effectiveMachineId)
+
+  const effectiveAgentMachine = useMemo(() => {
+    if (agentMachineId) {
+      const found = agentCapableMachines.find((m) => m.id === agentMachineId)
+      if (found) return found
+    }
+    return agentCapableMachines[0]
+  }, [agentMachineId, agentCapableMachines])
+
+  const availableAgentHarnesses = useMemo(
+    () => (effectiveAgentMachine ? effectiveAgentMachine.harnesses.filter((h) => h.available && h.capabilities.prompt) : []),
+    [effectiveAgentMachine],
+  )
+
+  const effectiveAgentHarnessId = useMemo(() => {
+    if (agentHarnessId && availableAgentHarnesses.some((h) => h.id === agentHarnessId)) return agentHarnessId
+    return availableAgentHarnesses[0]?.id ?? ''
+  }, [agentHarnessId, availableAgentHarnesses])
+
+  const agentMachineOptions: ChoiceOption<string>[] = useMemo(
+    () =>
+      agentCapableMachines.map((machine) => ({
+        value: machine.id,
+        label: machine.name,
+        icon: (
+          <span className="composer-machine-icon">
+            <MachineIcon os={machine.os} kind={machine.kind} size={13} />
+            <PresenceDot online label="在线" />
+          </span>
+        ),
+      })),
+    [agentCapableMachines],
+  )
+
+  const agentHarnessOptions: ChoiceOption<string>[] = useMemo(
+    () =>
+      availableAgentHarnesses.map((harness) => ({
+        value: harness.id,
+        label: harnessLabel(harness, availableAgentHarnesses),
+        icon: <HarnessIcon harness={harness} size={14} />,
+      })),
+    [availableAgentHarnesses],
+  )
 
   const machineOptions: ChoiceOption<string>[] = useMemo(
     () =>
@@ -4022,10 +4117,33 @@ function CreateProjectModalInner({
   const otherOnlineRef = useRef(otherOnlineMachines)
   otherOnlineRef.current = otherOnlineMachines
 
+  // Silently detect top-level Git repositories on the selected Agent machine for one-click quick pick.
+  const targetAgentMachineId = effectiveAgentMachine?.id ?? ''
+  useEffect(() => {
+    const probeFn = createProbeRef.current
+    if (effectiveMode !== 'agent' || !hasCreateProbe || !probeFn || !targetAgentMachineId) {
+      setDetectedRepos((cur) => (cur.length ? [] : cur))
+      return
+    }
+    const controller = new AbortController()
+    void probeFn(targetAgentMachineId, {}, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        const repos = res.entries
+          .filter((entry) => Boolean(entry.isGitRepo || entry.gitBranch || entry.hasAgentsMd))
+          .slice(0, 8)
+        setDetectedRepos(repos)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDetectedRepos([])
+      })
+    return () => controller.abort()
+  }, [effectiveMode, hasCreateProbe, targetAgentMachineId])
+
   useEffect(() => {
     const probeFn = createProbeRef.current
     const others = otherOnlineRef.current
-    if (!hasCreateProbe || !probeFn || !selectedFingerprint || !effectiveMachineId || !others.length) {
+    if (effectiveMode !== 'local' || !hasCreateProbe || !probeFn || !selectedFingerprint || !effectiveMachineId || !others.length) {
       setSameRemoteMatches((current) => (current.length ? [] : current))
       setPairedKeys((current) => (current.size ? new Set() : current))
       setPairingLoading(false)
@@ -4056,7 +4174,7 @@ function CreateProjectModalInner({
       setPairingLoading(false)
     })
     return () => controller.abort()
-  }, [hasCreateProbe, selectedFingerprint, effectiveMachineId, otherOnlineSignature])
+  }, [effectiveMode, hasCreateProbe, selectedFingerprint, effectiveMachineId, otherOnlineSignature])
 
   function handleSelectFolder(entry: WorkspaceProbeEntry, probeDetail?: WorkspaceProbeDetail) {
     setSelectedCwd(entry.path)
@@ -4067,6 +4185,12 @@ function CreateProjectModalInner({
       setName(entry.name)
       setNameAutoFilled(true)
     }
+    setError(null)
+  }
+
+  function handlePickDetectedRepo(entry: WorkspaceProbeEntry) {
+    setAgentSelectedCwd(entry.path)
+    setAgentPrompt(`帮我把本机目录 ${entry.path} 创建为项目「${entry.name}」，自动识别并绑定 Git 仓库信息（若其他在线机器有同源仓库也一并关联），并浏览代码结构写入第一篇精炼的「项目总览」知识库。`)
     setError(null)
   }
 
@@ -4081,36 +4205,69 @@ function CreateProjectModalInner({
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (effectiveMode === 'agent') {
+      if (!onStartAgentBootstrap || !effectiveAgentMachine || !effectiveAgentHarnessId || !agentPrompt.trim()) return
+      setBusy(true)
+      setError(null)
+      try {
+        const activeCwd = agentSelectedCwd && agentPrompt.includes(agentSelectedCwd)
+          ? agentSelectedCwd
+          : undefined
+        await onStartAgentBootstrap({
+          machineId: effectiveAgentMachine.id,
+          harnessId: effectiveAgentHarnessId,
+          ...(activeCwd ? { cwd: activeCwd } : {}),
+          prompt: buildAgentBootstrapPrompt(agentPrompt),
+        })
+      } catch (caught) {
+        setError(errorMessage(caught))
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
     const trimmedName = name.trim()
     if (!trimmedName) return
+    if (effectiveMode === 'local' && !selectedCwd.trim()) {
+      setError('请先在上方选择或输入一个本机目录。')
+      return
+    }
+    if (effectiveMode === 'git' && !directRepoUrl.trim()) {
+      setError('请填写 Git 仓库地址。')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
       const initialLocations: ProjectLocationInput[] = []
-      if (effectiveMachineId && selectedCwd.trim()) {
+      if (effectiveMode === 'local' && effectiveMachineId && selectedCwd.trim()) {
         initialLocations.push({
           machineId: effectiveMachineId,
           cwd: selectedCwd.trim(),
           mode: 'attached',
           ...(selectedFingerprint ? { gitRemoteFingerprint: selectedFingerprint } : {}),
         })
-      }
-      for (const match of sameRemoteMatches) {
-        if (!pairedKeys.has(match.key)) continue
-        initialLocations.push({
-          machineId: match.machine.id,
-          cwd: match.entry.path,
-          mode: 'attached',
-          ...(match.entry.gitRemoteFingerprint ? { gitRemoteFingerprint: match.entry.gitRemoteFingerprint } : {}),
-        })
+        for (const match of sameRemoteMatches) {
+          if (!pairedKeys.has(match.key)) continue
+          initialLocations.push({
+            machineId: match.machine.id,
+            cwd: match.entry.path,
+            mode: 'attached',
+            ...(match.entry.gitRemoteFingerprint ? { gitRemoteFingerprint: match.entry.gitRemoteFingerprint } : {}),
+          })
+        }
       }
       const trimmedDesc = description.trim()
-      const effectiveManifest: RepoManifest | undefined = repoManifest ?? (directRepoUrl.trim()
-        ? {
-            primaryRemoteUrl: directRepoUrl.trim(),
-            ...(directRepoBranch.trim() ? { defaultBranch: directRepoBranch.trim() } : {}),
-          }
-        : undefined)
+      const effectiveManifest: RepoManifest | undefined =
+        effectiveMode === 'local'
+          ? repoManifest
+          : effectiveMode === 'git' && directRepoUrl.trim()
+            ? {
+                primaryRemoteUrl: directRepoUrl.trim(),
+                ...(directRepoBranch.trim() ? { defaultBranch: directRepoBranch.trim() } : {}),
+              }
+            : undefined
       const hasExtra = Boolean(trimmedDesc || effectiveManifest || initialLocations.length > 0)
       if (hasExtra) {
         await onCreate(trimmedName, {
@@ -4129,23 +4286,165 @@ function CreateProjectModalInner({
     }
   }
 
+  const showModeTabs = canAgentBootstrap || canBrowse || machines.length > 0
+  const submitDisabled =
+    busy ||
+    (effectiveMode === 'agent'
+      ? !agentPrompt.trim() || !effectiveAgentMachine || !effectiveAgentHarnessId
+      : effectiveMode === 'local'
+        ? !name.trim() || !selectedCwd.trim()
+        : effectiveMode === 'git'
+          ? !name.trim() || !directRepoUrl.trim()
+          : !name.trim())
+
   return (
     <Modal
       title="新建项目"
-      wide={canBrowse}
+      wide={canBrowse || canAgentBootstrap}
       close={() => {
         if (!busy) close()
       }}
       preventClose={busy}
     >
       <form className="dialog-body" onSubmit={(event) => void submit(event)}>
-        {canBrowse && onProbeWorkspace ? (
-          <div className="project-import-block">
-            <FormField
-              className="field-block"
-              label="从在线机器选择目录"
-              hint="点选机器上的本地目录即可一键导入并关联同源仓库，留空则手动创建项目。"
+        {showModeTabs ? (
+          <div className="segment-control" role="group" aria-label="创建方式">
+            {canAgentBootstrap ? (
+              <button
+                type="button"
+                className={effectiveMode === 'agent' ? 'is-active' : undefined}
+                aria-pressed={effectiveMode === 'agent'}
+                disabled={busy}
+                onClick={() => {
+                  setMode('agent')
+                  setError(null)
+                }}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>让 Agent 初始化</span>
+              </button>
+            ) : null}
+            {canBrowse ? (
+              <button
+                type="button"
+                className={effectiveMode === 'local' ? 'is-active' : undefined}
+                aria-pressed={effectiveMode === 'local'}
+                disabled={busy}
+                onClick={() => {
+                  setMode('local')
+                  setError(null)
+                }}
+              >
+                <Folder size={13} aria-hidden="true" />
+                <span>本机目录</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={effectiveMode === 'git' ? 'is-active' : undefined}
+              aria-pressed={effectiveMode === 'git'}
+              disabled={busy}
+              onClick={() => {
+                setMode('git')
+                setError(null)
+              }}
             >
+              <GitBranch size={13} aria-hidden="true" />
+              <span>Git 仓库</span>
+            </button>
+            <button
+              type="button"
+              className={effectiveMode === 'blank' ? 'is-active' : undefined}
+              aria-pressed={effectiveMode === 'blank'}
+              disabled={busy}
+              onClick={() => {
+                setMode('blank')
+                setError(null)
+              }}
+            >
+              <FileText size={13} aria-hidden="true" />
+              <span>空白项目</span>
+            </button>
+          </div>
+        ) : null}
+
+        {effectiveMode === 'agent' ? (
+          <div className="agent-bootstrap-panel">
+            <div className={agentHarnessOptions.length > 1 ? 'repo-primary-row' : undefined}>
+              <FormField className="field-block" label="执行机器">
+                <SelectControl
+                  label="执行机器"
+                  value={effectiveAgentMachine?.id ?? ''}
+                  options={agentMachineOptions}
+                  disabled={busy}
+                  onChange={(next) => {
+                    setAgentMachineId(next)
+                    setAgentHarnessId('')
+                    setAgentSelectedCwd('')
+                    setError(null)
+                  }}
+                />
+              </FormField>
+              {agentHarnessOptions.length > 1 ? (
+                <FormField className="field-block" label="执行智能体">
+                  <SelectControl
+                    label="执行智能体"
+                    value={effectiveAgentHarnessId}
+                    options={agentHarnessOptions}
+                    disabled={busy}
+                    onChange={(next) => {
+                      setAgentHarnessId(next)
+                      setError(null)
+                    }}
+                  />
+                </FormField>
+              ) : null}
+            </div>
+
+            {detectedRepos.length > 0 ? (
+              <div className="agent-repo-chips" role="group" aria-label="本机发现仓库">
+                <span className="agent-repo-chips-label">点选本机仓库：</span>
+                <div className="agent-repo-chips-list">
+                  {detectedRepos.map((entry) => {
+                    const active = agentSelectedCwd === entry.path && agentPrompt.includes(entry.path)
+                    return (
+                      <button
+                        key={entry.path}
+                        type="button"
+                        className={`agent-repo-chip${active ? ' is-active' : ''}`}
+                        disabled={busy}
+                        title={entry.path}
+                        onClick={() => handlePickDetectedRepo(entry)}
+                      >
+                        <Folder size={12} aria-hidden="true" />
+                        <span>{entry.name}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <FormField label="告诉 Agent 要接入什么仓库或项目" htmlFor={agentPromptId} required>
+              <textarea
+                id={agentPromptId}
+                rows={4}
+                autoFocus
+                value={agentPrompt}
+                disabled={busy}
+                onChange={(event) => {
+                  setAgentPrompt(event.target.value)
+                  setError(null)
+                }}
+                placeholder="例如：把 D:\project\ai-builder 建个项目并初始化知识库；或把 https://github.com/org/repo.git 拉到这台机器并建好项目"
+              />
+            </FormField>
+          </div>
+        ) : null}
+
+        {effectiveMode === 'local' && canBrowse && onProbeWorkspace ? (
+          <div className="project-import-block">
+            <FormField className="field-block" label="从在线机器选择目录">
               <SelectControl
                 label="从在线机器选择目录"
                 value={effectiveMachineId}
@@ -4177,7 +4476,7 @@ function CreateProjectModalInner({
                   </span>
                 </Tooltip>
               ) : (
-                <span className="field-hint">未选目录时将创建空项目</span>
+                <span className="field-hint">点击上方文件夹选择项目代码目录</span>
               )}
               <Button
                 variant="quiet"
@@ -4195,11 +4494,19 @@ function CreateProjectModalInner({
                   className="mono"
                   value={selectedCwd}
                   disabled={busy}
-                  placeholder="机器允许目录内的绝对路径"
+                  placeholder="机器可用目录内的绝对路径"
                   onChange={(event) => {
-                    setSelectedCwd(event.target.value)
+                    const val = event.target.value
+                    setSelectedCwd(val)
                     setSelectedFingerprint('')
                     setRepoManifest(undefined)
+                    if ((!name.trim() || nameAutoFilled) && val.trim()) {
+                      const folder = val.trim().replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1)
+                      if (folder) {
+                        setName(folder)
+                        setNameAutoFilled(true)
+                      }
+                    }
                   }}
                 />
               </FormField>
@@ -4233,36 +4540,13 @@ function CreateProjectModalInner({
           </div>
         ) : null}
 
-        <FormField
-          label="项目名称"
-          htmlFor={nameId}
-          required
-          hint={!canBrowse ? '创建后可配置代码仓库、绑定执行目录并邀请协作者加入。' : undefined}
-        >
-          <input
-            id={nameId}
-            autoFocus={!canBrowse}
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value)
-              setNameAutoFilled(false)
-            }}
-            required
-            disabled={busy}
-            maxLength={120}
-            placeholder="例如：Dashboard 重构"
-          />
-        </FormField>
-        {!selectedCwd.trim() ? (
+        {effectiveMode === 'git' ? (
           <div className="repo-primary-row">
-            <FormField
-              label="Git 仓库地址"
-              htmlFor={directRepoUrlId}
-              hint="填写后，任意在线机器无需手动绑目录即可在默认工作目录下自动克隆检出。"
-            >
+            <FormField label="Git 仓库地址" htmlFor={directRepoUrlId} required>
               <input
                 id={directRepoUrlId}
                 className="mono"
+                autoFocus
                 value={directRepoUrl}
                 disabled={busy}
                 onChange={(event) => {
@@ -4280,11 +4564,7 @@ function CreateProjectModalInner({
                 placeholder="https://github.com/org/repo.git"
               />
             </FormField>
-            <FormField
-              label="默认分支"
-              htmlFor={directRepoBranchId}
-              hint="留空则跟随远端默认分支（如 main）。"
-            >
+            <FormField label="默认分支" htmlFor={directRepoBranchId}>
               <input
                 id={directRepoBranchId}
                 className="mono"
@@ -4297,23 +4577,44 @@ function CreateProjectModalInner({
             </FormField>
           </div>
         ) : null}
-        {canBrowse ? (
-          <FormField label="项目说明" htmlFor={descId}>
-            <input
-              id={descId}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              disabled={busy}
-              maxLength={240}
-              placeholder="一句话说明项目职责"
-            />
-          </FormField>
+
+        {effectiveMode !== 'agent' ? (
+          <>
+            <FormField label="项目名称" htmlFor={nameId} required>
+              <input
+                id={nameId}
+                autoFocus={effectiveMode === 'blank'}
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value)
+                  setNameAutoFilled(false)
+                }}
+                required
+                disabled={busy}
+                maxLength={120}
+                placeholder="例如：ForkSelf"
+              />
+            </FormField>
+            <FormField label="项目说明" htmlFor={descId}>
+              <input
+                id={descId}
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                disabled={busy}
+                maxLength={240}
+                placeholder="一句话说明项目职责（选填）"
+              />
+            </FormField>
+          </>
         ) : null}
+
         {error ? <Notice tone="error">{error}</Notice> : null}
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={close}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
-            {busy ? '正在创建…' : '创建项目'}
+          <Button type="submit" variant="primary" disabled={submitDisabled}>
+            {effectiveMode === 'agent'
+              ? busy ? '正在启动…' : '开始初始化'
+              : busy ? '正在创建…' : '创建项目'}
           </Button>
         </div>
       </form>

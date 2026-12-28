@@ -2076,6 +2076,85 @@ describe('Project 3-tier roles, multi-use invitations, member self-leave, and du
     fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
     await waitFor(() => expect(onCreateBlank).toHaveBeenCalledWith('默认空白项目'))
     blankView.unmount()
+  })
 
+  it('defaults CreateProjectModal to Agent initialization when available, supports one-click detected repo chips, and separates manual modes cleanly', async () => {
+    const onStartAgentBootstrap = vi.fn().mockResolvedValue(true)
+    const onCreate = vi.fn().mockResolvedValue(undefined)
+    const onProbeWorkspace = vi.fn(async () => ({
+      roots: ['D:\\project'],
+      entries: [
+        {
+          name: 'ai-builder',
+          path: 'D:\\project\\ai-builder',
+          isGitRepo: true,
+          gitBranch: 'main',
+          gitRemoteUrl: 'https://github.com/yttydcs/forkself.git',
+          gitRemoteFingerprint: 'github.com/yttydcs/forkself',
+          dirtyCount: 0,
+          hasAgentsMd: true,
+          skillCount: 0,
+        },
+        {
+          name: 'plain-folder',
+          path: 'D:\\project\\plain-folder',
+          isGitRepo: false,
+          dirtyCount: 0,
+          hasAgentsMd: false,
+          skillCount: 0,
+        },
+      ],
+    }))
+
+    render(
+      <CreateProjectModal
+        close={vi.fn()}
+        machines={[{ ...machine, name: 'WATCHOUT · 本机', os: 'windows', roots: ['D:\\project'] }]}
+        currentUserId="u-owner"
+        onProbeWorkspace={onProbeWorkspace}
+        onStartAgentBootstrap={onStartAgentBootstrap}
+        onCreate={onCreate}
+      />,
+    )
+
+    const dialog = screen.getByRole('dialog', { name: '新建项目' })
+    const modeGroup = within(dialog).getByRole('group', { name: '创建方式' })
+    expect(within(modeGroup).getByRole('button', { name: /让 Agent 初始化/ }).getAttribute('aria-pressed')).toBe('true')
+    // Manual form fields must not clutter the Agent bootstrap tab
+    expect(within(dialog).queryByLabelText(/^项目名称/)).toBeNull()
+    expect(within(dialog).queryByLabelText(/^Git 仓库地址/)).toBeNull()
+
+    // Detected Git repo appears as a one-click chip; plain non-git folder without AGENTS.md is omitted
+    const repoChip = await within(dialog).findByRole('button', { name: 'ai-builder' })
+    expect(within(dialog).queryByRole('button', { name: 'plain-folder' })).toBeNull()
+    fireEvent.click(repoChip)
+
+    const promptInput = within(dialog).getByLabelText(/告诉 Agent 要接入什么仓库或项目/) as HTMLTextAreaElement
+    expect(promptInput.value).toContain('D:\\project\\ai-builder')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '开始初始化' }))
+    await waitFor(() =>
+      expect(onStartAgentBootstrap).toHaveBeenCalledWith(
+        expect.objectContaining({
+          machineId: 'm-1',
+          harnessId: 'codex',
+          cwd: 'D:\\project\\ai-builder',
+          prompt: expect.stringContaining('projects.manage'),
+        }),
+      ),
+    )
+
+    // Switch to 本机目录 tab: shows actual root path instead of internal "允许根目录" jargon and hides Git URL field
+    fireEvent.click(within(modeGroup).getByRole('button', { name: /本机目录/ }))
+    expect(await within(dialog).findByText('D:\\project')).toBeTruthy()
+    expect(within(dialog).queryByText('允许根目录')).toBeNull()
+    expect(within(dialog).queryByLabelText(/^Git 仓库地址/)).toBeNull()
+
+    // Switch to 空白项目 tab: clean two-field form without leaking previous inputs
+    fireEvent.click(within(modeGroup).getByRole('button', { name: /空白项目/ }))
+    fireEvent.change(within(dialog).getByLabelText(/^项目名称/), { target: { value: '独立策划空间' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建项目' }))
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('独立策划空间'))
   })
 })
+

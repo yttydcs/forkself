@@ -17,6 +17,16 @@ import (
 )
 
 func (s *Service) PersonalWorkspaceQuery(ctx context.Context, user identity.Principal, machine, kind, cwd, search string, limit int, now time.Time) (json.RawMessage, error) {
+	return s.workspaceQueryAuthorized(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return s.Identity.RequireTx(ctx, tx, user, "", s.now())
+	}, user.UserID, machine, kind, cwd, search, limit, now)
+}
+
+func (s *Service) RuntimeWorkspaceProbe(ctx context.Context, authorize func(context.Context, pgx.Tx) error, userID, machine, cwd string, now time.Time) (json.RawMessage, error) {
+	return s.workspaceQueryAuthorized(ctx, authorize, userID, machine, "workspace_probe", cwd, "", 0, now)
+}
+
+func (s *Service) workspaceQueryAuthorized(ctx context.Context, authorizeUser func(context.Context, pgx.Tx) error, userID, machine, kind, cwd, search string, limit int, now time.Time) (json.RawMessage, error) {
 	switch kind {
 	case "workspace_probe":
 		if search != "" || limit != 0 {
@@ -35,12 +45,12 @@ func (s *Service) PersonalWorkspaceQuery(ctx context.Context, user identity.Prin
 	defer cancel()
 	var op sessions.Operation
 	authorize := func(ctx context.Context, tx pgx.Tx) error {
-		if err := s.Identity.RequireTx(ctx, tx, user, "", s.now()); err != nil {
+		if err := authorizeUser(ctx, tx); err != nil {
 			return err
 		}
 		var owner string
 		err := tx.QueryRow(ctx, `SELECT owner_id FROM aib_cp_machines WHERE id=$1 AND NOT revoked FOR SHARE`, machine).Scan(&owner)
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && owner != user.UserID {
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && owner != userID {
 			return contract.NewProblem(404, "NOT_FOUND", "The Node was not found.")
 		}
 		return err
@@ -49,7 +59,7 @@ func (s *Service) PersonalWorkspaceQuery(ctx context.Context, user identity.Prin
 		if err := authorize(ctx, tx); err != nil {
 			return err
 		}
-		m, err := s.Fleet.Machine(ctx, user.UserID, machine, now)
+		m, err := s.Fleet.Machine(ctx, userID, machine, now)
 		if err != nil {
 			return err
 		}
@@ -79,7 +89,7 @@ func (s *Service) PersonalWorkspaceQuery(ctx context.Context, user identity.Prin
 			return err
 		}
 		var extra contract.CommittedChanges
-		op, extra, err = s.Sessions.BindOperationTx(ctx, tx, target, cmd, sessions.Operation{OwnerID: user.UserID, Kind: kind, ExpiresAt: now.Add(10 * time.Second)}, now)
+		op, extra, err = s.Sessions.BindOperationTx(ctx, tx, target, cmd, sessions.Operation{OwnerID: userID, Kind: kind, ExpiresAt: now.Add(10 * time.Second)}, now)
 		if err != nil {
 			return err
 		}
@@ -89,7 +99,7 @@ func (s *Service) PersonalWorkspaceQuery(ctx context.Context, user identity.Prin
 	if err != nil {
 		return nil, err
 	}
-	op, err = s.WaitOperation(ctx, user.UserID, op.ID)
+	op, err = s.WaitOperation(ctx, userID, op.ID)
 	if errors.Is(err, context.DeadlineExceeded) || err == nil && op.Status == "expired" {
 		return nil, contract.NewProblem(504, "WORKSPACE_TIMEOUT", "The Node did not answer in time.")
 	}

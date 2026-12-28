@@ -236,6 +236,9 @@ export type ShellModalsProps = {
   refreshProjects: () => Promise<void>
   runInspect: RunInspectFn
   onOpen: (resource: Resource, placement?: OpenPlacement) => void
+  selectSection?: (next: PrimarySection) => void
+  ensurePersonalWorkspace?: (machineId: string) => Promise<{ id: string; path: string } | null>
+  handoffConversation?: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
   onSaveResidentAgent: (
     payload: CreateResidentAgentInput | UpdateResidentAgentInput,
     editingId?: string,
@@ -259,6 +262,7 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
     deleteSessionTarget, deletingSession, setDeleteSessionTarget, onConfirmDeleteSession,
     purgeArchivedTargets, purgingArchived, setPurgeArchivedTargets, onConfirmPurgeArchived,
     resetScopedState, setApi, setAuthPhase, setProfileOverride, runInspect, onOpen,
+    selectSection, ensurePersonalWorkspace, handoffConversation,
     onSaveResidentAgent, onConfirmRolloverResidentAgent,
   } = props
 
@@ -383,6 +387,37 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
             machines={machines}
             currentUserId={activeUser?.id}
             onProbeWorkspace={(targetMachineId, input, signal) => api.probeMachineWorkspace(targetMachineId, input, signal)}
+            onStartAgentBootstrap={
+              handoffConversation
+                ? async ({ machineId: targetMachineId, harnessId, cwd, prompt }) => {
+                    let targetCwd = cwd?.trim() ?? ''
+                    let targetWorkspaceId: string | undefined
+                    if (!targetCwd) {
+                      const ws = ensurePersonalWorkspace ? await ensurePersonalWorkspace(targetMachineId) : null
+                      if (ws) {
+                        targetCwd = ws.path
+                        targetWorkspaceId = ws.id
+                      } else {
+                        const targetMachine = machines.find((m) => m.id === targetMachineId)
+                        targetCwd = targetMachine?.roots[0] ?? ''
+                      }
+                    }
+                    selectSection?.('workspace')
+                    const started = await handoffConversation(
+                      {
+                        machineId: targetMachineId,
+                        harnessId,
+                        cwd: targetCwd,
+                        ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+                        title: '新建并初始化项目',
+                      },
+                      { text: prompt },
+                    )
+                    if (started) setView(null)
+                    return started
+                  }
+                : undefined
+            }
             onCreate={async (name, extra) => {
               const project = await api.createProject({ name, ...extra })
               setView(null)

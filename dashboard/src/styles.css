@@ -3498,6 +3498,55 @@
   display: grid;
   gap: 10px;
 }
+.agent-bootstrap-panel {
+  display: grid;
+  gap: 12px;
+}
+.agent-repo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.agent-repo-chips-label {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.agent-repo-chips-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.agent-repo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 120ms, border-color 120ms;
+}
+.agent-repo-chip > svg {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.agent-repo-chip:hover:not(:disabled) {
+  background: var(--surface-subtle);
+}
+.agent-repo-chip.is-active {
+  border-color: var(--foreground);
+  background: var(--surface-subtle);
+}
 .dir-browser {
   border: 1px solid var(--border);
   border-radius: 9px;

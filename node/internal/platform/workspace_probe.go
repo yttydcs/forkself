@@ -345,11 +345,20 @@ func (r *Runtime) workspaceProbe(c Command) (WorkspaceProbe, error) {
 		result.CurrentCwd = cwd
 		dirs = []string{cwd}
 	}
+	var firstDirErr error
+	readAnyDir := false
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return result, err
+			if cwd != "" || len(dirs) == 1 {
+				return result, err
+			}
+			if firstDirErr == nil {
+				firstDirErr = err
+			}
+			continue
 		}
+		readAnyDir = true
 		for _, entry := range entries {
 			p := filepath.Join(dir, entry.Name())
 			canonical, err := AllowedDirectory(roots, p)
@@ -362,44 +371,63 @@ func (r *Runtime) workspaceProbe(c Command) (WorkspaceProbe, error) {
 			}
 			git, err := probeGitInfo(ctx, roots, canonical)
 			if err != nil {
-				return result, err
+				if ctx.Err() != nil {
+					return result, ctx.Err()
+				}
+				git = GitInfo{}
 			}
 			local, err := probeLocalFiles(roots, canonical)
 			if err != nil {
-				return result, err
+				if ctx.Err() != nil {
+					return result, ctx.Err()
+				}
+				local = WorkspaceLocalFiles{InstructionFiles: []string{}, Skills: []WorkspaceSkill{}, MCPFiles: []string{}}
 			}
 			result.Entries = append(result.Entries, WorkspaceEntry{GitInfo: git, Name: entry.Name(), Path: canonical, HasAgentsMD: probeFile(roots, canonical, "AGENTS.md"), SkillCount: len(local.Skills)})
 		}
 	}
+	if !readAnyDir && firstDirErr != nil {
+		return result, firstDirErr
+	}
 	if cwd != "" {
+		if _, err := probeRepository(roots, cwd); err != nil {
+			return result, err
+		}
 		git, err := probeGitInfo(ctx, roots, cwd)
 		if err != nil {
-			return result, err
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			git = GitInfo{}
 		}
 		local, err := probeLocalFiles(roots, cwd)
 		if err != nil {
-			return result, err
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			local = WorkspaceLocalFiles{InstructionFiles: []string{}, Skills: []WorkspaceSkill{}, MCPFiles: []string{}}
 		}
 		ws := &WorkspaceInfo{GitInfo: git, LocalFiles: local, Subrepos: []WorkspaceSubrepo{}, Worktrees: []WorkspaceWorktree{}}
 		candidates := append([]WorkspaceEntry(nil), result.Entries...)
 		repoDir := filepath.Join(cwd, "repo")
 		if canonical, err := AllowedDirectory(roots, repoDir); err == nil {
-			entries, err := os.ReadDir(canonical)
-			if err != nil {
-				return result, err
-			}
-			for _, entry := range entries {
-				if len(candidates) >= 1024 {
-					result.Truncated = true
-					break
-				}
-				p, err := AllowedDirectory(roots, filepath.Join(canonical, entry.Name()))
-				if err == nil {
-					g, err := probeGitInfo(ctx, roots, p)
-					if err != nil {
-						return result, err
+			if entries, err := os.ReadDir(canonical); err == nil {
+				for _, entry := range entries {
+					if len(candidates) >= 1024 {
+						result.Truncated = true
+						break
 					}
-					candidates = append(candidates, WorkspaceEntry{GitInfo: g, Path: p})
+					p, err := AllowedDirectory(roots, filepath.Join(canonical, entry.Name()))
+					if err == nil {
+						g, err := probeGitInfo(ctx, roots, p)
+						if err != nil {
+							if ctx.Err() != nil {
+								return result, ctx.Err()
+							}
+							g = GitInfo{}
+						}
+						candidates = append(candidates, WorkspaceEntry{GitInfo: g, Path: p})
+					}
 				}
 			}
 		}
@@ -428,8 +456,8 @@ func (r *Runtime) workspaceProbe(c Command) (WorkspaceProbe, error) {
 			return nil
 		}
 		if git.IsGitRepo {
-			if err := collectWorktrees(cwd, true); err != nil {
-				return result, err
+			if err := collectWorktrees(cwd, true); err != nil && ctx.Err() != nil {
+				return result, ctx.Err()
 			}
 		}
 		for _, entry := range candidates {

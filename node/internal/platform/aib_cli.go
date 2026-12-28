@@ -22,6 +22,7 @@ import (
 
 const aibAutomationGuidance = `      Use only the injected Session credential, never a PAT. Request one capability at a time.
       automation_config (default) enables route discovery and previews. Preview the exact route before requesting it. Never default to the whole channel.
+      projects.manage lists your machines, probes allowed directories, creates projects and binds repositories or machine directories.
       messages.inspect reads scoped channels, sources and delivery diagnostics. It cannot send messages.
       messages.reply allows replying to an event received here. messages.send allows direct sends. messages.route allows direct route creation.
       To run a hosted project script, use the exact permissions.runCapability from forkself script show ID --format json.
@@ -76,6 +77,12 @@ Usage:
   forkself project list [--query TEXT]  (authorized personal router)
   forkself project send PROJECT_ID --message TEXT
   forkself project reply REQUEST_ID --message TEXT  (recipient only)
+  forkself project machines [--format compact|json]  (requires projects.manage)
+  forkself project probe --machine NAME_OR_ID [--cwd DIR] [--format compact|json]
+  forkself project create --name NAME [--description TEXT] [--machine NAME_OR_ID] [--cwd DIR] [--mode attached|managed]
+      [--location-name TEXT] [--remote URL] [--branch BRANCH] [--file JSON_OR_STDIN] [--format compact|json]
+  forkself project add-location PROJECT_ID --machine NAME_OR_ID [--cwd DIR] [--mode attached|managed] [--name TEXT] [--format compact|json]
+  forkself project set-repo PROJECT_ID [--remote URL] [--branch BRANCH] [--description TEXT] [--clear-repo] [--file JSON_OR_STDIN] [--format compact|json]
   forkself resident list
   forkself resident create --name TEXT --instructions TEXT
   forkself resident promote [SESSION_ID|self] --name TEXT --instructions TEXT
@@ -493,7 +500,7 @@ func RunAIB(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 		return runAIBAutomation(ctx, action, args, in, out)
 	}
 	if domain == "project" {
-		return runAIBProject(ctx, action, args, out)
+		return runAIBProject(ctx, action, args, in, out)
 	}
 	if domain == "usage" {
 		return runAIBUsage(ctx, action, args, out)

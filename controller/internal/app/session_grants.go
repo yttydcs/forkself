@@ -25,6 +25,7 @@ type sessionCapability struct {
 
 var capabilityCatalog = []sessionCapability{
 	{"automation_config", "自动化配置", "查看当前范围的资源清单、预演和提交配置草案。发布和接入消息仍需确认。", false, ""},
+	{"projects.manage", "创建与配置项目", "可查看你名下的在线机器与允许目录，创建项目并绑定代码仓库或机器执行目录。", false, ""},
 	{"messages.inspect", "消息投递诊断", "查看当前范围的消息渠道、事件源、投递状态和发送错误摘要，不含消息正文和密钥。", false, ""},
 	{"messages.reply", "回复收到的消息", "可引用回复本会话收到的飞书消息。开启自动引用回复的路由会回传最终答复，不能另选收件人。", false, ""},
 	{"messages.send", "主动发送消息", "可使用当前范围的渠道直接向指定收件人发送消息。", false, ""},

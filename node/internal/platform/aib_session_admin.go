@@ -28,7 +28,7 @@ var scriptCapability = regexp.MustCompile(`^scripts\.(?:run|cancel):scr_[0-9a-f]
 
 func validSessionCapability(value string) bool {
 	switch value {
-	case "automation_config", "messages.inspect", "messages.reply", "messages.send", "messages.route", "platform.inspect", "platform.settings", "platform.devices", "platform.admin":
+	case "automation_config", "projects.manage", "messages.inspect", "messages.reply", "messages.send", "messages.route", "platform.inspect", "platform.settings", "platform.devices", "platform.admin":
 		return true
 	}
 	m := scriptCapability.FindStringSubmatch(value)

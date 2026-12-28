@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yttydcs/forkself/controller/internal/api"
@@ -33,6 +35,51 @@ func bindMemorySession(access *knowledge.Access, source sessions.Session) {
 	if source.OwnerID == access.UserID && source.CaseExecution == nil {
 		access.RuntimeResidentID, access.RuntimeResidentEpoch = source.ResidentID, source.ResidentEpoch
 	}
+}
+
+func (a *App) applyProjectsManageMemoryScope(ctx context.Context, access *knowledge.Access, now time.Time) error {
+	if access == nil || access.Token == nil || !access.Token.Token.IncludeGlobal || access.RuntimeSessionID == "" {
+		return nil
+	}
+	var granted bool
+	err := pgutil.Transact(ctx, a.state, func(tx pgx.Tx) error {
+		s, err := a.control.Sessions.OwnedTx(ctx, tx, access.UserID, access.RuntimeSessionID)
+		if err != nil {
+			if cErr, ok := err.(*contract.Problem); ok && cErr.Status == 404 {
+				return nil
+			}
+			return err
+		}
+		if s.ProjectID != "" || s.CaseExecution != nil || s.Status == "closed" || s.ArchivedAt != nil {
+			return nil
+		}
+		var accessErr error
+		granted, accessErr = a.sessionCapabilityAccess(ctx, tx, s, "projects.manage", now)
+		if accessErr != nil {
+			if cErr, ok := accessErr.(*contract.Problem); ok && cErr.Status == 403 {
+				granted = false
+				return nil
+			}
+			return accessErr
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !granted {
+		access.Token.Token.ProjectIDs = nil
+		return nil
+	}
+	var ids []string
+	for id, role := range access.Roles {
+		if role == "owner" || role == "admin" {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	access.Token.Token.ProjectIDs = ids
+	return nil
 }
 
 // Recheck the current assignment for every guarded operation. Role changes
@@ -100,6 +147,9 @@ func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.
 			}
 			next.Verify, next.RuntimeSessionID = v.Verify, v.RuntimeSessionID
 			next.RuntimeResidentID, next.RuntimeResidentEpoch = v.RuntimeResidentID, v.RuntimeResidentEpoch
+			if err := a.applyProjectsManageMemoryScope(context.Background(), next, c.Now()); err != nil {
+				return nil, err
+			}
 			return next, a.residentMemoryAccess(context.Background(), next)
 		},
 		ReadableSession: func(user, id string) (string, string, bool) {
@@ -164,6 +214,9 @@ func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.
 				return nil, err
 			}
 			bindMemorySession(acc, source)
+			if err = a.applyProjectsManageMemoryScope(r.Context(), acc, c.Now()); err != nil {
+				return nil, err
+			}
 			acc.Verify = func() error { _, err := a.control.Sessions.Runtime(r.Context(), secret); return err }
 			return acc, nil
 		}

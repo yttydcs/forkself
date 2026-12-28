@@ -61,3 +61,26 @@ func TestCaseDelegationPG(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidateRuntimeProjectConfig(t *testing.T) {
+	if err := validateRuntimeProjectConfig(ProjectConfig{
+		Name:         "ForkSelf",
+		Description:  "Self-hosted workspace",
+		RepoManifest: &RepoManifest{PrimaryRemoteURL: "https://github.com/yttydcs/forkself.git", DefaultBranch: "main"},
+	}); err != nil {
+		t.Fatalf("unexpected error on safe runtime project config: %v", err)
+	}
+	for _, unsafe := range []ProjectConfig{
+		{Name: "A", GitCredentialID: "gitcred_1"},
+		{Name: "B", GitCredentialIDs: map[string]string{"github.com": "gitcred_1"}},
+		{Name: "C", AccountPoolIDs: map[string]string{"codex": "pool_1"}},
+		{Name: "D", MemoryLibraryIDs: []string{"memlib_1"}},
+		{Name: "E", MemoryLibraryWriteIDs: []string{"memlib_1"}},
+		{Name: "F", SuperAgentSessionID: "ses_1"},
+	} {
+		if err := validateRuntimeProjectConfig(unsafe); err == nil {
+			t.Fatalf("expected error for restricted runtime project config field: %+v", unsafe)
+		}
+	}
+}
+

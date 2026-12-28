@@ -278,6 +278,7 @@ func (h *Handler) registerProjects(r api.Registrar) {
 		}
 		return 200, map[string]any{"settings": withEffectiveQuota(settings)}, nil
 	})
+	h.registerRuntimeProjects(r)
 }
 
 func (h *Handler) addProjectLocation(req *http.Request, a Actor, project string, location identity.Location) (identity.Location, bool, error) {

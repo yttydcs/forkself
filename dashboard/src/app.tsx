@@ -909,6 +909,9 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               refreshProjects={refreshProjects}
               runInspect={runInspect}
               onOpen={open}
+              selectSection={selectSection}
+              ensurePersonalWorkspace={ensurePersonalWorkspace}
+              handoffConversation={handoffConversation}
               onSaveResidentAgent={handleSaveResidentAgent}
               onConfirmRolloverResidentAgent={handleConfirmRolloverResidentAgent}
             />

@@ -13,6 +13,7 @@ import (
 
 const settingsCapability = "platform.settings"
 const devicesCapability = "platform.devices"
+const projectsCapability = "projects.manage"
 
 type platformEndpoint func(*http.Request, runtimeActor, []byte) (int, any, error)
 

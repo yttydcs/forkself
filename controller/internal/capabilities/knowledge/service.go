@@ -1060,7 +1060,7 @@ func (s *Service) ValidateSourceSession(access *Access, sessionID string) error 
 	}
 	if access.RuntimeSessionID != "" {
 		if projectID != "" && !access.tokenAllowsScope("project", projectID) ||
-			projectID == "" && (len(access.Token.Token.ProjectIDs) != 0 || ownerID != access.UserID) {
+			projectID == "" && (!access.Token.Token.IncludeGlobal || ownerID != access.UserID) {
 			return missing()
 		}
 	}

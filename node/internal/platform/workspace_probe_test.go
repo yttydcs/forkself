@@ -139,3 +139,55 @@ func TestWorkspaceProbeSessionlessDurableDispatch(t *testing.T) {
 	}
 	t.Fatal("workspace probe did not produce a durable result")
 }
+
+func TestWorkspaceProbeIsolatesBrokenSiblingGitRepositories(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git is not installed")
+	}
+	root, err := canonicalDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	healthy := filepath.Join(root, "ai-builder")
+	broken := filepath.Join(root, "broken-git")
+	for _, dir := range []string{healthy, filepath.Join(broken, ".git")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m1Git(t, healthy, "init", "-b", "main")
+	m1Git(t, healthy, "config", "remote.origin.url", "https://example.test/org/ai-builder.git")
+	m1Git(t, healthy, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "init")
+	// Corrupt .git/HEAD so both git rev-parse and git symbolic-ref fail with exit status 128.
+	if err := os.WriteFile(filepath.Join(broken, ".git", "HEAD"), []byte("corrupt-head-content\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	r := &Runtime{cfg: Config{Roots: []string{root}}, ctx: context.Background()}
+	browse, err := r.workspaceProbe(Command{Payload: map[string]any{}})
+	if err != nil {
+		t.Fatalf("expected sibling git error to be isolated, got: %v", err)
+	}
+	if len(browse.Entries) != 2 {
+		t.Fatalf("expected 2 entries, got %+v", browse.Entries)
+	}
+	byName := map[string]WorkspaceEntry{}
+	for _, e := range browse.Entries {
+		byName[e.Name] = e
+	}
+	if !byName["ai-builder"].IsGitRepo || byName["ai-builder"].GitBranch != "main" {
+		t.Fatalf("healthy repo metadata lost: %+v", byName["ai-builder"])
+	}
+	if byName["broken-git"].IsGitRepo {
+		t.Fatalf("broken repo should degrade to plain folder: %+v", byName["broken-git"])
+	}
+	// Probing into the broken directory itself also degrades gracefully to a non-Git directory.
+	direct, err := r.workspaceProbe(Command{Payload: map[string]any{"cwd": broken}})
+	if err != nil {
+		t.Fatalf("direct probe on broken git folder failed: %v", err)
+	}
+	if direct.Workspace == nil || direct.Workspace.IsGitRepo {
+		t.Fatalf("expected non-git workspace fallback, got %+v", direct.Workspace)
+	}
+}
+
