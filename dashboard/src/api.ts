@@ -892,6 +892,53 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], label: s
   if (typeof value !== 'string' || !options.includes(value as T)) throw new ApiError(`Controller 返回了未知的${label}。`, 0, 'INVALID_RESPONSE')
   return value as T
 }
+function parseRecentPage(data: Record<string, unknown>, id: string, before?: number): RecentEventPage | null {
+  // Older controllers ignore recent=1 and return a forward page starting at zero.
+  if (data.hasEarlier === undefined && data.partialTurn === undefined) return null
+  const events = array(data.events, '事件').map(parseEvent)
+  const nextSequence = number(data.nextSequence, '事件游标')
+  const hasEarlier = boolean(data.hasEarlier, '更早消息状态')
+  const partialTurn = boolean(data.partialTurn, '消息截断状态')
+  let previous = 0
+  for (const event of events) {
+    if (event.sessionId !== id || !Number.isSafeInteger(event.sequence) || event.sequence <= previous || (before !== undefined && event.sequence >= before)) {
+      throw new ApiError('历史消息的会话或顺序不正确。', 0, 'INVALID_RESPONSE')
+    }
+    previous = event.sequence
+  }
+  if (nextSequence !== previous || (hasEarlier && !events.length) || (partialTurn && !hasEarlier)) {
+    throw new ApiError('历史消息的分页信息不正确。', 0, 'INVALID_RESPONSE')
+  }
+  return { events, nextSequence, hasEarlier, partialTurn }
+}
+
+function parsePublicSharePage(data: Record<string, unknown>, before?: number): PublicSharePollResult {
+  const session = parsePublicShareSession(data.session)
+  const recent = parseRecentPage(data, session.id, before)
+  if (before !== undefined && !recent) throw new ApiError('分享未返回有效的历史消息页。', 0, 'INVALID_RESPONSE')
+  return {
+    session,
+    ...(recent ?? { events: array(data.events, '事件').map(parseEvent), nextSequence: number(data.nextSequence, '事件游标') }),
+    ...(data.hasMore === undefined ? {} : { hasMore: boolean(data.hasMore, '后续消息状态') }),
+    viewers: array(data.viewers, '在线查看者').map(parsePresenceViewer),
+  }
+}
+
+function parseMessageReceipt(data: Record<string, unknown>, mode?: SendMessageResult['mode']): SendMessageResult {
+  if (data.queued === true) {
+    return {
+      queued: true,
+      envelopeId: identifier(data.envelopeId, '信箱 ID'),
+      ...(data.commandId === undefined ? {} : { commandId: identifier(data.commandId, '命令 ID') }),
+    }
+  }
+  return {
+    ...(mode ? { mode } : {}),
+    ...(mode && data.commandId === undefined ? {} : { commandId: identifier(data.commandId, '命令 ID') }),
+    ...(data.queued === undefined ? {} : { queued: boolean(data.queued, '排队状态') }),
+    ...(data.envelopeId === undefined ? {} : { envelopeId: identifier(data.envelopeId, '信箱 ID') }),
+  }
+}
 function parseSessionInbox(value: unknown): SessionInboxItem[] {
   return array(object(value, '会话信箱').items, '排队消息').map((entry) => {
     const item = object(entry, '排队消息')
@@ -3139,19 +3186,7 @@ export class PlatformApi {
     return this.request(`/sessions/${encodeURIComponent(id)}/messages`, input, signal, (value) => {
       const data = object(value, '操作结果')
       const mode = data.mode === undefined ? undefined : oneOf(data.mode, ['steer', 'interrupt_and_send'] as const, '发送模式')
-      if (data.queued === true) {
-        return {
-          queued: true,
-          envelopeId: identifier(data.envelopeId, '信箱 ID'),
-          ...(data.commandId === undefined ? {} : { commandId: identifier(data.commandId, '命令 ID') }),
-        }
-      }
-      return {
-        ...(mode ? { mode } : {}),
-        ...(mode && data.commandId === undefined ? {} : { commandId: identifier(data.commandId, '命令 ID') }),
-        ...(data.queued === undefined ? {} : { queued: boolean(data.queued, '排队状态') }),
-        ...(data.envelopeId === undefined ? {} : { envelopeId: identifier(data.envelopeId, '信箱 ID') }),
-      }
+      return parseMessageReceipt(data, mode)
     }).catch((error: unknown) => {
       if (input.attachments?.length && error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND') {
         if (error.message === 'The attachment was not found.') {
@@ -3243,24 +3278,10 @@ export class PlatformApi {
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new ApiError('无效的历史消息游标。', 0, 'INVALID_REQUEST')
     const suffix = before === undefined ? '' : `&before=${before}`
     const data = object(await this.request(`/sessions/${encodeURIComponent(id)}/events?recent=1${suffix}`, undefined, signal), '最近消息响应')
-    // Older controllers ignore recent=1 and return a forward page starting at zero.
-    if (data.hasEarlier === undefined && data.partialTurn === undefined) return null
-    const events = array(data.events, '事件').map(parseEvent)
-    const nextSequence = number(data.nextSequence, '事件游标')
-    const hasEarlier = boolean(data.hasEarlier, '更早消息状态')
-    const partialTurn = boolean(data.partialTurn, '消息截断状态')
-    let previous = 0
-    for (const event of events) {
-      if (event.sessionId !== id || !Number.isSafeInteger(event.sequence) || event.sequence <= previous || (before !== undefined && event.sequence >= before)) {
-        throw new ApiError('历史消息的会话或顺序不正确。', 0, 'INVALID_RESPONSE')
-      }
-      previous = event.sequence
-    }
-    if (nextSequence !== previous || (hasEarlier && !events.length) || (partialTurn && !hasEarlier)) {
-      throw new ApiError('历史消息的分页信息不正确。', 0, 'INVALID_RESPONSE')
-    }
+    const page = parseRecentPage(data, id, before)
+    if (!page) return null
     const pendingRequestIds = data.pendingRequestIds === undefined ? undefined : array(data.pendingRequestIds, '待处理请求').map(id => string(id, '请求 ID'))
-    return { events, nextSequence, hasEarlier, partialTurn, ...(pendingRequestIds?.length ? { pendingRequestIds } : {}) }
+    return { ...page, ...(pendingRequestIds?.length ? { pendingRequestIds } : {}) }
   }
 
   async events(id: string, after: number, signal?: AbortSignal): Promise<{ events: SessionEvent[]; nextSequence: number }> {
@@ -3406,31 +3427,22 @@ export class PlatformApi {
     input: { shareToken: string; visitorId: string; visitorName?: string; tabId?: string; focusSequence?: number },
     signal?: AbortSignal,
   ): Promise<PublicShareOpenResult> {
-    return this.request('/public-shares/open', input, signal, (value) => {
+    return this.request('/public-shares/open?recent=1', input, signal, (value) => {
       const data = object(value, '公开分享内容')
       return {
         share: parseSessionShare(data.share),
-        session: parsePublicShareSession(data.session),
-        events: array(data.events, '事件').map(parseEvent),
-        nextSequence: number(data.nextSequence, '事件游标'),
-        viewers: array(data.viewers, '在线查看者').map(parsePresenceViewer),
+        ...parsePublicSharePage(data),
         viewToken: identifier(data.viewToken, '查看票据'),
         me: parsePresenceViewer(data.me),
       }
     }, { public: true, sensitive: true, credentials: 'include', guardIdentity: false })
   }
   async pollPublicShare(
-    input: { shareToken: string; viewToken: string; afterSequence?: number; visitorId: string; visitorName?: string; tabId?: string; leave?: boolean; focusSequence?: number },
+    input: { shareToken: string; viewToken: string; afterSequence?: number; beforeSequence?: number; visitorId: string; visitorName?: string; tabId?: string; leave?: boolean; focusSequence?: number },
     signal?: AbortSignal,
   ): Promise<PublicSharePollResult> {
     return this.request('/public-shares/poll', input, signal, (value) => {
-      const data = object(value, '公开分享同步结果')
-      return {
-        session: parsePublicShareSession(data.session),
-        events: array(data.events, '事件').map(parseEvent),
-        nextSequence: number(data.nextSequence, '事件游标'),
-        viewers: array(data.viewers, '在线查看者').map(parsePresenceViewer),
-      }
+      return parsePublicSharePage(object(value, '公开分享同步结果'), input.beforeSequence)
     }, { public: true, sensitive: true, credentials: 'include', guardIdentity: false })
   }
   async sendPublicShareMessage(
@@ -3439,18 +3451,15 @@ export class PlatformApi {
   ): Promise<SendMessageResult> {
     return this.request('/public-shares/messages', input, signal, (value) => {
       const data = object(value, '操作结果')
-      if (data.queued === true) {
-        return {
-          queued: true,
-          envelopeId: identifier(data.envelopeId, '信箱 ID'),
-          ...(data.commandId === undefined ? {} : { commandId: identifier(data.commandId, '命令 ID') }),
+      if (data.ok !== undefined && data.ok !== true) throw new ApiError('服务未确认分享消息。', 0, 'INVALID_RESPONSE')
+      // Public shares acknowledge inbox delivery before a command exists.
+      if (data.delivery !== undefined) {
+        if (data.ok !== true || data.delivery !== 'queued' || (data.queued !== undefined && data.queued !== true)) {
+          throw new ApiError('分享消息的投递状态无效。', 0, 'INVALID_RESPONSE')
         }
+        return parseMessageReceipt({ ...data, queued: true })
       }
-      return {
-        commandId: identifier(data.commandId, '命令 ID'),
-        ...(data.queued === undefined ? {} : { queued: boolean(data.queued, '排队状态') }),
-        ...(data.envelopeId === undefined ? {} : { envelopeId: identifier(data.envelopeId, '信箱 ID') }),
-      }
+      return parseMessageReceipt(data)
     }, { public: true, credentials: 'include', guardIdentity: false })
   }
   private tableContract<T>(parse: () => T): T {

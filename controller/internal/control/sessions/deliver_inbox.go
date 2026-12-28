@@ -453,13 +453,22 @@ func attachPortableHistory(ctx context.Context, tx pgx.Tx, s Session, payload ma
 	return nil
 }
 
+// Keep the grant locked through dispatch. A public visitor is authorized by
+// the view issued for that share, while project collaborators require membership.
 func inboxShares(ctx context.Context, tx pgx.Tx, id string, expected []string, now time.Time) ([]string, error) {
 	shareRows, err := tx.Query(ctx, `SELECT e.id FROM aib_cp_session_inbox e
 			JOIN aib_cp_session_shares a ON a.id=e.record->>'senderShareId' AND a.session_id=e.session_id
-			JOIN aib_cp_project_members m ON m.project_id=a.project_id AND m.user_id=e.record->>'senderUserId'
+			JOIN aib_cp_sessions s ON s.id=e.session_id AND s.owner_id=a.owner_id AND s.project_id=a.project_id
 			WHERE e.session_id=$1 AND e.id=ANY($2) AND e.command_id IS NULL AND a.revoked_at IS NULL
 				AND a.content_mode='live' AND a.permission='write' AND (a.expires_at IS NULL OR a.expires_at>$3)
-				AND (a.audience='all' OR m.user_id=ANY(a.member_ids)) ORDER BY a.id,e.id FOR SHARE OF a,m`, id, expected, now)
+				AND (
+					(a.scope='project' AND e.record->>'source'='web' AND EXISTS (
+						SELECT FROM aib_cp_project_members m WHERE m.project_id=a.project_id AND m.user_id=e.record->>'senderUserId'
+						AND (a.audience='all' OR m.user_id=ANY(a.member_ids)) FOR SHARE OF m))
+					OR (a.scope='public' AND e.record->>'source'='public_share' AND e.record->>'kind'='message' AND EXISTS (
+						SELECT FROM aib_cp_session_share_views v WHERE v.share_id=a.id AND v.user_id=e.record->>'senderUserId' FOR SHARE OF v))
+				)
+			ORDER BY a.id,e.id FOR SHARE OF a`, id, expected, now)
 	if err != nil {
 		return nil, err
 	}

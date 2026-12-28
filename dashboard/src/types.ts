@@ -466,12 +466,8 @@ export type PresenceViewer = {
   lastSeenAt: string
   focusSequence?: number
 }
-export type PublicShareOpenResult = {
+export type PublicShareOpenResult = PublicSharePollResult & {
   share: SessionShare
-  session: Session
-  events: SessionEvent[]
-  nextSequence: number
-  viewers: PresenceViewer[]
   viewToken: string
   me: PresenceViewer
 }
@@ -479,6 +475,9 @@ export type PublicSharePollResult = {
   session: Session
   events: SessionEvent[]
   nextSequence: number
+  hasEarlier?: boolean
+  partialTurn?: boolean
+  hasMore?: boolean
   viewers: PresenceViewer[]
 }
 export type SessionContextUsage = {

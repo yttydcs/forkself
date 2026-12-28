@@ -38,6 +38,50 @@ describe('optional result sequence compatibility', () => {
   })
 })
 
+describe('public share message receipts', () => {
+  const input = { shareToken: 'share-token', viewToken: 'view-token', visitorId: 'vis_example', text: '同一条消息' }
+
+  it('recognizes the Controller inbox receipt without a command ID and releases the retry key after acceptance', async () => {
+    const receipt = { ok: true, delivery: 'queued', envelopeId: 'env_1' }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ ...receipt, envelopeId: '' }, 202))
+      .mockResolvedValueOnce(response(receipt, 202))
+      .mockResolvedValueOnce(response({ ...receipt, envelopeId: 'env_2' }, 202))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'private-token')
+    await expect(api.sendPublicShareMessage(input)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    await expect(api.sendPublicShareMessage(input)).resolves.toEqual({ queued: true, envelopeId: 'env_1' })
+    await expect(api.sendPublicShareMessage(input)).resolves.toEqual({ queued: true, envelopeId: 'env_2' })
+    const [[path, first], [, retry], [, next]] = fetcher.mock.calls
+    expect(path).toBe('https://controller.example/api/v1/public-shares/messages')
+    expect(first.headers.Authorization).toBeUndefined()
+    expect(first.headers['Idempotency-Key']).toBeTruthy()
+    expect(retry.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key'])
+    expect(next.headers['Idempotency-Key']).not.toBe(first.headers['Idempotency-Key'])
+  })
+
+  it.each([
+    { queued: true, envelopeId: 'env_1' },
+    { commandId: 'cmd_1', queued: false },
+    { commandId: 'cmd_2' },
+  ])('keeps accepting the existing receipt %j', async (receipt) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(receipt, 202)))
+    await expect(new PlatformApi().sendPublicShareMessage(input)).resolves.toEqual(receipt)
+  })
+
+  it.each([
+    { ok: true, delivery: 'queued' },
+    { ok: false, delivery: 'queued', envelopeId: 'env_1' },
+    { ok: true, delivery: 'queued', queued: false, envelopeId: 'env_1', commandId: 'cmd_1' },
+    { ok: true, delivery: 'unknown', envelopeId: 'env_1' },
+    { ok: true, envelopeId: 'env_1' },
+    { mode: 'steer' },
+  ])('rejects incomplete or contradictory share receipts %j', async (receipt) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(receipt, 202)))
+    await expect(new PlatformApi().sendPublicShareMessage(input)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
+})
+
 describe('native question answers', () => {
   it('preserves answer boundaries without adding a formatted reply or permission choice', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({

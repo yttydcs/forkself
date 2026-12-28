@@ -2,6 +2,7 @@ package controlhttp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -18,8 +19,8 @@ type publicViewer struct {
 	VisitorName   string `json:"visitorName,omitempty"`
 	TabID         string `json:"tabId,omitempty"`
 	ViewToken     string `json:"viewToken"`
-	AfterSequence int64  `json:"afterSequence,omitempty"`
-	FocusSequence int64  `json:"focusSequence,omitempty"`
+	AfterSequence *int64 `json:"afterSequence,omitempty"`
+	FocusSequence *int64 `json:"focusSequence,omitempty"`
 	Leave         bool   `json:"leave,omitempty"`
 }
 
@@ -30,12 +31,26 @@ func (h *Handler) registerPublicShares(r api.Registrar) {
 			api.WriteError(w, err)
 			return
 		}
-		var in publicViewer
+		var in struct {
+			publicViewer
+			BeforeSequence json.RawMessage `json:"beforeSequence"`
+		}
 		if err := decode(raw, &in); err != nil {
 			api.WriteError(w, err)
 			return
 		}
-		value, err := h.publicHistory(req, in)
+		if err := in.validate(); err != nil {
+			api.WriteError(w, err)
+			return
+		}
+		var before int64
+		if in.BeforeSequence != nil {
+			if decode(in.BeforeSequence, &before) != nil || before <= 0 || in.AfterSequence != nil || in.FocusSequence != nil || in.Leave {
+				api.WriteError(w, invalid("Use a positive beforeSequence without afterSequence, focusSequence or leave."))
+				return
+			}
+		}
+		value, err := h.publicHistory(req, in.publicViewer, before > 0, before)
 		respond(w, 200, value, err)
 	})
 	r.HandleHTTP("GET /api/v1/public-shares/attachments/{assetId}", func(w http.ResponseWriter, req *http.Request) {
@@ -71,17 +86,43 @@ func (h *Handler) publicSession(r *http.Request, v publicViewer) (sessions.View,
 	}
 	return h.Control.Sessions.View(r.Context(), v.verify(), id, h.now())
 }
-func (h *Handler) publicHistory(r *http.Request, v publicViewer) (map[string]any, error) {
-	if v.AfterSequence < 0 || v.FocusSequence < 0 || v.TabID != "" && !contract.EntityID(v.TabID).Valid() {
-		return nil, invalid("Public session cursors must be nonnegative.")
+func (v publicViewer) validate() error {
+	if v.AfterSequence != nil && *v.AfterSequence < 0 || v.FocusSequence != nil && *v.FocusSequence < 0 || v.TabID != "" && !contract.EntityID(v.TabID).Valid() {
+		return invalid("Public session cursors must be nonnegative and the tab ID must be safe.")
 	}
+	return nil
+}
+
+func (h *Handler) publicHistory(r *http.Request, v publicViewer, recent bool, before int64) (map[string]any, error) {
 	source, err := h.publicSession(r, v)
 	if err != nil {
 		return nil, err
 	}
-	page, err := h.Control.Sessions.Events(r.Context(), v.verify(), source.ID, v.AfterSequence, 200, h.now())
-	if err != nil {
-		return nil, err
+	result := map[string]any{"session": source}
+	if recent {
+		page, err := h.Control.Sessions.RecentEvents(r.Context(), v.verify(), source.ID, before, 200, h.now())
+		if err != nil {
+			return nil, err
+		}
+		result["events"], result["nextSequence"], result["hasMore"] = page.Events, page.NextSequence, false
+		result["hasEarlier"], result["partialTurn"] = page.HasEarlier, page.PartialTurn
+		// A backwards read may finish after a newer focus update or a leave.
+		// It must not change the viewer's presence or reading position.
+		if before > 0 {
+			result["presence"], result["viewers"] = []stream.PresenceViewer{}, []stream.PresenceViewer{}
+			return result, nil
+		}
+	} else {
+		var after int64
+		if v.AfterSequence != nil {
+			after = *v.AfterSequence
+		}
+		page, err := h.Control.Sessions.Events(r.Context(), v.verify(), source.ID, after, 200, h.now())
+		if err != nil {
+			return nil, err
+		}
+		result["events"], result["nextSequence"] = page.Events, page.NextSequence
+		result["hasMore"] = page.NextSequence > after && page.NextSequence < page.HighWater
 	}
 	name := strings.TrimSpace(v.VisitorName)
 	if name == "" {
@@ -92,10 +133,13 @@ func (h *Handler) publicHistory(r *http.Request, v publicViewer) (map[string]any
 		name = string(chars[:min(128, len(chars))])
 	}
 	now := h.now()
-	me := stream.PresenceViewer{Key: "public:" + v.VisitorID, Name: name, Role: "read", IsAnonymous: true,
-		FocusSequence: min(v.FocusSequence, source.LastSequence), LastSeenAt: now}
+	me := stream.PresenceViewer{Key: "public:" + v.VisitorID, Name: name, Role: "read", IsAnonymous: true, LastSeenAt: now}
+	if v.FocusSequence != nil {
+		me.FocusSequence = min(*v.FocusSequence, source.LastSequence)
+	}
 	viewers := h.presence.Update(source.ID, "public:"+v.TabID, me, v.Leave, source.LastSequence, now)
-	return map[string]any{"session": source, "events": page.Events, "nextSequence": page.NextSequence, "hasMore": page.NextSequence < page.HighWater, "presence": viewers, "viewers": viewers, "me": me}, nil
+	result["presence"], result["viewers"], result["me"] = viewers, viewers, me
+	return result, nil
 }
 
 func AllowQueryCredentials(r *http.Request) bool {

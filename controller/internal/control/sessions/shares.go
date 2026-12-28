@@ -425,33 +425,36 @@ func (r *Repository) PublicSessionID(ctx context.Context, share, token, user str
 	return id, err
 }
 
-func (r *Repository) PublicInboxTarget(ctx context.Context, tx pgx.Tx, share, token, user string, now time.Time) (string, error) {
-	var id, permission, mode, project, owner string
-	err := tx.QueryRow(ctx, `SELECT a.session_id,a.permission,a.content_mode,a.project_id,a.owner_id FROM aib_cp_session_shares a
+func (r *Repository) PublicInboxTarget(ctx context.Context, tx pgx.Tx, share, token, user string, now time.Time) (Share, error) {
+	var target Share
+	err := tx.QueryRow(ctx, `SELECT a.id,a.session_id,a.permission,a.content_mode,a.project_id,a.owner_id FROM aib_cp_session_shares a
 		JOIN aib_cp_session_share_views v ON v.share_id=a.id JOIN aib_cp_sessions s ON s.id=a.session_id
 		WHERE a.scope='public' AND a.token_hash=$1 AND v.token_hash=$2 AND v.user_id=$3 AND a.revoked_at IS NULL
 		AND (a.expires_at IS NULL OR a.expires_at>$4) AND s.project_id=a.project_id AND s.owner_id=a.owner_id
-		FOR SHARE OF a,v`, digest([]byte(share)), digest([]byte(token)), user, now).Scan(&id, &permission, &mode, &project, &owner)
+		FOR SHARE OF a,v`, digest([]byte(share)), digest([]byte(token)), user, now).Scan(&target.ID, &target.SessionID, &target.Permission, &target.ContentMode, &target.ProjectID, &target.OwnerID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", contract.NewProblem(410, "SHARE_EXPIRED", "The session share is unavailable.")
+		return Share{}, contract.NewProblem(410, "SHARE_EXPIRED", "The session share is unavailable.")
 	}
 	if err != nil {
-		return "", err
+		return Share{}, err
 	}
-	if project != "" {
+	if target.ProjectID != "" {
 		var role string
-		err := tx.QueryRow(ctx, `SELECT role FROM aib_cp_project_members WHERE project_id=$1 AND user_id=$2 FOR SHARE`, project, owner).Scan(&role)
+		err := tx.QueryRow(ctx, `SELECT role FROM aib_cp_project_members WHERE project_id=$1 AND user_id=$2 FOR SHARE`, target.ProjectID, target.OwnerID).Scan(&role)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", contract.NewProblem(410, "SHARE_EXPIRED", "The session share is unavailable.")
+			return Share{}, contract.NewProblem(410, "SHARE_EXPIRED", "The session share is unavailable.")
 		}
 		if err != nil {
-			return "", err
+			return Share{}, err
+		}
+		if role == "viewer" {
+			return Share{}, contract.NewProblem(403, "SHARE_READ_ONLY", "The session owner no longer has write access.")
 		}
 	}
-	if permission != "write" || mode != "live" {
-		return "", contract.NewProblem(403, "SHARE_READ_ONLY", "This share does not allow messages.")
+	if target.Permission != "write" || target.ContentMode != "live" {
+		return Share{}, contract.NewProblem(403, "SHARE_READ_ONLY", "This share does not allow messages.")
 	}
-	return id, nil
+	return target, nil
 }
 
 func (r *Repository) RequireInboxAccess(ctx context.Context, tx pgx.Tx, id, user, token string, siteAdmin bool, now time.Time) error {

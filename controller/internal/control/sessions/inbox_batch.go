@@ -97,6 +97,11 @@ func (e InboxEntry) notification(s Session) (PreparedMessage, error) {
 		if ref.NoticeKind != "" {
 			data["noticeKind"] = ref.NoticeKind
 		}
+	case e.Kind == "message" && e.Source == "public_share" && e.SenderShareID != "":
+		data["senderName"], data["senderAnonymous"] = e.SenderName, true
+		if e.SenderName == "" {
+			data["senderName"] = "访客"
+		}
 	case e.Kind == "message" && e.Source == "timer":
 		data["senderName"] = e.SenderName
 	case e.Kind == "message" && e.Source == "resident":

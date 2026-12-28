@@ -399,13 +399,24 @@ func (h *Handler) publicShare(w http.ResponseWriter, r *http.Request, raw []byte
 		api.WriteError(w, missing())
 		return
 	}
+	// Validate the initial page before consuming a limited share view.
+	if err := in.validate(); err != nil {
+		api.WriteError(w, err)
+		return
+	}
+	query := r.URL.Query()
+	recent := query.Has("recent")
+	if recent && (len(query["recent"]) != 1 || query.Get("recent") != "1" || in.AfterSequence != nil || in.Leave) {
+		api.WriteError(w, invalid("Use recent=1 without afterSequence or leave when opening a share."))
+		return
+	}
 	value, err := h.Control.Sessions.OpenPublicShare(r.Context(), in.ShareToken, "public:"+in.VisitorID, h.now())
 	if err != nil {
 		api.WriteError(w, err)
 		return
 	}
 	in.ViewToken = value.ViewToken
-	result, err := h.publicHistory(r, in)
+	result, err := h.publicHistory(r, in, recent, 0)
 	if err == nil {
 		result["share"], result["viewToken"] = value.Share, value.ViewToken
 	}

@@ -2063,6 +2063,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
             <strong>{isWorkCaseNotice ? 'Case 协作通知'
               : systemSender ? systemSender
               : senderSessionId ? (sessionTitle ? `来自会话 · ${sessionTitle}` : '来自协作会话')
+              : senderAnonymous && senderName && !senderName.startsWith('访客 · ') && senderName !== '访客' ? `访客 · ${senderName}`
               : senderName ?? '你'}</strong>
             <time>{time(item.event.createdAt)}</time>
             {readers}
@@ -2587,6 +2588,21 @@ function ConversationInner({
     })
     return () => { inboxRevision.current++ }
   }, [session.id, session.status, session.queuedInboxCount, onLoadSessionInbox, toast])
+
+  // A public viewer cannot fetch the owner's inbox. A short turn may also
+  // start and finish between polls, leaving the session status unchanged.
+  useEffect(() => {
+    if (onLoadSessionInbox || !queuedItems.length) return
+    const delivered = new Set<string>()
+    for (const event of events) {
+      if (event.type === 'user_message' && event.data?.source === 'public_share' && typeof event.data.envelopeId === 'string') {
+        delivered.add(event.data.envelopeId)
+      }
+    }
+    if (queuedItems.some(item => item.envelopeId && delivered.has(item.envelopeId))) {
+      setQueuedItems(current => current.filter(item => !item.envelopeId || !delivered.has(item.envelopeId)))
+    }
+  }, [events, onLoadSessionInbox, queuedItems])
 
   // History can finish with an empty page. Position the first visible batch before paint.
   useLayoutEffect(() => {

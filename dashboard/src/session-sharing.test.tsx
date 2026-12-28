@@ -435,6 +435,74 @@ describe('SessionShareModal', () => {
 })
 
 describe('PublicShareView and Conversation sender attribution', () => {
+  it('opens at the latest turn, prepends older history without rewinding a simultaneous live send', async () => {
+    const api = new PlatformApi('https://workspace.example')
+    const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    const page = { session: baseSession, viewers: [], hasMore: false }
+    const event = (sequence: number, text: string): SessionEvent => ({ ...sampleEvents[0], sequence, eventId: 'ev_' + sequence, text })
+    const polls: Record<string, unknown>[] = []
+    let opens = 0
+    let sends = 0
+    let resolveHistory!: (response: Response) => void
+    let resolveLive!: (response: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body))
+      if (url.endsWith('/public-shares/open?recent=1')) {
+        opens++
+        return reply({
+          ...page, events: [event(1521, '首屏最新消息')], nextSequence: 1521, hasEarlier: true, partialTurn: false,
+          share: { id: 'public_1', sessionId: baseSession.id, scope: 'public', permission: 'write', contentMode: 'live', permanent: true, unlimitedViews: true, viewCount: 1, createdAt: baseSession.createdAt },
+          viewToken: 'vt_latest',
+          me: { key: 'vis_1', name: '测试访客', role: 'write', lastSeenAt: baseSession.updatedAt },
+        })
+      }
+      if (url.endsWith('/public-shares/messages')) {
+        sends++
+        return reply({ ok: true, envelopeId: 'env_guest', delivery: 'queued' }, 202)
+      }
+      if (!url.endsWith('/public-shares/poll')) throw new Error('unexpected request')
+      if (body.leave) return reply({ ...page, events: [], nextSequence: body.afterSequence })
+      polls.push(body)
+      if (body.beforeSequence) return new Promise<Response>(resolve => { resolveHistory = resolve })
+      if (body.afterSequence === 1521) return new Promise<Response>(resolve => { resolveLive = resolve })
+      return reply({ ...page, events: [], nextSequence: body.afterSequence })
+    }))
+
+    const view = render(<PublicShareView api={api} shareToken="link_latest" onEnterWorkspace={vi.fn()} />)
+    await screen.findByText('首屏最新消息')
+    const scroll = view.container.querySelector<HTMLElement>('.conversation-scroll')!
+    Object.defineProperties(scroll, { clientHeight: { value: 500 }, scrollHeight: { value: 2500 } })
+    scroll.scrollTop = 1700
+    fireEvent.scroll(scroll)
+    scroll.scrollTop = 60
+    fireEvent.scroll(scroll)
+    await waitFor(() => expect(polls[0]).toMatchObject({ beforeSequence: 1521, viewToken: 'vt_latest' }))
+    expect(polls[0]).not.toHaveProperty('afterSequence')
+    expect(polls[0]).not.toHaveProperty('focusSequence')
+
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '访客补充' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByLabelText('排队中的消息')
+    expect(input.value).toBe('')
+    expect(polls[1]).toMatchObject({ afterSequence: 1521 })
+    const sent = { ...event(1522, '访客补充'), data: { envelopeId: 'env_guest', source: 'public_share', senderName: '测试访客', senderAnonymous: true } }
+    await act(async () => resolveLive(reply({ ...page, events: [sent], nextSequence: 1522, hasMore: true })))
+    await waitFor(() => expect(polls[2]).toMatchObject({ afterSequence: 1522 }))
+    await waitFor(() => expect(screen.queryByLabelText('排队中的消息')).toBeNull())
+    await act(async () => resolveHistory(reply({
+      ...page, session: { ...baseSession, title: '过期标题' }, events: [event(1520, '更早一条')], nextSequence: 1520, hasEarlier: false, partialTurn: false,
+    })))
+    await screen.findByText('更早一条')
+    expect(screen.getAllByText('访客补充')).toHaveLength(1)
+    expect(screen.getByText('访客 · 测试访客')).toBeTruthy()
+    expect(screen.queryByText('过期标题')).toBeNull()
+    fireEvent(document, new Event('visibilitychange'))
+    await waitFor(() => expect(polls[3]).toMatchObject({ afterSequence: 1522 }))
+    expect(opens).toBe(1)
+    expect(sends).toBe(1)
+  })
+
   it('renders a live writable public share without login, shows senderName & presence bar, and submits messages', async () => {
     const api = new PlatformApi('https://workspace.example')
     const liveShare: SessionShare = {
@@ -615,7 +683,7 @@ describe('PublicShareView and Conversation sender attribution', () => {
 
   it('parses openPublicShare when ownerId is omitted, builds share attachment URLs, and forwards parent X-Share-View-Token to child sessions', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (url.endsWith('/api/v1/public-shares/open')) {
+      if (url.endsWith('/api/v1/public-shares/open?recent=1')) {
         return new Response(JSON.stringify({
           share: {
             id: 'share_pub_omitted',

@@ -3,6 +3,8 @@ import { ArrowRight, Globe, Lock, Radio } from 'lucide-react'
 import { ApiError, publicShareAttachmentUrl } from './api'
 import type { PlatformApi } from './api'
 import type { Machine, MessageInput, PresenceViewer, PublicShareOpenResult, SendMessageResult, Session, SessionEvent, SessionShare, User } from './types'
+import type { HistoryWindow } from './use-history-pages'
+import type { EarlierHistory } from './use-earlier-history'
 import { BrandMark } from './brand-mark'
 import { Conversation } from './conversation'
 import { SessionPresenceBar, getStableTabId, isSelfViewer, useShareReadingPosition } from './session-presence'
@@ -18,6 +20,10 @@ const SHARE_EXPIRED_NOTICE = '此分享已到期或已被创建者撤销，已�
 
 // Deduplicate concurrent opens (e.g. React StrictMode double-mount) so maxViews is only consumed once.
 const inFlightPublicOpens = new Map<string, Promise<PublicShareOpenResult>>()
+
+function earlierWindow(page: { events: SessionEvent[]; hasEarlier?: boolean; partialTurn?: boolean }): HistoryWindow | undefined {
+  if (page.hasEarlier) return { before: page.events[0].sequence, partialTurn: !!page.partialTurn, loading: false }
+}
 
 function isShareExpiredError(caught: unknown): boolean {
   return caught instanceof ApiError && (caught.status === 410 || caught.code === 'SHARE_EXPIRED')
@@ -73,6 +79,7 @@ export function PublicShareView({
   const [expired, setExpired] = useState(false)
   const [share, setShare] = useState<SessionShare | null>(null)
   const [session, setSession] = useState<Session | null>(null)
+  const [earlier, setEarlier] = useState<HistoryWindow>()
   const [events, setEvents] = useState<SessionEvent[]>([])
   const [viewers, setViewers] = useState<PresenceViewer[]>([])
   const [viewToken, setViewToken] = useState<string | null>(null)
@@ -86,7 +93,8 @@ export function PublicShareView({
   )
 
   const nextSequenceRef = useRef(0)
-  const pollingRef = useRef(false)
+  const pollingRef = useRef<string | null>(null)
+  const catchUpRef = useRef(false)
   const pendingUrgentFocusRef = useRef<number | null>(null)
   const lastSentFocusRef = useRef<number | null>(null)
   const expiredRef = useRef(false)
@@ -112,6 +120,9 @@ export function PublicShareView({
     setShare(null)
     setSession(null)
     setEvents([])
+    setEarlier(undefined)
+    catchUpRef.current = false
+    pollingRef.current = null
     setViewers([])
     setViewToken(null)
     setMe(null)
@@ -144,6 +155,8 @@ export function PublicShareView({
         setShare(res.share)
         setSession(res.session)
         setEvents(res.events)
+        setEarlier(earlierWindow(res))
+        catchUpRef.current = !!res.hasMore && res.nextSequence > 0
         setViewers(res.viewers)
         setViewToken(res.viewToken)
         setMe(res.me)
@@ -168,6 +181,39 @@ export function PublicShareView({
     setPollError(null)
   }, [])
 
+  const earlierHistory = useMemo<EarlierHistory | undefined>(() => {
+    if (!earlier || expired) return
+    return {
+      ...earlier,
+      load: () => setEarlier(current => current && current.before === earlier.before
+        ? { ...current, loading: true, error: undefined }
+        : current),
+    }
+  }, [earlier, expired])
+
+  // Earlier pages only extend the transcript. They must never rewind live
+  // polling or replace a more recent session status and presence snapshot.
+  const before = earlier?.loading ? earlier.before : undefined
+  const sessionId = session?.id
+  useEffect(() => {
+    if (!viewToken || !sessionId || !before || expired) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void api.pollPublicShare({ shareToken, viewToken, visitorId, tabId, beforeSequence: before }, signal)
+      .then(page => {
+        if (signal.aborted || expiredRef.current) return
+        if (page.session.id !== sessionId) throw new Error('分享会话已变更，请刷新后重试。')
+        setEvents(current => page.events.concat(current))
+        setEarlier(earlierWindow(page))
+      })
+      .catch(caught => {
+        if (signal.aborted) return
+        if (isShareExpiredError(caught)) markExpired()
+        else setEarlier(current => current && { ...current, loading: false, error: errorMessage(caught) })
+      })
+    return () => controller.abort()
+  }, [api, before, sessionId, shareToken, viewToken, visitorId, tabId, expired, markExpired])
+
   const pollOnce = useCallback(async (
     signal?: AbortSignal,
     options?: { overrideFocus?: number; urgent?: boolean },
@@ -175,18 +221,19 @@ export function PublicShareView({
     const token = viewTokenRef.current
     if (!token || expiredRef.current) return
     const focusSeq = options?.overrideFocus ?? effectiveFocusRef.current
-    if (pollingRef.current) {
+    if (pollingRef.current === token) {
       if (options?.urgent) pendingUrgentFocusRef.current = focusSeq
       return
     }
-    pollingRef.current = true
+    pollingRef.current = token
+    const afterSequence = nextSequenceRef.current
     lastSentFocusRef.current = focusSeq
     try {
       const res = await api.pollPublicShare(
         {
           shareToken,
           viewToken: token,
-          afterSequence: nextSequenceRef.current,
+          afterSequence,
           visitorId,
           visitorName: visitorNameRef.current,
           tabId,
@@ -194,7 +241,7 @@ export function PublicShareView({
         },
         signal,
       )
-      if (signal?.aborted) return
+      if (signal?.aborted || token !== viewTokenRef.current || expiredRef.current) return
       setSession(res.session)
       setViewers(res.viewers)
       nextSequenceRef.current = Math.max(nextSequenceRef.current, res.nextSequence)
@@ -202,16 +249,19 @@ export function PublicShareView({
         setEvents((current) => mergeEvents(current, res.events))
       }
       setPollError(null)
+      if (res.hasMore && res.nextSequence > afterSequence && document.visibilityState !== 'hidden') {
+        pendingUrgentFocusRef.current ??= effectiveFocusRef.current
+      }
     } catch (caught) {
-      if (signal?.aborted) return
+      if (signal?.aborted || token !== viewTokenRef.current || expiredRef.current) return
       if (isShareExpiredError(caught)) {
         markExpired()
       } else {
         setPollError(errorMessage(caught))
       }
     } finally {
-      pollingRef.current = false
-      if (!signal?.aborted && !expiredRef.current && pendingUrgentFocusRef.current !== null) {
+      if (pollingRef.current === token) pollingRef.current = null
+      if (token === viewTokenRef.current && !signal?.aborted && !expiredRef.current && pendingUrgentFocusRef.current !== null) {
         const queuedFocus = pendingUrgentFocusRef.current
         pendingUrgentFocusRef.current = null
         void pollOnce(signal, { overrideFocus: queuedFocus, urgent: true })
@@ -222,6 +272,10 @@ export function PublicShareView({
   useEffect(() => {
     if (!viewToken || expired) return
     const controller = new AbortController()
+    if (catchUpRef.current) {
+      catchUpRef.current = false
+      void pollOnce(controller.signal)
+    }
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'hidden') {
         void pollOnce(controller.signal)
@@ -331,9 +385,10 @@ export function PublicShareView({
         visitorName: visitorNameRef.current,
         ...(payload.queueIfBusy ? { queueIfBusy: true } : {}),
       })
-      void pollOnce()
+      if (viewToken === viewTokenRef.current) void pollOnce(undefined, { urgent: true })
       return result
     } catch (caught) {
+      if (viewToken !== viewTokenRef.current) return null
       if (isShareExpiredError(caught)) {
         markExpired()
         return null
@@ -474,6 +529,7 @@ export function PublicShareView({
             selfViewerKey={selfViewerKey}
             events={events}
             historyReady
+            earlierHistory={earlierHistory}
             eventError={pollError}
             busy={sending}
             readOnly={!canWrite}

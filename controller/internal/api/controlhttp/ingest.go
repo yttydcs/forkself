@@ -103,11 +103,11 @@ func (h *Handler) publicShareMessage(w http.ResponseWriter, r *http.Request, raw
 		api.WriteError(w, err)
 		return
 	}
-	if !contract.EntityID(in.VisitorID).Valid() || strings.TrimSpace(in.Text) == "" || len(in.Text) > 100000 {
-		api.WriteError(w, invalid("Provide the visitor ID and a message of 1..100000 characters."))
+	if !contract.EntityID(in.VisitorID).Valid() || strings.TrimSpace(in.Text) == "" || len(in.Text) > 100000 || len([]rune(in.VisitorName)) > 128 {
+		api.WriteError(w, invalid("Provide a visitor ID, a name of at most 128 characters and a message of 1..100000 bytes."))
 		return
 	}
-	var target string
+	var target sessions.Share
 	var tx pgx.Tx
 	user := "public:" + in.VisitorID
 	out, err := h.mutation.Execute(r.Context(), r, "share:"+digest([]byte(in.ShareToken+"\n"+user)), raw, h.now(),
@@ -119,7 +119,7 @@ func (h *Handler) publicShareMessage(w http.ResponseWriter, r *http.Request, raw
 		}, func(ctx context.Context) (int, any, error) {
 			if !in.QueueIfBusy {
 				var status string
-				err := tx.QueryRow(ctx, `SELECT status FROM aib_cp_sessions WHERE id=$1 FOR UPDATE`, target).Scan(&status)
+				err := tx.QueryRow(ctx, `SELECT status FROM aib_cp_sessions WHERE id=$1 FOR UPDATE`, target.SessionID).Scan(&status)
 				if errors.Is(err, pgx.ErrNoRows) {
 					return 0, nil, missing()
 				}
@@ -130,12 +130,12 @@ func (h *Handler) publicShareMessage(w http.ResponseWriter, r *http.Request, raw
 					return 0, nil, problem(409, "SESSION_BUSY", "The session is busy.")
 				}
 			}
-			entry, changes, err := h.Control.Sessions.EnqueueInboxTx(ctx, tx, target, digest([]byte(user+"\n"+r.Header.Get("Idempotency-Key"))),
-				sessions.InboxEntry{Kind: "message", Source: "public_share", SenderUserID: user, SenderName: in.VisitorName, Text: in.Text}, h.now())
+			entry, changes, err := h.Control.Sessions.EnqueueInboxTx(ctx, tx, target.SessionID, digest([]byte(user+"\n"+r.Header.Get("Idempotency-Key"))),
+				sessions.InboxEntry{Kind: "message", Source: "public_share", SenderShareID: target.ID, SenderUserID: user, SenderName: strings.TrimSpace(in.VisitorName), Text: in.Text}, h.now())
 			if err == nil {
 				h.changes(r.WithContext(ctx), changes)
 			}
-			return 202, map[string]any{"ok": true, "envelopeId": entry.ID, "delivery": "queued"}, err
+			return 202, map[string]any{"ok": true, "queued": true, "envelopeId": entry.ID, "delivery": "queued"}, err
 		})
 	respond(w, out.Status, out.Body, err)
 }
