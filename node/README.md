@@ -171,6 +171,8 @@ Check that the device is online in the Dashboard. Select its workspace and a sig
 | Codex App Server over stdio | Codex (`codex app-server --listen stdio://`) |
 | Pi RPC over stdio | Pi (`pi --mode rpc`) |
 
+Antigravity’s built-in `agy acp` profile allows 90 seconds total for process startup, initialization, and session creation or resume. Set `startupTimeoutSeconds` to 1–180 on a local Harness profile to override its startup budget.
+
 Configure additional ACP profiles with the local `harnesses` array. Discovery checks executable resolution. The native handshake determines supported models, settings, permissions, history, and resume. Agent integration is limited to documented subprocess and history APIs. [Example config](node-config.example.json) · [ACP v1 specification](https://agentclientprotocol.com/protocol/v1/initialization) · [Codex App Server](https://developers.openai.com/codex/app-server/) · [Pi RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
 
 - **Outage-tolerant sessions.** Commands are journaled before execution. Results and event batches are persisted in an outbox and retried with stable IDs. Active Harnesses continue during transient Controller outages while their owning Node process remains alive.

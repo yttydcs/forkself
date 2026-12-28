@@ -113,7 +113,7 @@ func (r *Repository) Budget(ctx context.Context, owner, project string) (BudgetS
 // limits. Admission always checks the full policy again under the scope locks.
 const batchInboxSchedule = `(
  SELECT i.id,i.session_id,i.work_id,i.ord,i.priority,s.project_id,s.archived_at,s.status,
-        s.meta,s.machine_id,s.worker_machine_id,s.parent_session_id,s.work_case_id,
+        s.meta,s.machine_id,s.worker_machine_id,s.parent_session_id,s.work_case_id,s.resident_id,s.resident_epoch,
         ub.scope IS NOT NULL OR pb.scope IS NOT NULL AS scope_limited,
         CASE WHEN w.max_sessions>0 THEN w.max_sessions-coalesce(used.n,0)+(own.id IS NOT NULL)::int
              ELSE 0 END AS case_free,

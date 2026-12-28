@@ -140,6 +140,8 @@ $env:FORKSELF_ENROLLMENT_TOKEN = [System.Net.NetworkCredential]::new('', $enroll
 | **Qwen Code** | ACP v1 | `qwen --acp` |
 | **Pi** | Pi RPC | `pi --mode rpc` |
 
+Antigravity 内置配置（`agy acp`）为进程启动、初始化和新建或恢复会话共预留 90 秒。可在本地 Harness 配置中将 `startupTimeoutSeconds` 设为 1 至 180 秒，覆盖默认启动时限。
+
 ## 核心工程亮点
 
 - **断网续传与幂等命令执行**：命令在执行前先持久化落盘，防止重连重复触发 prompt；事件与结果经持久化 Outbox 至少一次投递，网络波动时本地 Agent 子进程继续运行不中断。

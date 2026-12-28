@@ -23,9 +23,10 @@ func (m *messagePorts) projectRuntimeFault(ctx context.Context, tx pgx.Tx, row s
 	if err := json.Unmarshal(row.Payload, &in); err != nil {
 		return err
 	}
-	if in.Fault.Category == "" {
+	if in.Fault.Category == "" || in.Fault.Category == sessions.ResidentWakeTimeout && row.ResidentID == "" {
 		return nil
 	}
+	e := messaging.HealthEvent{Scope: row.Scope, Kind: row.Scope + "_health", EventType: "runtime.fault", Severity: "error", SubjectKind: "runtime", SubjectID: in.Fault.Category, Scopes: item.AllowedScopes}
 	if row.ResidentID != "" {
 		var guardian bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_route_targets t JOIN aib_route_sources r ON r.route_id=t.route_id
@@ -37,11 +38,15 @@ func (m *messagePorts) projectRuntimeFault(ctx context.Context, tx pgx.Tx, row s
 			return err
 		}
 		if guardian {
-			slog.Warn("Guardian execution failed; inspect session failures", "category", in.Fault.Category)
-			return nil
+			if in.Fault.Category != sessions.ResidentWakeTimeout || row.Scope != "personal" && row.Scope != "project" {
+				slog.Warn("Guardian execution failed; inspect session failures", "category", in.Fault.Category)
+				return nil
+			}
+			// A failed guardian wake can only go up to the system. An empty
+			// scope list grants no modules, while nil retains account authority.
+			e.Scope, e.Kind, e.Scopes = "system", "system_health", []string{}
 		}
 	}
-	e := messaging.HealthEvent{Scope: row.Scope, Kind: row.Scope + "_health", EventType: "runtime.fault", Severity: "error", SubjectKind: "runtime", SubjectID: in.Fault.Category, Scopes: item.AllowedScopes}
 	resource := row.SessionID
 	switch in.Fault.Category {
 	case "authentication", "quota", "rate_limit", "network", "exit":
@@ -68,8 +73,8 @@ func (m *messagePorts) projectRuntimeFault(ctx context.Context, tx pgx.Tx, row s
 		if account != "" && in.Fault.Category != "network" && in.Fault.Category != "exit" {
 			resource = account
 		}
-	case "runtime":
-		switch row.Scope {
+	case "runtime", sessions.ResidentWakeTimeout:
+		switch e.Scope {
 		case "project":
 			e.Project, e.Ref = row.ProjectID, row.ProjectID
 		case "system":

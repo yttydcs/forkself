@@ -160,6 +160,15 @@ func (r *Repository) enqueueInboxTx(ctx context.Context, tx pgx.Tx, id, receipt 
 			return InboxEntry{}, nil, err
 		}
 	}
+	// Receipt replays returned above. A new arrival may rearm an exhausted
+	// batch, but must not reset the retry counter during an active backoff.
+	if s.residentWake != nil && s.Hibernated && s.Status == "idle" && s.residentWake.RetryAt == nil &&
+		(in.ExpiresAt == nil || in.ExpiresAt.After(now)) {
+		s.residentWake = &residentWake{RetryAt: &now}
+		if err := saveSession(ctx, tx, s, now); err != nil {
+			return InboxEntry{}, nil, err
+		}
+	}
 	in.ID, in.CreatedAt = newID("inbox_"), now
 	changes := sessionChanges(s)
 	_, err = tx.Exec(ctx, `INSERT INTO aib_cp_session_inbox(session_id,id,record) VALUES($1,$2,$3)`, id, in.ID, in)

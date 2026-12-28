@@ -40,7 +40,7 @@ func init() {
 			archive:   &nativeArchiveLayout{"CODEX_HOME", ".codex", "sessions"},
 		},
 		{
-			preset:    HarnessConfig{ID: "antigravity", Name: "Antigravity CLI", Protocol: "acp", Command: "agy", Args: []string{"acp"}},
+			preset:    HarnessConfig{ID: "antigravity", Name: "Antigravity CLI", Protocol: "acp", Command: "agy", Args: []string{"acp"}, StartupTimeoutSeconds: 90},
 			discovery: harnessDiscovery{windowsLocalBin: "agy/bin"},
 			acpNames:  []string{"antigravity acp server"},
 			account: &accountPlugin{
