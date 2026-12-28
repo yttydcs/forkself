@@ -432,7 +432,11 @@ func (r *Repository) AcknowledgeInspection(ctx context.Context, node Node, ack I
 			op.Status, op.Result = "succeeded", ack.Result
 			if op.Kind == "catalog" {
 				h := m.reportedHarness(op.HarnessID)
-				applied, err := applyCatalog(ctx, tx, op, model, ack.Result, now, h.PluginVersion != "" && h.Protocol == "acp")
+				op.Result, err = normalizeEmptyBuiltinCatalog(h, model, ack.Result)
+				if err != nil {
+					return err
+				}
+				applied, err := applyCatalog(ctx, tx, op, model, op.Result, now, h.PluginVersion != "" && h.Protocol == "acp")
 				if err != nil {
 					return err
 				}
@@ -493,6 +497,69 @@ func catalogModelID(model map[string]json.RawMessage) string {
 	var id string
 	_ = json.Unmarshal(model["id"], &id)
 	return id
+}
+
+// Older Pi and Codex probes equated a successful list RPC with a usable
+// catalog, even for an empty list. Normalize only the inspection result:
+// the durable command receipt must keep the hash of the original wire body.
+func normalizeEmptyBuiltinCatalog(h Harness, model string, raw json.RawMessage) (json.RawMessage, error) {
+	if model != "" || h.PluginVersion != "" || h.Protocol != "pi-rpc" && h.Protocol != "codex-app-server" {
+		return raw, nil
+	}
+	var result struct {
+		Kind, HarnessKey, DefaultModelID string
+		Error, ErrorCode                 string
+		Account, NativeSession           json.RawMessage
+		Capabilities                     struct{ Models, ModelSelection, Account bool }
+		Models, Tokens, NativeSessions   []struct{}
+		Catalog                          struct{ State, Activity, FetchedAt, LastAttemptAt, Error, ErrorCode string }
+	}
+	if json.Unmarshal(raw, &result) != nil || result.Kind != "catalog" || result.Models == nil || len(result.Models) != 0 ||
+		result.Error != "" || result.ErrorCode != "" || result.Account != nil || result.NativeSession != nil ||
+		!result.Capabilities.Models || !result.Capabilities.ModelSelection || result.Capabilities.Account || result.DefaultModelID != "" ||
+		result.Tokens == nil || len(result.Tokens) > 100 || result.NativeSessions == nil || len(result.NativeSessions) != 0 {
+		return raw, nil
+	}
+	if h.Protocol == "pi-rpc" && result.HarnessKey != "pi-rpc:pi" ||
+		h.Protocol == "codex-app-server" && result.HarnessKey != "codex-app-server:codex" {
+		return raw, nil
+	}
+	meta := result.Catalog
+	if _, err := time.Parse(time.RFC3339Nano, meta.FetchedAt); err != nil {
+		return raw, nil
+	}
+	if _, err := time.Parse(time.RFC3339Nano, meta.LastAttemptAt); err != nil {
+		return raw, nil
+	}
+	message := "执行设备没有返回可用模型，请检查模型提供商配置和访问权限后重新读取。"
+	status := map[string]string{"state": "unloaded", "activity": "failed", "lastAttemptAt": meta.LastAttemptAt}
+	switch meta.State {
+	case "ready":
+		if meta.Activity != "" || meta.Error != "" || meta.ErrorCode != "" {
+			return raw, nil
+		}
+	case "stale":
+		// A subsequent refresh may have failed with an explicit reason.
+		if !label(meta.Error, 4096) || meta.Activity != "" && meta.Activity != "failed" {
+			return raw, nil
+		}
+		message = meta.Error
+		switch meta.ErrorCode {
+		case "":
+		case "timeout", "auth_required", "model_unavailable", "unsupported", "startup_failed":
+			status["errorCode"] = meta.ErrorCode
+		default:
+			return raw, nil
+		}
+	default:
+		return raw, nil
+	}
+	status["error"] = message
+	return json.Marshal(map[string]any{
+		"kind": "catalog", "harnessKey": result.HarnessKey, "catalog": status,
+		"capabilities": catalogSnapshot{}.Capabilities, "models": []any{}, "tokens": []any{},
+		"nativeSessions": []any{}, "warnings": []string{message},
+	})
 }
 
 // A completed inspection can describe an empty cache or a failed refresh.

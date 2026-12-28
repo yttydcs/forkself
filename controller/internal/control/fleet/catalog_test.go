@@ -2,10 +2,13 @@ package fleet
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
 func TestCachedCatalogModelOptions(t *testing.T) {
@@ -20,6 +23,68 @@ func TestCachedCatalogModelOptions(t *testing.T) {
 }
 
 const coldCatalogFailure = `{"kind":"catalog","capabilities":{"models":false,"modelSelection":false,"commands":false,"skills":false,"nativeSessions":false,"nativeHistory":false},"models":[],"tokens":[],"nativeSessions":[],"warnings":["Sign in first."],"catalog":{"state":"unloaded","activity":"failed","errorCode":"auth_required","error":"Sign in first."}}`
+
+// Match Node's InspectionResult, including discovery of commands without any
+// models, a missing current model, and the protocol-specific Harness key.
+const emptyPiCatalog = `{"kind":"catalog","capabilities":{"models":true,"skills":false,"commands":true,"nativeSessions":false,"nativeHistory":false,"modelSelection":true},"models":[],"tokens":[{"id":"command_2ce708623197c53961ce71cb8a7fee49","kind":"command","prefix":"/","name":"help","insertText":"/help"}],"nativeSessions":[],"warnings":["Pi did not expose model-specific thinking choices through public RPC.","Pi RPC does not enumerate native sessions; only histories already owned by this Node can be reopened."],"catalog":{"state":"ready","fetchedAt":"2026-12-28T04:26:11.000001Z","lastAttemptAt":"2026-12-28T04:26:10Z"},"harnessKey":"pi-rpc:pi"}`
+
+const emptyCodexCatalog = `{"kind":"catalog","capabilities":{"models":true,"skills":true,"commands":false,"nativeSessions":true,"nativeHistory":true,"modelSelection":true},"models":[],"tokens":[],"nativeSessions":[],"warnings":["Native Codex config/read did not specify a default model; select a model explicitly"],"catalog":{"state":"ready","fetchedAt":"2026-12-28T04:26:11Z","lastAttemptAt":"2026-12-28T04:26:10Z"},"harnessKey":"codex-app-server:codex"}`
+
+func TestNormalizeEmptyBuiltinCatalog(t *testing.T) {
+	pi := Harness{ID: "pi", Protocol: "pi-rpc"}
+	stale := strings.Replace(emptyPiCatalog, `"ready"`, `"stale","activity":"failed","errorCode":"timeout","error":"Refresh timed out."`, 1)
+	for _, tc := range []struct {
+		h         Harness
+		raw, code string
+	}{
+		{pi, emptyPiCatalog, ""},
+		{pi, stale, "timeout"},
+		{Harness{ID: "codex", Protocol: "codex-app-server"}, emptyCodexCatalog, ""},
+	} {
+		got, err := normalizeEmptyBuiltinCatalog(tc.h, "", json.RawMessage(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Catalog struct{ State, Activity, Error, ErrorCode, FetchedAt string }
+			Tokens  []json.RawMessage
+		}
+		if err := json.Unmarshal(got, &result); err != nil {
+			t.Fatal(err)
+		}
+		meta := result.Catalog
+		if meta.State != "unloaded" || meta.Activity != "failed" || meta.ErrorCode != tc.code || meta.Error == "" ||
+			meta.FetchedAt != "" || len(result.Tokens) != 0 || tc.code != "" && meta.Error != "Refresh timed out." {
+			t.Errorf("unexpected diagnostic: %s", got)
+		}
+		if _, publish, err := catalogForCache(got, ""); err != nil || publish {
+			t.Errorf("unusable empty result: publish=%v err=%v", publish, err)
+		}
+	}
+	for _, tc := range []struct {
+		h          Harness
+		model, raw string
+	}{
+		{pi, "m", emptyPiCatalog},
+		{pi, "", emptyCodexCatalog},
+		{Harness{Protocol: "acp"}, "", emptyPiCatalog},
+		{Harness{Protocol: "pi-rpc", PluginVersion: "1"}, "", emptyPiCatalog},
+		{pi, "", strings.Replace(emptyPiCatalog, `"models":[]`, `"models":null`, 1)},
+		{pi, "", strings.Replace(emptyPiCatalog, `"models":[],`, "", 1)},
+		{pi, "", strings.Replace(emptyPiCatalog, `"models":[]`, `"models":[{"id":"m"}]`, 1)},
+		{pi, "", strings.Replace(emptyPiCatalog, `"modelSelection":true`, `"modelSelection":false`, 1)},
+		{pi, "", strings.Replace(emptyPiCatalog, `"ready"`, `"stale"`, 1)},
+		{pi, "", strings.Replace(emptyPiCatalog, `"ready"`, `"ready","error":"failed"`, 1)},
+		{pi, "", strings.Replace(emptyPiCatalog, `"kind":"catalog"`, `"kind":"catalog","error":"failed"`, 1)},
+		{pi, "", strings.Replace(stale, `"timeout"`, `"unknown"`, 1)},
+		{pi, "", strings.Replace(emptyPiCatalog, `"2026-12-28T04:26:10Z"`, `"invalid"`, 1)},
+	} {
+		got, err := normalizeEmptyBuiltinCatalog(tc.h, tc.model, json.RawMessage(tc.raw))
+		if err != nil || string(got) != tc.raw {
+			t.Errorf("unexpected rewrite: %s err=%v", got, err)
+		}
+	}
+}
 
 func TestCatalogForCache(t *testing.T) {
 	const ready = `{"kind":"catalog","capabilities":{"models":true},"models":[{"id":"m"}],"catalog":{"state":"ready"}}`
@@ -77,7 +142,10 @@ func TestCatalogInspectionStatusPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := NodeReport{InstanceID: "instance_catalog", OS: "windows", Arch: "amd64", Version: "v1", Capacity: 1, Roots: []string{`D:\`},
-		Harnesses: []Harness{{ID: "copilot", Name: "Copilot", Protocol: "acp", Available: true, Capabilities: Capabilities{Inspect: true}}}}
+		Harnesses: []Harness{
+			{ID: "copilot", Name: "Copilot", Protocol: "acp", Available: true, Capabilities: Capabilities{Inspect: true}},
+			{ID: "pi", Name: "Pi", Protocol: "pi-rpc", Available: true, Capabilities: Capabilities{Inspect: true}},
+		}}
 	reg, err := r.Register(ctx, ticket.Token, "catalog", report, now)
 	if err != nil {
 		t.Fatal(err)
@@ -123,5 +191,34 @@ func TestCatalogInspectionStatusPG(t *testing.T) {
 	inspect("", stale, false)
 	inspect("m", stale, false)
 	inspect("m", strings.Replace(coldCatalogFailure, `"unloaded"`, `"unloaded","modelId":"m"`, 1), false)
+	inspect("", ready, true)
+
+	req.HarnessID = "pi"
+	inspect("", ready, true)
+	inspect("m", ready, true)
+	before := catalog()
+	req.ModelID = ""
+	op, _, _, err := r.QueueInspection(ctx, "owner", req, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := hashToken(`{"ok":true,"data":` + emptyPiCatalog + `}`)
+	ack := InspectionACK{CommandID: op.ID, Outcome: CommandResult{OK: true, DataHash: hash}, Result: json.RawMessage(emptyPiCatalog)}
+	got, changes, err := r.AcknowledgeInspection(ctx, n, ack, now)
+	if err != nil || got.Applied || len(changes) != 1 || !reflect.DeepEqual(before, catalog()) {
+		t.Fatalf("empty Pi result affected cache: applied=%v err=%v", got.Applied, err)
+	}
+	saved, err := r.Inspection(ctx, "owner", op.ID, now)
+	if err != nil || !strings.Contains(string(saved.Result), `"failed"`) || strings.Contains(string(saved.Result), "/help") {
+		t.Fatalf("missing Pi diagnostic: %s %v", saved.Result, err)
+	}
+	var problem *contract.Problem
+	if _, _, err := r.AcknowledgeInspection(ctx, n, ack, now); !errors.As(err, &problem) || problem.Code != "ACK_STALE" || !reflect.DeepEqual(before, catalog()) {
+		t.Fatalf("unexpected duplicate ACK outcome: %v", err)
+	}
+	var digest string
+	if err := pool.QueryRow(ctx, "SELECT result->>'dataHash' FROM aib_cp_commands WHERE id=$1", op.ID).Scan(&digest); err != nil || digest != hash {
+		t.Fatalf("original ACK digest not preserved: %v", err)
+	}
 	inspect("", ready, true)
 }
