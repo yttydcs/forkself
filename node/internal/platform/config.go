@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -191,7 +192,14 @@ func AllowedDirectory(roots []string, p string) (string, error) {
 func (h HarnessConfig) startupTimeout() (time.Duration, error) {
 	seconds := h.StartupTimeoutSeconds
 	if seconds < 0 || seconds > 180 {
-		return 0, errors.New("startupTimeoutSeconds must be 0 (30-second default) or 1..180")
+		return 0, errors.New("startupTimeoutSeconds must be 0 (default) or 1..180")
+	}
+	// Older device configs may contain the agy acp preset without its timeout.
+	// Match the launch command both before and after executable resolution.
+	if seconds == 0 && h.ID == "antigravity" {
+		if p := pluginForCommand(h); p != nil && p.preset.ID == h.ID && slices.Equal(p.preset.Args, h.Args) {
+			seconds = p.preset.StartupTimeoutSeconds
+		}
 	}
 	if seconds == 0 {
 		seconds = 30

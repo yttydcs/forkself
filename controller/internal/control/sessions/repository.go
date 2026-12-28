@@ -135,6 +135,7 @@ type Session struct {
 	openHarnessQuestion  string
 	WorkIntent           string `json:"workIntent,omitempty"`
 	recoveryAttempt      bool
+	residentWake         *residentWake
 	AllowNativeIDReset   bool   `json:"-"`
 	ExpectedWorktreePath string `json:"-"`
 	NeedsArchiveRestore  bool   `json:"-"`
@@ -155,21 +156,22 @@ func (s Session) execution() Instance {
 }
 
 type sessionMeta struct {
-	MCPResourceIDs       []string  `json:"mcpResourceIds,omitempty"`
-	WorkIntent           string    `json:"workIntent"`
-	RecoveryAttempt      bool      `json:"recoveryAttempt"`
-	CloseFailed          bool      `json:"closeFailed,omitempty"`
-	AutomationScopes     *[]string `json:"automationScopes,omitempty"`
-	Session              Details   `json:"session"`
-	Hibernated           bool      `json:"hibernated"`
-	TurnStarted          bool      `json:"turnStarted"`
-	IdleExitPending      bool      `json:"idleExitPending,omitempty"`
-	ConversationStart    int64     `json:"conversationStart,omitempty"`
-	AutoReply            bool      `json:"autoReply,omitempty"`
-	AllowNativeIDReset   bool      `json:"allowNativeIdReset"`
-	ExpectedWorktreePath string    `json:"expectedWorktreePath,omitempty"`
-	NeedsArchiveRestore  bool      `json:"needsArchiveRestore"`
-	PortableThrough      int64     `json:"portableThrough,omitempty"`
+	MCPResourceIDs       []string      `json:"mcpResourceIds,omitempty"`
+	WorkIntent           string        `json:"workIntent"`
+	RecoveryAttempt      bool          `json:"recoveryAttempt"`
+	ResidentWake         *residentWake `json:"residentWake,omitempty"`
+	CloseFailed          bool          `json:"closeFailed,omitempty"`
+	AutomationScopes     *[]string     `json:"automationScopes,omitempty"`
+	Session              Details       `json:"session"`
+	Hibernated           bool          `json:"hibernated"`
+	TurnStarted          bool          `json:"turnStarted"`
+	IdleExitPending      bool          `json:"idleExitPending,omitempty"`
+	ConversationStart    int64         `json:"conversationStart,omitempty"`
+	AutoReply            bool          `json:"autoReply,omitempty"`
+	AllowNativeIDReset   bool          `json:"allowNativeIdReset"`
+	ExpectedWorktreePath string        `json:"expectedWorktreePath,omitempty"`
+	NeedsArchiveRestore  bool          `json:"needsArchiveRestore"`
+	PortableThrough      int64         `json:"portableThrough,omitempty"`
 
 	PendingQuestion     *harnessQuestion `json:"pendingHarnessQuestion,omitempty"`
 	OpenHarnessQuestion string           `json:"openHarnessQuestion,omitempty"`
@@ -193,6 +195,7 @@ func scanSession(row pgx.Row) (Session, error) {
 	s.ConversationStart, s.autoReply = meta.ConversationStart, meta.AutoReply
 	s.pendingQuestion, s.openHarnessQuestion = meta.PendingQuestion, meta.OpenHarnessQuestion
 	s.WorkIntent, s.recoveryAttempt = meta.WorkIntent, meta.RecoveryAttempt
+	s.residentWake = meta.ResidentWake
 	if s.WorkIntent == "" {
 		s.WorkIntent = intentWait
 	}
@@ -219,6 +222,9 @@ func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error
 	meta := sessionMeta{AutomationScopes: s.Details.AutomationScopes, Session: s.Details, Hibernated: s.Hibernated, AllowNativeIDReset: s.AllowNativeIDReset, NeedsArchiveRestore: s.NeedsArchiveRestore, PortableThrough: s.PortableThrough, ExpectedWorktreePath: s.ExpectedWorktreePath}
 	meta.MCPResourceIDs = s.mcpResourceIDs
 	meta.WorkIntent, meta.RecoveryAttempt = s.WorkIntent, s.recoveryAttempt
+	if s.Status == "opening" || (s.Status == "idle" && s.Hibernated && s.ArchivedAt == nil) {
+		meta.ResidentWake = s.residentWake
+	}
 	if terminal(s.Status) || s.Status == "closing" || s.ArchivedAt != nil {
 		meta.WorkIntent, meta.RecoveryAttempt = intentStop, false
 		if s.recoveryAttempt {
@@ -251,7 +257,7 @@ func saveSession(ctx context.Context, tx pgx.Tx, s Session, now time.Time) error
 		}
 	}
 	_, err := tx.Exec(ctx, `UPDATE aib_cp_sessions SET status=$2,last_seq=$3,last_result_seq=$4,
-        meta=(meta - 'pendingHarnessQuestion' - 'openHarnessQuestion' - 'idleExitPending') || $5::jsonb
+        meta=(meta - 'pendingHarnessQuestion' - 'openHarnessQuestion' - 'idleExitPending' - 'residentWake') || $5::jsonb
         || jsonb_build_object('session',$5::jsonb->'session' || jsonb_build_object('archiveUpdatedAt',$6::timestamptz)),
         archive_updated_at=$6,archived_at=$7,version=version+1,updated_at=$8,execution_epoch=$9,
         runtime_token_hash=CASE WHEN $2 IN ('closed','error','interrupted') THEN NULL ELSE runtime_token_hash END WHERE id=$1`,

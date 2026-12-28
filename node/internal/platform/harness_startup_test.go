@@ -111,12 +111,44 @@ func TestHarnessStartupBudgetsAreBoundedAndNotNativeIdentity(t *testing.T) {
 	for _, preset := range Presets() {
 		duration, err := preset.startupTimeout()
 		expected := 30 * time.Second
-		if preset.ID == "pi" {
+		switch preset.ID {
+		case "antigravity":
+			expected = 90 * time.Second
+		case "pi":
 			expected = 120 * time.Second
 		}
 		if err != nil || duration != expected {
 			t.Fatalf("unintended preset budget: %s %v %v", preset.ID, duration, err)
 		}
+	}
+}
+
+func TestAntigravityStartupBudgetForPersistedProfiles(t *testing.T) {
+	legacy := HarnessConfig{ID: "antigravity", Name: "Antigravity CLI", Protocol: "acp", Command: "agy", Args: []string{"acp"}}
+	if profileFingerprint(legacy) != profileFingerprint(pluginByID("antigravity").preset) {
+		t.Fatal("new startup budget invalidated existing Antigravity bindings")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*HarnessConfig)
+		want time.Duration
+	}{
+		{"original", func(*HarnessConfig) {}, 90 * time.Second},
+		{"resolved", func(h *HarnessConfig) { h.Command = filepath.Join("bin", "agy.exe") }, 90 * time.Second},
+		{"explicit", func(h *HarnessConfig) { h.StartupTimeoutSeconds = 30 }, 30 * time.Second},
+		{"short override", func(h *HarnessConfig) { h.StartupTimeoutSeconds = 5 }, 5 * time.Second},
+		{"wrapper", func(h *HarnessConfig) { h.Command = "owner-command" }, 30 * time.Second},
+		{"different ACP", func(h *HarnessConfig) { h.Command = "opencode" }, 30 * time.Second},
+		{"custom arguments", func(h *HarnessConfig) { h.Args = []string{"acp", "owner-option"} }, 30 * time.Second},
+		{"custom ID", func(h *HarnessConfig) { h.ID = "custom" }, 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := legacy
+			tc.edit(&profile)
+			if got, err := profile.startupTimeout(); err != nil || got != tc.want {
+				t.Fatalf("startup timeout = %v, %v, want %v", got, err, tc.want)
+			}
+		})
 	}
 }
 

@@ -331,6 +331,9 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 	if s.ArchivedAt == nil && !terminal(s.Status) {
 		switch c.Type {
 		case "open":
+			if ack.OK {
+				s.residentWake = nil
+			}
 			if ack.OK && s.Status == "opening" {
 				s.Status = "idle"
 				if !s.recoveryAttempt {
@@ -338,7 +341,13 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 				}
 			}
 			if !ack.OK && s.Status == "opening" {
-				s.Status, s.Error = "error", ack.Error
+				handled, err := settleResidentWake(ctx, tx, s, c, ack, now)
+				if err != nil {
+					return nil, err
+				}
+				if !handled {
+					s.Status, s.Error = "error", ack.Error
+				}
 			}
 		case "close":
 			if ack.OK {

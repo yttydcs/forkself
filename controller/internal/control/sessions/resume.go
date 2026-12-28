@@ -15,6 +15,7 @@ type Resume struct {
 	Target          Instance
 	OpenPayload     map[string]any
 	RuntimeEndpoint string
+	inboxVersion    *int64
 }
 
 // ResumeTx explicitly rebinds a stopped, resumable execution to the current
@@ -29,6 +30,11 @@ func (r *Repository) ResumeTx(ctx context.Context, tx pgx.Tx, in Resume, now tim
 	}
 	if s.OwnerID != in.OwnerID {
 		return Session{}, nil, missing()
+	}
+	// An owner can explicitly reopen a terminal session. An inbox poll
+	// selected before a concurrent close or pause must never do so.
+	if in.inboxVersion != nil && (s.Version != *in.inboxVersion || s.Status != "idle" || !s.Hibernated || s.AccountFailureHold) {
+		return s, nil, nil
 	}
 	if s.ExecutionEpoch != in.ExpectedEpoch {
 		return Session{}, nil, instanceChanged()

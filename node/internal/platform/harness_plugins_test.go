@@ -14,7 +14,7 @@ import (
 func TestHarnessPluginLaunchCompatibility(t *testing.T) {
 	legacy := []HarnessConfig{
 		{ID: "codex", Name: "Codex", Protocol: "codex-app-server", Command: "codex", Args: []string{"app-server", "--listen", "stdio://"}},
-		{ID: "antigravity", Name: "Antigravity CLI", Protocol: "acp", Command: "agy", Args: []string{"acp"}},
+		{ID: "antigravity", Name: "Antigravity CLI", Protocol: "acp", Command: "agy", Args: []string{"acp"}, StartupTimeoutSeconds: 90},
 		{ID: "claude", Name: "Claude ACP", Protocol: "acp", Command: "claude-agent-acp", Args: []string{}},
 		{ID: "opencode", Name: "OpenCode", Protocol: "acp", Command: "opencode", Args: []string{"acp"}},
 		{ID: "copilot", Name: "Copilot CLI", Protocol: "acp", Command: "copilot", Args: []string{"--acp", "--stdio"}},

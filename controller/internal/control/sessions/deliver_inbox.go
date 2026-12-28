@@ -47,6 +47,11 @@ func (r *Repository) ReadyInboxBatch(ctx context.Context, limit int, heartbeatFr
  AND NOT EXISTS (SELECT FROM aib_cp_machines u WHERE u.id=coalesce(i.worker_machine_id,i.machine_id)
   AND u.record#>>'{machine,updateStatus}' IN ('pending','downloading','restarting'))
  AND i.meta#>>'{session,accountFailureHold}' IS DISTINCT FROM 'true'
+ AND (NOT (i.meta ? 'residentWake') OR (
+   (i.meta#>>'{residentWake,retryAt}')::timestamptz <= statement_timestamp()
+   AND i.meta#>>'{session,circuitBroken}' IS DISTINCT FROM 'true'
+   AND EXISTS (SELECT FROM aib_cp_resident_agents a WHERE a.id=i.resident_id AND a.active_session_id=i.session_id
+     AND a.epoch=i.resident_epoch AND a.record->>'enabled'='true' AND a.record->>'circuitBroken' IS DISTINCT FROM 'true')))
  AND (i.meta->>'recoveryAttempt' IS DISTINCT FROM 'true' OR EXISTS (
    SELECT FROM aib_cp_session_inbox head WHERE head.session_id=i.session_id AND head.id=i.id AND head.record->>'kind'='node_recovery'))
  AND (i.status='idle' OR i.status='opening' AND (i.meta->>'hibernated')::boolean AND i.parent_session_id IS NOT NULL AND i.work_id=i.work_case_id)
@@ -114,6 +119,9 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 	if initial.AccountFailureHold || (!delegated && initial.Status != "idle") || !initial.Hibernated || initial.ArchivedAt != nil || initial.CaseExecution != nil {
 		return false, nil, nil
 	}
+	if !initial.residentWake.ready(now) {
+		return true, nil, nil
+	}
 	// Expired events must not start a sleeping machine. Retain the receipt
 	// so a retry of the same event cannot resurrect the wake.
 	pruned, err := r.pool.Exec(ctx, `DELETE FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id IS NULL
@@ -166,20 +174,42 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 		}
 		var payload map[string]any
 		var err error
-		if initial.recoveryAttempt {
+		resident := initial.residentWake != nil && !initial.recoveryAttempt
+		if initial.recoveryAttempt || resident {
 			if err = lockTarget(ctx, tx, initial.MachineID, target); err != nil {
 				return err
+			}
+			if resident {
+				// Rollover takes the resident lock before the session lock too.
+				if _, err = readResident(ctx, tx, initial.ResidentID, true); err != nil {
+					return err
+				}
 			}
 			current, err := readSession(ctx, tx, id, true)
 			if err != nil {
 				return err
 			}
-			if current.Version != initial.Version || !current.recoveryAttempt || !current.Hibernated || current.WorkIntent != intentContinue {
+			if current.Version != initial.Version || !current.Hibernated || current.Status != "idle" || current.ArchivedAt != nil || current.AccountFailureHold {
+				return nil
+			}
+			if resident {
+				if current.WorkIntent != intentWait || current.CircuitBroken || !current.residentWake.ready(now) {
+					return nil
+				}
+				active, err := activeResident(ctx, tx, current)
+				if err != nil || !active {
+					return err
+				}
+			} else if !current.recoveryAttempt || current.WorkIntent != intentContinue {
 				return nil
 			}
 			payload, err = authorizedResumePayload(ctx, tx, current, target, authorize)
 			var denied *contract.Problem
 			if errors.As(err, &denied) && (denied.Status == 403 || denied.Status == 404 || denied.Code == "SESSION_NOT_RESUMABLE" || denied.Code == "NODE_UPDATE_REQUIRED") {
+				if resident {
+					changes, err = interrupt(ctx, tx, &current, "recovery_denied", "Resident wake denied. Check session and workspace access.", now)
+					return err
+				}
 				changes, err = denyRecovery(ctx, tx, current, now)
 				return err
 			}
@@ -193,6 +223,7 @@ func (r *Repository) WakeHibernatedInbox(ctx context.Context, id string, resolve
 			SessionID:       initial.ID,
 			OwnerID:         initial.OwnerID,
 			ExpectedEpoch:   initial.ExecutionEpoch,
+			inboxVersion:    &initial.Version,
 			Target:          target,
 			OpenPayload:     payload,
 			RuntimeEndpoint: endpoint,

@@ -76,6 +76,10 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 			changes, err = cancelPendingRecovery(ctx, tx, &s, sourceSessionID, now)
 			return err
 		}
+		if kind == "interrupt" && s.ArchivedAt == nil && s.residentWake != nil && s.Hibernated && s.Status == "idle" {
+			changes, err = interrupt(ctx, tx, &s, "wake_canceled", "Resident wake canceled.", now)
+			return err
+		}
 		if instanceErr != nil && kind != "close" {
 			return instanceErr
 		}
