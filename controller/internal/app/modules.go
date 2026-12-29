@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -35,7 +37,29 @@ func (a *App) modules(ctx, workers context.Context, c Config, keyring *crypto.Ma
 	if a.tableStore != nil {
 		a.tableStore.Start()
 	}
+	h.PurgeProjectCapabilities = a.purgeProjectCapabilities
 	return nil
+}
+
+func (a *App) purgeProjectCapabilities(ctx context.Context, projectID string) error {
+	var errs []error
+	if a.knowledgeSvc != nil {
+		errs = append(errs, a.knowledgeSvc.PurgeProject(projectID))
+	}
+	if a.resources != nil {
+		errs = append(errs, a.resources.PurgeProject(projectID))
+	}
+	if a.tableStore != nil {
+		errs = append(errs, a.tableStore.PurgeProject(ctx, projectID))
+	}
+	if a.storageStore != nil {
+		errs = append(errs, a.storageStore.PurgeProject(projectID))
+	}
+	err := errors.Join(errs...)
+	if err != nil {
+		slog.Error("purge deleted project capabilities", "project", projectID, "error", err)
+	}
+	return err
 }
 
 func unavailable() error {

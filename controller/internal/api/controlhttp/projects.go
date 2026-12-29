@@ -136,6 +136,26 @@ func (h *Handler) registerProjects(r api.Registrar) {
 		project, err = ids.Project(ctx, a.Principal, id, h.now())
 		return 200, project, err
 	})
+	h.account(r, "POST /api/v1/projects/{id}/delete", ProjectOwner, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
+		var in struct {
+			ConfirmName string `json:"confirmName"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return 0, nil, err
+		}
+		ctx := req.Context()
+		id := req.PathValue("id")
+		tx := pgutil.CurrentTransaction(ctx, h.mutation.Pool)
+		if err := h.Control.DeleteProjectTx(ctx, tx, a.Principal.UserID, id, in.ConfirmName, h.now()); err != nil {
+			return 0, nil, err
+		}
+		if h.PurgeProjectCapabilities != nil {
+			pgutil.AfterCommit(ctx, func() {
+				_ = h.PurgeProjectCapabilities(context.Background(), id)
+			})
+		}
+		return 200, map[string]any{"deleted": true, "id": id}, nil
+	})
 	h.account(r, "POST /api/v1/projects/{id}/locations", ProjectAdmin, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
 		var location identity.Location
 		if err := decode(raw, &location); err != nil {

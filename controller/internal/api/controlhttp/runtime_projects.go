@@ -339,4 +339,26 @@ func (h *Handler) registerRuntimeProjects(r api.Registrar) {
 		h.changed(req, "project", projectID)
 		return 200, map[string]any{"project": project}, nil
 	})
+
+	h.platformAccount(r, "POST /api/v1/runtime/projects/{id}/delete", Account, true, projectsCapability, func(req *http.Request, a runtimeActor, raw []byte) (int, any, error) {
+		var in struct {
+			ConfirmName string `json:"confirmName"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return 0, nil, err
+		}
+		ctx := req.Context()
+		userID := runtimeActorUserID(a)
+		projectID := req.PathValue("id")
+		tx := pgutil.CurrentTransaction(ctx, h.mutation.Pool)
+		if err := h.Control.DeleteProjectTx(ctx, tx, userID, projectID, in.ConfirmName, h.now()); err != nil {
+			return 0, nil, err
+		}
+		if h.PurgeProjectCapabilities != nil {
+			pgutil.AfterCommit(ctx, func() {
+				_ = h.PurgeProjectCapabilities(context.Background(), projectID)
+			})
+		}
+		return 200, map[string]any{"deleted": true, "id": projectID}, nil
+	})
 }

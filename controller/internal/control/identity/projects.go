@@ -226,6 +226,13 @@ func (r *Repository) AuthorizeProjectWrite(ctx context.Context, tx pgx.Tx, p Pri
 	return authorizeProject(ctx, tx, user, project, minimum)
 }
 
+func (r *Repository) AuthorizeProjectOwnerTx(ctx context.Context, tx pgx.Tx, userID, projectID string) (Project, error) {
+	if _, err := authorizeProject(ctx, tx, userID, projectID, Owner); err != nil {
+		return Project{}, err
+	}
+	return r.RuntimeProjectTx(ctx, tx, userID, projectID)
+}
+
 // WithProjectWrite is for short PostgreSQL mutations. Callers prepare external work before opening it.
 func (r *Repository) WithProjectWrite(ctx context.Context, p Principal, project string, minimum Role, now time.Time, apply func(pgx.Tx) error) error {
 	return pgutil.Transact(ctx, r.pool, func(tx pgx.Tx) error {

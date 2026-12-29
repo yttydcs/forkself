@@ -3307,6 +3307,9 @@ export class PlatformApi {
   async patchProject(projectId: string, patch: UpdateProjectInput, signal?: AbortSignal): Promise<Project> {
     return this.updateProject(projectId, patch, signal)
   }
+  async deleteProject(projectId: string, input: { confirmName: string }, signal?: AbortSignal): Promise<void> {
+    await this.request(`/projects/${encodeURIComponent(projectId)}/delete`, input, signal)
+  }
   async projectTimers(projectId: string, signal?: AbortSignal): Promise<ProjectTimer[]> {
     const scope = projectId ? `/projects/${encodeURIComponent(projectId)}` : '/my'
     const data = object(await this.request(`${scope}/timers`, undefined, signal), '定时任务列表')

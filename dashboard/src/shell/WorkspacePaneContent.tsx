@@ -540,6 +540,13 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
               await api.removeProjectMember(pid, activeUser.id)
               await Promise.all([refreshProjects(), refreshPlatform()])
             }}
+            onDeleteProject={!api.hasLegacyCredential ? async (pid, confirmName) => {
+              await api.deleteProject(pid, { confirmName })
+              bumpPaneRevision(pane.id)
+              setWorkspace((current) => replacePaneResource(current, pane.id, { kind: 'new' }))
+              await Promise.all([refreshProjects(), refreshPlatform()])
+              loadMemoryCatalog(true)
+            } : undefined}
             onBindDevice={async (pid, input) => {
               await api.bindProjectDevice(pid, input)
               void loadProject(pid, true)

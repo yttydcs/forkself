@@ -2,6 +2,7 @@ package tables
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -446,4 +447,43 @@ func (d *Store) RemoveDataTable(ctx context.Context, tx pgx.Tx, t TableSummary) 
 	}
 	_, err := tx.Exec(ctx, "INSERT INTO aib_data_outbox(table_id,row_id,revision,op) VALUES($1,'',$2,'delete')", t.ID, t.Revision)
 	return err
+}
+
+func (d *Store) PurgeProject(ctx context.Context, projectID string) error {
+	if d == nil || strings.TrimSpace(projectID) == "" {
+		return nil
+	}
+	rows, err := d.Pg.Query(ctx, `SELECT id, owner_id FROM aib_data_tables WHERE scope='project' AND project_id=$1 ORDER BY id`, projectID)
+	if err != nil {
+		return err
+	}
+	type item struct{ id, owner string }
+	var items []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.owner); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, it := range items {
+		actor := Actor{UserID: it.owner, Roles: map[string]string{projectID: "owner"}, SystemAccess: true}
+		_, _, err := d.Mutate(ctx, it.id, actor, "delete", func(tx pgx.Tx, current *TableSummary) (int, any, error) {
+			if err := d.RemoveDataTable(ctx, tx, *current); err != nil {
+				return 0, nil, err
+			}
+			return 200, map[string]any{"ok": true}, nil
+		})
+		var prob *apiError
+		if err != nil && !(errors.As(err, &prob) && prob.Status == 404) {
+			return err
+		}
+	}
+	return nil
 }

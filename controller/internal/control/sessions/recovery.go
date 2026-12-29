@@ -208,3 +208,73 @@ func (r *Repository) StopRevokedMemberTx(ctx context.Context, tx pgx.Tx, project
 	}
 	return out, nil
 }
+
+// CloseProjectIdleSessionsTx rejects project deletion when any session is
+// actively executing or queued, and queues best-effort close commands for live
+// idle sessions before project rows are removed.
+func (r *Repository) CloseProjectIdleSessionsTx(ctx context.Context, tx pgx.Tx, project string, now time.Time) (contract.CommittedChanges, error) {
+	var active bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM aib_cp_sessions
+		WHERE project_id=$1 AND archived_at IS NULL
+		  AND NOT coalesce((meta->>'hibernated')::boolean,false)
+		  AND status IN ('opening','running','waiting_permission','closing')
+	) OR EXISTS(
+		SELECT 1 FROM aib_cp_cluster_session_queue q
+		JOIN aib_cp_sessions s ON s.id=q.session_id
+		WHERE s.project_id=$1
+	) OR EXISTS(
+		SELECT 1 FROM aib_cp_commands c
+		JOIN aib_cp_sessions s ON s.id=c.session_id
+		WHERE s.project_id=$1 AND c.kind IN ('open','message') AND c.result IS NULL AND NOT c.retired
+	)`, project).Scan(&active); err != nil {
+		return nil, err
+	}
+	if active {
+		return nil, contract.NewProblem(409, "PROJECT_ACTIVE_WORK", "Stop active running sessions in this project before deleting it.")
+	}
+	refs, err := tx.Query(ctx, `SELECT DISTINCT coalesce(nullif(worker_machine_id,''),machine_id) FROM aib_cp_sessions
+		WHERE project_id=$1 AND coalesce(nullif(worker_machine_id,''),machine_id)<>''`, project)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := pgx.CollectRows(refs, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	if err := lockMachines(ctx, tx, targets); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM aib_cp_sessions WHERE project_id=$1 ORDER BY id FOR UPDATE`, project)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var out contract.CommittedChanges
+	for _, id := range ids {
+		s, err := readSession(ctx, tx, id, false)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE aib_cp_commands SET retired=true,updated_at=$2 WHERE session_id=$1 AND result IS NULL AND NOT retired`, id, now); err != nil {
+			return nil, err
+		}
+		if s.ArchivedAt == nil && !s.Hibernated && s.Status == "idle" {
+			closeChanges, _, err := queueCloseIfCurrent(ctx, tx, s, s.ExecutionEpoch, now)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, closeChanges...)
+		}
+		if len(targets) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE aib_cp_machines SET active_sessions=array_remove(active_sessions,$1)
+				WHERE id=ANY($2) AND $1=ANY(active_sessions)`, id, targets); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}

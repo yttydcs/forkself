@@ -355,3 +355,31 @@ func (s *Store) Volume(id string) (StorageVolume, bool) {
 	return v, ok
 }
 func (s *Store) Prune(view View) { s.broker.Prune(view) }
+
+func (s *Store) PurgeProject(projectID string) error {
+	if s == nil || s.Disabled || strings.TrimSpace(projectID) == "" {
+		return nil
+	}
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	removedVolumes := map[string]bool{}
+	for id, v := range s.Registry.Volumes {
+		if v.ProjectID == projectID {
+			removedVolumes[id] = true
+		}
+	}
+	if len(removedVolumes) == 0 {
+		return nil
+	}
+	next := s.Registry.Clone()
+	for id := range removedVolumes {
+		delete(next.Volumes, id)
+		delete(next.DAVProperties, id)
+	}
+	for id, m := range next.Mirrors {
+		if removedVolumes[m.VolumeID] {
+			delete(next.Mirrors, id)
+		}
+	}
+	return s.SaveRegistry(next)
+}

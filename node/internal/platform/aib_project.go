@@ -13,7 +13,7 @@ func runAIBProject(ctx context.Context, action string, args []string, in io.Read
 	f := flag.NewFlagSet("forkself project "+action, flag.ContinueOnError)
 	f.SetOutput(out)
 	format := f.String("format", "compact", "compact or json")
-	var id, message, query string
+	var id, message, query, confirmName string
 	var name, description, machine, cwd, mode, locName, remote, branch, file string
 	var clearRepo bool
 	switch action {
@@ -55,8 +55,13 @@ func runAIBProject(ctx context.Context, action string, args []string, in io.Read
 		f.StringVar(&description, "description", "", "project description")
 		f.BoolVar(&clearRepo, "clear-repo", false, "clear repository manifest")
 		f.StringVar(&file, "file", "", "optional full JSON request file or -")
+	case "delete":
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			id, args = args[0], args[1:]
+		}
+		f.StringVar(&confirmName, "confirm-name", "", "exact project name to confirm permanent deletion")
 	default:
-		return errors.New("use forkself project list, send, reply, machines, probe, create, add-location or set-repo")
+		return errors.New("use forkself project list, send, reply, machines, probe, create, add-location, set-repo or delete")
 	}
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -256,6 +261,16 @@ func runAIBProject(ctx context.Context, action string, args []string, in io.Read
 			}
 			body = payload
 		}
+	case "delete":
+		if !strings.HasPrefix(id, "project_") || !safeID.MatchString(id) {
+			return errors.New("provide a valid project ID (project_...)")
+		}
+		confirmName = strings.TrimSpace(confirmName)
+		if confirmName == "" {
+			return errors.New("provide --confirm-name EXACT_PROJECT_NAME to confirm deletion")
+		}
+		method, path = "POST", "/runtime/projects/"+id+"/delete"
+		body = map[string]string{"confirmName": confirmName}
 	}
 
 	credentials, ok := injectedAIBCredentials()

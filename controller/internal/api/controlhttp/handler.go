@@ -69,6 +69,7 @@ type Handler struct {
 	JoinWorkDelegate      func(ctx context.Context, tx pgx.Tx, projectID, ownerID, caseID, parentID, childID string) error
 
 	InitializeProjectMessages func(context.Context, string) error
+	PurgeProjectCapabilities  func(context.Context, string) error
 }
 
 type ProjectTemplateSummary struct {
@@ -131,6 +132,7 @@ const (
 	Account Scope = iota
 	ProjectEditor
 	ProjectAdmin
+	ProjectOwner
 	SessionOwner
 	ResidentOwner
 	MachineOwner
@@ -202,9 +204,11 @@ func (h *Handler) requireScope(ctx context.Context, tx pgx.Tx, req *http.Request
 		if !actor.SiteAdmin {
 			return adminRequired()
 		}
-	case ProjectAdmin, ProjectEditor:
+	case ProjectOwner, ProjectAdmin, ProjectEditor:
 		role := identity.Editor
-		if scope == ProjectAdmin {
+		if scope == ProjectOwner {
+			role = identity.Owner
+		} else if scope == ProjectAdmin {
 			role = identity.Admin
 		}
 		_, err := ids.AuthorizeProjectWrite(ctx, tx, p, id, role, now)

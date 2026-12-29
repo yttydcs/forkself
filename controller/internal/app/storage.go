@@ -56,6 +56,7 @@ func (a *App) storage(c Config, keyring *crypto.MasterKeyring, h *controlhttp.Ha
 	if err != nil {
 		return err
 	}
+	a.storageStore = st
 	a.shutdown = append(a.shutdown, func() {
 		if err := st.Close(); err != nil {
 			slog.Error("close storage", "error", err)

@@ -83,6 +83,7 @@ type ProjectViewProps = {
   onUpdateMemberRole?: (projectId: string, userId: string, role: InvitationRole) => Promise<void>
   onRemoveMember: (projectId: string, userId: string) => Promise<void>
   onLeaveProject?: (projectId: string) => Promise<void>
+  onDeleteProject?: (projectId: string, confirmName: string) => Promise<void>
   onBindDevice?: (projectId: string, input: { deviceId: string; mode: ProjectBoundDeviceMode }) => Promise<void>
   onRemoveBoundDevice?: (projectId: string, deviceId: string) => Promise<void>
   onProbeWorkspace?: (machineId: string, input?: { cwd?: string; projectId?: string }, signal?: AbortSignal) => Promise<WorkspaceProbeResponse>
@@ -504,6 +505,7 @@ function ProjectViewInner({
   onUpdateMemberRole,
   onRemoveMember,
   onLeaveProject,
+  onDeleteProject,
   onBindDevice,
   onRemoveBoundDevice,
   onProbeWorkspace,
@@ -592,6 +594,10 @@ function ProjectViewInner({
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [confirmError, setConfirmError] = useState<string | null>(null)
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
+  const [deleteConfirmName, setDeleteConfirmName] = useState('')
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const [locationProbes, setLocationProbes] = useState<Record<string, { detail?: WorkspaceProbeDetail; loading: boolean; notInitialized?: boolean }>>({})
 
@@ -706,6 +712,10 @@ function ProjectViewInner({
     setPendingConfirm(null)
     setConfirmBusy(false)
     setConfirmError(null)
+    setDeleteModalOpen(false)
+    setDeleteConfirmName('')
+    setDeleteBusy(false)
+    setDeleteError(null)
     setLocationProbes({})
     setCatalogModels([])
     setSavingManifestLocId(null)
@@ -2978,6 +2988,30 @@ function ProjectViewInner({
                   </form>
                 </section>
               ) : null}
+
+              {isOwner && onDeleteProject ? (
+                <section className="management-section" aria-label="删除项目">
+                  <div className="management-section-head">
+                    <div className="section-title-group">
+                      <h3>删除项目</h3>
+                    </div>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        setDeleteConfirmName('')
+                        setDeleteError(null)
+                        setDeleteModalOpen(true)
+                      }}
+                    >
+                      <Trash2 size={14} />删除项目
+                    </Button>
+                  </div>
+                  <p className="muted-note">
+                    永久移除项目配置、成员关系、项目专属知识库、数据表与历史会话记录；本机及远端机器上的真实代码目录不会被删除。
+                  </p>
+                </section>
+              ) : null}
             </>
           ) : null}
 
@@ -3865,6 +3899,86 @@ function ProjectViewInner({
               </div>
             </div>
           )}
+        </Modal>
+      ) : null}
+
+      {deleteModalOpen && isOwner && onDeleteProject ? (
+        <Modal
+          title="删除项目"
+          close={() => {
+            if (!deleteBusy) {
+              setDeleteModalOpen(false)
+              setDeleteError(null)
+            }
+          }}
+        >
+          <form
+            className="modal-stack"
+            onSubmit={async (event: FormEvent) => {
+              event.preventDefault()
+              const targetProjectId = project.id
+              const trimmed = deleteConfirmName.trim()
+              if (trimmed !== effectiveProject.name.trim()) {
+                setDeleteError('请输入与当前项目完全一致的名称以确认删除。')
+                return
+              }
+              setDeleteBusy(true)
+              setDeleteError(null)
+              try {
+                await onDeleteProject(targetProjectId, trimmed)
+                if (activeProjectIdRef.current === targetProjectId) {
+                  setDeleteModalOpen(false)
+                }
+                toast.success(`已删除项目「${effectiveProject.name}」`)
+              } catch (err) {
+                if (activeProjectIdRef.current === targetProjectId) {
+                  setDeleteError(errorMessage(err))
+                }
+              } finally {
+                if (activeProjectIdRef.current === targetProjectId) {
+                  setDeleteBusy(false)
+                }
+              }
+            }}
+          >
+            <p className="muted-note">
+              此操作不可撤销。将永久清理项目「<strong>{effectiveProject.name}</strong>」在平台内的成员、工作区登记、项目知识库、数据表、托管脚本与历史会话记录（不会删除磁盘上的源码文件）。存在运行中会话、脚本或未结案 Case 时无法删除。
+            </p>
+            <FormField label={`输入项目名称「${effectiveProject.name}」确认删除`}>
+              <input
+                type="text"
+                value={deleteConfirmName}
+                onChange={(event) => {
+                  setDeleteConfirmName(event.target.value)
+                  setDeleteError(null)
+                }}
+                placeholder={effectiveProject.name}
+                disabled={deleteBusy}
+                autoFocus
+              />
+            </FormField>
+            {deleteError ? <Notice tone="error">{deleteError}</Notice> : null}
+            <div className="modal-actions">
+              <Button
+                type="button"
+                variant="quiet"
+                disabled={deleteBusy}
+                onClick={() => {
+                  setDeleteModalOpen(false)
+                  setDeleteError(null)
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                variant="danger"
+                disabled={deleteBusy || deleteConfirmName.trim() !== effectiveProject.name.trim()}
+              >
+                {deleteBusy ? '正在删除…' : '永久删除项目'}
+              </Button>
+            </div>
+          </form>
         </Modal>
       ) : null}
 

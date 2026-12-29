@@ -22,13 +22,14 @@ func TestAIBProjectRequests(t *testing.T) {
 		{"send", []string{"send", "project_one", "--message", " Find openings. "}, "", "POST", "project-requests", `{"message":"Find openings.","projectId":"project_one"}`},
 		{"reply", []string{"reply", id, "--message", "Done."}, "", "POST", "project-requests/" + id + "/reply", `{"message":"Done."}`},
 		{"machines", []string{"machines"}, "", "GET", "projects/machines", ""},
-		{"probe", []string{"probe", "--machine", "DEV-BOX", "--cwd", `D:\project\ai-builder`}, "", "POST", "projects/probe", `{"cwd":"D:\\project\\ai-builder","machine":"DEV-BOX"}`},
-		{"create-attached", []string{"create", "--name", "ForkSelf", "--machine", "DEV-BOX", "--cwd", `D:\project\ai-builder`, "--remote", "https://github.com/yttydcs/forkself.git", "--branch", "main"}, "", "POST", "projects", `{"initialLocations":[{"cwd":"D:\\project\\ai-builder","machineId":"DEV-BOX","mode":"attached"}],"name":"ForkSelf","repoManifest":{"defaultBranch":"main","primaryRemoteUrl":"https://github.com/yttydcs/forkself.git"}}`},
+		{"probe", []string{"probe", "--machine", "DEV-BOX", "--cwd", `D:\project\forkself`}, "", "POST", "projects/probe", `{"cwd":"D:\\project\\forkself","machine":"DEV-BOX"}`},
+		{"create-attached", []string{"create", "--name", "ForkSelf", "--machine", "DEV-BOX", "--cwd", `D:\project\forkself`, "--remote", "https://github.com/yttydcs/forkself.git", "--branch", "main"}, "", "POST", "projects", `{"initialLocations":[{"cwd":"D:\\project\\forkself","machineId":"DEV-BOX","mode":"attached"}],"name":"ForkSelf","repoManifest":{"defaultBranch":"main","primaryRemoteUrl":"https://github.com/yttydcs/forkself.git"}}`},
 		{"create-managed", []string{"create", "--name", "Skills", "--machine", "DEV-BOX", "--remote", "https://github.com/yttydcs/forkself-skills.git"}, "", "POST", "projects", `{"initialLocations":[{"machineId":"DEV-BOX","mode":"managed"}],"name":"Skills","repoManifest":{"primaryRemoteUrl":"https://github.com/yttydcs/forkself-skills.git"}}`},
 		{"create-file", []string{"create", "--file", "-"}, `{"name":"FromFile"}`, "POST", "projects", `{"name":"FromFile"}`},
 		{"add-location", []string{"add-location", proj, "--machine", "DEV-BOX", "--cwd", "/srv/repo", "--name", "Main"}, "", "POST", "projects/" + proj + "/locations", `{"cwd":"/srv/repo","machineId":"DEV-BOX","mode":"attached","name":"Main"}`},
 		{"set-repo", []string{"set-repo", proj, "--remote", "https://github.com/org/repo.git", "--branch", "main", "--description", "Core"}, "", "PATCH", "projects/" + proj + "/repo", `{"description":"Core","repoManifest":{"defaultBranch":"main","primaryRemoteUrl":"https://github.com/org/repo.git"}}`},
 		{"clear-repo", []string{"set-repo", proj, "--clear-repo"}, "", "PATCH", "projects/" + proj + "/repo", `{"clearRepo":true}`},
+		{"delete", []string{"delete", proj, "--confirm-name", "ForkSelf"}, "", "POST", "projects/" + proj + "/delete", `{"confirmName":"ForkSelf"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caseTestServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +58,8 @@ func TestAIBProjectRequests(t *testing.T) {
 		{"add-location", proj, "--mode", "attached"},
 		{"set-repo", proj},
 		{"set-repo", proj, "--clear-repo", "--remote", "https://example.test/r.git"},
+		{"delete", proj},
+		{"delete", "bad_id", "--confirm-name", "ForkSelf"},
 	} {
 		if RunAIB(t.Context(), append([]string{"project"}, args...), nil, io.Discard) == nil {
 			t.Fatalf("accepted %v", args)

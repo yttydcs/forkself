@@ -175,6 +175,7 @@ func (a *App) knowledge(c Config, keyring *crypto.MasterKeyring, h *controlhttp.
 	if err != nil {
 		return err
 	}
+	a.knowledgeSvc = svc
 	a.memoryReference = func(ctx context.Context, user string, source sessions.Session, id string) (knowledge.MemoryItemSummary, string, error) {
 		access, err := snapshot(ctx, user, sessionMemoryToken(source, user))
 		if err != nil {

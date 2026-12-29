@@ -104,4 +104,38 @@ func TestRuntimeProjectsManageAndBootstrapPG(t *testing.T) {
 	node.request("POST", "/api/v1/memory/items",
 		fmt.Sprintf(`{"scope":"project","projectId":%q,"title":"越权","summary":"已撤销后禁止写入","content":"denied"}`, newProjectID),
 		sessionToken, nextKey(), 403)
+
+	// Project deletion requires exact confirmName, blocks while active work is running, and purges project resources.
+	owner.request("POST", "/api/v1/projects/"+newProjectID+"/delete", `{"confirmName":"Wrong Name"}`, "", "", 400)
+
+	// Start a project session so it is actively running on the project workspace.
+	_, wsListResp := owner.request("GET", "/api/v1/workspaces?projectId="+newProjectID, "", "", "", 200)
+	projWorkspaces := wsListResp["workspaces"].([]any)
+	if len(projWorkspaces) == 0 {
+		t.Fatalf("expected project workspace for %s", newProjectID)
+	}
+	wsID := projWorkspaces[0].(map[string]any)["id"].(string)
+	projSessionID := owner.account("/api/v1/sessions",
+		fmt.Sprintf(`{"projectId":%q,"workspaceId":%q,"machineId":%q,"harnessId":"codex","cwd":"/workspace/forkself","title":"Active Work"}`, newProjectID, wsID, machineID),
+		201)["id"].(string)
+
+	// While session open command is pending / session is opening, project delete must fail with 409 PROJECT_ACTIVE_WORK.
+	owner.request("POST", "/api/v1/projects/"+newProjectID+"/delete", `{"confirmName":"ForkSelf SelfHost"}`, "", "", 409)
+
+	// Settle open command so session becomes idle, then delete project as Owner.
+	projOpenCmd := waitNodeCommand(t, node, base, nodeToken, "open")
+	node.request("POST", base+"/commands/"+projOpenCmd["id"].(string)+"/result", `{"ok":true}`, nodeToken, "", 200)
+	delResp := owner.account("/api/v1/projects/"+newProjectID+"/delete", `{"confirmName":"ForkSelf SelfHost"}`, 200)
+	if delResp["deleted"] != true || delResp["id"] != newProjectID {
+		t.Fatalf("unexpected delete response: %v", delResp)
+	}
+
+	// Settle the best-effort close command emitted for the idle session without retry errors (409 ACK_STALE).
+	closeCmd := waitNodeCommand(t, node, base, nodeToken, "close")
+	node.request("POST", base+"/commands/"+closeCmd["id"].(string)+"/result", `{"ok":true}`, nodeToken, "", 409)
+
+	// Project, its session, workspaces, and project KB memory must all return 404.
+	owner.request("GET", "/api/v1/projects/"+newProjectID, "", "", "", 404)
+	owner.request("GET", "/api/v1/sessions/"+projSessionID, "", "", "", 404)
+	owner.request("POST", "/api/v1/memory/items/get", fmt.Sprintf(`{"id":%q}`, memID), "", "", 404)
 }

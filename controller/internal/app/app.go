@@ -17,8 +17,10 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/api/controlhttp"
 	"github.com/yttydcs/forkself/controller/internal/api/storagehttp"
 	"github.com/yttydcs/forkself/controller/internal/buildinfo"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/knowledge"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/messaging"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/resources"
+	"github.com/yttydcs/forkself/controller/internal/capabilities/storage"
 	"github.com/yttydcs/forkself/controller/internal/capabilities/tables"
 	"github.com/yttydcs/forkself/controller/internal/contract"
 	"github.com/yttydcs/forkself/controller/internal/control"
@@ -37,6 +39,8 @@ type App struct {
 	caseWake        chan struct{}
 	caseStore       *kernel.Store
 	resources       *resources.Store
+	knowledgeSvc    *knowledge.Service
+	storageStore    *storage.Store
 	memoryReference memoryReference
 	driveReference  driveReference
 	readDrive       driveRead

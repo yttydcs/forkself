@@ -235,6 +235,10 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 		if sessionID != "" {
 			current, err := readSession(ctx, tx, sessionID, true)
 			if err != nil {
+				var prob *contract.Problem
+				if errors.As(err, &prob) && prob.Status == 404 {
+					return staleACK()
+				}
 				return err
 			}
 			if err := checkExecution(current, node.Instance); err != nil {

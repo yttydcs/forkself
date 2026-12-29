@@ -122,6 +122,56 @@ func (s *Service) DiscardIntegrationToken(id string) error {
 	return m.save(next, nil)
 }
 
+func (s *Service) PurgeProject(projectID string) error {
+	if s == nil || s.memories == nil || strings.TrimSpace(projectID) == "" {
+		return nil
+	}
+	m := s.memories
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changed := false
+	for _, item := range m.state.Items {
+		if item.Scope == "project" && item.ProjectID == projectID {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		for _, rec := range m.state.Tokens {
+			if slices.Contains(rec.Token.ProjectIDs, projectID) {
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	next := cloneMemoryState(m.state)
+	nextContent := maps.Clone(m.content)
+	for id, item := range next.Items {
+		if item.Scope == "project" && item.ProjectID == projectID {
+			delete(next.Items, id)
+			delete(nextContent, id)
+		}
+	}
+	for id, rec := range next.Tokens {
+		if slices.Contains(rec.Token.ProjectIDs, projectID) {
+			rec.Token.ProjectIDs = slices.DeleteFunc(slices.Clone(rec.Token.ProjectIDs), func(pid string) bool {
+				return pid == projectID
+			})
+			next.Tokens[id] = rec
+		}
+	}
+	if err := m.save(next, nextContent); err != nil {
+		return err
+	}
+	if err := m.gcOrphanBlobsPG(); err != nil {
+		// Best-effort orphan ciphertext cleanup; startup also runs GC.
+	}
+	return nil
+}
+
 func memoryActivity(action string, item ItemRecord) *contract.ResourceActivity {
 	meta := map[string]any{"version": item.Version}
 	if action != "deleted" {

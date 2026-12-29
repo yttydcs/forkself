@@ -2156,5 +2156,74 @@ describe('Project 3-tier roles, multi-use invitations, member self-leave, and du
     fireEvent.click(within(dialog).getByRole('button', { name: '创建项目' }))
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith('独立策划空间'))
   })
+
+  it('shows owner-only Delete Project danger section in ProjectView settings and enforces exact project name confirmation', async () => {
+    const onDeleteProject = vi.fn().mockResolvedValue(undefined)
+    const nonOwnerView = render(
+      <ProjectView
+        project={{ ...project, name: 'AI Builder Legacy', myRole: 'admin' }}
+        detail={{ project: { ...project, name: 'AI Builder Legacy', myRole: 'admin' }, members: [], locations: [], invitations: [] }}
+        detailLoading={false}
+        detailError={null}
+        machines={[machine]}
+        sessions={[]}
+        currentUserId="u-admin"
+        origin="http://127.0.0.1:24119"
+        onRefresh={vi.fn()}
+        onStartChat={vi.fn()}
+        onOpenHarnesses={vi.fn()}
+        onAddLocation={vi.fn()}
+        onRemoveLocation={vi.fn()}
+        onCreateInvitation={vi.fn()}
+        onRevokeInvitation={vi.fn()}
+        onRemoveMember={vi.fn()}
+        onUpdateProject={vi.fn()}
+        onDeleteProject={onDeleteProject}
+      />,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
+    expect(screen.queryByRole('region', { name: '删除项目' })).toBeNull()
+    nonOwnerView.unmount()
+
+    render(
+      <ProjectView
+        project={{ ...project, name: 'AI Builder Legacy', myRole: 'owner' }}
+        detail={{ project: { ...project, name: 'AI Builder Legacy', myRole: 'owner' }, members: [], locations: [], invitations: [] }}
+        detailLoading={false}
+        detailError={null}
+        machines={[machine]}
+        sessions={[]}
+        currentUserId="u-owner"
+        origin="http://127.0.0.1:24119"
+        onRefresh={vi.fn()}
+        onStartChat={vi.fn()}
+        onOpenHarnesses={vi.fn()}
+        onAddLocation={vi.fn()}
+        onRemoveLocation={vi.fn()}
+        onCreateInvitation={vi.fn()}
+        onRevokeInvitation={vi.fn()}
+        onRemoveMember={vi.fn()}
+        onUpdateProject={vi.fn()}
+        onDeleteProject={onDeleteProject}
+      />,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
+    const deleteSection = screen.getByRole('region', { name: '删除项目' })
+    fireEvent.click(within(deleteSection).getByRole('button', { name: '删除项目' }))
+
+    const dialog = screen.getByRole('dialog', { name: '删除项目' })
+    const confirmBtn = within(dialog).getByRole('button', { name: '永久删除项目' }) as HTMLButtonElement
+    expect(confirmBtn.disabled).toBe(true)
+
+    const input = within(dialog).getByPlaceholderText('AI Builder Legacy')
+    fireEvent.change(input, { target: { value: 'Wrong' } })
+    expect(confirmBtn.disabled).toBe(true)
+
+    fireEvent.change(input, { target: { value: 'AI Builder Legacy' } })
+    expect(confirmBtn.disabled).toBe(false)
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => expect(onDeleteProject).toHaveBeenCalledWith(project.id, 'AI Builder Legacy'))
+  })
 })
 

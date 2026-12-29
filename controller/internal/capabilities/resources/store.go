@@ -198,6 +198,40 @@ func (s *Store) RemoveUnreferenced(id string) {
 	s.removeBlobPG(id)
 }
 
+func (s *Store) PurgeProject(projectID string) error {
+	if s == nil || projectID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removedBlobs []string
+	var matched bool
+	for _, record := range s.state.Records {
+		if record.ProjectID == projectID {
+			matched = true
+			if record.BlobID != "" {
+				removedBlobs = append(removedBlobs, record.BlobID)
+			}
+		}
+	}
+	if !matched {
+		return nil
+	}
+	next := CloneState(s.state)
+	for id, record := range next.Records {
+		if record.ProjectID == projectID {
+			delete(next.Records, id)
+		}
+	}
+	if err := s.Save(next); err != nil {
+		return err
+	}
+	for _, blobID := range removedBlobs {
+		s.RemoveUnreferenced(blobID)
+	}
+	return nil
+}
+
 func (s *Store) CheckQuota(next State, candidate Record) error {
 	limits := s.Limits()
 	var bytes int64
