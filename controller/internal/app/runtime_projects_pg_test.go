@@ -106,7 +106,7 @@ func TestRuntimeProjectsManageAndBootstrapPG(t *testing.T) {
 		sessionToken, nextKey(), 403)
 
 	// Project deletion requires exact confirmName, blocks while active work is running, and purges project resources.
-	owner.request("POST", "/api/v1/projects/"+newProjectID+"/delete", `{"confirmName":"Wrong Name"}`, "", "", 400)
+	owner.request("POST", "/api/v1/projects/"+newProjectID+"/delete", `{"confirmName":"Wrong Name"}`, "", nextKey(), 400)
 
 	// Start a project session so it is actively running on the project workspace.
 	_, wsListResp := owner.request("GET", "/api/v1/workspaces?projectId="+newProjectID, "", "", "", 200)
@@ -122,7 +122,7 @@ func TestRuntimeProjectsManageAndBootstrapPG(t *testing.T) {
 		201)["id"].(string)
 
 	// While session open command is pending / session is opening, project delete must fail with 409 PROJECT_ACTIVE_WORK.
-	owner.request("POST", "/api/v1/projects/"+newProjectID+"/delete", `{"confirmName":"ForkSelf SelfHost"}`, "", "", 409)
+	owner.request("POST", "/api/v1/projects/"+newProjectID+"/delete", `{"confirmName":"ForkSelf SelfHost"}`, "", nextKey(), 409)
 
 	// Settle open command so session becomes idle, then delete project as Owner.
 	projOpenCmd := waitNodeCommand(t, node, base, nodeToken, "open")
@@ -139,5 +139,5 @@ func TestRuntimeProjectsManageAndBootstrapPG(t *testing.T) {
 	// Project, its session, workspaces, and project KB memory must all return 404.
 	owner.request("GET", "/api/v1/projects/"+newProjectID, "", "", "", 404)
 	owner.request("GET", "/api/v1/sessions/"+projSessionID, "", "", "", 404)
-	owner.request("POST", "/api/v1/memory/items/get", fmt.Sprintf(`{"id":%q}`, memID), "", "", 404)
+	owner.request("GET", "/api/v1/memory/items/"+memID, "", "", "", 404)
 }
