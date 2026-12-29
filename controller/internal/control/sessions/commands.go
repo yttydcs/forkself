@@ -164,7 +164,8 @@ func (r *Repository) Pending(ctx context.Context, node Node, limit int, now time
             LEFT JOIN aib_cp_fleet_sync_intents i ON i.id=c.id
             LEFT JOIN aib_cp_operations o ON o.command_id=c.id
             WHERE c.machine_id=$1 AND c.instance_id=$2 AND NOT c.retired AND c.result IS NULL
-              AND (c.session_id='' OR (s.instance_id=$2 AND coalesce(s.worker_machine_id,s.machine_id)=$1
+              AND (c.session_id='' OR (s.id IS NULL AND c.kind='close')
+                OR (s.instance_id=$2 AND coalesce(s.worker_machine_id,s.machine_id)=$1
                 AND s.execution_epoch=c.session_epoch AND (s.archived_at IS NULL OR c.kind='close')))
               AND (c.workspace_id IS NULL OR w.pending_command_id=c.id AND NOT w.deleted)
               AND (c.depends_on IS NULL OR d.result->>'ok'='true')
@@ -173,7 +174,7 @@ func (r *Repository) Pending(ctx context.Context, node Node, limit int, now time
             -- A long-running prompt stays unacknowledged until the turn ends.
             -- Keep confirmed prompts from filling every poll ahead of an
             -- update or interrupt, without reordering new work on a session.
-            ORDER BY (c.kind='message' AND s.meta @> '{"turnStarted":true}'),c.ord LIMIT $3`, node.MachineID, node.InstanceID, limit, now)
+            ORDER BY coalesce(c.kind='message' AND s.meta @> '{"turnStarted":true}', false),c.ord LIMIT $3`, node.MachineID, node.InstanceID, limit, now)
 		if err != nil {
 			return err
 		}
@@ -232,19 +233,22 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 			return err
 		}
 		var s *Session
+		sessionDeleted := false
 		if sessionID != "" {
 			current, err := readSession(ctx, tx, sessionID, true)
 			if err != nil {
 				var prob *contract.Problem
 				if errors.As(err, &prob) && prob.Status == 404 {
-					return staleACK()
+					sessionDeleted = true
+				} else {
+					return err
 				}
-				return err
+			} else {
+				if err := checkExecution(current, node.Instance); err != nil {
+					return err
+				}
+				s = &current
 			}
-			if err := checkExecution(current, node.Instance); err != nil {
-				return err
-			}
-			s = &current
 		}
 		var pending *pendingOutcome
 		var prior *CommandResult
@@ -256,6 +260,9 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 			Scan(&value.Command, &epoch, &prior, &retired, &pending, &value.Command.archiveOnClose, &value.Command.webDelivery)
 		if err != nil {
 			return missingRow(err)
+		}
+		if sessionDeleted && value.Command.Type != "close" {
+			return staleACK()
 		}
 		if s != nil && s.CaseExecution != nil && value.Command.Type != "close" {
 			if err := checkCase(ctx, tx, *s); err != nil {
@@ -273,7 +280,7 @@ func (r *Repository) Acknowledge(ctx context.Context, node Node, ack ACK, apply 
 			value.Replayed = true
 			return nil
 		}
-		if s == nil && !machineCommand(value.Command.Type) || s != nil && !sessionCommand(value.Command.Type) {
+		if !sessionDeleted && s == nil && !machineCommand(value.Command.Type) || s != nil && !sessionCommand(value.Command.Type) {
 			return invalid("The command does not match its session scope.")
 		}
 		extra, err := apply(ctx, tx, value.Command, s, ack)

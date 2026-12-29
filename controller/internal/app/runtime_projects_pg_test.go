@@ -132,9 +132,18 @@ func TestRuntimeProjectsManageAndBootstrapPG(t *testing.T) {
 		t.Fatalf("unexpected delete response: %v", delResp)
 	}
 
-	// Settle the best-effort close command emitted for the idle session without retry errors (409 ACK_STALE).
+	// Settle the best-effort close command emitted for the idle session and confirm it leaves the Node queue.
 	closeCmd := waitNodeCommand(t, node, base, nodeToken, "close")
-	node.request("POST", base+"/commands/"+closeCmd["id"].(string)+"/result", `{"ok":true}`, nodeToken, "", 409)
+	if closeCmd["sessionId"] != projSessionID {
+		t.Fatalf("expected close command for %s, got %v", projSessionID, closeCmd)
+	}
+	node.request("POST", base+"/commands/"+closeCmd["id"].(string)+"/result", `{"ok":true}`, nodeToken, "", 200)
+	_, afterClose := node.request("GET", base+"/commands", "", nodeToken, "", 200)
+	for _, raw := range afterClose["commands"].([]any) {
+		if raw.(map[string]any)["id"] == closeCmd["id"] {
+			t.Fatalf("settled close command remained in queue: %v", afterClose)
+		}
+	}
 
 	// Project, its session, workspaces, and project KB memory must all return 404.
 	owner.request("GET", "/api/v1/projects/"+newProjectID, "", "", "", 404)
