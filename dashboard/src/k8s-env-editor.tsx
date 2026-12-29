@@ -151,7 +151,7 @@ export function K8sEnvEditor({
   return (
     <FormField
       label="容器环境变量（可选）"
-      hint="可引用 {{var.NAME}}、{{secret.TOKEN}} 或 {{platform.origin}}。FORKSELF_、AI_BUILDER_ 和 AIB_ 前缀由平台保留。出网代理请在目标 Namespace 的 ai-builder-cluster-env ConfigMap 中配置。"
+      hint="可引用 {{var.NAME}}、{{secret.TOKEN}} 或 {{platform.origin}}。FORKSELF_、AI_BUILDER_ 和 AIB_ 前缀由平台保留。出网代理请在目标 Namespace 的 forkself-cluster-env ConfigMap 中配置。"
     >
       <div className="k8s-env-editor">
         {rows.length > 0 ? (

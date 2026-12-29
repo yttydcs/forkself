@@ -32,7 +32,7 @@ func (s *Handler) WebDAV(w http.ResponseWriter, r *http.Request, locks webdav.Lo
 	token, haveToken, err := s.control.PAT(r)
 	if err != nil || !haveToken {
 		if !haveToken || err == nil || storage.StorageStatus(err) == 401 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="AI Builder WebDAV", charset="UTF-8"`)
+			w.Header().Set("WWW-Authenticate", `Basic realm="ForkSelf WebDAV", charset="UTF-8"`)
 			err = memoryUnauthorized()
 		}
 		writeError(w, err)

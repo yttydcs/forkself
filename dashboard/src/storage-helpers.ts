@@ -255,7 +255,7 @@ export function summarizeDeviceLocation(
     return subpath ? `${machineLabel} · ${subpath}` : `${machineLabel} · 默认存储目录`
   }
   if (device.driver === 'google_drive') {
-    const folder = typeof cfg.rootFolderPath === 'string' && cfg.rootFolderPath.trim() ? cfg.rootFolderPath.trim() : '/AIBuilder-Storage'
+    const folder = typeof cfg.rootFolderPath === 'string' && cfg.rootFolderPath.trim() ? cfg.rootFolderPath.trim() : '/ForkSelf-Storage'
     return `隔离目录 ${folder}`
   }
   if (device.driver === 's3') {

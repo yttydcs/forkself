@@ -93,7 +93,7 @@ func (s *Store) sendEmail(ctx context.Context, cfg ChannelConfig, in ChannelMess
 		}
 		to = append(to, r.String())
 	}
-	msgID := id + "@ai-builder.local"
+	msgID := id + "@forkself.local"
 	var body bytes.Buffer
 	fmt.Fprintf(&body, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
 		from.String(), strings.Join(to, ", "), mime.QEncoding.Encode("UTF-8", in.Subject), s.now().Format(time.RFC1123Z), msgID)

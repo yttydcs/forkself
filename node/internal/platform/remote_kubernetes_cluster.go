@@ -23,7 +23,8 @@ import (
 	k8swait "k8s.io/apimachinery/pkg/util/wait"
 )
 
-const clusterEnvConfigMapName = "ai-builder-cluster-env"
+const legacyClusterEnvConfigMapName = "ai-builder-cluster-env"
+const clusterEnvConfigMapName = "forkself-cluster-env"
 
 var validClusterEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
@@ -299,6 +300,7 @@ func runKubernetesClusterOperation(ctx context.Context, r RemoteRequest) (json.R
 		yes, no := true, false
 		fsGroupPolicy := corev1.FSGroupChangeOnRootMismatch
 		envFrom := []corev1.EnvFromSource{
+			{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: legacyClusterEnvConfigMapName}, Optional: &yes}},
 			{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: clusterEnvConfigMapName}, Optional: &yes}},
 			{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}},
 		}
@@ -433,6 +435,7 @@ func runKubernetesNodeOperation(ctx context.Context, r RemoteRequest) (json.RawM
 	yes, no := true, false
 	fsGroupPolicy := corev1.FSGroupChangeOnRootMismatch
 	envFrom := []corev1.EnvFromSource{
+		{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: legacyClusterEnvConfigMapName}, Optional: &yes}},
 		{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: clusterEnvConfigMapName}, Optional: &yes}},
 		{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}},
 	}

@@ -175,12 +175,15 @@ func TestRemoteKubernetesClusterResources(t *testing.T) {
 	envFrom := pod.Spec.Containers[0].EnvFrom
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever ||
 		*pod.Spec.SecurityContext.RunAsUser != 10001 ||
-		len(envFrom) != 2 ||
+		len(envFrom) != 3 ||
 		envFrom[0].ConfigMapRef == nil ||
-		envFrom[0].ConfigMapRef.Name != clusterEnvConfigMapName ||
+		envFrom[0].ConfigMapRef.Name != legacyClusterEnvConfigMapName ||
 		envFrom[0].ConfigMapRef.Optional == nil || !*envFrom[0].ConfigMapRef.Optional ||
-		envFrom[1].SecretRef == nil ||
-		envFrom[1].SecretRef.Name != secret.Name ||
+		envFrom[1].ConfigMapRef == nil ||
+		envFrom[1].ConfigMapRef.Name != clusterEnvConfigMapName ||
+		envFrom[1].ConfigMapRef.Optional == nil || !*envFrom[1].ConfigMapRef.Optional ||
+		envFrom[2].SecretRef == nil ||
+		envFrom[2].SecretRef.Name != secret.Name ||
 		string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]) != spec.EnrollmentToken ||
 		string(secret.Data["CUSTOM_TOKEN"]) != "resolved-val" ||
 		len(secret.OwnerReferences) != 1 ||
@@ -345,7 +348,8 @@ func TestRemoteKubernetesNodeLifecycle(t *testing.T) {
 	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType ||
 		len(dep.Spec.Template.Spec.InitContainers) != 1 ||
 		len(dep.Spec.Template.Spec.Containers) != 1 ||
-		dep.Spec.Template.Spec.Containers[0].EnvFrom[0].ConfigMapRef.Name != clusterEnvConfigMapName ||
+		dep.Spec.Template.Spec.Containers[0].EnvFrom[0].ConfigMapRef.Name != legacyClusterEnvConfigMapName ||
+		dep.Spec.Template.Spec.Containers[0].EnvFrom[1].ConfigMapRef.Name != clusterEnvConfigMapName ||
 		string(secret.Data["AI_BUILDER_CAPACITY"]) != "6" ||
 		string(secret.Data["MY_VAR"]) != "v1" ||
 		pvc.Spec.AccessModes[0] != corev1.ReadWriteOnce ||

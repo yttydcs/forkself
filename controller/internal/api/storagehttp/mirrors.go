@@ -115,7 +115,7 @@ func (s *Handler) Mirror(w http.ResponseWriter, r *http.Request) {
 		s.control.Unlock()
 		if !allowed {
 			if err != nil {
-				w.Header().Set("WWW-Authenticate", `Basic realm="AI Builder Mirrors", charset="UTF-8"`)
+				w.Header().Set("WWW-Authenticate", `Basic realm="ForkSelf Mirrors", charset="UTF-8"`)
 				err = memoryUnauthorized()
 			} else {
 				err = missing()

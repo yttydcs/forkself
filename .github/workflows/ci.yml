@@ -90,7 +90,7 @@ jobs:
     if: needs.plan.outputs.controller == 'true' || needs.plan.outputs.node == 'true'
     runs-on: ubuntu-latest
     env:
-      AIB_TEST_POSTGRES_DSN: postgres://ai_builder:ci-${{ github.run_id }}@127.0.0.1:5432/ai_builder?sslmode=disable
+      AIB_TEST_POSTGRES_DSN: postgres://forkself:ci-${{ github.run_id }}@127.0.0.1:5432/forkself?sslmode=disable
       AIB_TEST_ES_URL: http://127.0.0.1:9200
       AIB_TEST_REQUIRE_SERVICES: '1'
       AIB_TEST_INBOX_SCALE: '100'
@@ -100,13 +100,13 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: ai_builder
+          POSTGRES_USER: forkself
           POSTGRES_PASSWORD: ci-${{ github.run_id }}
-          POSTGRES_DB: ai_builder
+          POSTGRES_DB: forkself
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U ai_builder -d ai_builder"
+          --health-cmd="pg_isready -U forkself -d forkself"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=15

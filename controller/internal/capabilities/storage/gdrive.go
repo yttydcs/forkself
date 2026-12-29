@@ -70,7 +70,7 @@ func parseGoogleSettings(c map[string]any) (GoogleToken, string, error) {
 	if qps, ok := c["qpsLimit"].(float64); ok && (qps <= 0 || qps > 1000) {
 		return token, "", invalid("Google Drive qpsLimit must be greater than zero and at most 1000.")
 	}
-	root, err := Path(setting(c, "rootFolderPath", "/AIBuilder-Storage"))
+	root, err := Path(setting(c, "rootFolderPath", "/ForkSelf-Storage"))
 	return token, root, err
 }
 

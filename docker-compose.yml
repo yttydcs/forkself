@@ -2,13 +2,14 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_DB: ai_builder
+      # Set POSTGRES_DB=ai_builder in .env when upgrading an existing pre-rename pgdata volume.
+      POSTGRES_DB: "${POSTGRES_DB:-forkself}"
       POSTGRES_USER: controller
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set a random hex password in .env}"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "controller", "-d", "ai_builder"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "controller", "-d", "${POSTGRES_DB:-forkself}"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -19,7 +20,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      FORKSELF_POSTGRES_DSN: "postgres://controller:${POSTGRES_PASSWORD:?Set a random hex password in .env}@postgres:5432/ai_builder?sslmode=disable"
+      FORKSELF_POSTGRES_DSN: "postgres://controller:${POSTGRES_PASSWORD:?Set a random hex password in .env}@postgres:5432/${POSTGRES_DB:-forkself}?sslmode=disable"
       FORKSELF_ADMIN_TOKEN: "${FORKSELF_ADMIN_TOKEN-${AI_BUILDER_ADMIN_TOKEN:?Set FORKSELF_ADMIN_TOKEN in .env}}"
       FORKSELF_OFFICIAL_SKILLS_REPO: "${FORKSELF_OFFICIAL_SKILLS_REPO-${AI_BUILDER_OFFICIAL_SKILLS_REPO-}}"
       FORKSELF_MAX_ACCOUNT_ASSETS: "${FORKSELF_MAX_ACCOUNT_ASSETS-}"

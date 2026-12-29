@@ -181,8 +181,8 @@ func TestStorageGoogleDriveRefreshQuotaResumableAndRange(t *testing.T) {
 			fmt.Fprint(w, `{"storageQuota":{"limit":"32985348833280","usage":"64"}}`)
 		case r.URL.Path == "/drive/v3/files" && r.Method == "GET":
 			query := r.URL.Query().Get("q")
-			if strings.Contains(query, "AIBuilder-Storage") {
-				fmt.Fprint(w, `{"files":[{"id":"folder","name":"AIBuilder-Storage","mimeType":"application/vnd.google-apps.folder"}]}`)
+			if strings.Contains(query, "ForkSelf-Storage") {
+				fmt.Fprint(w, `{"files":[{"id":"folder","name":"ForkSelf-Storage","mimeType":"application/vnd.google-apps.folder"}]}`)
 			} else if data != "" {
 				fmt.Fprintf(w, `{"files":[{"id":"file","name":"hello.txt","mimeType":"text/plain","size":"%d"}]}`, len(data))
 			} else {

@@ -4436,7 +4436,7 @@ function CreateProjectModalInner({
                   setAgentPrompt(event.target.value)
                   setError(null)
                 }}
-                placeholder="例如：把 D:\project\ai-builder 建个项目并初始化知识库；或把 https://github.com/org/repo.git 拉到这台机器并建好项目"
+                placeholder="例如：把 D:\project\forkself 建个项目并初始化知识库；或把 https://github.com/org/repo.git 拉到这台机器并建好项目"
               />
             </FormField>
           </div>

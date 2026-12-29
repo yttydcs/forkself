@@ -102,7 +102,7 @@ const gdriveDevice: StorageDevice = {
   ownerId: 'user_1',
   name: '我的 Google 30TB 网盘',
   driver: 'google_drive',
-  config: { rootFolderPath: '/AIBuilder-Storage', qpsLimit: 2 },
+  config: { rootFolderPath: '/ForkSelf-Storage', qpsLimit: 2 },
   secretSet: { clientSecret: true, refreshToken: true },
   status: 'online',
   quota: { totalBytes: 30_000_000_000_000, usedBytes: 1_500_000_000_000, freeBytes: 28_500_000_000_000 },
@@ -291,7 +291,7 @@ const sampleDrivers: StorageDriverDescriptor[] = [
       { key: 'clientSecret', label: 'Client Secret', type: 'password', secret: true, required: true },
       { key: 'refreshToken', label: 'Refresh Token', type: 'password', secret: true },
       { key: 'rcloneTokenJson', label: 'rclone Token JSON', type: 'password', secret: true },
-      { key: 'rootFolderPath', label: '隔离目录', type: 'text', defaultValue: '/AIBuilder-Storage' },
+      { key: 'rootFolderPath', label: '隔离目录', type: 'text', defaultValue: '/ForkSelf-Storage' },
     ],
   },
 ]
