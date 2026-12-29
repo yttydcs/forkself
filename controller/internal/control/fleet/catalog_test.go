@@ -222,3 +222,34 @@ func TestCatalogInspectionStatusPG(t *testing.T) {
 	}
 	inspect("", ready, true)
 }
+
+func TestPreserveDefaultCurrentValues(t *testing.T) {
+	previous := json.RawMessage(`[
+		{"id":"thought_level","type":"select","currentValue":"high","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]},
+		{"id":"mode","type":"select","currentValue":"default","options":[{"value":"default"},{"value":"auto"}]}
+	]`)
+	blankedFromResume := json.RawMessage(`[
+		{"id":"thought_level","type":"select","currentValue":"","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]},
+		{"id":"mode","type":"select","currentValue":"","options":[{"value":"default"},{"value":"auto"}]}
+	]`)
+	merged := preserveDefaultCurrentValues(blankedFromResume, previous)
+	if !strings.Contains(string(merged), `"currentValue":"high"`) || !strings.Contains(string(merged), `"currentValue":"default"`) {
+		t.Fatalf("expected cached defaults to survive blank resumed observation, got %s", merged)
+	}
+
+	explicitChange := json.RawMessage(`[
+		{"id":"thought_level","type":"select","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}
+	]`)
+	updated := preserveDefaultCurrentValues(explicitChange, previous)
+	if !strings.Contains(string(updated), `"currentValue":"medium"`) {
+		t.Fatalf("expected non-empty incoming default to win, got %s", updated)
+	}
+
+	removedChoice := json.RawMessage(`[
+		{"id":"thought_level","type":"select","currentValue":"","options":[{"value":"low"},{"value":"medium"}]}
+	]`)
+	dropped := preserveDefaultCurrentValues(removedChoice, previous)
+	if strings.Contains(string(dropped), `"currentValue":"high"`) {
+		t.Fatalf("expected unadvertised choice not to be preserved, got %s", dropped)
+	}
+}

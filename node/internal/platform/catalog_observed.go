@@ -91,6 +91,33 @@ func (r *Runtime) liveSessionCatalog(ctx context.Context, request InspectionRequ
 	if err != nil || ((!result.Capabilities.Models || len(result.Models) == 0) && !pluginCommandCatalog(profile, result, request.ModelID)) {
 		return InspectionResult{}, false
 	}
+	if provider, ok := adapter.(confirmedConfigAdapter); ok {
+		if active := provider.ConfirmedConfig(); active.State == "confirmed" && len(active.ConfigOptions) > 0 {
+			fillActiveCurrentValues := func(opts []NativeConfigOption) []NativeConfigOption {
+				if len(opts) == 0 {
+					return opts
+				}
+				cloned := slices.Clone(opts)
+				for i := range cloned {
+					if cloned[i].CurrentValue != "" {
+						continue
+					}
+					if val := active.ConfigOptions[cloned[i].ID]; val != "" && slices.ContainsFunc(cloned[i].Options, func(c NativeConfigValue) bool { return c.Value == val }) {
+						cloned[i].CurrentValue = val
+					}
+				}
+				return cloned
+			}
+			if result.Catalog != nil && result.Catalog.ModelID == active.ModelID {
+				result.ConfigOptions = fillActiveCurrentValues(result.ConfigOptions)
+			}
+			for i := range result.Models {
+				if result.Models[i].ID == active.ModelID && result.Models[i].ConfigOptions != nil {
+					result.Models[i].ConfigOptions = fillActiveCurrentValues(result.Models[i].ConfigOptions)
+				}
+			}
+		}
+	}
 	if request.ModelID != "" {
 		_, isPi := adapter.(*Pi)
 		var loaded bool

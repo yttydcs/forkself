@@ -90,11 +90,29 @@ type NativeConfigResult struct {
 	NativeChoices
 }
 
+func ValidNativeConfigResult(result NativeConfigResult, ok bool) bool {
+	if result.State != "confirmed" && result.State != "unknown" {
+		return false
+	}
+	if result.State == "unknown" && (result.ModelID != "" || len(result.ConfigOptions) > 0) {
+		return false
+	}
+	if ok && result.State != "confirmed" {
+		return false
+	}
+	return nativeChoicesValid(result.NativeChoices)
+}
+
+func (r *Repository) HasNativeConfigIntentTx(ctx context.Context, tx pgx.Tx, id string) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_fleet_sync_intents WHERE id=$1 AND domain='native')`, id).Scan(&exists)
+	return exists, err
+}
+
 // SettleNativeConfig is called by the session command handler inside its ACK
 // transaction. The handler publishes confirmed choices only when Applied is true.
 func (r *Repository) SettleNativeConfig(ctx context.Context, tx pgx.Tx, node Node, id string, result NativeConfigResult, ok bool, now time.Time) (applied bool, err error) {
-	if result.State != "confirmed" && result.State != "unknown" || result.State == "unknown" && (result.ModelID != "" || len(result.ConfigOptions) > 0) ||
-		!nativeChoicesValid(result.NativeChoices) || ok && result.State != "confirmed" {
+	if !ValidNativeConfigResult(result, ok) {
 		return false, invalid("Invalid native configuration confirmation.")
 	}
 	m, err := requiredNode(ctx, tx, node, now, false)

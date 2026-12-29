@@ -35,6 +35,13 @@ type Codex struct {
 	closed          bool
 	failure         error
 	options         SessionOptions
+	confirmed       NativeConfigResult
+}
+
+func (c *Codex) ConfirmedConfig() NativeConfigResult {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.confirmed
 }
 
 type codexPermission struct {
@@ -199,13 +206,23 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 			return fail(errors.New("Codex returned invalid fallback settings"))
 		}
 		c.options.ModelID, c.options.ConfigOptions = actual.ModelID, actual.ConfigOptions
+		c.mu.Lock()
+		c.confirmed = actual
+		c.mu.Unlock()
 		if fallback {
 			c.recordModelFallback(requestedModel, actual)
 		} else {
 			c.recordOptionsFallback(dropped, actual)
 		}
-	} else if model := stringValue(result, "model"); c.options.ModelID == "" && validateModelID(model) == nil {
-		c.options.ModelID = model
+	} else if model := stringValue(result, "model"); validateModelID(model) == nil && model != "" {
+		if c.options.ModelID == "" {
+			c.options.ModelID = model
+		}
+		if actual := codexEffectiveConfig(model, permissionMode, result); actual.State == "confirmed" {
+			c.mu.Lock()
+			c.confirmed = actual
+			c.mu.Unlock()
+		}
 	}
 	id := stringValue(thread, "id")
 	if id == "" {
@@ -496,6 +513,9 @@ func (c *Codex) startInput(ctx context.Context, prompt PromptInput, allowModelFa
 		*confirmation = actual
 	}
 	c.mu.Lock()
+	if actual.State == "confirmed" {
+		c.confirmed = actual
+	}
 	if modelID != "" && actual.ModelID != "" {
 		c.options.ModelID = actual.ModelID
 	}

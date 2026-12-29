@@ -118,6 +118,10 @@ type configuredMessageAdapter interface {
 	StartConfiguredMessage(context.Context, string, string, []string, map[string]string) (<-chan error, error)
 }
 
+type confirmedConfigAdapter interface {
+	ConfirmedConfig() NativeConfigResult
+}
+
 func validConfigIdentity(s string) bool {
 	if strings.TrimSpace(s) == "" || len(s) > 256 || !utf8.ValidString(s) {
 		return false

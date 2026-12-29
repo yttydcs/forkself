@@ -617,7 +617,24 @@ export function Composer({
     setLocalNativeChoices(next)
     onPersistedNativeChoicesChange?.(next)
   }
-  const nativeOptions = [...new Map((sessionConfig ? [...(catalog?.catalog?.modelId === effectiveNativeModel ? catalog.configOptions ?? [] : []), ...(models.find(model => model.id === effectiveNativeModel)?.configOptions ?? [])] : []).map(option => [option.id, option])).values()].filter(option => option.id !== 'model' && option.category !== 'model')
+  const nativeOptions = (() => {
+    if (!sessionConfig) return []
+    const merged = new Map<string, InspectResult['configOptions'] extends Array<infer T> | undefined ? T : never>()
+    const sources = [
+      ...(catalog?.catalog?.modelId === effectiveNativeModel ? catalog.configOptions ?? [] : []),
+      ...(models.find(model => model.id === effectiveNativeModel)?.configOptions ?? []),
+    ]
+    for (const option of sources) {
+      if (option.id === 'model' || option.category === 'model') continue
+      const prev = merged.get(option.id)
+      if (prev && !option.currentValue && prev.currentValue && option.options.some(choice => choice.value === prev.currentValue)) {
+        merged.set(option.id, { ...option, currentValue: prev.currentValue })
+      } else {
+        merged.set(option.id, option)
+      }
+    }
+    return [...merged.values()]
+  })()
   const settingsUnloaded = isModelSettingsUnloaded(catalog, models, effectiveNativeModel, sessionConfig)
   const validatedNativeValues = Object.fromEntries(
     Object.entries(nativeValues).filter(([id, choiceValue]) =>

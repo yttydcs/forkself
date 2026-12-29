@@ -195,6 +195,15 @@ func (a *ACP) Configure(options SessionOptions) error {
 	return nil
 }
 
+func (a *ACP) ConfirmedConfig() NativeConfigResult {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.configErr != nil {
+		return NativeConfigResult{State: "unknown"}
+	}
+	return confirmedNativeConfig(currentCatalogModel(a.models), configCurrentValues(a.configOptions))
+}
+
 func (a *ACP) Catalog(context.Context) (InspectionResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

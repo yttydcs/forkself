@@ -39,6 +39,7 @@ type Pi struct {
 	closed        bool
 	failure       error
 	options       SessionOptions
+	confirmed     NativeConfigResult
 }
 
 func NewPi(profile HarnessConfig, cwd string, emit Emit) (Adapter, error) {
@@ -118,6 +119,7 @@ func (p *Pi) Open(ctx context.Context, resumeID string) (string, Capabilities, e
 	if sourceID == "" {
 		p.rememberPiDefault(state)
 	} else {
+		p.recordPiConfirmedState(state)
 		model := objectValue(state, "model")
 		if provider, id := stringValue(model, "provider"), stringValue(model, "id"); provider != "" && id != "" {
 			p.historicalModel = provider + "/" + id
