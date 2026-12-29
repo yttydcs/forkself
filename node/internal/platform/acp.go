@@ -93,6 +93,9 @@ func NewACP(profile HarnessConfig, cwd string, emit Emit) (Adapter, error) {
 }
 
 func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, error) {
+	if fork := a.options.Fork; fork != nil && (resume != "" || fork.anchor != "") {
+		return "", Capabilities{}, errors.New("ACP can only fork the current native session without a verified cursor")
+	}
 	if resume != "" && a.profile.acpResumeDisabled() {
 		return "", Capabilities{}, errors.New("native session restore is disabled by this device plugin")
 	}
@@ -149,6 +152,7 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 	}
 	agentCaps := objectValue(initialized, "agentCapabilities")
 	caps := Capabilities{Prompt: true, Interrupt: true, Permissions: true, Resume: !a.profile.acpResumeDisabled() && boolValue(agentCaps, "loadSession")}
+	caps.Fork = !a.profile.acpResumeDisabled() && objectValue(objectValue(agentCaps, "sessionCapabilities"), "fork") != nil
 	servers, err := acpSessionServers(a.profile.sessionMCP, agentCaps)
 	if err != nil {
 		_ = a.Close()
@@ -164,7 +168,14 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 	a.mu.Unlock()
 	method := "session/new"
 	params := map[string]any{"cwd": a.cwd, "mcpServers": servers}
-	if resume != "" {
+	if fork := a.options.Fork; fork != nil {
+		if !caps.Fork {
+			_ = a.Close()
+			return "", caps, errors.New("this ACP Harness did not advertise session/fork")
+		}
+		method = "session/fork"
+		params["sessionId"] = fork.nativeID
+	} else if resume != "" {
 		if !caps.Resume {
 			_ = a.Close()
 			return "", caps, errors.New("this ACP Harness did not advertise loadSession; native resume is unavailable")
@@ -188,6 +199,10 @@ func (a *ACP) Open(ctx context.Context, resume string) (string, Capabilities, er
 		return "", caps, &acpStartupError{phase: phase + ")", cause: err}
 	}
 	if resume == "" {
+		if fork := a.options.Fork; fork != nil && stringValue(result, "sessionId") == fork.nativeID {
+			_ = a.Close()
+			return "", caps, errors.New("ACP fork returned the original session identity")
+		}
 		a.mu.Lock()
 		a.nativeID = stringValue(result, "sessionId")
 		a.mu.Unlock()

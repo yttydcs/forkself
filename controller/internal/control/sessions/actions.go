@@ -113,6 +113,16 @@ func (r *Repository) requestCommand(ctx context.Context, owner, id, kind string,
 			if s.Status != "idle" || s.PendingRecovery() {
 				return conflict("SESSION_BUSY", "The session is processing a message.")
 			}
+			// A tail fork could have started after the initial queue check.
+			if s.Capabilities.Fork {
+				pending, err := pendingTailFork(ctx, tx, s.ID)
+				if err != nil {
+					return err
+				}
+				if pending {
+					return conflict("SESSION_BUSY", "Wait for the branch to open before retrying this message.")
+				}
+			}
 			if s.WorkerMachineID != "" {
 				reclaiming, err := clusterReclaimPending(ctx, tx, s.ID)
 				if err != nil {

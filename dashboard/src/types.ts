@@ -131,6 +131,8 @@ export type Capabilities = {
   resume: boolean
   steer: boolean
   inspect?: boolean
+  fork?: boolean
+  forkAt?: boolean
 }
 
 export type Harness = {
@@ -379,6 +381,7 @@ export type Machine = {
   accountSync?: boolean
   sessionConfig?: boolean
   sessionMcp?: boolean
+  nativeFork?: boolean
   machineSettings?: boolean
   workspaceProbe?: boolean
   aibRuntime?: boolean
@@ -533,6 +536,7 @@ export type Session = {
   handoffFromSessionId?: string
   handoffUpToSequence?: number
   handoffMode?: HandoffMode
+  nativeBranch?: boolean
   contextUsage?: SessionContextUsage
   workspaceId?: string
   workspaceName?: string

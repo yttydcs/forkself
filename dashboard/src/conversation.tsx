@@ -11,7 +11,9 @@ import { friendlyWorkspace, ProposalCard } from './case-chat'
 import type { ProposalActions, Resolution } from './case-chat'
 import { CaseHandoffInlineCard } from './case-handoff-modal'
 import { boardCaseStatusLabels, type BoardCase } from './case-board-contract'
-import { suggestWorkspaceBranchName } from './workspace-contract'
+import { branchPositions, useBranchHistory, type BranchSegment } from './session-branch'
+import { BranchSessionModal, type BranchTarget } from './conversation-branch'
+export { BranchSessionModal, type BranchSessionModalProps } from './conversation-branch'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
 import { buildSkillHighlightIndex, canCreateProjectSession, isDirectoryWithinRoots, MAX_ATTACHMENTS, restoreComposerAttachment, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
@@ -1863,7 +1865,7 @@ type ConversationProps = {
   api?: PlatformApi
   apiOrigin?: string
   attachmentUrl?: (assetId: string, preview: boolean) => string
-  onOpenAttachment?: (attachment: MessageAttachment) => void
+  onOpenAttachment?: (attachment: MessageAttachment, sourceId?: string) => void
   onUploadAsset?: (file: File, projectId?: string) => Promise<MessageAttachment>
   attachments?: ComposerAttachmentItem[]
   onAttachmentsChange?: Dispatch<SetStateAction<ComposerAttachmentItem[]>>
@@ -1946,7 +1948,7 @@ type MessageView = Pick<ConversationProps,
   highlightedResourceKey: string | null
   resourceCardCallbacks: ChatResourceCardCallbacks
   effectiveBusy: boolean
-  setBranchTarget: (target: { upToSequence: number; previewText: string }) => void
+  setBranchTarget: (target: BranchTarget) => void
 }
 
 function focusAttributes(anchorSeq: number, seqStart: number, seqEnd: number) {
@@ -1976,13 +1978,16 @@ type TranscriptMessageProps = Omit<RenderedEntry, 'item'> & {
   view: MessageView
   itemReaders?: PresenceViewer[]
   isHighlighted: boolean
+  canBranch?: boolean
+  canEditMessage?: boolean
+  editFrom?: number | 'earlier'
   turnSet?: ReadonlySet<string>
 }
 
 // Streaming updates retain the previous rows' item identities. Keep the rich
 // text, header, attachments and actions together behind one render boundary.
 const TranscriptMessage = memo(function TranscriptMessage({
-  item, view, assistantHeader, itemReaders, anchorSeq, seqStart, seqEnd, isHighlighted, turnSet,
+  item, view, assistantHeader, itemReaders, anchorSeq, seqStart, seqEnd, isHighlighted, turnSet, canBranch, canEditMessage, editFrom,
 }: TranscriptMessageProps) {
   const {
     session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
@@ -1992,13 +1997,93 @@ const TranscriptMessage = memo(function TranscriptMessage({
   } = view
   const { readers, entryMeta } = transcriptMeta(assistantHeader, itemReaders, harness, harnessDisplay)
   const focusAttrs = focusAttributes(anchorSeq, seqStart, seqEnd)
+  if (item.role === 'inbox' && item.inboxEvents?.length) {
+    const eventLevelAttachments = parseEventAttachments(item.event.data?.attachments)
+    const shownAttachmentIds = new Set(
+      item.inboxEvents.flatMap((entry) => (entry.attachments ?? []).map((att) => att.assetId)),
+    )
+    const extraEventAttachments = eventLevelAttachments.filter((att) => !shownAttachmentIds.has(att.assetId))
+    return (
+      <article
+        className={`message message-inbox${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
+        key={item.key}
+        {...focusAttrs}
+      >
+        {item.inboxEvents.map((inboxItem, idx) => {
+          const sender = inboxSenderLabel(inboxItem)
+          const bodyText = inboxItem.text || inboxItem.summary || ''
+          const refs = inboxItem.references ?? []
+          const itemAttachments = inboxItem.attachments ?? []
+          const unmatchedInboxRefs = refs.filter((ref) => {
+            const clean = ref.label?.trim()
+            return !clean || !bodyText.includes(`@${clean}`)
+          })
+          return (
+            <div className="inbox-event-block" key={inboxItem.id ?? `${item.key}-${idx}`}>
+              <div className="message-meta">
+                <span className="message-avatar message-avatar-inbox" aria-hidden="true">
+                  <Mail size={13} />
+                </span>
+                <strong>来自 {sender}</strong>
+                <time>{time(inboxItem.createdAt ?? item.event.createdAt)}</time>
+                {idx === 0 ? readers : null}
+              </div>
+              {bodyText || itemAttachments.length > 0 || unmatchedInboxRefs.length > 0 ? (
+                <div className="message-content">
+                  {bodyText ? (
+                    <MessageMarkdown text={bodyText} active={false} historyReady={historyReady} readOnly={readOnly} references={refs} onOpenReference={handleReferenceClick} />
+                  ) : null}
+                  {itemAttachments.length > 0 ? (
+                    <MessageAttachments
+                      attachments={itemAttachments}
+                      resolveUrl={resolveAttachmentUrl}
+                      onPreview={openAttachment}
+                    />
+                  ) : null}
+                  {unmatchedInboxRefs.length > 0 ? (
+                    <div className="message-ref-chips" aria-label="引用资源">
+                      {unmatchedInboxRefs.map((ref) => (
+                        <Tooltip
+                          key={`${ref.kind}:${ref.id}`}
+                          content={ref.kind === 'file' ? `${ref.label ?? ref.id} · ${referenceKindTitle.file}` : ref.sublabel ? `${ref.label ?? ref.id} · ${ref.sublabel}` : referenceKindTitle[ref.kind]}
+                        >
+                          <button
+                            type="button"
+                            className="message-ref-chip"
+                            onClick={() => handleReferenceClick(ref)}
+                          >
+                            <ReferenceChipIcon item={ref} />
+                            <span>{ref.label ?? ref.id}</span>
+                          </button>
+                        </Tooltip>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+        {extraEventAttachments.length > 0 ? (
+          <div className="message-content">
+            <MessageAttachments
+              attachments={extraEventAttachments}
+              resolveUrl={resolveAttachmentUrl}
+              onPreview={openAttachment}
+            />
+          </div>
+        ) : null}
+      </article>
+    )
+  }
   const messageRefs = item.role === 'user' ? parseEventReferences(item.event.data?.references) : []
   const messageAttachments = item.role === 'user' ? parseEventAttachments(item.event.data?.attachments) : item.deliveries ?? []
   const unmatchedMessageRefs = messageRefs.filter((ref) => {
     const clean = ref.label?.trim()
     return !clean || !item.text.includes(`@${clean}`)
   })
-  const handoffFrom = item.role === 'user' ? parseEventHandoffFrom(item.event.data?.handoffFrom) : null
+  const handoffFrom = item.role === 'user' && session.handoffMode !== 'branch'
+    ? parseEventHandoffFrom(item.event.data?.handoffFrom) : null
   const senderName = item.role === 'user' && typeof item.event.data?.senderName === 'string' && item.event.data.senderName.trim()
     ? item.event.data.senderName.trim()
     : undefined
@@ -2040,7 +2125,12 @@ const TranscriptMessage = memo(function TranscriptMessage({
   const allowDeviceLinks = canRetrieve && isSettledAssistantReply && item.event.sessionId === session.id &&
     (item.event.type === 'assistant_message' || item.event.type === 'assistant_delta')
   const replyCutoffSequence = item.endSequence ?? item.event.sequence
-  const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
+  const canBranchReply = Boolean(canBranch && onBranchSession && !readOnly)
+  const canEdit = canEditMessage && !readOnly && onBranchSession && !isCollaboration &&
+    !senderAnonymous && (!senderUserId || senderUserId === currentUser?.id) &&
+    (!item.event.data?.source || item.event.data.source === 'web') &&
+    (!item.event.data?.attachments || (Array.isArray(item.event.data.attachments) && item.event.data.attachments.length === messageAttachments.length)) &&
+    (!item.event.data?.references || (Array.isArray(item.event.data.references) && item.event.data.references.length === messageRefs.length))
   const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
   const canHandoffCaseReply = Boolean(!readOnly && !session.archivedAt && onHandoffCase && replyCutoffSequence > 0)
   const handoffLabelPrefix = handoffFrom?.mode === 'branch' ? '分支自' : '承接自'
@@ -2158,9 +2248,28 @@ const TranscriptMessage = memo(function TranscriptMessage({
             </div>
           ) : null}
         </div>
-        {item.role === 'user' && !isCollaboration && item.text.trim() ? (
+        {item.role === 'user' && !isCollaboration && (item.text.trim() || canEdit) ? (
           <div className="message-actions-bar">
-            <MessageCopyButton text={item.text} author="user" />
+            {item.text.trim() ? <MessageCopyButton text={item.text} author="user" /> : null}
+            {canEdit ? (
+              <Tooltip content={editFrom === 'earlier' ? '编辑并重新发送' : editFrom ? '编辑后在新分支发送' : '编辑后在新会话发送'}>
+                <button
+                  type="button"
+                  className="message-action-btn"
+                  aria-label="编辑并重新发送"
+                  disabled={effectiveBusy}
+                  onClick={() => setBranchTarget({
+                    upToSequence: editFrom === 'earlier' ? undefined : editFrom,
+                    edit: {
+                      text: item.text, attachments: messageAttachments, references: messageRefs,
+                      lookupBefore: editFrom === 'earlier' ? item.event.sequence : undefined,
+                    },
+                  })}
+                >
+                  <Pencil size={13} aria-hidden="true" />
+                </button>
+              </Tooltip>
+            ) : null}
           </div>
         ) : null}
       </article>
@@ -2173,6 +2282,73 @@ const TranscriptMessage = memo(function TranscriptMessage({
         />
       ) : null}
     </div>
+  )
+})
+
+function displayEntries(items: readonly TranscriptItem[]): RenderedEntry[] {
+  let lastAssistantTurn: string | undefined
+  return groupTranscript(items).map((item) => {
+    const entry: RenderedEntry = { item, ...itemSequenceRange(item) }
+    const first = item.role === 'tool-group' ? item.items[0] : item
+    if (first.role === 'user' || first.role === 'inbox') lastAssistantTurn = undefined
+    if (first.role === 'assistant' || first.role === 'detail') {
+      if (!first.turnKey || first.turnKey !== lastAssistantTurn) {
+        // A late result replaces the tool's current event, but not its start time.
+        entry.assistantHeader = first.role === 'detail' ? first.events[0] : first.event
+        lastAssistantTurn = first.turnKey
+      }
+    }
+    return entry
+  })
+}
+
+const OriginalTranscript = memo(function OriginalTranscript({
+  segment, view, origin, openHistoryAttachment, depth,
+}: {
+  segment: BranchSegment
+  view: MessageView
+  origin: string
+  openHistoryAttachment: (attachment: MessageAttachment, sourceId: string) => void
+  depth: number
+}) {
+  const { source, native, events } = segment
+  const entries = useMemo(() => displayEntries(transcript(events)), [events])
+  const original = useMemo<MessageView>(() => ({
+    ...view, session: { ...source, status: 'idle' }, readOnly: true, canRetrieve: false, snapshot: undefined,
+    workCases: undefined, onSaveMemory: undefined, onBranchSession: undefined, onHandoff: undefined, onHandoffCase: undefined,
+    resolveAttachmentUrl: (assetId, preview) => sessionAttachmentUrl(origin, source.id, assetId, preview),
+    openAttachment: file => openHistoryAttachment(file, source.id),
+    resourceCardCallbacks: { ...view.resourceCardCallbacks, readOnly: true, onCiteResource: undefined },
+  }), [view, source, origin, openHistoryAttachment])
+  return (
+    <>
+      {entries.map(({ item, assistantHeader, anchorSeq, seqStart }) => {
+        const attributes = { 'data-history-anchor': `${depth}-${anchorSeq}`, 'data-seq-start': seqStart }
+        if (item.role === 'tool-group') return (
+          <div key={item.key} {...attributes}>
+            {transcriptMeta(assistantHeader, undefined, original.harness, original.harnessDisplay).entryMeta}
+            <ToolCallGroup items={item.items} sessionStatus="idle" />
+          </div>
+        )
+        if (item.role === 'diagnostic') return <div key={item.key} {...attributes}><DiagnosticCard item={item} /></div>
+        if (item.role === 'notice' && item.text) return <div key={item.key} {...attributes} className="event-notice">{item.text}</div>
+        if (item.role !== 'user' && item.role !== 'assistant' && item.role !== 'inbox') return null
+        return (
+          <div key={item.key} {...attributes}>
+            <TranscriptMessage item={item} view={original} assistantHeader={assistantHeader}
+              anchorSeq={0} seqStart={0} seqEnd={0} isHighlighted={false} />
+          </div>
+        )
+      })}
+      <div className="branch-history-divider">
+        <button className="message-handoff-chip is-branch" type="button"
+          onClick={() => view.openRelatedSession(source.id, 'right')} title="在右侧打开原会话">
+          <GitBranch size={12} aria-hidden="true" />
+          <span>分支自 {source.title}</span>
+        </button>
+        {!native && <span>旧版分支 · 以上记录仅供查看</span>}
+      </div>
+    </>
   )
 })
 
@@ -2309,8 +2485,8 @@ function ConversationInner({
   const [queuedItems, setQueuedItems] = useState<QueuedFollowup[]>([])
   const [diffTarget, setDiffTarget] = useState<{ kind: 'self' } | { kind: 'child'; sessionId: string; title: string } | null>(null)
   const [workspaceDetailOpen, setWorkspaceDetailOpen] = useState(false)
-  const [previewAttachment, setPreviewAttachment] = useState<(MessageAttachment & { platformAsset?: boolean }) | null>(null)
-  const [branchTarget, setBranchTarget] = useState<{ upToSequence: number; previewText: string } | null>(null)
+  const [previewAttachment, setPreviewAttachment] = useState<(MessageAttachment & { platformAsset?: boolean; sourceId?: string }) | null>(null)
+  const [branchTarget, setBranchTarget] = useState<BranchTarget | null>(null)
   const [composerConfigValues, setComposerConfigValues] = useState<Record<string, string>>({})
 
   const resolutions = useMemo(() => {
@@ -2353,11 +2529,15 @@ function ConversationInner({
     [attachmentUrl, effectiveApiOrigin, session.id],
   )
   const openAttachment = onOpenAttachment ?? setPreviewAttachment
+  const openHistoryAttachment = useCallback((file: MessageAttachment, sourceId: string) => {
+    if (onOpenAttachment) onOpenAttachment(file, sourceId)
+    else setPreviewAttachment({ ...file, sourceId })
+  }, [onOpenAttachment])
   const canRetrieve = Boolean(api && !readOnly && !attachmentUrl && !session.sharedAccess && !session.archivedAt &&
     currentUser?.id && currentUser.id === session.ownerId)
   // Public links and pop-outs only use deliveries visible in this transcript.
   const activePreview = useMemo(() => {
-    if (!previewAttachment || previewAttachment.platformAsset || deliveredPreview(previewAttachment) !== 'markdown') return previewAttachment
+    if (!previewAttachment || previewAttachment.platformAsset || previewAttachment.sourceId || deliveredPreview(previewAttachment) !== 'markdown') return previewAttachment
     const images: MessageAttachment[] = []
     let sourceEventId: string | undefined
     for (const event of events) {
@@ -2419,7 +2599,13 @@ function ConversationInner({
   const onFocusSequenceChangeRef = useRef(onFocusSequenceChange)
   onFocusSequenceChangeRef.current = onFocusSequenceChange
 
+  const sessionMap = useMemo(() => new Map((sessions ?? []).map((item) => [item.id, item])), [sessions])
   const history = historyReady ? earlierHistory : undefined
+  const branchHistory = useBranchHistory(api, session, sessionMap, Boolean(
+    historyReady && !earlierHistory && !eventError && !readOnly && !attachmentUrl && !session.sharedAccess &&
+    (!session.ownerId || session.ownerId === currentUser?.id),
+  ))
+  const scrollHistory = history ?? branchHistory.history
   const oldestSequence = history?.before ?? 0
   const currentError = useMemo(() => {
     // The snapshot has no sequence and can outlive its turn. An unloaded
@@ -2444,22 +2630,7 @@ function ConversationInner({
     }
     return ''
   }, [items])
-  const renderedEntries = useMemo<RenderedEntry[]>(() => {
-    let lastAssistantTurn: string | undefined
-    return groupTranscript(items).map((item) => {
-      const entry: RenderedEntry = { item, ...itemSequenceRange(item) }
-      const first = item.role === 'tool-group' ? item.items[0] : item
-      if (first.role === 'user' || first.role === 'inbox') lastAssistantTurn = undefined
-      if (first.role === 'assistant' || first.role === 'detail') {
-        if (!first.turnKey || first.turnKey !== lastAssistantTurn) {
-          // A late result replaces the tool's current event, but not its start time.
-          entry.assistantHeader = first.role === 'detail' ? first.events[0] : first.event
-          lastAssistantTurn = first.turnKey
-        }
-      }
-      return entry
-    })
-  }, [items])
+  const renderedEntries = useMemo(() => displayEntries(items), [items])
   const latestAnchorSeq = useMemo(() => {
     for (let i = renderedEntries.length - 1; i >= 0; i -= 1) {
       if (renderedEntries[i].anchorSeq > 0) return renderedEntries[i].anchorSeq
@@ -2545,6 +2716,14 @@ function ConversationInner({
   const canQueue = !accountHeld && !configNeedsReview && !readOnly && online && session.capabilities.prompt && session.status === 'running' && !effectiveBusy
   const showInterrupt = !readOnly && session.capabilities.interrupt && ['running', 'waiting_permission'].includes(session.status)
   const canInterrupt = showInterrupt && online && !effectiveBusy
+  const canCreate = Boolean(onBranchSession && !readOnly && !attachmentUrl && !session.sharedAccess &&
+    !session.archivedAt && online && historyReady && !eventError && (!session.ownerId || session.ownerId === currentUser?.id))
+  const nativeFork = canCreate && machine?.nativeFork && machine.kind !== 'kubernetes_cluster' && Boolean(session.nativeSessionId) &&
+    session.capabilities.fork && !session.worktree && session.status !== 'opening' && session.status !== 'closing'
+  const forkCurrent = Boolean(nativeFork && session.status === 'idle')
+  const forkAt = Boolean(nativeFork && session.capabilities.forkAt && (session.status === 'idle' || harnessProtocol === 'codex-app-server'))
+  const positions = useMemo(() => branchPositions(events, session.id, forkAt, Boolean(api && oldestSequence)),
+    [events, session.id, forkAt, api, oldestSequence])
   const activeModelId = selectedModelId ?? localModelId
   const lastErrorSequence = latestErrorSequence(events)
 
@@ -2607,9 +2786,9 @@ function ConversationInner({
   // History can finish with an empty page. Position the first visible batch before paint.
   useLayoutEffect(() => {
     if (!syncingHistory && nearBottom && scroll.current) followLatest(scroll.current)
-  }, [events, syncingHistory, nearBottom, followLatest, onReadThrough])
+  }, [events, branchHistory.segments, syncingHistory, nearBottom, followLatest, onReadThrough])
 
-  const { load: loadEarlier, onHistoryScroll, onHistoryResize, scrollEarlier } = useEarlierHistory(session.id, history, scroll, nearBottomRef, setNearBottom)
+  const { load: loadEarlier, onHistoryScroll, onHistoryResize, scrollEarlier } = useEarlierHistory(session.id, scrollHistory, scroll, nearBottomRef, setNearBottom)
 
   useLayoutEffect(() => {
     const container = scroll.current
@@ -2866,7 +3045,6 @@ function ConversationInner({
     }
   }, [onRegisterPresenceActions, describeFocus, handleJumpToSequence])
 
-  const sessionMap = useMemo(() => new Map((sessions ?? []).map((item) => [item.id, item])), [sessions])
   const machineMap = useMemo(() => new Map((machines ?? []).map((item) => [item.id, item])), [machines])
 
   const previousResidentSession = session.residentAgentId && session.handoffFromSessionId
@@ -3185,6 +3363,19 @@ function ConversationInner({
               上次对话
             </Button>
           ) : null}
+          {forkCurrent ? (
+            <Button
+              variant="quiet"
+              size="sm"
+              className="icon-button conversation-handoff-btn"
+              title="从当前进度创建分支"
+              aria-label="从当前进度创建分支"
+              disabled={effectiveBusy}
+              onClick={() => setBranchTarget({})}
+            >
+              <GitBranch size={14} />
+            </Button>
+          ) : null}
           {!readOnly && !session.archivedAt && onHandoff ? (
             <Button
               variant="quiet"
@@ -3264,19 +3455,23 @@ function ConversationInner({
         }}
       >
         <div className="transcript" ref={transcriptRef}>
-          {history?.loading ? (
+          {scrollHistory?.loading ? (
             <div className="conversation-earlier-loading" role="status">
               <span className="sr-only">正在加载更早的消息…</span>
             </div>
-          ) : history?.error ? (
+          ) : scrollHistory?.error ? (
             <div className="conversation-earlier" role="status">
-              <span className="conversation-earlier-error">加载失败，{history.error}</span>
+              <span className="conversation-earlier-error">加载失败，{scrollHistory.error}</span>
               <Button variant="quiet" size="sm" onClick={loadEarlier}>重试加载更早的消息</Button>
             </div>
           ) : null}
+          {branchHistory.segments?.map((segment, i, segments) => (
+            <OriginalTranscript key={segment.source.id} segment={segment} view={messageView}
+              origin={effectiveApiOrigin} openHistoryAttachment={openHistoryAttachment} depth={segments.length - i} />
+          ))}
           {syncingHistory ? (
             <div className="conversation-empty" role="status"><p>正在同步消息…</p></div>
-          ) : showEmptyState && !history ? (
+          ) : showEmptyState && !history && !branchHistory.active ? (
             <div className="conversation-empty">
               <div className="welcome-icon"><HarnessIcon harness={harness} size={24} /></div>
               <h3>{emptyStateHeading}</h3>
@@ -3286,12 +3481,15 @@ function ConversationInner({
           ) : renderedEntries.map(({ item, assistantHeader, anchorSeq, seqStart, seqEnd }) => {
             const itemReaders = readersByItemKey.get(item.key)
             const isHighlighted = highlightedKey === item.key
-            if (item.role === 'user' || item.role === 'assistant' || (item.role === 'inbox' && !item.inboxEvents?.length)) {
+            if (item.role === 'user' || item.role === 'assistant' || item.role === 'inbox') {
               return (
                 <TranscriptMessage
                   key={item.key}
                   item={item}
                   view={messageView}
+                  canBranch={positions.replies.has(item.endSequence ?? item.event.sequence)}
+                  canEditMessage={canCreate && item.event.type === 'user_message' && item.event.sessionId === session.id}
+                  editFrom={positions.edits.get(item.event.sequence)}
                   assistantHeader={assistantHeader}
                   itemReaders={itemReaders}
                   isHighlighted={isHighlighted}
@@ -3303,7 +3501,7 @@ function ConversationInner({
               )
             }
             const focusAttrs = focusAttributes(anchorSeq, seqStart, seqEnd)
-            const { readers, entryMeta } = transcriptMeta(assistantHeader, itemReaders, harness, harnessDisplay)
+            const { entryMeta } = transcriptMeta(assistantHeader, itemReaders, harness, harnessDisplay)
             const wrapAnchor = (node: ReactNode) => (
               <div
                 key={item.key}
@@ -3391,85 +3589,6 @@ function ConversationInner({
                 return wrapAnchor(<PlatformContextRestoredNotice text={item.text} data={item.event.data} />)
               }
               return wrapAnchor(<div className="event-notice"><CircleHelp size={14} /><span>{item.text}</span></div>)
-            }
-            if (item.role === 'inbox' && item.inboxEvents?.length) {
-              const eventLevelAttachments = parseEventAttachments(item.event.data?.attachments)
-              const shownAttachmentIds = new Set(
-                item.inboxEvents.flatMap((entry) => (entry.attachments ?? []).map((att) => att.assetId)),
-              )
-              const extraEventAttachments = eventLevelAttachments.filter((att) => !shownAttachmentIds.has(att.assetId))
-              return (
-                <article
-                  className={`message message-inbox${isHighlighted ? ' is-presence-jump-highlight' : ''}`}
-                  key={item.key}
-                  {...focusAttrs}
-                >
-                  {item.inboxEvents.map((inboxItem, idx) => {
-                    const sender = inboxSenderLabel(inboxItem)
-                    const bodyText = inboxItem.text || inboxItem.summary || ''
-                    const refs = inboxItem.references ?? []
-                    const itemAttachments = inboxItem.attachments ?? []
-                    const unmatchedInboxRefs = refs.filter((ref) => {
-                      const clean = ref.label?.trim()
-                      return !clean || !bodyText.includes(`@${clean}`)
-                    })
-                    return (
-                      <div className="inbox-event-block" key={inboxItem.id ?? `${item.key}-${idx}`}>
-                        <div className="message-meta">
-                          <span className="message-avatar message-avatar-inbox" aria-hidden="true">
-                            <Mail size={13} />
-                          </span>
-                          <strong>来自 {sender}</strong>
-                          <time>{time(inboxItem.createdAt ?? item.event.createdAt)}</time>
-                          {idx === 0 ? readers : null}
-                        </div>
-                        {bodyText || itemAttachments.length > 0 || unmatchedInboxRefs.length > 0 ? (
-                          <div className="message-content">
-                            {bodyText ? (
-                              <MessageMarkdown text={bodyText} active={false} historyReady={historyReady} references={refs} onOpenReference={handleReferenceClick} />
-                            ) : null}
-                            {itemAttachments.length > 0 ? (
-                              <MessageAttachments
-                                attachments={itemAttachments}
-                                resolveUrl={resolveAttachmentUrl}
-                                onPreview={openAttachment}
-                              />
-                            ) : null}
-                            {unmatchedInboxRefs.length > 0 ? (
-                              <div className="message-ref-chips" aria-label="引用资源">
-                                {unmatchedInboxRefs.map((ref) => (
-                                  <Tooltip
-                                    key={`${ref.kind}:${ref.id}`}
-                                    content={ref.kind === 'file' ? `${ref.label ?? ref.id} · ${referenceKindTitle.file}` : ref.sublabel ? `${ref.label ?? ref.id} · ${ref.sublabel}` : referenceKindTitle[ref.kind]}
-                                  >
-                                    <button
-                                      type="button"
-                                      className="message-ref-chip"
-                                      onClick={() => handleReferenceClick(ref)}
-                                    >
-                                      <ReferenceChipIcon item={ref} />
-                                      <span>{ref.label ?? ref.id}</span>
-                                    </button>
-                                  </Tooltip>
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                    )
-                  })}
-                  {extraEventAttachments.length > 0 ? (
-                    <div className="message-content">
-                      <MessageAttachments
-                        attachments={extraEventAttachments}
-                        resolveUrl={resolveAttachmentUrl}
-                        onPreview={setPreviewAttachment}
-                      />
-                    </div>
-                  ) : null}
-                </article>
-              )
             }
             return null
           })}
@@ -3666,6 +3785,12 @@ function ConversationInner({
           sourceSession={session}
           upToSequence={branchTarget.upToSequence}
           previewText={branchTarget.previewText}
+          edit={branchTarget.edit}
+          api={api}
+          tokens={tokens}
+          available={branchTarget.upToSequence !== undefined
+            ? positions.replies.has(branchTarget.upToSequence)
+            : branchTarget.edit?.lookupBefore ? forkAt : branchTarget.edit ? canCreate : forkCurrent}
           machine={machine}
           workspace={effectiveWorkspace}
           projectName={projectName}
@@ -3673,8 +3798,6 @@ function ConversationInner({
           selectedModelId={activeModelId || session.modelId}
           selectedModelName={models.find((item) => item.id === (activeModelId || session.modelId))?.name}
           configOptions={{ ...(session.configOptions ?? {}), ...composerConfigValues }}
-          onDeriveWorkspace={onDeriveWorkspace}
-          onWorkspaceMutated={onWorkspaceMutated}
           onSubmit={onBranchSession}
           close={() => setBranchTarget(null)}
         />
@@ -3752,9 +3875,11 @@ function ConversationInner({
         <AttachmentPreview
           key={activePreview.assetId}
           attachment={activePreview}
-          previewImage={canRetrieve && api && !activePreview.platformAsset
+          previewImage={canRetrieve && api && !activePreview.platformAsset && !activePreview.sourceId
             ? (source, name, signal) => api.previewSessionImage(session.id, source, name, activePreview.assetId, signal) : undefined}
-          resolveUrl={activePreview.platformAsset ? resolvePlatformAssetUrl : resolveAttachmentUrl}
+          resolveUrl={activePreview.sourceId
+            ? (id, preview) => sessionAttachmentUrl(effectiveApiOrigin, activePreview.sourceId!, id, preview)
+            : activePreview.platformAsset ? resolvePlatformAssetUrl : resolveAttachmentUrl}
           close={() => setPreviewAttachment(null)}
         />
       ) : null}
@@ -4222,7 +4347,8 @@ export function HandoffSessionModal({
           ...(effectiveWorktree ? { worktree: true } : {}),
           autoApprove: effectiveAutoApprove,
           handoffFromSessionId: sourceSession.id,
-          ...(upToSequence && upToSequence > 0 ? { handoffUpToSequence: upToSequence, handoffMode: 'handoff' as const } : {}),
+          handoffMode: 'handoff',
+          ...(upToSequence && upToSequence > 0 ? { handoffUpToSequence: upToSequence } : {}),
         },
         {
           text: trimmedPrompt,
@@ -4400,7 +4526,14 @@ export function HandoffSessionModal({
           </span>
         </div>
 
-        <FormField label="交接说明" htmlFor={promptId} required>
+        <FormField
+          label="交接说明"
+          htmlFor={promptId}
+          hint={targetMachine?.aibRuntime
+            ? upToSequence ? '新会话可按需查阅截至所选回复的历史。' : '新会话可按需查阅截至交接时的历史。'
+            : '此设备未提供会话历史查询能力，请在交接说明中写明必要背景。'}
+          required
+        >
           <textarea
             id={promptId}
             rows={3}
@@ -4416,254 +4549,6 @@ export function HandoffSessionModal({
           <Button type="submit" variant="primary" disabled={!canSubmit}>
             <ArrowRightLeft size={14} />
             {submitting ? '正在创建…' : '交接并开始'}
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-export type BranchSessionModalProps = {
-  sourceSession: Session
-  upToSequence: number
-  previewText?: string
-  machine?: Machine
-  workspace?: Workspace | null
-  projectName?: string
-  harnessDisplay: string
-  selectedModelId?: string
-  selectedModelName?: string
-  configOptions?: Record<string, string>
-  onDeriveWorkspace?: (input: CreateBranchWorkspaceInput) => Promise<Workspace>
-  onWorkspaceMutated?: () => void
-  onSubmit: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
-  close: () => void
-}
-
-function summarizeReplyPreview(text?: string): string {
-  if (!text) return ''
-  const firstLine = text.replace(/\r\n/g, '\n').split('\n').map((line) => line.trim()).find(Boolean) ?? ''
-  const clean = firstLine.replace(/^[#>*\-\s`]+/, '').trim()
-  return clean.length > 72 ? `${clean.slice(0, 72)}…` : clean
-}
-
-export function BranchSessionModal({
-  sourceSession,
-  upToSequence,
-  previewText,
-  machine,
-  workspace,
-  projectName,
-  harnessDisplay,
-  selectedModelId,
-  selectedModelName,
-  configOptions,
-  onDeriveWorkspace,
-  onWorkspaceMutated,
-  onSubmit,
-  close,
-}: BranchSessionModalProps) {
-  const canDeriveBranchWorkspace = Boolean(workspace && onDeriveWorkspace && workspace.hasGit !== false)
-  const [deriveBranchWorkspace, setDeriveBranchWorkspace] = useState(false)
-  const [branchWorkspaceName, setBranchWorkspaceName] = useState(() => (workspace ? `${workspace.name}-branch-${upToSequence}` : ''))
-  const [useWorktree, setUseWorktree] = useState(false)
-  const [prompt, setPrompt] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const promptId = useId()
-  const branchNameId = useId()
-  const submitLock = useRef(false)
-  const alive = useRef(true)
-
-  useEffect(() => {
-    alive.current = true
-    return () => { alive.current = false }
-  }, [])
-
-  const online = Boolean(machine ? machine.online && !machine.revoked : true)
-  const snippet = summarizeReplyPreview(previewText)
-  const effectiveModelId = selectedModelId?.trim() || sourceSession.modelId?.trim() || undefined
-  const effectiveModelLabel = selectedModelName?.trim() || effectiveModelId
-  const normalizedConfigOptions = useMemo(() => {
-    const entries = Object.entries(configOptions ?? {}).filter(([, val]) => Boolean(val))
-    return entries.length > 0 ? Object.fromEntries(entries) : undefined
-  }, [configOptions])
-  const suggestedGitBranch = suggestWorkspaceBranchName(branchWorkspaceName)
-  const canSubmit = Boolean(
-    !submitting &&
-    online &&
-    (!canDeriveBranchWorkspace || !deriveBranchWorkspace || branchWorkspaceName.trim()),
-  )
-
-  async function handleSubmit() {
-    if (!canSubmit || submitLock.current) return
-    submitLock.current = true
-    setSubmitting(true)
-    setError(null)
-    try {
-      let targetWorkspaceId = sourceSession.workspaceId
-      let targetCwd = sourceSession.cwd
-      let targetMachineId = sourceSession.machineId
-
-      if (canDeriveBranchWorkspace && deriveBranchWorkspace && workspace && onDeriveWorkspace) {
-        const trimmedName = branchWorkspaceName.trim()
-        const derived = await onDeriveWorkspace({
-          ...(workspace.projectId ? { projectId: workspace.projectId } : {}),
-          machineId: workspace.machineId,
-          kind: 'branch',
-          parentWorkspaceId: workspace.id,
-          name: trimmedName,
-          ...(suggestedGitBranch ? { branchName: suggestedGitBranch } : {}),
-        })
-        onWorkspaceMutated?.()
-        targetWorkspaceId = derived.id
-        targetCwd = derived.path
-        targetMachineId = derived.machineId
-      }
-
-      const trimmedPrompt = prompt.trim()
-      const explicitAutoApprove = Boolean(sourceSession.autoApprove)
-      const startInput: StartConversationInput = {
-        machineId: targetMachineId,
-        harnessId: sourceSession.harnessId,
-        cwd: targetCwd,
-        ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
-        ...(sourceSession.projectId ? { projectId: sourceSession.projectId } : {}),
-        title: `${sourceSession.title} · 分支`,
-        ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
-        ...(normalizedConfigOptions ? { configOptions: normalizedConfigOptions } : {}),
-        ...(!canDeriveBranchWorkspace && useWorktree ? { worktree: true } : {}),
-        autoApprove: explicitAutoApprove,
-        handoffFromSessionId: sourceSession.id,
-        handoffUpToSequence: upToSequence,
-        handoffMode: 'branch',
-      }
-      const messagePayload: MessageInput | undefined = trimmedPrompt
-        ? {
-            text: trimmedPrompt,
-            ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
-            ...(normalizedConfigOptions ? { configOptions: normalizedConfigOptions } : {}),
-            ...(explicitAutoApprove ? { autoApprove: true } : {}),
-          }
-        : undefined
-      const ok = await onSubmit(startInput, messagePayload)
-      if (ok && alive.current) close()
-    } catch (caught) {
-      if (alive.current) setError(errorMessage(caught))
-    } finally {
-      submitLock.current = false
-      if (alive.current) setSubmitting(false)
-    }
-  }
-
-  return (
-    <Modal title="从本条回复创建分支" close={close} preventClose={submitting}>
-      <form className="dialog-body handoff-form branch-form" onSubmit={(event) => { event.preventDefault(); void handleSubmit() }}>
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        {!online ? (
-          <Notice tone="warning">目标机器当前离线，恢复在线后可创建分支会话。</Notice>
-        ) : null}
-
-        <div className="handoff-source-summary">
-          <div className="handoff-source-row">
-            <span className="handoff-summary-label">分支起点</span>
-            <span className="handoff-summary-value">
-              <HarnessIcon harness={{ id: sourceSession.harnessId }} size={13} />
-              <strong>{sourceSession.title}</strong>
-              {projectName ? <span className="muted-tag">{projectName}</span> : null}
-              <span className="handoff-cutoff-badge">截至本条回复</span>
-            </span>
-          </div>
-          <div className="handoff-source-row">
-            <span className="handoff-summary-label">沿用配置</span>
-            <span className="handoff-summary-value">
-              <PresenceDot online={online} label={online ? '在线' : '离线'} />
-              <MachineIcon os={machine?.os ?? ''} kind={machine?.kind} size={13} />
-              <span>{machine?.name ?? sourceSession.machineId}</span>
-              <span className="muted-tag">{harnessDisplay}</span>
-              {effectiveModelLabel ? <span className="muted-tag">{effectiveModelLabel}</span> : null}
-              <Tooltip content={sourceSession.cwd}>
-                <span className="handoff-cwd mono">{workspace?.name || summarizeDirectoryLabel(sourceSession.cwd)}</span>
-              </Tooltip>
-            </span>
-          </div>
-          {snippet ? (
-            <div className="branch-reply-snippet" aria-label="截断回复摘要">
-              {snippet}
-            </div>
-          ) : null}
-        </div>
-
-        <div className="handoff-worktree-row">
-          <div className="handoff-toggle-chips">
-            {canDeriveBranchWorkspace && workspace ? (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={deriveBranchWorkspace}
-                aria-label="同步派生 Git 分支工作区"
-                className={`worktree-toggle-chip${deriveBranchWorkspace ? ' is-active' : ''}`}
-                disabled={submitting}
-                onClick={() => setDeriveBranchWorkspace((current) => !current)}
-              >
-                <GitBranch size={12} aria-hidden="true" />
-                <span>同步派生 Git 分支工作区</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={useWorktree}
-                aria-label="在独立 Git Worktree 中运行"
-                className={`worktree-toggle-chip${useWorktree ? ' is-active' : ''}`}
-                disabled={submitting}
-                onClick={() => setUseWorktree((current) => !current)}
-              >
-                <GitBranch size={12} aria-hidden="true" />
-                <span>在独立 Git Worktree 中运行</span>
-              </button>
-            )}
-          </div>
-          <span className="field-hint">
-            {canDeriveBranchWorkspace
-              ? '可选：从当前工作区同步派生独立 Git 分支工作区，避免与原支线文件改动冲突。'
-              : '可选：在独立 Worktree 分支目录中运行新支线。'}
-          </span>
-        </div>
-
-        {canDeriveBranchWorkspace && deriveBranchWorkspace ? (
-          <FormField
-            label="新分支工作区名称"
-            htmlFor={branchNameId}
-            hint={suggestedGitBranch ? `将创建 Git 分支：${suggestedGitBranch}` : undefined}
-            required
-          >
-            <input
-              id={branchNameId}
-              value={branchWorkspaceName}
-              disabled={submitting}
-              placeholder="例如：feature-alt"
-              onChange={(event) => setBranchWorkspaceName(event.target.value)}
-            />
-          </FormField>
-        ) : null}
-
-        <FormField label="新支线首句" htmlFor={promptId} hint="可选；留空将仅创建并打开空分支会话，由你自行发送首句">
-          <textarea
-            id={promptId}
-            rows={3}
-            placeholder="可选：输入新支线首句；留空则仅打开分支会话…"
-            value={prompt}
-            disabled={submitting}
-            onChange={(event) => setPrompt(event.target.value)}
-          />
-        </FormField>
-
-        <div className="dialog-actions">
-          <Button variant="quiet" type="button" disabled={submitting} onClick={close}>取消</Button>
-          <Button type="submit" variant="primary" disabled={!canSubmit}>
-            <GitBranch size={14} />
-            {submitting ? '正在创建分支…' : '创建分支会话'}
           </Button>
         </div>
       </form>

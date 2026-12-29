@@ -49,6 +49,9 @@ func NewPi(profile HarnessConfig, cwd string, emit Emit) (Adapter, error) {
 }
 
 func (p *Pi) Open(ctx context.Context, resumeID string) (string, Capabilities, error) {
+	if p.options.Fork != nil && resumeID != "" {
+		return "", Capabilities{}, errors.New("Pi cannot fork and resume the same session")
+	}
 	startupTimeout, err := p.profile.startupTimeout()
 	if err != nil {
 		return "", Capabilities{}, err
@@ -69,14 +72,18 @@ func (p *Pi) Open(ctx context.Context, resumeID string) (string, Capabilities, e
 	p.wire = w
 	p.mu.Unlock()
 	fail := func(err error) (string, Capabilities, error) { return "", Capabilities{}, errors.Join(err, p.Close()) }
-	if resumeID != "" {
+	sourceID := resumeID
+	if fork := p.options.Fork; fork != nil {
+		sourceID = fork.nativeID
+	}
+	if sourceID != "" {
 		if initial, readErr := p.call(ctx, "get_state", nil); readErr == nil {
 			p.rememberPiDefault(initial)
 		}
-		if !filepath.IsAbs(resumeID) {
+		if !filepath.IsAbs(sourceID) {
 			return fail(errors.New("Pi native resume requires an absolute sessionFile path, not a session UUID"))
 		}
-		result, err := p.call(ctx, "switch_session", map[string]any{"sessionPath": resumeID})
+		result, err := p.call(ctx, "switch_session", map[string]any{"sessionPath": sourceID})
 		if err != nil {
 			return fail(err)
 		}
@@ -99,7 +106,16 @@ func (p *Pi) Open(ctx context.Context, resumeID string) (string, Capabilities, e
 	if boolValue(state, "isStreaming") || boolValue(state, "isCompacting") {
 		return fail(errors.New("Pi native session is busy after opening"))
 	}
-	if resumeID == "" {
+	if sourceID != "" && !sameDirectory(filepath.Clean(sourceID), filepath.Clean(stringValue(state, "sessionFile"))) {
+		return fail(errors.New("Pi loaded a different native session identity"))
+	}
+	if fork := p.options.Fork; fork != nil {
+		state, err = p.forkSession(ctx, fork)
+		if err != nil {
+			return fail(err)
+		}
+	}
+	if sourceID == "" {
 		p.rememberPiDefault(state)
 	} else {
 		model := objectValue(state, "model")
@@ -107,7 +123,7 @@ func (p *Pi) Open(ctx context.Context, resumeID string) (string, Capabilities, e
 			p.historicalModel = provider + "/" + id
 		}
 	}
-	if resumeID == "" && p.options.ModelID != "" && p.defaultConfig.ModelID != "" && p.options.ModelID != p.defaultConfig.ModelID {
+	if sourceID == "" && p.options.ModelID != "" && p.defaultConfig.ModelID != "" && p.options.ModelID != p.defaultConfig.ModelID {
 		if options, observed, err := p.nativeConfig(ctx); err == nil && observed == p.defaultConfig.ModelID {
 			p.defaultSchema = catalogOptionDefaults(options, p.defaultConfig.ConfigOptions)
 		}
@@ -124,9 +140,6 @@ func (p *Pi) Open(ctx context.Context, resumeID string) (string, Capabilities, e
 		return fail(errors.New("Pi did not return a native session identity"))
 	}
 	if resumeID != "" {
-		if !sameDirectory(filepath.Clean(resumeID), filepath.Clean(id)) {
-			return fail(errors.New("Pi loaded a different native session identity"))
-		}
 		if !p.options.SuppressReplay {
 			messages, err := p.call(ctx, "get_messages", nil)
 			if err != nil {
@@ -146,14 +159,15 @@ func (p *Pi) Open(ctx context.Context, resumeID string) (string, Capabilities, e
 					} else if role != "assistant" {
 						continue
 					}
-					if err = p.publish(kind, text, nil); err != nil {
+					if err = p.publish(kind, text, piForkPoint(message, text)); err != nil {
 						return fail(err)
 					}
 				}
 			}
 		}
 	}
-	return id, Capabilities{Prompt: true, Interrupt: true, Resume: canResume}, nil
+	canFork := canResume && filepath.IsAbs(id)
+	return id, Capabilities{Prompt: true, Interrupt: true, Resume: canResume, Fork: canFork, ForkAt: canFork}, nil
 }
 
 func (p *Pi) call(ctx context.Context, command string, fields map[string]any) (map[string]any, error) {
@@ -423,7 +437,7 @@ func (p *Pi) onMessage(message map[string]any) {
 				p.mu.Unlock()
 				text := piText(final["content"])
 				if text != "" {
-					_ = p.publish("assistant_message", text, nil)
+					_ = p.publish("assistant_message", text, piForkPoint(final, text))
 				}
 			}
 		}

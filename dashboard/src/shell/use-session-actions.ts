@@ -775,6 +775,12 @@ export function useSessionActions({
           })
           setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
           setSessionDrafts((current) => ({ ...current, [created.id]: current[created.id] || message!.text }))
+          if (message?.attachments?.length) {
+            const recovered = message.attachments.map((file, i) => restoreComposerAttachment(
+              file, `att-recover-${created.id}-${i}`, created.projectId, platformAssetUrl(api.origin, file.assetId, true),
+            ))
+            setSessionAttachments(current => current[created.id]?.length ? current : { ...current, [created.id]: recovered })
+          }
           setSessionStartErrors((current) => ({ ...current, [created.id]: { phase: caught.phase, message: caught.message } }))
           setHandoffTarget(null)
           if (isPopoutMode) exitPopoutToWorkspaceRef.current(created.id)

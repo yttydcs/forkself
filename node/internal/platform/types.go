@@ -9,6 +9,8 @@ type Capabilities struct {
 	Resume      bool `json:"resume"`
 	Steer       bool `json:"steer"`
 	Inspect     bool `json:"inspect,omitempty"`
+	Fork        bool `json:"fork,omitempty"`
+	ForkAt      bool `json:"forkAt,omitempty"`
 }
 
 type HarnessConfig struct {

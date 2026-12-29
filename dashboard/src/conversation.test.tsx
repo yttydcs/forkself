@@ -83,6 +83,145 @@ describe('streaming conversation history', () => {
   })
 })
 
+describe('native branching and editing past messages', () => {
+  const forkSession = { ...session, nativeSessionId: 'thread-a', capabilities: { ...capabilities, forkAt: true, fork: true } }
+  const forkMachine = { ...machine, nativeFork: true }
+  const props = { ...baseProps, machine: forkMachine, session: forkSession, busy: false, onAction: vi.fn() }
+  const attached = { assetId: 'asset_photo', name: 'photo.png', mediaType: 'image/png', previewable: true }
+  const previous = event(3, 'assistant_message', '上一轮', { forkAnchor: 'opaque-native-id' })
+  const change = event(4, 'user_message', '请查看原型', {
+    attachments: [attached], references: [{ kind: 'table', id: 'tab-a', label: '原型数据' }],
+  })
+
+  it('resends edited text with files and references, forking before the original user turn', async () => {
+    const onBranchSession = vi.fn().mockResolvedValue(true)
+    const events = [
+      event(1, 'user_message', '先讨论'), event(2, 'assistant_delta', '上一轮'), previous, change,
+      event(5, 'assistant_message', '后续', { forkAnchor: 'later' }),
+    ]
+    render(<Conversation {...props} events={events} onBranchSession={onBranchSession} />)
+    fireEvent.click(screen.getAllByRole('button', { name: '编辑并重新发送' })[1])
+    const dialog = within(screen.getByRole('dialog', { name: '编辑并重新发送' }))
+    expect(dialog.getByRole('button', { name: '移除附件 photo.png' })).toBeTruthy()
+    expect(dialog.getByRole('button', { name: '移除引用 原型数据' })).toBeTruthy()
+    fireEvent.change(dialog.getByDisplayValue('请查看原型'), { target: { value: '请重新设计' } })
+    fireEvent.click(dialog.getByRole('button', { name: '发送到新分支' }))
+    await waitFor(() => expect(onBranchSession).toHaveBeenCalledTimes(1))
+    expect(onBranchSession).toHaveBeenCalledWith(
+      expect.objectContaining({ handoffMode: 'branch', handoffFromSessionId: session.id, handoffUpToSequence: 3 }),
+      { text: '请重新设计', attachments: [attached], references: [{ kind: 'table', id: 'tab-a' }] },
+    )
+    expect(JSON.stringify(onBranchSession.mock.calls)).not.toContain('opaque-native-id')
+    expect(screen.getByText('后续')).toBeTruthy()
+  })
+
+  it('checks the preceding page when editing at the edge of loaded history', async () => {
+    const api = new PlatformApi('https://controller.example')
+    const recent = vi.spyOn(api, 'recentEvents').mockResolvedValue({
+      events: [previous], hasEarlier: true, partialTurn: true, nextSequence: 3,
+    })
+    const onBranchSession = vi.fn().mockResolvedValue(true)
+    render(<Conversation {...props} api={api} events={[change]} onBranchSession={onBranchSession}
+      earlierHistory={{ before: 4, partialTurn: false, loading: false, load: vi.fn() }} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑并重新发送' }))
+    await screen.findByText('截至上一条回复')
+    expect(recent).toHaveBeenCalledWith(session.id, 4, expect.any(AbortSignal))
+    fireEvent.click(screen.getByRole('button', { name: '发送到新分支' }))
+    await waitFor(() => expect(onBranchSession).toHaveBeenCalledWith(
+      expect.objectContaining({ handoffUpToSequence: 3 }), expect.anything(),
+    ))
+  })
+
+  it('explicitly starts fresh when the last reply has no anchor, never skipping it to use an older one', async () => {
+    const onBranchSession = vi.fn().mockResolvedValue(true)
+    const events = [previous, change, event(5, 'assistant_message', '无锚点'), event(6, 'user_message', '编辑这句')]
+    render(<Conversation {...props} events={events} onBranchSession={onBranchSession} />)
+    fireEvent.click(screen.getAllByRole('button', { name: '编辑并重新发送' })[1])
+    expect(screen.getByText(/不继承原对话上下文/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '发送到新会话' }))
+    await waitFor(() => expect(onBranchSession).toHaveBeenCalledTimes(1))
+    expect(onBranchSession.mock.calls[0][0]).not.toHaveProperty('handoffMode')
+    expect(onBranchSession.mock.calls[0][0]).not.toHaveProperty('handoffFromSessionId')
+    expect(onBranchSession.mock.calls[0][1]).toEqual({ text: '编辑这句' })
+  })
+
+  it('keeps edits and reports an invalid fork point without silently starting a fresh session', async () => {
+    const onBranchSession = vi.fn().mockRejectedValue(new ApiError('Cannot fork', 409, 'FORK_POINT_UNAVAILABLE'))
+    render(<Conversation {...props} events={[previous, change]} onBranchSession={onBranchSession} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑并重新发送' }))
+    const dialog = within(screen.getByRole('dialog', { name: '编辑并重新发送' }))
+    fireEvent.change(dialog.getByDisplayValue('请查看原型'), { target: { value: '我要修改' } })
+    fireEvent.click(dialog.getByRole('button', { name: '移除附件 photo.png' }))
+    fireEvent.click(dialog.getByRole('button', { name: '移除引用 原型数据' }))
+    fireEvent.click(dialog.getByRole('button', { name: '发送到新分支' }))
+    expect(await dialog.findByText(/无法从这条回复继续/)).toBeTruthy()
+    expect(dialog.getByDisplayValue('我要修改')).toBeTruthy()
+    expect(onBranchSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ handoffMode: 'branch', handoffUpToSequence: 3 }),
+      { text: '我要修改' },
+    )
+  })
+
+  it('never offers native actions on unnegotiated devices and never edits another sender’s messages', () => {
+    const events = [
+      previous, event(4, 'user_message', '协作者', { senderUserId: 'someone-else' }),
+      event(5, 'user_message', '访客留言', { source: 'public_share', senderAnonymous: true }),
+      event(6, 'user_message', '平台', { notification: true }),
+    ]
+    const onBranchSession = vi.fn()
+    const view = render(<Conversation {...props} machine={machine} events={events} onBranchSession={onBranchSession} />)
+    expect(screen.queryByRole('button', { name: '编辑并重新发送' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /创建分支/ })).toBeNull()
+    view.rerender(<Conversation {...props} machine={{ ...forkMachine, kind: 'kubernetes_cluster' }} events={events} onBranchSession={onBranchSession} />)
+    expect(screen.queryByRole('button', { name: /创建分支/ })).toBeNull()
+    view.rerender(<Conversation {...props} session={{ ...forkSession, hibernated: true }} events={events} onBranchSession={onBranchSession} />)
+    expect(screen.getByRole('button', { name: '从此处创建分支' })).toBeTruthy()
+    view.rerender(<Conversation {...props} session={{ ...forkSession, worktree: true }} events={events} onBranchSession={onBranchSession} />)
+    expect(screen.queryByRole('button', { name: /创建分支/ })).toBeNull()
+  })
+
+  it('loads the exact read-only prefix with isolated scroll anchors and nested ancestry', async () => {
+    const api = new PlatformApi('https://controller.example')
+    const source = { ...forkSession, title: '原始会话', handoffMode: 'branch' as const, handoffFromSessionId: 'first', handoffUpToSequence: 7 }
+    const first = { ...session, id: 'first', title: '祖先会话' }
+    const child = { ...forkSession, id: 'child', handoffMode: 'branch' as const, handoffFromSessionId: source.id, handoffUpToSequence: 3, nativeBranch: true }
+    const recent = vi.spyOn(api, 'recentEvents')
+      .mockResolvedValueOnce({ events: [previous], nextSequence: 3, hasEarlier: true, partialTurn: true })
+      .mockResolvedValueOnce({ events: [event(1, 'user_message', '旧对话', { attachments: [attached] })], nextSequence: 1, hasEarlier: false, partialTurn: false })
+      .mockResolvedValueOnce({ events: [{ ...event(7, 'assistant_message', '最早的回复'), sessionId: 'first' }], nextSequence: 7, hasEarlier: false, partialTurn: false })
+    const onOpenSession = vi.fn()
+    const view = render(<Conversation {...props} api={api} sessions={[source, first, child]} session={child}
+      events={[]} onBranchSession={vi.fn()} onOpenSession={onOpenSession} />)
+    expect(await screen.findByText('上一轮')).toBeTruthy()
+    const scroll = view.container.querySelector('.conversation-scroll')!
+    Object.defineProperties(scroll, { scrollHeight: { value: 200 }, clientHeight: { value: 400 } })
+    fireEvent.wheel(scroll, { deltaY: -100 })
+    await screen.findByText('最早的回复')
+    expect(recent.mock.calls.map(([id, before]) => [id, before])).toEqual([[source.id, 4], [source.id, 3], [first.id, 8]])
+    expect(screen.queryByRole('button', { name: '从此处创建分支' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '编辑并重新发送' })).toBeNull()
+    expect(view.container.querySelector('[data-focus-seq]')).toBeNull()
+    expect(screen.getByText(/旧版分支/)).toBeTruthy()
+    expect(view.container.querySelector('img[src*="/sessions/session/"]')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '分支自 原始会话' }))
+    expect(onOpenSession).toHaveBeenCalledWith(source.id, 'right')
+    view.rerender(<Conversation {...props} session={child} api={api} readOnly />)
+    expect(screen.queryByText('上一轮')).toBeNull()
+    expect(recent).toHaveBeenCalledTimes(3)
+  })
+
+  it('never requests private ancestors from a shared view', () => {
+    const api = new PlatformApi('https://controller.example')
+    const recent = vi.spyOn(api, 'recentEvents')
+    const child = { ...forkSession, id: 'child', handoffMode: 'branch' as const, handoffFromSessionId: session.id, handoffUpToSequence: 3 }
+    render(<Conversation {...props} session={child} sessions={[session]} api={api} events={[change]}
+      attachmentUrl={() => ''} onBranchSession={vi.fn()} />)
+    expect(recent).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: '编辑并重新发送' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /创建分支/ })).toBeNull()
+  })
+})
+
 describe('assistant file deliveries', () => {
   const props = { ...baseProps, session, apiOrigin: 'https://controller.example', busy: false, onAction: vi.fn() }
   const image = { assetId: 'asset_chart', name: '图表.png', size: 80, mediaType: 'image/png', previewable: true }
@@ -1692,6 +1831,7 @@ describe('composer and header experience', () => {
         modelId: 'claude-sonnet-4',
         autoApprove: false,
         handoffFromSessionId: props.sourceSession.id,
+        handoffMode: 'handoff',
       },
       {
         text: '请接手实现 M2 测试用例',
@@ -2298,7 +2438,7 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     }
   })
 
-  it('shows low-noise action bar only on settled assistant_message replies and supports copy, branch (with workspace derive), handoff cutoff, and memory prefill', async () => {
+  it('shows low-noise action bar only on settled assistant_message replies and supports copy, native fork within the same workspace, handoff cutoff, and memory prefill', async () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
 
@@ -2339,7 +2479,7 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
         handoffFrom: { id: 'sess-origin', title: '原需求会话', upToSequence: 8, mode: 'branch' },
       }),
       event(2, 'assistant_delta', '## 方案一\n\n使用增量投影。'),
-      event(4, 'assistant_message', '## 方案一\n\n使用增量投影。'),
+      event(4, 'assistant_message', '## 方案一\n\n使用增量投影。', { forkAnchor: 'native-1' }),
       event(5, 'user_message', '继续展开'),
       event(6, 'assistant_delta', '正在流式输出中…'),
     ]
@@ -2347,8 +2487,11 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     render(
       <Conversation
         {...baseProps}
+        machine={{ ...machine, nativeFork: true, harnesses: [{ id: 'codex', name: 'Codex', protocol: 'codex-app-server', available: true, capabilities }] }}
         session={{
           ...session,
+          nativeSessionId: 'native-id',
+          capabilities: { ...capabilities, fork: true, forkAt: true },
           projectId: 'proj-1',
           workspaceId: mainWorkspace.id,
           workspaceName: mainWorkspace.name,
@@ -2392,25 +2535,21 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     fireEvent.click(bar.getByRole('button', { name: '保存此回复到记忆' }))
     expect(onSaveMemory).toHaveBeenCalledWith('## 方案一\n\n使用增量投影。')
 
-    // 4. Create branch opens BranchSessionModal, derives Git branch workspace, and submits handoffMode='branch' + upToSequence=4
+    // 4. Create branch keeps the original workspace and submits handoffMode='branch' + upToSequence=4
     fireEvent.click(bar.getByRole('button', { name: '从此处创建分支' }))
     const branchDialog = screen.getByRole('dialog', { name: '从本条回复创建分支' })
     expect(within(branchDialog).getByText('截至本条回复')).toBeTruthy()
-    fireEvent.click(within(branchDialog).getByRole('switch', { name: '同步派生 Git 分支工作区' }))
+    expect(within(branchDialog).queryByRole('switch')).toBeNull()
     fireEvent.change(within(branchDialog).getByLabelText(/新支线首句/), { target: { value: '尝试方案二' } })
     fireEvent.click(within(branchDialog).getByRole('button', { name: '创建分支会话' }))
 
-    await waitFor(() => expect(onDeriveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'branch',
-      parentWorkspaceId: 'ws-main-1',
-      name: 'main-ws-branch-4',
-    })))
+    expect(onDeriveWorkspace).not.toHaveBeenCalled()
     await waitFor(() => expect(onBranchSession).toHaveBeenCalledWith(
       expect.objectContaining({
         machineId: machine.id,
         harnessId: 'codex',
-        workspaceId: 'ws-branch-1',
-        cwd: 'C:\\Projects\\ws-branch',
+        workspaceId: mainWorkspace.id,
+        cwd: mainWorkspace.path,
         modelId: 'gemini-4-neon',
         configOptions: { thought_level: 'high' },
         autoApprove: false,
@@ -2426,7 +2565,7 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     ))
   })
 
-  it('shows all 4 actions on settled pure-assistant_delta (ACP) replies, hides while actively streaming, and branches cleanly with explicit autoApprove=false and empty prompt', async () => {
+  it('only offers current-progress branching for a fork-only ACP session after it becomes idle', async () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
 
@@ -2445,7 +2584,8 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     const view = render(
       <Conversation
         {...baseProps}
-        session={{ ...session, harnessId: 'antigravity', status: 'running', autoApprove: false }}
+        machine={{ ...machine, nativeFork: true }}
+        session={{ ...session, nativeSessionId: 'native-id', capabilities: { ...capabilities, fork: true }, harnessId: 'antigravity', status: 'running', autoApprove: false }}
         events={acpEvents}
         busy={false}
         onAction={vi.fn()}
@@ -2461,11 +2601,13 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     fireEvent.click(within(runningBars[0]).getByRole('button', { name: '从此处交接' }))
     expect(onHandoff).toHaveBeenLastCalledWith({ upToSequence: 3 })
 
-    // Once session finishes (idle): trailing pure-delta reply ALSO shows all 4 buttons with its last delta seq=6
+    expect(screen.queryByRole('button', { name: '从当前进度创建分支' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '从此处创建分支' })).toBeNull()
     view.rerender(
       <Conversation
         {...baseProps}
-        session={{ ...session, harnessId: 'antigravity', status: 'idle', autoApprove: false }}
+        machine={{ ...machine, nativeFork: true }}
+        session={{ ...session, nativeSessionId: 'native-id', capabilities: { ...capabilities, fork: true }, harnessId: 'antigravity', status: 'idle', autoApprove: false }}
         events={acpEvents}
         busy={false}
         onAction={vi.fn()}
@@ -2479,13 +2621,13 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
     expect(idleBars).toHaveLength(2)
     const secondBar = within(idleBars[1])
     expect(secondBar.getByRole('button', { name: '复制回复' })).toBeTruthy()
-    expect(secondBar.getByRole('button', { name: '从此处创建分支' })).toBeTruthy()
+    expect(secondBar.queryByRole('button', { name: '从此处创建分支' })).toBeNull()
     expect(secondBar.getByRole('button', { name: '从此处交接' })).toBeTruthy()
     expect(secondBar.getByRole('button', { name: '保存此回复到记忆' })).toBeTruthy()
 
     // Branch with blank first prompt: sends explicit autoApprove: false and undefined message (no synthetic prompt)
-    fireEvent.click(secondBar.getByRole('button', { name: '从此处创建分支' }))
-    const branchDialog = screen.getByRole('dialog', { name: '从本条回复创建分支' })
+    fireEvent.click(screen.getByRole('button', { name: '从当前进度创建分支' }))
+    const branchDialog = screen.getByRole('dialog', { name: '从当前进度创建分支' })
     fireEvent.click(within(branchDialog).getByRole('button', { name: '创建分支会话' }))
 
     await waitFor(() => expect(onBranchSession).toHaveBeenCalledWith(
@@ -2494,11 +2636,11 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
         harnessId: 'antigravity',
         autoApprove: false,
         handoffFromSessionId: session.id,
-        handoffUpToSequence: 6,
         handoffMode: 'branch',
       }),
       undefined,
     ))
+    expect(onBranchSession.mock.calls[0][0]).not.toHaveProperty('handoffUpToSequence')
   })
 
   it('shows cutoff badge in HandoffSessionModal and prefills initialContent in SaveMemoryDialog', async () => {

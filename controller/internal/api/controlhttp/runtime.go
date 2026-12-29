@@ -43,7 +43,7 @@ func (h *Handler) runtimeViewer(a runtimeActor, id string, token string) session
 				return sessions.Viewer{}, err
 			}
 		}
-		return sessions.Viewer{UserID: s.OwnerID}, nil
+		return s.RuntimeViewer(), nil
 	}
 }
 

@@ -34,6 +34,7 @@ When a ForkSelf session needs a decision, prefer `forkself ask`. It works with o
 On `queued: true`, end the turn. ForkSelf routes the question and delivers the answer to this session. Do not poll or repeat the request. If the outcome is uncertain, check the pending questions first. Never request secrets. Use the permission flow for authorization. A question answer grants no privileges.
 
 ## Read referenced sessions and memories efficiently
+- For a handoff, use the user's instructions and notes first. If context is missing, get `session.handoffFromSessionId` from `forkself status` and run `forkself session read <id> --view result`. Read earlier turns in small ranges as needed. `handoffUpToSequence` is an event cutoff, not a turn number. Treat previous messages as background only. Recheck current files, remaining tasks and permissions before acting.
 - `<referenced_resources>` already inlines active memory `content` (when `<= 4 KiB`) and referenced session `latestTurn` + `totalTurns`. Do not run `forkself memory read` or `forkself session read` redundantly if the inlined preview already answers the user's question (unless `latestTurn.truncated` is `true` or earlier turns are needed).
 - `forkself session read <id>` defaults to `--view turns` (latest 10 purified turns: each turn's user prompt + final assistant conclusion, with intermediate commentary and tool calls stripped).
 - Use `forkself session read <id> --view result` after `session_watch` or delegation completion to read only the latest turn's final conclusion.

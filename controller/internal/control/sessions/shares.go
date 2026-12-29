@@ -11,10 +11,12 @@ import (
 )
 
 type Viewer struct {
-	RequireLive bool
-	UserID      string
-	SiteAdmin   bool
-	ViewToken   string
+	RequireLive    bool
+	UserID         string
+	SiteAdmin      bool
+	ViewToken      string
+	historySource  string
+	historyThrough int64
 }
 
 // VerifyViewer supplies current credentials within the history snapshot.
@@ -326,12 +328,13 @@ func authorizeHistory(ctx context.Context, tx pgx.Tx, s Session, viewer Viewer, 
 	return access, err
 }
 
-func redactRuntimeSenders(events []contract.Event, viewer Viewer, ownerID string) {
+func redactHistoryMetadata(events []contract.Event, viewer Viewer, ownerID string) {
 	if viewer.UserID != "" && viewer.UserID == ownerID {
 		return
 	}
-	// Access to the receiving session does not grant access to the sender.
 	for _, event := range events {
+		delete(event.Data, "forkAnchor")
+		// Access to the receiving session does not grant access to the sender.
 		if event.Type != "user_message" || event.Data["source"] != "runtime" {
 			continue
 		}
@@ -368,7 +371,9 @@ func (r *Repository) eventPage(ctx context.Context, verify VerifyViewer, id stri
 		}
 		out.HighWater, out.AuthorizationExpiresAt = access.through, access.expires
 		if recent {
-			if cursor > access.through {
+			// A branch requests an exclusive bound one past its last inherited
+			// event. This can also be the owner's current end of history.
+			if cursor > access.through && !(cursor-1 == access.through && viewer.UserID == s.OwnerID && viewer.ViewToken == "") {
 				return invalid("before is beyond the visible event history.")
 			}
 			if err := out.readRecent(ctx, tx, s, viewer, cursor, limit); err != nil {
@@ -389,7 +394,7 @@ func (r *Repository) eventPage(ctx context.Context, verify VerifyViewer, id stri
 				return err
 			}
 		}
-		redactRuntimeSenders(out.Events, viewer, s.OwnerID)
+		redactHistoryMetadata(out.Events, viewer, s.OwnerID)
 		if out.Events == nil {
 			out.Events = []contract.Event{}
 		}

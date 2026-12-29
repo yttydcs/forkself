@@ -534,9 +534,12 @@ func TestAppPostgresSessionOpenOptions(t *testing.T) {
 	if commands["commands"].([]any)[0].(map[string]any)["payload"].(map[string]any)["resumeSessionId"] != "native-1" {
 		t.Fatal("missing native resume ID")
 	}
-	branch := owner.account("/api/v1/sessions", open+fmt.Sprintf(`"handoffFromSessionId":%q,"handoffMode":"branch","handoffUpToSequence":0}`, source), 201)
-	if branch["handoffFromSessionId"] != source || branch["handoffMode"] != "branch" {
-		t.Fatal(branch)
+	if commands["nativeFork"] != true {
+		t.Fatal("missing native fork protocol negotiation")
+	}
+	branch := owner.account("/api/v1/sessions", open+fmt.Sprintf(`"handoffFromSessionId":%q,"handoffMode":"branch","handoffUpToSequence":0}`, source), 409)
+	if branch["error"].(map[string]any)["code"] != "NODE_UPDATE_REQUIRED" {
+		t.Fatal("legacy Node could open a blank branch", branch)
 	}
 }
 

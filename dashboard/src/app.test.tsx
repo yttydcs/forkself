@@ -1810,15 +1810,16 @@ describe('live conversation-first workspace', () => {
     await screen.findByRole('option', { name: /src\/deep\/target-widget\.tsx/ })
   })
 
-  it('opens an empty branch session without sending a synthetic first message when BranchSessionModal prompt is left blank', async () => {
+  it('opens a native branch without sending a synthetic first message when BranchSessionModal prompt is left blank', async () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
 
     const fetcher = setup({
-      currentSession: { ...session, status: 'idle', autoApprove: false },
+      currentMachine: { ...machine, nativeFork: true },
+      currentSession: { ...session, capabilities: { ...capabilities, fork: true, forkAt: true }, status: 'idle', autoApprove: false },
       events: [
         event(1, 'user_message', '先看方案'),
-        event(2, 'assistant_delta', 'ACP 完整回复'),
+        event(2, 'assistant_message', '完整回复', { forkAnchor: 'native-turn-2' }),
       ],
     })
     await waitForWorkspace()

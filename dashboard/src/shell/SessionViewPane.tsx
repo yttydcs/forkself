@@ -292,8 +292,8 @@ const SessionBody = memo(function SessionBody({
     if (isPopoutMode) exitPopoutToWorkspace(targetSessionId)
     else open({ kind: 'session', sessionId: targetSessionId }, placement)
   }, [isPopoutMode, exitPopoutToWorkspace, open])
-  const openAttachment = useCallback(({ assetId }: MessageAttachment) => {
-    open({ kind: 'attachment', sessionId: session.id, assetId }, 'right', paneId)
+  const openAttachment = useCallback(({ assetId }: MessageAttachment, sourceId?: string) => {
+    open({ kind: 'attachment', sessionId: sourceId ?? session.id, assetId }, 'right', paneId)
   }, [open, session.id, paneId])
   const citeResource = useCallback((item: ResourceActivityData) => {
     if (item.resourceKind !== 'table' && item.resourceKind !== 'memory' && item.resourceKind !== 'drive_file' && item.resourceKind !== 'session') return

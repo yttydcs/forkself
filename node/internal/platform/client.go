@@ -22,6 +22,7 @@ type Client struct {
 	tokenUsage      *atomic.Bool // Shared by shallow copies with scoped HTTP timeouts.
 	nativeQuestions *atomic.Bool
 	sessionMCP      *atomic.Bool
+	nativeFork      *atomic.Bool
 	harnessPlugins  *atomic.Bool
 	pluginAccounts  *atomic.Bool
 }
@@ -83,7 +84,7 @@ func permanentControllerError(err error) bool {
 
 func NewClient(base string, s *Store) *Client {
 	return &Client{
-		base: base + "/api/v1", store: s, tokenUsage: new(atomic.Bool), nativeQuestions: new(atomic.Bool), sessionMCP: new(atomic.Bool), harnessPlugins: new(atomic.Bool), pluginAccounts: new(atomic.Bool),
+		base: base + "/api/v1", store: s, tokenUsage: new(atomic.Bool), nativeQuestions: new(atomic.Bool), sessionMCP: new(atomic.Bool), nativeFork: new(atomic.Bool), harnessPlugins: new(atomic.Bool), pluginAccounts: new(atomic.Bool),
 		http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("controller redirects are refused") }},
 	}
 }
@@ -185,6 +186,7 @@ func (c *Client) Commands(ctx context.Context) ([]Command, error) {
 		TokenUsage      bool      `json:"tokenUsage"`
 		NativeQuestions bool      `json:"nativeQuestions"`
 		SessionMCP      bool      `json:"sessionMcp"`
+		NativeFork      bool      `json:"nativeFork"`
 		PluginAccounts  bool      `json:"pluginAccounts"`
 		HarnessPlugins  bool      `json:"harnessPlugins"`
 	}
@@ -193,6 +195,9 @@ func (c *Client) Commands(ctx context.Context) ([]Command, error) {
 		c.tokenUsage.Store(result.TokenUsage)
 		c.nativeQuestions.Store(result.NativeQuestions)
 		c.sessionMCP.Store(result.SessionMCP)
+		if c.nativeFork != nil {
+			c.nativeFork.Store(result.NativeFork)
+		}
 		c.harnessPlugins.Store(result.HarnessPlugins)
 		if c.pluginAccounts != nil {
 			c.pluginAccounts.Store(result.PluginAccounts)

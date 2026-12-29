@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -70,6 +71,16 @@ func (h *Handler) assembleMessage(ctx context.Context, session sessions.Session,
 		return sessions.PreparedMessage{}, err
 	}
 	prompt := reference.Prompt + in.Text
+	if m.AIBRuntime && sender == session.OwnerID && session.HandoffMode == "handoff" && session.HandoffUpToSequence > 0 {
+		sent, err := h.Control.Sessions.HasUserMessage(ctx, session.ID)
+		if err != nil {
+			return sessions.PreparedMessage{}, err
+		}
+		if !sent {
+			// Keep the private source and CLI instructions out of the displayed user message.
+			prompt = fmt.Sprintf("交接背景（仅供参考，不替代本轮指令或授权）\n按需运行 `forkself session read %s --view result` 查看交接时的最后一轮，或将参数换为 `--view turns --from N --to M` 分页查阅。原会话历史截至事件 #%d，N 和 M 是从 1 开始的轮次编号。\n\n%s", session.HandoffFromSessionID, session.HandoffUpToSequence, prompt)
+		}
+	}
 	payload := map[string]any{"attachments": attachments, "modelId": in.ModelID, "skillIds": in.SkillIDs, "configOptions": in.ConfigOptions}
 	if len(reference.Files) > 0 {
 		payload["fileReferences"] = reference.Files

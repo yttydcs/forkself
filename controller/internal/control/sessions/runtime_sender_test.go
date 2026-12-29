@@ -69,7 +69,7 @@ func TestRuntimeSenderHistoryVisibility(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			redactRuntimeSenders(events, Viewer{UserID: user}, "owner")
+			redactHistoryMetadata(events, Viewer{UserID: user}, "owner")
 			want := map[string]any{"source": "runtime", "steered": true, "senderName": "来自协作会话"}
 			if user == "owner" {
 				want = map[string]any{"source": "runtime", "steered": true, "senderSessionId": "lead", "envelopeId": "inbox_1"}
@@ -82,5 +82,16 @@ func TestRuntimeSenderHistoryVisibility(t *testing.T) {
 				t.Fatalf("unrelated events changed: %s, %v", after, err)
 			}
 		})
+	}
+}
+
+func TestNativeBranchPointsAreOwnerOnly(t *testing.T) {
+	for _, user := range []string{"owner", "member", "public:visitor"} {
+		event := contract.Event{IncomingEvent: contract.IncomingEvent{Type: "assistant_message",
+			Data: map[string]any{"forkAnchor": "turn-1", "replay": true}}}
+		redactHistoryMetadata([]contract.Event{event}, Viewer{UserID: user}, "owner")
+		if _, ok := event.Data["forkAnchor"]; ok != (user == "owner") || event.Data["replay"] != true {
+			t.Fatalf("incorrect branch metadata for %s", user)
+		}
 	}
 }

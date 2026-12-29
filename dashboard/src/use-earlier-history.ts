@@ -20,13 +20,14 @@ function closeToTop(element: HTMLElement) {
 function snapshot(container: HTMLElement) {
   const viewport = container.getBoundingClientRect()
   const fallback = { top: container.scrollTop, height: container.scrollHeight }
-  for (const row of container.querySelectorAll<HTMLElement>('[data-focus-seq]')) {
+  for (const row of container.querySelectorAll<HTMLElement>('[data-focus-seq], [data-history-anchor]')) {
     const rect = row.getBoundingClientRect()
     if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue
     return {
       ...fallback,
       anchor: {
         seq: row.dataset.focusSeq,
+        history: row.dataset.historyAnchor,
         start: row.dataset.seqStart,
         top: rect.top - viewport.top,
         bottom: rect.bottom - viewport.top,
@@ -38,7 +39,8 @@ function snapshot(container: HTMLElement) {
 
 function restore(container: HTMLElement, previous: ReturnType<typeof snapshot>) {
   const { anchor } = previous
-  const row = anchor && container.querySelector<HTMLElement>(`[data-focus-seq="${anchor.seq}"]`)
+  const row = anchor && container.querySelector<HTMLElement>(anchor.history
+    ? `[data-history-anchor="${anchor.history}"]` : `[data-focus-seq="${anchor.seq}"]`)
   if (row) {
     const rect = row.getBoundingClientRect()
     const viewport = container.getBoundingClientRect()

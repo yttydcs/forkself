@@ -218,6 +218,9 @@ func (r *Runtime) machinePayload() map[string]any {
 			h.Reason += " Last negotiated capabilities; native resume is rechecked during session initialization."
 		}
 		h.Capabilities.Inspect = h.Available
+		if !r.nativeForkEnabled() {
+			h.Capabilities.Fork, h.Capabilities.ForkAt = false, false
+		}
 		hs = append(hs, h)
 	}
 	r.discoveryMu.RUnlock()
@@ -265,6 +268,9 @@ func (r *Runtime) heartbeatPayload() map[string]any {
 	// command channel advertises support before we report this feature.
 	if r.client != nil && r.client.sessionMCP != nil && r.client.sessionMCP.Load() {
 		p["sessionMcp"] = true
+	}
+	if r.nativeForkEnabled() {
+		p["nativeFork"] = true
 	}
 	return p
 }
@@ -992,7 +998,11 @@ func payloadKeys(p map[string]any, allowed ...string) error {
 func (r *Runtime) open(c Command) error { return r.openWithConfig(c, nil) }
 
 func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error {
-	if err := payloadKeys(c.Payload, "harnessId", "cwd", "title", "resumeSessionId", "suppressReplay", "projectId", "scopeCwd", "modelId", "configOptions", "runtimeEndpoint", "sessionToken", "worktree", "worktreeIfGit", "locationMode", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "gitProxyHosts", "uncommittedPatch", "autoApprove", "resetAutoApprove", "persistArchive", "restoreArchive", "restoreNativeOnly", "archiveWorktreeSource", "archiveMode", "workspace", "caseId", "caseExecution", "caseGitRef", "caseConflictHead", "caseCandidate", "createDirectory", "sessionMcpCount"); err != nil {
+	if err := payloadKeys(c.Payload, "harnessId", "cwd", "title", "resumeSessionId", "nativeFork", "suppressReplay", "projectId", "scopeCwd", "modelId", "configOptions", "runtimeEndpoint", "sessionToken", "worktree", "worktreeIfGit", "locationMode", "repoManifest", "gitCredential", "gitCredentials", "gitBootstrapProxy", "gitProxyHosts", "uncommittedPatch", "autoApprove", "resetAutoApprove", "persistArchive", "restoreArchive", "restoreNativeOnly", "archiveWorktreeSource", "archiveMode", "workspace", "caseId", "caseExecution", "caseGitRef", "caseConflictHead", "caseCandidate", "createDirectory", "sessionMcpCount"); err != nil {
+		return err
+	}
+	fork, err := decodeNativeFork(c)
+	if err != nil {
 		return err
 	}
 	if value, ok := c.Payload["autoApprove"]; ok {
@@ -1044,7 +1054,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	if raw, ok := c.Payload["archiveMode"]; ok && (raw != "native_only" || !boolValue(c.Payload, "persistArchive")) {
 		return errors.New("invalid archiveMode")
 	}
-	suppressReplay := boolValue(c.Payload, "suppressReplay")
+	suppressReplay := fork != nil || boolValue(c.Payload, "suppressReplay")
 	if value, ok := c.Payload["worktree"]; ok {
 		if _, ok := value.(bool); !ok {
 			return errors.New("worktree must be a boolean")
@@ -1063,7 +1073,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			return err
 		}
 	}
-	if !restoringOnVolume && (stringValue(c.Payload, "resumeSessionId") == "" || boolValue(c.Payload, "restoreArchive")) && stringValue(c.Payload, "locationMode") == "managed" {
+	if fork == nil && !restoringOnVolume && (stringValue(c.Payload, "resumeSessionId") == "" || boolValue(c.Payload, "restoreArchive")) && stringValue(c.Payload, "locationMode") == "managed" {
 		if boolValue(c.Payload, "worktree") {
 			if _, err := r.gitDirectory(stringValue(c.Payload, "cwd")); err != nil {
 				return err
@@ -1171,6 +1181,11 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	}
 	if resume != "" {
 		if err := r.verifyResume(profile, profileHash, cwd, projectID, resume); err != nil {
+			return err
+		}
+	}
+	if fork != nil {
+		if err := r.verifyFork(profile, profileHash, cwd, projectID, fork); err != nil {
 			return err
 		}
 	}
@@ -1292,6 +1307,10 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 	var opening atomic.Bool
 	opening.Store(true)
 	emit := func(kind, text string, data map[string]any) error {
+		if kind == "assistant_message" && data["forkAnchor"] != nil && !r.nativeForkEnabled() {
+			data = maps.Clone(data)
+			delete(data, "forkAnchor")
+		}
 		if opening.Load() {
 			if kind == "token_usage" || suppressReplay && (kind == "user_message" || kind == "assistant_delta" || kind == "assistant_message" || kind == "tool_call" || kind == "tool_result" || kind == "notice") {
 				return nil
@@ -1339,10 +1358,12 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		}
 		return context.Canceled
 	}
-	options := SessionOptions{AutoApprove: s.autoApprove, ResetAutoApprove: boolValue(c.Payload, "resetAutoApprove"), ModelID: modelID, RequireModel: c.RequireModel, ProjectID: projectID, ConfigOptions: configOptions, SuppressReplay: suppressReplay}
+	options := SessionOptions{AutoApprove: s.autoApprove, ResetAutoApprove: boolValue(c.Payload, "resetAutoApprove"), ModelID: modelID, RequireModel: c.RequireModel, ProjectID: projectID, ConfigOptions: configOptions, SuppressReplay: suppressReplay, Fork: fork}
 	if err == nil {
 		if advanced, ok := adapter.(advancedAdapter); ok {
 			err = advanced.Configure(options)
+		} else if fork != nil {
+			err = errors.New("Harness does not support native forks")
 		} else if modelID != "" || len(configOptions) > 0 {
 			err = errors.New("Harness does not support model selection")
 		}
@@ -1373,6 +1394,11 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		}
 		openCancel()
 		opening.Store(false)
+		if err == nil && fork != nil {
+			if _, exists := r.store.NativeBinding(profileHash, native); exists {
+				err = errors.New("Harness returned an existing native session for a new branch")
+			}
+		}
 		if err == nil {
 			if persistErr := r.store.SaveNativeBinding(profileHash, native, cwd, projectID); persistErr != nil {
 				err = persistErr
@@ -1396,7 +1422,11 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 			r.negotiated[negotiationKey(profile)] = caps
 			r.mu.Unlock()
 			if err = r.emit(c.SessionID, "native_session", "", map[string]any{"nativeSessionId": native}); err == nil {
-				err = r.emit(c.SessionID, "capabilities", "", map[string]any{"prompt": s.caps.Prompt, "interrupt": s.caps.Interrupt, "permissions": s.caps.Permissions, "resume": s.caps.Resume, "steer": s.caps.Steer})
+				data := map[string]any{"prompt": caps.Prompt, "interrupt": caps.Interrupt, "permissions": caps.Permissions, "resume": caps.Resume, "steer": caps.Steer}
+				if r.nativeForkEnabled() {
+					data["fork"], data["forkAt"] = caps.Fork, caps.ForkAt
+				}
+				err = r.emit(c.SessionID, "capabilities", "", data)
 			}
 			if err == nil {
 				err = r.emit(c.SessionID, "status", "", map[string]any{"status": "idle"})
@@ -1405,7 +1435,7 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 				r.mu.Lock()
 				s.nativeSessionID = native
 				// Pi allocates a session path before the first turn writes history.
-				s.allowEmptyPi = s.archiveVendor == "pi" && resume == "" && !boolValue(c.Payload, "restoreArchive")
+				s.allowEmptyPi = s.archiveVendor == "pi" && fork == nil && resume == "" && !boolValue(c.Payload, "restoreArchive")
 				s.lastActive = time.Now()
 				s.ready = true
 				r.mu.Unlock()

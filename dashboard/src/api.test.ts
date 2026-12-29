@@ -1436,6 +1436,8 @@ describe('resident agents & tiered message flow contracts', () => {
       handoffFromSessionId: 'session-src',
       handoffUpToSequence: 12,
       handoffMode: 'branch',
+      nativeBranch: true,
+      capabilities: { ...session.capabilities, forkAt: true, fork: true },
       contextUsage: {
         usedTokens: 182400,
         contextWindow: 1000000,
@@ -1448,6 +1450,10 @@ describe('resident agents & tiered message flow contracts', () => {
     })
     expect(parsed.handoffUpToSequence).toBe(12)
     expect(parsed.handoffMode).toBe('branch')
+    expect(parsed.nativeBranch).toBe(true)
+    expect(parsed.capabilities).toMatchObject({ forkAt: true, fork: true })
+    expect(() => parseSession({ ...session, nativeBranch: 'true' })).toThrow(ApiError)
+    expect(() => parseSession({ ...session, capabilities: { ...session.capabilities, forkAt: 'true' } })).toThrow(ApiError)
     expect(parsed.contextUsage).toEqual({
       usedTokens: 182400,
       contextWindow: 1000000,

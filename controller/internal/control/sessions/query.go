@@ -34,7 +34,7 @@ func (r *Repository) View(ctx context.Context, verify VerifyViewer, id string, n
 		if err != nil {
 			return err
 		}
-		v = View{s, access.through, access.through, min(s.LastResultSeq, access.through)}
+		v = viewer.LimitHistory(View{s, access.through, access.through, min(s.LastResultSeq, access.through)})
 		return nil
 	})
 	return v, err

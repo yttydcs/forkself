@@ -43,6 +43,8 @@ type Capabilities struct {
 	Resume      bool `json:"resume"`
 	Steer       bool `json:"steer"`
 	Inspect     bool `json:"inspect,omitempty"`
+	Fork        bool `json:"fork,omitempty"`
+	ForkAt      bool `json:"forkAt,omitempty"`
 }
 
 type ContextUsage struct {
@@ -86,6 +88,7 @@ type Details struct {
 	HandoffFromSessionID string            `json:"handoffFromSessionId,omitempty"`
 	HandoffUpToSequence  int64             `json:"handoffUpToSequence,omitempty"`
 	HandoffMode          string            `json:"handoffMode,omitempty"`
+	NativeBranch         bool              `json:"nativeBranch,omitempty"`
 	Role                 string            `json:"role,omitempty"`
 	QueuedInboxCount     int               `json:"queuedInboxCount,omitempty"`
 	CircuitBroken        bool              `json:"circuitBroken,omitempty"`
@@ -301,6 +304,11 @@ func (r *Repository) StartTx(ctx context.Context, tx pgx.Tx, in Start, now time.
 		in.Target = Instance{}
 	} else if err := lockTarget(ctx, tx, in.MachineID, in.Target); err != nil {
 		return Session{}, nil, err
+	}
+	if in.Details.HandoffFromSessionID != "" && in.ResidentID == "" {
+		if err := prepareHandoff(ctx, tx, &in); err != nil {
+			return Session{}, nil, err
+		}
 	}
 	s, err := insertSession(ctx, tx, in, now)
 	if err != nil {

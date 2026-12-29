@@ -85,6 +85,10 @@ func TestRecentEventsPG(t *testing.T) {
 		}
 	}
 	rejected(guest, 33001, 400)
+	if last := page(owner, 33002, 200); len(last.Events) == 0 || last.Events[len(last.Events)-1].Sequence != 33001 {
+		t.Fatal("branch lost the last event of an unchanged source")
+	}
+	rejected(owner, 33003, 400)
 	rejected(viewer("v", ""), 0, 404)
 	_, err = r.pool.Exec(ctx, `
  UPDATE aib_cp_sessions SET status='waiting_permission' WHERE id='a';

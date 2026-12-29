@@ -100,6 +100,7 @@ type SessionOptions struct {
 	ProjectID        string
 	ConfigOptions    map[string]string
 	SuppressReplay   bool
+	Fork             *nativeFork
 }
 
 type autoApproveAdapter interface {

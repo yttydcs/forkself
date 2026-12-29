@@ -130,7 +130,20 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	if c.options.ModelID != "" {
 		params["model"] = c.options.ModelID
 	}
-	if resumeID != "" {
+	if fork := c.options.Fork; fork != nil {
+		if resumeID != "" {
+			return fail(errors.New("Codex cannot fork and resume the same session"))
+		}
+		if _, err = readCodexThread(ctx, w, fork.nativeID, c.cwd, true); err != nil {
+			return fail(err)
+		}
+		method = "thread/fork"
+		params["threadId"] = fork.nativeID
+		params["excludeTurns"] = true
+		if fork.anchor != "" {
+			params["lastTurnId"] = fork.anchor
+		}
+	} else if resumeID != "" {
 		if _, err = readCodexThread(ctx, w, resumeID, c.cwd, c.options.ProjectID != ""); err != nil {
 			return fail(err)
 		}
@@ -151,7 +164,7 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	}
 	applyEffort()
 	result, err := w.Call(ctx, method, params)
-	if err != nil && !c.options.RequireModel && !fallback && modelUnavailable(err) {
+	if err != nil && c.options.Fork == nil && !c.options.RequireModel && !fallback && modelUnavailable(err) {
 		if requestedModel == "" {
 			models, listErr := readCodexModels(ctx, w)
 			if listErr != nil {
@@ -198,6 +211,30 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	if id == "" {
 		return fail(errors.New("Codex did not return a native thread ID"))
 	}
+	if fork := c.options.Fork; fork != nil {
+		if id == fork.nativeID || stringValue(thread, "forkedFromId") != fork.nativeID {
+			return fail(errors.New("Codex did not confirm a new branch of the requested thread"))
+		}
+		if _, err = validateNativeDirectory(c.cwd, stringValue(thread, "cwd"), true); err != nil {
+			return fail(err)
+		}
+		// Some older servers ignore unrecognized parameters. Do not start a
+		// turn in a branch until its inherited boundary is independently verified.
+		if fork.anchor != "" {
+			page, err := w.Call(ctx, "thread/turns/list", map[string]any{"threadId": id, "limit": 1, "sortDirection": "desc"})
+			if err != nil {
+				return fail(fmt.Errorf("Codex cannot verify the branch point: %w", err))
+			}
+			turns := arrayValue(page, "data")
+			if len(turns) != 1 {
+				return fail(errors.New("Codex returned no verifiable branch point"))
+			}
+			last, _ := turns[0].(map[string]any)
+			if stringValue(last, "id") != fork.anchor || stringValue(last, "status") != "completed" {
+				return fail(errors.New("Codex did not fork at the selected completed turn, check the installed CLI version"))
+			}
+		}
+	}
 	if resumeID != "" {
 		if id != resumeID {
 			return fail(errors.New("Codex resumed a different native thread identity"))
@@ -209,6 +246,9 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 	c.mu.Lock()
 	c.nativeID = id
 	c.usage.resumingID = ""
+	if c.options.Fork != nil {
+		c.usage.needsBaseline = true
+	}
 	c.mu.Unlock()
 	if resumeID != "" && !c.options.SuppressReplay {
 		if turns, ok := thread["turns"].([]any); ok {
@@ -218,7 +258,7 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 					for _, raw := range items {
 						item, _ := raw.(map[string]any)
 						if stringValue(item, "type") == "agentMessage" {
-							if err = c.publish("assistant_message", stringValue(item, "text"), nil); err != nil {
+							if err = c.publish("assistant_message", stringValue(item, "text"), codexForkPoint(stringValue(turn, "id"), item)); err != nil {
 								return fail(err)
 							}
 						}
@@ -247,7 +287,14 @@ func (c *Codex) Open(ctx context.Context, resumeID string) (string, Capabilities
 			}
 		}
 	}
-	return id, Capabilities{Prompt: true, Interrupt: true, Permissions: true, Resume: true, Steer: true}, nil
+	return id, Capabilities{Prompt: true, Interrupt: true, Permissions: true, Resume: true, Steer: true, Fork: true, ForkAt: true}, nil
+}
+
+func codexForkPoint(turnID string, item map[string]any) map[string]any {
+	if !validForkValue(turnID) || stringValue(item, "phase") != "final_answer" {
+		return nil
+	}
+	return map[string]any{"forkAnchor": turnID}
 }
 
 func (c *Codex) Prompt(ctx context.Context, text string) error {
@@ -790,7 +837,7 @@ func (c *Codex) onMessage(message map[string]any) {
 		kind := stringValue(item, "type")
 		if kind == "agentMessage" {
 			if method == "item/completed" {
-				_ = c.publish("assistant_message", stringValue(item, "text"), nil)
+				_ = c.publish("assistant_message", stringValue(item, "text"), codexForkPoint(stringValue(params, "turnId"), item))
 			}
 			return
 		}

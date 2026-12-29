@@ -51,6 +51,8 @@ type Capabilities struct {
 	Resume      bool `json:"resume"`
 	Steer       bool `json:"steer"`
 	Inspect     bool `json:"inspect,omitempty"`
+	Fork        bool `json:"fork,omitempty"`
+	ForkAt      bool `json:"forkAt,omitempty"`
 }
 
 type Harness struct {
@@ -105,6 +107,7 @@ type NodeReport struct {
 	AIBRuntime           bool               `json:"aibRuntime"`
 	CloudSkills          bool               `json:"cloudSkills"`
 	SessionMCP           bool               `json:"sessionMcp"`
+	NativeFork           bool               `json:"nativeFork,omitempty"`
 	NodeStorage          bool               `json:"nodeStorage"`
 	Storage              *NodeStorageReport `json:"storage"`
 	ResourceSync         bool               `json:"resourceSync"`

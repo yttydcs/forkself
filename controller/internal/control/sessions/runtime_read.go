@@ -45,7 +45,7 @@ func (r *Repository) ReadHistory(ctx context.Context, verify VerifyViewer, id st
 			// A snapshot cannot inherit an error from a later turn.
 			s.Error = ""
 		}
-		page.Session = View{s, access.through, access.through, min(s.LastResultSeq, access.through)}
+		page.Session = viewer.LimitHistory(View{s, access.through, access.through, min(s.LastResultSeq, access.through)})
 		switch q.View {
 		case "events":
 			return page.readEvents(ctx, tx, q, viewer)
@@ -105,7 +105,7 @@ func (p *HistoryPage) readEvents(ctx context.Context, tx pgx.Tx, q HistoryQuery,
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	redactRuntimeSenders(p.Events, viewer, p.Session.OwnerID)
+	redactHistoryMetadata(p.Events, viewer, p.Session.OwnerID)
 	p.Truncated = p.NextSequence < through
 	return nil
 }

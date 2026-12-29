@@ -250,7 +250,7 @@ func resumeOpenPayloadTx(ctx context.Context, tx pgx.Tx, s Session) (map[string]
 	for k, v := range raw {
 		payload[k] = v
 	}
-	for _, staleKey := range []string{"worktree", "worktreeIfGit", "uncommittedPatch", "sessionToken", "runtimeEndpoint", "gitCredential", "gitCredentials", "repoManifest"} {
+	for _, staleKey := range []string{"nativeFork", "worktree", "worktreeIfGit", "uncommittedPatch", "sessionToken", "runtimeEndpoint", "gitCredential", "gitCredentials", "repoManifest"} {
 		delete(payload, staleKey)
 	}
 	payload["harnessId"] = s.HarnessID
@@ -311,6 +311,11 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		}
 		if err := checkExecution(s, target); err != nil {
 			return err
+		}
+		if s.Capabilities.Fork {
+			if pending, err := pendingTailFork(ctx, tx, s.ID); err != nil || pending {
+				return err
+			}
 		}
 		if s.WorkerMachineID != "" {
 			reclaiming, err := clusterReclaimPending(ctx, tx, s.ID)

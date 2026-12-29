@@ -253,7 +253,7 @@ func (r *Repository) HasInbox(ctx context.Context, id string) (bool, error) {
 func (r *Repository) HasQueuedInstructionTx(ctx context.Context, tx pgx.Tx, id string) (bool, error) {
 	var pending bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM aib_cp_session_inbox
-        WHERE session_id=$1 AND command_id IS NULL AND record?'message')`, id).Scan(&pending)
+        WHERE session_id=$1 AND command_id IS NULL AND record?'message') OR `+pendingTailForkSQL, id).Scan(&pending)
 	return pending, err
 }
 

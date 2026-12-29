@@ -216,6 +216,7 @@ func (a *App) resolveMessageReference(ctx context.Context, v sessions.Session, s
 		if err != nil {
 			return ref, nil, false, err
 		}
+		source = v.RuntimeViewer().LimitHistory(source)
 		ref.Label, ref.Sublabel = source.Title, source.HarnessID
 		entry["status"], entry["shellCommand"] = source.Status, "forkself session read "+ref.ID
 		total, turn, err := a.control.Sessions.LatestReferenceTurn(ctx, source)

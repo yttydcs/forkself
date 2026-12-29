@@ -45,3 +45,26 @@
 .conversation-earlier-error {
   color: var(--destructive);
 }
+
+.branch-history-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  margin: var(--space-3) 0;
+}
+
+.branch-history-divider::before,
+.branch-history-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: var(--border);
+}
+
+.branch-history-divider .message-handoff-chip {
+  max-width: 65%;
+  min-width: 0;
+}
