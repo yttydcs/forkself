@@ -36,8 +36,11 @@ func prepareAIB(statePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Keep installed skills and scripts from previous releases working.
-	if _, err := installCLI(dir, primary, "aib", true); err != nil {
+	legacyAlias := filepath.Join(dir, "aib")
+	if runtime.GOOS == "windows" {
+		legacyAlias += ".exe"
+	}
+	if err := os.Remove(legacyAlias); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	if _, err := installCLI(aliases, primary, "fs", true); err != nil {

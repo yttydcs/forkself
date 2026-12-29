@@ -91,8 +91,8 @@ func TestStartupDrainsPreviousInstanceBeforeServing(t *testing.T) {
 				}
 				next := want[index]
 				body, err := io.ReadAll(req.Body)
-				if err != nil || !strings.HasSuffix(req.URL.Path, next.suffix) || !strings.Contains(string(body), next.contains) || req.Header.Get("X-AIBuilder-Node-Instance") != next.instance || req.Header.Get("Authorization") != "Bearer test-token" {
-					t.Errorf("request %d, expected %+v, got %s instance %q body %s, read error %v", index, next, req.URL.Path, req.Header.Get("X-AIBuilder-Node-Instance"), body, err)
+				if err != nil || !strings.HasSuffix(req.URL.Path, next.suffix) || !strings.Contains(string(body), next.contains) || req.Header.Get("X-ForkSelf-Node-Instance") != next.instance || req.Header.Get("Authorization") != "Bearer test-token" {
+					t.Errorf("request %d, expected %+v, got %s instance %q body %s, read error %v", index, next, req.URL.Path, req.Header.Get("X-ForkSelf-Node-Instance"), body, err)
 					cancel()
 					return
 				}

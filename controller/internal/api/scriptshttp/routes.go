@@ -35,7 +35,7 @@ func Register(r api.Registrar, c Control) {
 				key = req.Header.Get("Idempotency-Key")
 			}
 			status, result, err := c.Dispatch(req, scripts.Request{ID: req.PathValue("id"), RunID: req.PathValue("runId"), Action: action,
-				Query: req.URL.Query(), Body: raw, CLI: req.Header.Get("X-AIBuilder-Client") == "cli", IdempotencyKey: key, ValidKey: api.ValidUUIDKey(key)})
+				Query: req.URL.Query(), Body: raw, CLI: req.Header.Get("X-ForkSelf-Client") == "cli", IdempotencyKey: key, ValidKey: api.ValidUUIDKey(key)})
 			respond(w, status, result, err)
 		})
 	}

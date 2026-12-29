@@ -239,7 +239,7 @@ func TestWorkspaceLayoutCompareAndSwap(t *testing.T) {
 	a, c := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	c.signIn("bootstrap", "cas-layout@example.test", "")
 	res, _ := c.request("GET", layoutURL, "", "", "", 200)
-	user := res.Header.Get("X-AIBuilder-Actor-Id")
+	user := res.Header.Get("X-ForkSelf-Actor-Id")
 	start := make(chan struct{})
 	results := make(chan error, 8)
 	for range cap(results) {
@@ -313,7 +313,7 @@ func TestWorkspaceLayoutStreamIsolation(t *testing.T) {
 				if hint["kind"] != "workspace_layout" {
 					continue
 				}
-				if len(hint) != 3 || hint["seq"] != seq || hint["id"] != res.Header.Get("X-AIBuilder-Actor-Id") {
+				if len(hint) != 3 || hint["seq"] != seq || hint["id"] != res.Header.Get("X-ForkSelf-Actor-Id") {
 					t.Fatal("unexpected layout hint", hint)
 				}
 				if seq == 2 {
@@ -336,7 +336,7 @@ func TestWorkspaceLayoutLargeIncrementalSave(t *testing.T) {
 	a, c := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	c.signIn("bootstrap", "large-layout@example.test", "")
 	res, _ := c.request("GET", layoutURL, "", "", "", 200)
-	user := res.Header.Get("X-AIBuilder-Actor-Id")
+	user := res.Header.Get("X-ForkSelf-Actor-Id")
 	var order []string
 	for batch := range 50 {
 		var tabs []json.RawMessage

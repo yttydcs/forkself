@@ -11,7 +11,7 @@ const current: BrowserSession = {
 const other = { ...current, id: 'browser_2', deviceName: 'Safari · iOS', current: false, rememberMe: false }
 
 function response(value: unknown) {
-  return new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json', 'X-AIBuilder-Actor-Id': 'user1' } })
+  return new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json', 'X-ForkSelf-Actor-Id': 'user1' } })
 }
 
 async function signedIn(sessions: unknown = [current, other]) {
@@ -57,7 +57,7 @@ describe('account browser sessions', () => {
     const deletions = fetcher.mock.calls.filter(([, init]) => init?.method === 'DELETE')
     expect(deletions).toHaveLength(1)
     expect(deletions[0][0]).toBe('https://controller.example/api/v1/auth/sessions/browser_2')
-    expect(deletions[0][1]).toMatchObject({ credentials: 'include', headers: { 'X-CSRF-Token': 'csrf', 'X-AIBuilder-Expected-Actor': 'user1' } })
+    expect(deletions[0][1]).toMatchObject({ credentials: 'include', headers: { 'X-CSRF-Token': 'csrf', 'X-ForkSelf-Expected-Actor': 'user1' } })
     expect(api.currentUser?.id).toBe('user1')
   })
 

@@ -23,8 +23,8 @@ func CheckBrowser(r *http.Request, allowsOrigin func(*http.Request, string) bool
 }
 
 func RequireBrowserHeader(r *http.Request) error {
-	if r.Header.Get("X-AIBuilder-Request") != "1" {
-		return problem(403, "BROWSER_HEADER_REQUIRED", "Send X-AIBuilder-Request: 1 from the application.")
+	if r.Header.Get("X-ForkSelf-Request") != "1" {
+		return problem(403, "BROWSER_HEADER_REQUIRED", "Send X-ForkSelf-Request: 1 from the application.")
 	}
 	return nil
 }

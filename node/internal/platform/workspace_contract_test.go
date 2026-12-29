@@ -331,8 +331,8 @@ func TestAIBWorkspaceCLIAndRetiredCredentialHelper(t *testing.T) {
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	t.Setenv("AIB_SESSION_TOKEN", "synthetic-session")
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_SESSION_TOKEN", "synthetic-session")
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	for _, test := range []struct {
 		args []string
 		want string
@@ -358,7 +358,7 @@ func TestAIBWorkspaceCLIAndRetiredCredentialHelper(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "workspace.json")
 	raw, _ := json.Marshal(w)
 	writeFirstClassWorkspaceFixture(t, file, string(raw))
-	t.Setenv("AIB_WORKSPACE_META_FILE", file)
+	t.Setenv("FORKSELF_WORKSPACE_META_FILE", file)
 	var out bytes.Buffer
 	if err := RunAIB(t.Context(), []string{"workspace", "info"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), w.ID) {
 		t.Fatal(out.String(), err)
@@ -381,12 +381,15 @@ func TestWorkspaceHarnessMetadataAndGrounding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(grounding, workspaceGuidance) || !strings.Contains(grounding, w.BaseRef) || profile.runtimeEnv["AIB_WORKSPACE_ORIGIN_WORKSPACE_ID"] != wsFixtureParent || profile.runtimeEnv["AIB_WORKSPACE_BRANCH"] != w.BranchName {
+	if !strings.Contains(grounding, workspaceGuidance) || !strings.Contains(grounding, w.BaseRef) || profile.runtimeEnv["FORKSELF_WORKSPACE_ORIGIN_WORKSPACE_ID"] != wsFixtureParent || profile.runtimeEnv["FORKSELF_WORKSPACE_BRANCH"] != w.BranchName {
 		t.Fatal("workspace lineage is incomplete")
 	}
 	for _, key := range []string{"ID", "PATH", "KIND", "NAME", "BRANCH", "ORIGIN_WORKSPACE_ID", "ORIGIN_PATH", "META_FILE"} {
-		if val, ok := profile.runtimeEnv["FORKSELF_WORKSPACE_"+key]; !ok || val != profile.runtimeEnv["AIB_WORKSPACE_"+key] {
-			t.Fatalf("workspace variable %s missing or mismatched", key)
+		if val, ok := profile.runtimeEnv["FORKSELF_WORKSPACE_"+key]; !ok || val == "" {
+			t.Fatalf("workspace variable FORKSELF_WORKSPACE_%s missing", key)
+		}
+		if _, hasLegacy := profile.runtimeEnv["AIB_WORKSPACE_"+key]; hasLegacy {
+			t.Fatalf("unexpected legacy workspace variable AIB_WORKSPACE_%s", key)
 		}
 	}
 	meta, err := os.ReadFile(profile.runtimeEnv["FORKSELF_WORKSPACE_META_FILE"])

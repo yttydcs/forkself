@@ -1551,7 +1551,7 @@ async function uploadFormDataWithProgress(
       xhr.addEventListener('load', () => resolve({
         status: xhr.status,
         body: xhr.responseText,
-        actor: xhr.getResponseHeader('X-AIBuilder-Actor-Id'),
+        actor: xhr.getResponseHeader('X-ForkSelf-Actor-Id'),
       }))
       xhr.addEventListener('error', () => reject(new ApiError('无法上传发布包，请检查连接后重试。')))
       xhr.addEventListener('abort', () => reject(cancelled(signal)))
@@ -1724,7 +1724,7 @@ export class PlatformApi {
   }
   private async probeCookieActor(signal?: AbortSignal): Promise<AuthResponse> {
     const response = await fetch(`${this.origin}/api/v1/auth/me`, { credentials: 'include', redirect: 'error', cache: 'no-store', signal })
-    if (response.headers?.get('X-AIBuilder-Actor-Id')) this.serverSupportsActorHeader = true
+    if (response.headers?.get('X-ForkSelf-Actor-Id')) this.serverSupportsActorHeader = true
     if (!response.ok) throw new ApiError('当前登录已失效，请重新确认账户。', response.status, 'AUTH_RECHECK_REQUIRED')
     return parseAuth(await response.json())
   }
@@ -1939,11 +1939,11 @@ export class PlatformApi {
       const id = options.idempotencyKey ?? (fingerprint === undefined ? requestId() : this.pending.get(fingerprint) ?? requestId())
       if (fingerprint !== undefined && !options.idempotencyKey) this.pending.set(fingerprint, id)
       headers['Idempotency-Key'] = id
-      if (!this.legacy || options.public) headers['X-AIBuilder-Request'] = '1'
+      if (!this.legacy || options.public) headers['X-ForkSelf-Request'] = '1'
       if (!options.public && !this.legacy && this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken
     }
     if (accountRequest && expectedUser) {
-      headers['X-AIBuilder-Expected-Actor'] = expectedUser
+      headers['X-ForkSelf-Expected-Actor'] = expectedUser
     }
     const timeout = new AbortController()
     if (accountRequest) this.privateRequests.add(timeout)
@@ -1965,7 +1965,7 @@ export class PlatformApi {
       const keepalive = options.keepalive && serialized !== undefined && new TextEncoder().encode(serialized).length <= 48 * 1024
       const response = await fetch(`${this.origin}/api/v1${path}`, { method, headers, body: fetchBody, signal: timeout.signal, credentials: options.credentials ?? (this.legacy ? 'omit' : 'include'), redirect: 'error', cache: 'no-store', ...(keepalive && { keepalive }) })
       const responseArrivedAt = performance.now()
-      const responseActor = response.headers?.get('X-AIBuilder-Actor-Id') ?? null
+      const responseActor = response.headers?.get('X-ForkSelf-Actor-Id') ?? null
       if (responseActor) this.serverSupportsActorHeader = true
       if (signal?.aborted) throw cancelled(signal)
       if (options.guardIdentity !== false) this.assertIdentity(expectedIdentity)
@@ -2294,9 +2294,9 @@ export class PlatformApi {
       'Idempotency-Key': requestId(),
     }
     if (this.token) headers.Authorization = `Bearer ${this.token}`
-    if (!this.legacy) headers['X-AIBuilder-Request'] = '1'
+    if (!this.legacy) headers['X-ForkSelf-Request'] = '1'
     if (!this.legacy && this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken
-    if (accountRequest && expectedUser) headers['X-AIBuilder-Expected-Actor'] = expectedUser
+    if (accountRequest && expectedUser) headers['X-ForkSelf-Expected-Actor'] = expectedUser
     const timeout = new AbortController()
     if (accountRequest) this.privateRequests.add(timeout)
     const abort = () => timeout.abort(signal?.reason)
@@ -2327,7 +2327,7 @@ export class PlatformApi {
           cache: 'no-store',
         })
         status = response.status
-        responseActor = response.headers?.get('X-AIBuilder-Actor-Id') ?? null
+        responseActor = response.headers?.get('X-ForkSelf-Actor-Id') ?? null
         rawBody = await response.text()
       }
       if (responseActor) this.serverSupportsActorHeader = true
@@ -2561,7 +2561,7 @@ export class PlatformApi {
     const url = `${this.origin}/api/v1${route}${storageQuery({ path, overwrite: String(options.overwrite ?? false) })}`
     return this.storageTransfer(options.signal, true, async signal => {
       const headers = this.storageTransferHeaders({ Accept: 'application/json', 'Content-Type': file.type || 'application/octet-stream' })
-      if (!this.legacy) headers['X-AIBuilder-Request'] = '1'
+      if (!this.legacy) headers['X-ForkSelf-Request'] = '1'
       if (this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken
       let result: { status: number; body: string }
       if (options.onProgress) {
@@ -3090,7 +3090,7 @@ export class PlatformApi {
       options: {
         sensitive: true,
         ...(!project && { public: true, credentials: 'omit', guardIdentity: false }),
-        headers: { 'X-Share-View-Token': token, 'X-AIBuilder-Client': reviewClientId(target.clientId) },
+        headers: { 'X-Share-View-Token': token, 'X-ForkSelf-Client': reviewClientId(target.clientId) },
       },
     }
   }

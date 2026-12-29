@@ -421,7 +421,7 @@ describe('ChoicePicker', () => {
     expect(dialogPopover.parentElement).toBe(screen.getByRole('dialog'))
   })
 
-  it('closes on aibuilder:account-suspended without restoring focus', () => {
+  it('closes on forkself:account-suspended without restoring focus', () => {
     render(
       <div>
         <ChoicePicker label="环境" value="alpha" options={sampleOptions} onChange={vi.fn()} />
@@ -433,7 +433,7 @@ describe('ChoicePicker', () => {
     expect(screen.getByRole('listbox')).toBeTruthy()
     const other = screen.getByLabelText('其他输入')
     other.focus()
-    fireEvent(window, new Event('aibuilder:account-suspended'))
+    fireEvent(window, new Event('forkself:account-suspended'))
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(document.activeElement).toBe(other)
   })

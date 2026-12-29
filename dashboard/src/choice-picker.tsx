@@ -425,8 +425,8 @@ export function ChoicePicker<T extends string = string>({
   useEffect(() => {
     if (!isOpen) return
     const handleAccountSuspended = () => closePopover(false)
-    window.addEventListener('aibuilder:account-suspended', handleAccountSuspended)
-    return () => window.removeEventListener('aibuilder:account-suspended', handleAccountSuspended)
+    window.addEventListener('forkself:account-suspended', handleAccountSuspended)
+    return () => window.removeEventListener('forkself:account-suspended', handleAccountSuspended)
   }, [isOpen, closePopover])
 
   function handleTriggerKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {

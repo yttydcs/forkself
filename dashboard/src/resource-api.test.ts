@@ -19,7 +19,7 @@ describe('private resource API transport', () => {
     const uploads = calls.filter(([url]) => String(url).endsWith('/assets'))
     const first = uploads[0][1], retry = uploads[1][1]
     expect(first.credentials).toBe('include')
-    expect(first.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-only-memory', 'X-AIBuilder-Request': '1' })
+    expect(first.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-only-memory', 'X-ForkSelf-Request': '1' })
     expect((retry.headers as Record<string, string>)['Idempotency-Key']).toBe((first.headers as Record<string, string>)['Idempotency-Key'])
     expect(JSON.parse(String(first.body))).toEqual(input)
   })

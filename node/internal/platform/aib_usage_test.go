@@ -55,12 +55,10 @@ func TestAIBUsageSavedUser(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, name := range []string{"AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY", "AIB_SESSION_ID", "AIB_RUN_ID", "AIB_SCRIPT_RUN_ID", "AIB_PROJECT_ID"} {
-		t.Setenv(name, "")
-	}
+	unsetRuntimeEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.RequestURI() != "/api/v1/usage?projectId=demo&view=summary" ||
-			r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "ai_builder_session=test" {
+			r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "forkself_session=test" {
 			t.Errorf("expected cookie request to user endpoint, got %s %s", r.Method, r.URL.RequestURI())
 		}
 		w.WriteHeader(http.StatusForbidden)
@@ -71,7 +69,7 @@ func TestAIBUsageSavedUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(aibCredentials{Endpoint: srv.URL, CookieName: "ai_builder_session", Cookie: "test"})
+	raw, err := json.Marshal(aibCredentials{Endpoint: srv.URL, CookieName: "forkself_session", Cookie: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +97,7 @@ func TestAIBUsageArguments(t *testing.T) {
 			t.Errorf("accepted invalid arguments %q", args)
 		}
 	}
-	t.Setenv("AIB_PROJECT_ID", "")
+	t.Setenv("FORKSELF_PROJECT_ID", "")
 	if err := RunAIB(t.Context(), []string{"usage", "summary", "--project", "current"}, nil, io.Discard); err == nil {
 		t.Error("accepted missing current project")
 	}

@@ -35,12 +35,12 @@ func (v *reviewPage) call(action, link, body, key string, want int) map[string]a
 	req, err := http.NewRequestWithContext(t.Context(), method, v.client.url+reviewAPI+action, strings.NewReader(body))
 	require(t, err)
 	req.Header.Set("Origin", v.client.url)
-	req.Header.Set("X-AIBuilder-Request", "1")
+	req.Header.Set("X-ForkSelf-Request", "1")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Share-View-Token", link)
-	req.Header.Set("X-AIBuilder-Client", v.id)
+	req.Header.Set("X-ForkSelf-Client", v.id)
 	if v.expectedActor != "" {
-		req.Header.Set("X-AIBuilder-Expected-Actor", v.expectedActor)
+		req.Header.Set("X-ForkSelf-Expected-Actor", v.expectedActor)
 	}
 	if v.client.cookie != nil {
 		req.AddCookie(v.client.cookie)
@@ -57,8 +57,8 @@ func (v *reviewPage) call(action, link, body, key string, want int) map[string]a
 	if res.StatusCode != want {
 		t.Fatalf("%s: status %d expected %d, %s", action, res.StatusCode, want, raw)
 	}
-	if want < 300 && res.Header.Get("X-AIBuilder-Actor-Id") != v.expectedActor {
-		t.Fatalf("unexpected review response identity: %q", res.Header.Get("X-AIBuilder-Actor-Id"))
+	if want < 300 && res.Header.Get("X-ForkSelf-Actor-Id") != v.expectedActor {
+		t.Fatalf("unexpected review response identity: %q", res.Header.Get("X-ForkSelf-Actor-Id"))
 	}
 	if want == 200 && strings.HasPrefix(action, "content") {
 		if !bytes.Equal(raw, v.content) || !strings.Contains(res.Header.Get("Content-Security-Policy"), "sandbox") {
@@ -458,7 +458,7 @@ func TestAttachmentReviewViewRacePG(t *testing.T) {
 		req, err := http.NewRequestWithContext(t.Context(), "GET", owner.url+reviewAPI+"view", nil)
 		require(t, err)
 		req.Header.Set("X-Share-View-Token", token)
-		req.Header.Set("X-AIBuilder-Client", page)
+		req.Header.Set("X-ForkSelf-Client", page)
 		go func() {
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {

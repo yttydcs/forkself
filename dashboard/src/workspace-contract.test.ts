@@ -222,7 +222,7 @@ describe('PlatformApi workspace endpoints', () => {
       } else {
         expect(headers.get('Idempotency-Key')).toMatch(/^[\da-f]{32}$/i)
         expect(headers.get('X-CSRF-Token')).toBe('synthetic-csrf')
-        expect(headers.get('X-AIBuilder-Request')).toBe('1')
+        expect(headers.get('X-ForkSelf-Request')).toBe('1')
       }
       if (url.pathname === '/api/v1/workspaces' && init?.method === 'GET') {
         expect(url.searchParams.get('machineId')).toBe('machine_1')

@@ -19,8 +19,8 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
-const accountCookie = "ai_builder_session"
-const secureCookie = "__Host-ai_builder_session"
+const accountCookie = "forkself_session"
+const secureCookie = "__Host-forkself_session"
 
 type browserSecurity struct {
 	origins       map[string]bool

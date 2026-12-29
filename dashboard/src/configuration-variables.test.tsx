@@ -18,7 +18,7 @@ const limits: LibraryLimits = { maxAssetBytes: 16777216, maxConfigurationBytes: 
 const machine: Machine = {
   id: 'machine_1',
   ownerId: 'owner_1',
-  name: 'WATCHOUT · 本机',
+  name: 'DEV-BOX · 本机',
   os: 'windows',
   arch: 'amd64',
   version: '1',

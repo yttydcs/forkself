@@ -124,7 +124,7 @@ func (p *clusterPeer) call(method, path string, body any) map[string]any {
 	req.Header.Set("Cookie", p.cookie)
 	req.Header.Set("X-CSRF-Token", p.csrf)
 	req.Header.Set("Origin", "http://localhost:5173")
-	req.Header.Set("X-AIBuilder-Request", "1")
+	req.Header.Set("X-ForkSelf-Request", "1")
 	req.Header.Set("Idempotency-Key", fmt.Sprintf("9c833989-b977-44fd-8861-%012x", p.seq.Add(1)))
 	req.Header.Set("Content-Type", "application/json")
 	if path == "/test/clock" {
@@ -300,7 +300,7 @@ func testClusterArchiveRecovery(t *testing.T, storage string) {
 		p.call("POST", "/api/v1/machines/"+cluster+"/reconcile", map[string]any{})
 		clusterWait(t, "PVC workspace preparation Pod", func() bool { return len(api.workers()) == 1 })
 		secret := api.workers()[0]
-		worker := clusterWorkerClient(t, p, string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]), secret.Name)
+		worker := clusterWorkerClient(t, p, string(secret.Data["FORKSELF_ENROLLMENT_TOKEN"]), secret.Name)
 		workers = append(workers, worker)
 		prepare := waitClusterCommands(t, worker, "workspace_prepare")[0]
 		clusterAck(t, worker, prepare, map[string]any{"ok": true, "workspaceResult": map[string]any{
@@ -348,7 +348,7 @@ func testClusterArchiveRecovery(t *testing.T, storage string) {
 	})
 	if !pvc {
 		for _, secret := range api.workers() {
-			workers = append(workers, clusterWorkerClient(t, p, string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]), secret.Name))
+			workers = append(workers, clusterWorkerClient(t, p, string(secret.Data["FORKSELF_ENROLLMENT_TOKEN"]), secret.Name))
 		}
 	}
 	leased := map[string]bool{}
@@ -460,7 +460,7 @@ func testClusterArchiveRecovery(t *testing.T, storage string) {
 	p.call("POST", "/api/v1/sessions/"+id+"/messages", map[string]any{"text": "continue the same task"})
 	clusterWait(t, "replacement Worker Pod", func() bool { return len(api.workers()) == 1 })
 	secret := api.workers()[0]
-	replacement := clusterWorkerClient(t, p, string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]), secret.Name)
+	replacement := clusterWorkerClient(t, p, string(secret.Data["FORKSELF_ENROLLMENT_TOKEN"]), secret.Name)
 	_ = clusterPush(t, replacement)
 	opens := waitClusterCommands(t, replacement, "open")
 	if len(opens) != 1 || !boolValue(opens[0].Payload, "restoreArchive") || !boolValue(opens[0].Payload, "persistArchive") {

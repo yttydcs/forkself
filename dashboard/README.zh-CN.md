@@ -57,7 +57,7 @@ npm ci
 FORKSELF_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev
 ```
 
-打开 Vite 输出的地址（默认 `http://127.0.0.1:24002`）。旧配置中的 `AI_BUILDER_CONTROLLER_URL` 仍可使用。两者同时存在时以 `FORKSELF_CONTROLLER_URL` 为准，显式设为空值可关闭开发代理。
+打开 Vite 输出的地址（默认 `http://127.0.0.1:24002`）。设置 `FORKSELF_CONTROLLER_URL` 为空值可关闭开发代理。
 
 ## 核心功能亮点
 

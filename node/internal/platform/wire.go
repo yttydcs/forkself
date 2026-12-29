@@ -96,7 +96,7 @@ func StartWire(profile HarnessConfig, cwd string, onMessage func(map[string]any)
 		}
 	}
 	for key, value := range managedEnv {
-		if (key == "FORKSELF_PROJECT_ID" || key == "AIB_PROJECT_ID") && value == "" {
+		if key == "FORKSELF_PROJECT_ID" && value == "" {
 			continue
 		}
 		cmd.Env = append(cmd.Env, key+"="+value)

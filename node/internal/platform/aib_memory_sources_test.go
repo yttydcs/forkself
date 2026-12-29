@@ -27,9 +27,9 @@ func TestAIBMemorySourcesReadAndSave(t *testing.T) {
 	}))
 	defer server.Close()
 
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
-	t.Setenv("AIB_PROJECT_ID", "project_1")
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
+	t.Setenv("FORKSELF_PROJECT_ID", "project_1")
 
 	// 1. Default memory read must NOT pass includeSources.
 	var out bytes.Buffer

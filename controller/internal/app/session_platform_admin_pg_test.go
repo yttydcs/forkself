@@ -97,7 +97,7 @@ func TestSessionPlatformAdminPG(t *testing.T) {
 			}
 			fmt.Fprint(w, `{"version":"v1.0.1","channel":"stable","baseUrl":"/files/"}`)
 		case "SHA256SUMS":
-			for _, name := range []string{"linux-amd64", "forkself-node-linux-arm64", "ai-builder-node-windows-amd64.exe"} {
+			for _, name := range []string{"linux-amd64", "forkself-node-linux-arm64", "forkself-node-windows-amd64.exe"} {
 				fmt.Fprintf(w, "%x  %s\n", sha256.Sum256([]byte("fixture")), name)
 			}
 		default:

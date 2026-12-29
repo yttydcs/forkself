@@ -93,7 +93,7 @@ describe('quiet foreground account checks', () => {
         expect(renewal()).toHaveLength(allowed ? 2 : 0)
       } finally { dispose() }
     }
-    expect(renewal()[0][1]).toMatchObject({ method: 'POST', body: '{}', headers: { 'X-CSRF-Token': 'valid', 'X-AIBuilder-Expected-Actor': userA.id } })
+    expect(renewal()[0][1]).toMatchObject({ method: 'POST', body: '{}', headers: { 'X-CSRF-Token': 'valid', 'X-ForkSelf-Expected-Actor': userA.id } })
   })
 
   it('deduplicates a burst, keeps pending private reads and boundary intact, and refreshes same-actor CSRF', async () => {
@@ -334,7 +334,7 @@ describe('account-bound response publication', () => {
     await guarded
     expect(api.currentUser).toEqual(userA)
   })
-  it('skips extra /auth/me probes when server enforces X-AIBuilder-Expected-Actor and returns X-AIBuilder-Actor-Id', async () => {
+  it('skips extra /auth/me probes when server enforces X-ForkSelf-Expected-Actor and returns X-ForkSelf-Actor-Id', async () => {
     let meCalls = 0
     const seenHeaders: Record<string, string>[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -343,13 +343,13 @@ describe('account-bound response publication', () => {
         meCalls += 1
         return new Response(JSON.stringify({ user: userA, csrfToken: 'csrf-a' }), {
           status: 200,
-          headers: { 'Content-Type': 'application/json', 'X-AIBuilder-Actor-Id': userA.id },
+          headers: { 'Content-Type': 'application/json', 'X-ForkSelf-Actor-Id': userA.id },
         })
       }
       seenHeaders.push((init?.headers ?? {}) as Record<string, string>)
       return new Response(JSON.stringify({ machines: [], commandId: 'cmd_1' }), {
         status: 200,
-        headers: { 'Content-Type': 'application/json', 'X-AIBuilder-Actor-Id': userA.id },
+        headers: { 'Content-Type': 'application/json', 'X-ForkSelf-Actor-Id': userA.id },
       })
     }))
     const api = new PlatformApi()
@@ -360,8 +360,8 @@ describe('account-bound response publication', () => {
     // Neither GET nor POST should issue any extra /auth/me round-trip once server actor header is active.
     expect(meCalls).toBe(1)
     expect(seenHeaders).toHaveLength(2)
-    expect(seenHeaders[0]['X-AIBuilder-Expected-Actor']).toBe(userA.id)
-    expect(seenHeaders[1]['X-AIBuilder-Expected-Actor']).toBe(userA.id)
+    expect(seenHeaders[0]['X-ForkSelf-Expected-Actor']).toBe(userA.id)
+    expect(seenHeaders[1]['X-ForkSelf-Expected-Actor']).toBe(userA.id)
   })
   it('suspends account and stages changed boundary on 409 AUTH_ACTOR_MISMATCH without leaking data', async () => {
     let meCount = 0
@@ -372,7 +372,7 @@ describe('account-bound response publication', () => {
         const actor = meCount === 1 ? userA : userB
         return new Response(JSON.stringify({ user: actor, csrfToken: meCount === 1 ? 'a' : 'b' }), {
           status: 200,
-          headers: { 'Content-Type': 'application/json', 'X-AIBuilder-Actor-Id': actor.id },
+          headers: { 'Content-Type': 'application/json', 'X-ForkSelf-Actor-Id': actor.id },
         })
       }
       return new Response(JSON.stringify({ error: { code: 'AUTH_ACTOR_MISMATCH', message: 'Cookie actor mismatch.' } }), {

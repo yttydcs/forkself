@@ -98,7 +98,7 @@ func TestHarnessQuestionRoundtripPG(t *testing.T) {
 		req.AddCookie(owner.cookie)
 		req.Header.Set("Origin", owner.url)
 		req.Header.Set("X-CSRF-Token", owner.csrf)
-		req.Header.Set("X-AIBuilder-Request", "1")
+		req.Header.Set("X-ForkSelf-Request", "1")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", key(i))
 		go func() {

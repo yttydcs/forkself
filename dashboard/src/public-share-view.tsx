@@ -12,8 +12,8 @@ import { errorMessage, mergeEvents } from './use-platform'
 import { Button, Notice } from './ui'
 import './session-sharing.css'
 
-const VISITOR_ID_KEY = 'ai-builder:visitor-id'
-const VISITOR_NAME_KEY = 'ai-builder:visitor-name'
+const VISITOR_ID_KEY = 'forkself:visitor-id'
+const VISITOR_NAME_KEY = 'forkself:visitor-name'
 const PUBLIC_POLL_MS = 2_500
 const FOCUS_THROTTLE_MS = 800
 const SHARE_EXPIRED_NOTICE = '此分享已到期或已被创建者撤销，已停止同步。'

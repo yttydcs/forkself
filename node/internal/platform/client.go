@@ -118,7 +118,7 @@ func (c *Client) requestJSON(ctx context.Context, method, path, token string, da
 	// an instance still replay against the Controller's last known identity.
 	if strings.HasPrefix(path, "/machines/") && path != "/machines/enroll" && !strings.HasSuffix(path, "/heartbeat") {
 		if instance := c.store.confirmedInstance(); instance != "" {
-			r.Header.Set("X-AIBuilder-Node-Instance", instance)
+			r.Header.Set("X-ForkSelf-Node-Instance", instance)
 		}
 	}
 	resp, err := c.http.Do(r)

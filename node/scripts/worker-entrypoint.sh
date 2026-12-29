@@ -3,30 +3,20 @@ set -eu
 umask 077
 # Unset and explicitly empty new keys have different meanings.
 home_dir="${HOME:-/home/node}"
-FORKSELF_CONTROLLER_URL="${FORKSELF_CONTROLLER_URL-${AI_BUILDER_CONTROLLER_URL-}}"
+FORKSELF_CONTROLLER_URL="${FORKSELF_CONTROLLER_URL-}"
 : "${FORKSELF_CONTROLLER_URL:?FORKSELF_CONTROLLER_URL is required}"
 data_dir="$home_dir/.forkself"
-config_name=node.json
-old_state="$home_dir/.ai-builder/node-state.json"
-if [ -e "$old_state" ] && [ -e "$data_dir/node-state.json" ] && [ -z "${FORKSELF_NODE_STATE+x}${AI_BUILDER_NODE_STATE+x}" ]; then
-  echo "Two worker state files found. Set FORKSELF_NODE_STATE to the intended identity." >&2
-  exit 1
-fi
-if [ -e "$old_state" ] && [ "${FORKSELF_NODE_STATE-${AI_BUILDER_NODE_STATE-$old_state}}" = "$old_state" ]; then
-  data_dir="$home_dir/.ai-builder"
-  config_name=node-config.json
-fi
-export FORKSELF_NODE_CONFIG="${FORKSELF_NODE_CONFIG-${AI_BUILDER_NODE_CONFIG-$data_dir/$config_name}}"
-export FORKSELF_NODE_STATE="${FORKSELF_NODE_STATE-${AI_BUILDER_NODE_STATE-$data_dir/node-state.json}}"
+export FORKSELF_NODE_CONFIG="${FORKSELF_NODE_CONFIG-$data_dir/node.json}"
+export FORKSELF_NODE_STATE="${FORKSELF_NODE_STATE-$data_dir/node-state.json}"
 : "${FORKSELF_NODE_CONFIG:?FORKSELF_NODE_CONFIG cannot be empty}"
 : "${FORKSELF_NODE_STATE:?FORKSELF_NODE_STATE cannot be empty}"
 if [ "$FORKSELF_NODE_CONFIG" = "$FORKSELF_NODE_STATE" ]; then
   echo "FORKSELF_NODE_CONFIG and FORKSELF_NODE_STATE must use separate files." >&2
   exit 1
 fi
-worker_name="${FORKSELF_WORKER_NAME-${AI_BUILDER_WORKER_NAME:-$(hostname)}}"
-worker_roots="${FORKSELF_ROOTS-${AI_BUILDER_ROOTS:-/workspace}}"
-worker_capacity="${FORKSELF_CAPACITY-${AI_BUILDER_CAPACITY:-1}}"
+worker_name="${FORKSELF_WORKER_NAME:-$(hostname)}"
+worker_roots="${FORKSELF_ROOTS:-/workspace}"
+worker_capacity="${FORKSELF_CAPACITY:-1}"
 mkdir -p "$(dirname "$FORKSELF_NODE_CONFIG")" "$(dirname "$FORKSELF_NODE_STATE")"
 chmod -R go-rwx "$(dirname "$FORKSELF_NODE_CONFIG")" "$(dirname "$FORKSELF_NODE_STATE")" 2>/dev/null || true
 if [ -d "$home_dir/.ssh" ]; then

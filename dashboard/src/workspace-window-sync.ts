@@ -1,5 +1,5 @@
 import { parseRemoteResource } from './remote-navigation'
-export const WORKSPACE_DRAG_MIME = 'application/x-ai-builder-workspace-drag+json'
+export const WORKSPACE_DRAG_MIME = 'application/x-forkself-workspace-drag+json'
 
 export type WorkspaceDragSource =
   | { kind: 'rail-session'; sessionId: string }
@@ -318,7 +318,7 @@ export function openAccountWindowChannel(
   if (typeof BroadcastChannel === 'undefined') {
     return { available: false, send: () => false, close: () => {} }
   }
-  const channelName = `ai-builder:workspace-views:v1:${origin}::${accountId}`
+  const channelName = `forkself:workspace-views:v1:${origin}::${accountId}`
   let channel: BroadcastChannel
   try {
     channel = new BroadcastChannel(channelName)

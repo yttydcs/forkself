@@ -287,8 +287,8 @@ func (u Upstream) resolve(ctx context.Context, source *url.URL, version, channel
 }
 
 // Keep the asset URL and its checksum tied to exactly the same filename.
-func nodeAssetNames(platform string) [3]string {
-	return [3]string{"forkself-node-" + platform, platform, "ai-builder-node-" + platform}
+func nodeAssetNames(platform string) [2]string {
+	return [2]string{"forkself-node-" + platform, platform}
 }
 
 func nodeAssetName(platform string, sums, assets map[string]string) string {

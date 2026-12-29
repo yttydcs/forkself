@@ -175,16 +175,13 @@ func TestRemoteKubernetesClusterResources(t *testing.T) {
 	envFrom := pod.Spec.Containers[0].EnvFrom
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever ||
 		*pod.Spec.SecurityContext.RunAsUser != 10001 ||
-		len(envFrom) != 3 ||
+		len(envFrom) != 2 ||
 		envFrom[0].ConfigMapRef == nil ||
-		envFrom[0].ConfigMapRef.Name != legacyClusterEnvConfigMapName ||
+		envFrom[0].ConfigMapRef.Name != clusterEnvConfigMapName ||
 		envFrom[0].ConfigMapRef.Optional == nil || !*envFrom[0].ConfigMapRef.Optional ||
-		envFrom[1].ConfigMapRef == nil ||
-		envFrom[1].ConfigMapRef.Name != clusterEnvConfigMapName ||
-		envFrom[1].ConfigMapRef.Optional == nil || !*envFrom[1].ConfigMapRef.Optional ||
-		envFrom[2].SecretRef == nil ||
-		envFrom[2].SecretRef.Name != secret.Name ||
-		string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]) != spec.EnrollmentToken ||
+		envFrom[1].SecretRef == nil ||
+		envFrom[1].SecretRef.Name != secret.Name ||
+		string(secret.Data["FORKSELF_ENROLLMENT_TOKEN"]) != spec.EnrollmentToken ||
 		string(secret.Data["CUSTOM_TOKEN"]) != "resolved-val" ||
 		len(secret.OwnerReferences) != 1 ||
 		secret.OwnerReferences[0].UID != pod.UID {
@@ -348,9 +345,9 @@ func TestRemoteKubernetesNodeLifecycle(t *testing.T) {
 	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType ||
 		len(dep.Spec.Template.Spec.InitContainers) != 1 ||
 		len(dep.Spec.Template.Spec.Containers) != 1 ||
-		dep.Spec.Template.Spec.Containers[0].EnvFrom[0].ConfigMapRef.Name != legacyClusterEnvConfigMapName ||
-		dep.Spec.Template.Spec.Containers[0].EnvFrom[1].ConfigMapRef.Name != clusterEnvConfigMapName ||
-		string(secret.Data["AI_BUILDER_CAPACITY"]) != "6" ||
+		len(dep.Spec.Template.Spec.Containers[0].EnvFrom) != 2 ||
+		dep.Spec.Template.Spec.Containers[0].EnvFrom[0].ConfigMapRef.Name != clusterEnvConfigMapName ||
+		string(secret.Data["FORKSELF_CAPACITY"]) != "6" ||
 		string(secret.Data["MY_VAR"]) != "v1" ||
 		pvc.Spec.AccessModes[0] != corev1.ReadWriteOnce ||
 		pvc.Spec.Resources.Requests.Storage().Value() != 30<<30 {
@@ -374,7 +371,7 @@ func TestRemoteKubernetesNodeLifecycle(t *testing.T) {
 	if dep.Spec.Template.Spec.Containers[0].Image != "worker:v2" || string(secret.Data["MY_VAR"]) != "v2" {
 		t.Fatal("expected Deployment and Secret to update in place")
 	}
-	if _, hasEnroll := secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]; hasEnroll {
+	if _, hasEnroll := secret.Data["FORKSELF_ENROLLMENT_TOKEN"]; hasEnroll {
 		t.Fatal("expected post-enrollment Secret update to clear one-time enrollment token")
 	}
 

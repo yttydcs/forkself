@@ -294,8 +294,8 @@ func TestM3CLIWorktreeSyncUncommitted(t *testing.T) {
 		w.Write([]byte(`{"ok":true}`))
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("b", 32))
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("b", 32))
 	var out bytes.Buffer
 	if err := RunAIB(context.Background(), []string{"session", "start", "--harness", "peer", "--prompt", "test", "--sync-uncommitted"}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)

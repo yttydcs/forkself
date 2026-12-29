@@ -230,9 +230,9 @@ func (h *Handler) reviewVisitor(req *http.Request) (reviewVisitor, error) {
 	if len(tokens) != 1 || len(tokens[0]) != len("arvtok_")+32 || !(strings.HasPrefix(tokens[0], "arvtok_") || strings.HasPrefix(tokens[0], "arptok_")) {
 		return visitor, problem(401, "REVIEW_TOKEN_REQUIRED", "Provide a file invitation in X-Share-View-Token.")
 	}
-	clients := req.Header.Values("X-AIBuilder-Client")
+	clients := req.Header.Values("X-ForkSelf-Client")
 	if len(clients) != 1 || !api.ValidUUIDKey(clients[0]) {
-		return visitor, invalid("Provide a unique page UUID in X-AIBuilder-Client and reuse it until reloading.")
+		return visitor, invalid("Provide a unique page UUID in X-ForkSelf-Client and reuse it until reloading.")
 	}
 	visitor.Token, visitor.ClientID = tokens[0], clients[0]
 	if strings.HasPrefix(visitor.Token, "arptok_") {

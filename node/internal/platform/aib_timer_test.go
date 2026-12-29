@@ -37,8 +37,8 @@ func TestAIBTimer(t *testing.T) {
 				_, _ = io.WriteString(w, `{"ok":true}`)
 			}))
 			defer server.Close()
-			t.Setenv("AIB_SESSION_TOKEN", "asess_fixture")
-			t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+			t.Setenv("FORKSELF_SESSION_TOKEN", "asess_fixture")
+			t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 			args := strings.Fields("timer " + tc.args)
 			for i, v := range args {
 				if v == "0_9_*_*_*" {
@@ -54,10 +54,10 @@ func TestAIBTimer(t *testing.T) {
 }
 
 func TestAIBTimerInvalid(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_fixture")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_fixture")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("invalid timer made a request") }))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	for _, options := range []string{"--mode stale", "--mode child", "--context extra", "--mode isolated --context text", "--mode child --context " + strings.Repeat("中", 2731)} {
 		args := strings.Fields("timer create --message review --after 30m " + options)
 		if err := RunAIB(t.Context(), args, strings.NewReader(""), io.Discard); err == nil {
@@ -69,7 +69,7 @@ func TestAIBTimerInvalid(t *testing.T) {
 			t.Error(args)
 		}
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "asrun_fixture")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asrun_fixture")
 	if err := RunAIB(t.Context(), []string{"timer", "list"}, strings.NewReader(""), io.Discard); err == nil {
 		t.Error("script credential accepted")
 	}

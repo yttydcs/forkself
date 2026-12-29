@@ -18,13 +18,13 @@ func TestAIBM2SessionCommands(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("b", 32))
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("b", 32))
 	var method, path string
 	var body map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method, path = r.Method, r.URL.RequestURI()
 		body = nil
-		if r.Header.Get("Authorization") != "Bearer "+os.Getenv("AIB_SESSION_TOKEN") {
+		if r.Header.Get("Authorization") != "Bearer "+os.Getenv("FORKSELF_SESSION_TOKEN") {
 			t.Error("missing token")
 		}
 		if r.Method == "POST" {
@@ -38,7 +38,7 @@ func TestAIBM2SessionCommands(t *testing.T) {
 		io.WriteString(w, `{"ok":true,"machineName":"worker-two","routedCrossMachine":true}`)
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	promptFile := filepath.Join(home, "prompt.txt")
 	if err := os.WriteFile(promptFile, []byte("Task from file"), 0600); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestAIBM2HelpAndValidation(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
 	for _, action := range []string{"targets", "start", "watch", "wait", "answer", "cancel"} {
 		var out bytes.Buffer
 		if err := RunAIB(context.Background(), []string{"session", action, "--help"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "Usage:") || !strings.Contains(out.String(), "-format") {

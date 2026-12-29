@@ -4,7 +4,7 @@
 
 Run these commands from the repository root. You'll need Docker with a version of Compose that supports [`up --wait`](https://docs.docker.com/reference/cli/docker/compose/up/). Compose starts PostgreSQL 16, the Controller and the Dashboard. Install Go 1.26 or newer when you're ready to connect a local Node.
 
-Upgrading? Read [Existing installations](#existing-installations) first. The [official skills](#official-skills) are bundled with the Controller.
+The [official skills](#official-skills) are bundled with the Controller.
 
 ## 1. Start the Dashboard
 
@@ -84,22 +84,6 @@ FORKSELF_OFFICIAL_SKILLS_REPO=https://github.com/yttydcs/forkself-skills
 In a supported session, ask the agent to run `forkself status` to check its project identity. From a regular terminal, use `forkself-node forkself --help` to browse the commands. Project access requires authentication.
 
 See [Cross-machine delegation and file delivery](cross-machine.md) to start a session on another Node, compare directories and transfer selected files.
-
-## Existing installations
-
-1. Back up the original admin token, database and storage. Reuse the original Compose project name and volume mappings. The `aib` CLI still works. Update prompts from `$ai-builder` to `$forkself`. The Node retires only unmodified skills it can identify as managed. Review custom skills separately.
-2. Stop the Node and back up its configuration, state file and data directory (the state path plus `.data` by default). Reuse the original paths, including `~/.ai-builder-local/state.json` on older local installations. Do not enroll the same device again. On first opening legacy JSON, the Node saves a private backup and converts the file in place to an embedded bbolt database. No separate installation is required. If you update a service command, use the actual path of the downloaded binary.
-3. Optionally rename `AI_BUILDER_*` to `FORKSELF_*`. New keys take precedence, even when explicitly empty. Preview the changes, write a separate file and validate it.
-
-```sh
-python3 deploy/migrate_env.py .env
-python3 deploy/migrate_env.py .env --output .env.forkself
-docker compose --env-file .env.forkself config --quiet
-```
-
-The tool renames keys in single-line assignments without printing values or overwriting files. Resolve conflicting keys, multiline values and legacy variable references manually. Review paths and the skills URL, then use `--env-file .env.forkself` when starting Compose. Keep configuration files and backups private as they contain credentials.
-
-Older Node binaries cannot read the new state format. Before rolling back, stop the Node, preserve the current data and reconcile any commands and pending events since migration. Restore the configuration, state and data directory that match the older binary. Restoring a stale backup can lose events or repeat operations.
 
 ## Update a Node during work
 

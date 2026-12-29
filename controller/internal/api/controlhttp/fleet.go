@@ -35,7 +35,7 @@ func (h *Handler) Node(r *http.Request) (fleet.Node, error) {
 	node := fleet.Node{Instance: fleet.Instance{MachineID: r.PathValue("id")}, Token: bearer(r)}
 	m, err := h.Control.Fleet.Authenticate(r.Context(), node, h.now())
 	node.InstanceID = m.InstanceID
-	if requested := r.Header.Get("X-AIBuilder-Node-Instance"); err == nil && requested != "" && requested != node.InstanceID {
+	if requested := r.Header.Get("X-ForkSelf-Node-Instance"); err == nil && requested != "" && requested != node.InstanceID {
 		return fleet.Node{}, problem(409, "INSTANCE_CHANGED", "The Node instance is no longer current.")
 	}
 	if err == nil {

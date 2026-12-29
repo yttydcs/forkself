@@ -12,8 +12,8 @@ import (
 )
 
 func TestAIBMemoryScopes(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
-	t.Setenv("AIB_PROJECT_ID", "project_default")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
+	t.Setenv("FORKSELF_PROJECT_ID", "project_default")
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -24,7 +24,7 @@ func TestAIBMemoryScopes(t *testing.T) {
 		io.WriteString(w, `{"scopes":[{"scope":"library","libraryId":"memlib_hidden","canWrite":false}]}`)
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	var out bytes.Buffer
 	if err := RunAIB(t.Context(), []string{"memory", "scopes"}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
@@ -38,8 +38,8 @@ func TestAIBMemoryScopes(t *testing.T) {
 }
 
 func TestAIBMemoryLibrarySelection(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
-	t.Setenv("AIB_PROJECT_ID", "project_default")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
+	t.Setenv("FORKSELF_PROJECT_ID", "project_default")
 	var requests int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -67,7 +67,7 @@ func TestAIBMemoryLibrarySelection(t *testing.T) {
 		io.WriteString(w, `{"ok":true}`)
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	for _, args := range [][]string{
 		{"memory", "index", "--library", "memlib_shared"},
 		{"memory", "search", "--library", "memlib_shared", "--query", "shared"},
@@ -97,8 +97,8 @@ func TestAIBMemoryLibrarySelection(t *testing.T) {
 }
 
 func TestAIBMemoryDefaultRequestsPreserveLegacyPayloads(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
-	t.Setenv("AIB_PROJECT_ID", "project_default")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
+	t.Setenv("FORKSELF_PROJECT_ID", "project_default")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -114,7 +114,7 @@ func TestAIBMemoryDefaultRequestsPreserveLegacyPayloads(t *testing.T) {
 		io.WriteString(w, `{"ok":true}`)
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	for _, args := range [][]string{
 		{"memory", "search", "--query", "legacy"},
 		{"memory", "save", "--title", "Legacy", "--summary", "Hint", "--content-file", "-"},

@@ -125,14 +125,14 @@ describe('attachment review API', () => {
       expect(init).toMatchObject({ credentials: 'omit', redirect: 'error', cache: 'no-store' })
       const headers = new Headers(init?.headers)
       expect(headers.get('X-Share-View-Token')).toBe(guest.token)
-      expect(headers.get('X-AIBuilder-Client')).toBe(guest.clientId)
+      expect(headers.get('X-ForkSelf-Client')).toBe(guest.clientId)
       expect(headers.has('Authorization')).toBe(false)
       expect(headers.has('X-CSRF-Token')).toBe(false)
-      expect(headers.has('X-AIBuilder-Expected-Actor')).toBe(false)
+      expect(headers.has('X-ForkSelf-Expected-Actor')).toBe(false)
     }
     const post = fetcher.mock.calls[2][1]
     expect(post?.headers).toMatchObject({
-      'Content-Type': 'application/json', 'X-AIBuilder-Request': '1', 'Idempotency-Key': expect.stringMatching(/^[a-f0-9]{32}$/),
+      'Content-Type': 'application/json', 'X-ForkSelf-Request': '1', 'Idempotency-Key': expect.stringMatching(/^[a-f0-9]{32}$/),
     })
     expect(JSON.parse(String(post?.body))).toEqual(input)
   })
@@ -155,7 +155,7 @@ describe('attachment review API', () => {
     await api.reviewContent(guest)
     await api.addReviewNote(guest, { text: note.text, author: '甲' })
     await api.getAttachmentReview(next)
-    expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-AIBuilder-Client')))
+    expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-ForkSelf-Client')))
       .toEqual([guest.clientId, guest.clientId, guest.clientId, guest.clientId, next.clientId])
   })
 
@@ -171,7 +171,7 @@ describe('attachment review API', () => {
     for (const response of [
       json({ user, csrfToken: 'private-csrf' }), json(view), content(), json({ note: { ...note, author: user.name } }, 201),
     ]) {
-      response.headers.set('X-AIBuilder-Actor-Id', user.id)
+      response.headers.set('X-ForkSelf-Actor-Id', user.id)
       fetcher.mockResolvedValueOnce(response)
     }
     await api.me()
@@ -181,11 +181,11 @@ describe('attachment review API', () => {
     for (const [url, init] of fetcher.mock.calls.slice(1)) {
       expect(url).not.toContain(member.token)
       expect(init).toMatchObject({ credentials: 'include', headers: {
-        'X-Share-View-Token': member.token, 'X-AIBuilder-Client': member.clientId, 'X-AIBuilder-Expected-Actor': user.id,
+        'X-Share-View-Token': member.token, 'X-ForkSelf-Client': member.clientId, 'X-ForkSelf-Expected-Actor': user.id,
       } })
     }
     const post = fetcher.mock.calls[3][1]
-    expect(post?.headers).toMatchObject({ 'X-CSRF-Token': 'private-csrf', 'X-AIBuilder-Request': '1' })
+    expect(post?.headers).toMatchObject({ 'X-CSRF-Token': 'private-csrf', 'X-ForkSelf-Request': '1' })
     expect(JSON.parse(String(post?.body))).toEqual({ text: note.text })
   })
 

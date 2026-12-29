@@ -56,7 +56,7 @@ describe('machine settings API ownership and idempotency', () => {
     expect(writes[0].body).toBe(writes[1].body)
     expect(JSON.parse(String(writes[0].body))).toEqual(input)
     expect((writes[0].headers as Record<string, string>)['Idempotency-Key']).toBe((writes[1].headers as Record<string, string>)['Idempotency-Key'])
-    expect(writes[0].headers).toMatchObject({ 'X-CSRF-Token': 'synthetic', 'X-AIBuilder-Request': '1' })
+    expect(writes[0].headers).toMatchObject({ 'X-CSRF-Token': 'synthetic', 'X-ForkSelf-Request': '1' })
   })
   it('forbids owner-token legacy access and invalid capacities before issuing a write', async () => {
     const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher)

@@ -46,7 +46,7 @@ func TestAIBFilesCommands(t *testing.T) {
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			args := strings.Fields(tc.args)
-			t.Setenv("AIB_RUNTIME_RELAY_KEY", "relay_token")
+			t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "relay_token")
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/runtime/files/"+args[0] || r.Header.Get("Authorization") != "Bearer relay_token" || r.Header.Get("Idempotency-Key") == "" {
 					t.Errorf("invalid request %s %s", r.Method, r.URL.Path)
@@ -58,7 +58,7 @@ func TestAIBFilesCommands(t *testing.T) {
 				io.WriteString(w, tc.response)
 			}))
 			defer server.Close()
-			t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+			t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 			var out bytes.Buffer
 			err := RunAIB(t.Context(), append([]string{"files"}, args...), nil, &out)
 			if (err != nil) != tc.partial || !strings.Contains(out.String(), tc.output) {
@@ -69,8 +69,8 @@ func TestAIBFilesCommands(t *testing.T) {
 }
 
 func TestAIBFilesInputBoundaries(t *testing.T) {
-	t.Setenv("AIB_RUNTIME_RELAY_KEY", "")
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
 	for _, args := range []string{
 		"files list /outside", "files push ../escape --machine node_b", "files send D:\\escape --to s1",
 		"files publish assets --name=", "files diff .", "files diff --machine node_b --against asset_v3",
@@ -93,8 +93,8 @@ func TestAIBFilesInputBoundaries(t *testing.T) {
 
 func TestAIBWorkspaceCheckout(t *testing.T) {
 	workspace := t.TempDir()
-	t.Setenv("AIB_RUNTIME_RELAY_KEY", "")
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("b", 32))
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("b", 32))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil || string(body) != "{}" || r.Method != http.MethodPost || r.URL.Path != "/api/v1/runtime/workspace/checkout" || r.Header.Get("Idempotency-Key") == "" {
@@ -103,7 +103,7 @@ func TestAIBWorkspaceCheckout(t *testing.T) {
 		fmt.Fprintf(w, `{"workspace":{"id":%q,"logicalWorkspaceId":"logical_main","path":%q,"name":"Main","kind":"main","repos":[{"relPath":".","branch":"main"}]}}`, wsFixtureParent, workspace)
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	var out bytes.Buffer
 	if err := RunAIB(t.Context(), []string{"workspace", "checkout"}, nil, &out); err != nil || !strings.Contains(out.String(), "logical_main") || !strings.Contains(out.String(), ".  main") {
 		t.Fatal(err, out.String())

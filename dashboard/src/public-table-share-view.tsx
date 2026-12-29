@@ -14,8 +14,8 @@ import { TablePresenceBar, useShareTableFocus } from './table-presence-bar'
 import './session-sharing.css'
 import './data-table.css'
 
-const VISITOR_ID_KEY = 'aibuilder.publicShare.visitorId'
-const VISITOR_NAME_KEY = 'aibuilder.publicShare.visitorName'
+const VISITOR_ID_KEY = 'forkself.publicShare.visitorId'
+const VISITOR_NAME_KEY = 'forkself.publicShare.visitorName'
 const SHARE_EXPIRED_NOTICE = '此表格分享链接已过期、被撤销或已达最大阅读次数，已停止数据同步。'
 
 // Deduplicate React StrictMode double-open so maxViews is only decremented once.

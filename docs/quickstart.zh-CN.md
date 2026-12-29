@@ -4,7 +4,7 @@
 
 在仓库根目录运行以下命令。先用 Docker 和支持 [`up --wait`](https://docs.docker.com/reference/cli/docker/compose/up/) 的 Compose 启动 PostgreSQL 16、Controller 和 Dashboard。接入本机 Node 时再安装 Go 1.26 或更高版本。
 
-已有部署请先看[已有安装](#已有安装)。Controller 已随附[官方技能](#官方技能)。
+Controller 已随附[官方技能](#官方技能)。
 
 ## 1. 启动工作台
 
@@ -84,22 +84,6 @@ FORKSELF_OFFICIAL_SKILLS_REPO=https://github.com/yttydcs/forkself-skills
 Node 在受支持的编程会话中提供 `forkself` 命令。你可以让会话运行 `forkself status` 确认项目身份。普通终端里可用 `forkself-node forkself --help` 查看命令。访问项目还需要有效身份。
 
 如需让另一台机器上的会话协作、批量对比目录或按需传输文件，请参阅[跨机器派发与文件交付](cross-machine.zh-CN.md)。
-
-## 已有安装
-
-1. 保留原来的管理令牌、数据库、存储卷和 Compose 项目名。先备份再升级。命令 `aib` 仍然可用。将提示词里的 `$ai-builder` 改为 `$forkself`。Node 只清理能够确认由它安装且未被修改的旧技能。请单独核对自定义过的技能。
-2. 先停止 Node，备份配置、状态文件和数据目录（默认在状态文件路径后加 `.data`）。升级后沿用原路径，包括旧的 `~/.ai-builder-local/state.json`，无需重新接入。Node 初次读取旧 JSON 时会保留私有备份，再将同一路径转换为内置的 bbolt 数据库。设备无需另装软件。更新服务启动命令时，请使用实际下载的可执行文件路径。
-3. 可选：将 `AI_BUILDER_*` 改为 `FORKSELF_*`。新键优先，即使显式留空也不会回退。以下命令依次预览、另存并验证配置。
-
-```sh
-python3 deploy/migrate_env.py .env
-python3 deploy/migrate_env.py .env --output .env.forkself
-docker compose --env-file .env.forkself config --quiet
-```
-
-工具只更改单行赋值的键名，不打印配置值，也不会覆盖已有文件。遇到键名冲突、跨行值或旧变量引用时会提示手动处理。核对路径和技能仓地址后，启动时继续指定 `--env-file .env.forkself`。请妥善保管配置和备份，其中包含凭据。
-
-旧版 Node 无法直接读取新格式。回退前先停机，保留当前数据，核对迁移后执行的命令和待发事件，再恢复与旧程序匹配的配置、状态和数据目录。直接覆盖可能遗失事件或导致操作重复执行。
 
 ## 在任务执行期间更新 Node
 

@@ -2109,7 +2109,7 @@ describe('Project 3-tier roles, multi-use invitations, member self-leave, and du
     render(
       <CreateProjectModal
         close={vi.fn()}
-        machines={[{ ...machine, name: 'WATCHOUT · 本机', os: 'windows', roots: ['D:\\project'] }]}
+        machines={[{ ...machine, name: 'DEV-BOX · 本机', os: 'windows', roots: ['D:\\project'] }]}
         currentUserId="u-owner"
         onProbeWorkspace={onProbeWorkspace}
         onStartAgentBootstrap={onStartAgentBootstrap}

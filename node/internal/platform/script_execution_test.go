@@ -129,14 +129,17 @@ func TestScriptProcessEnvScopedAliases(t *testing.T) {
 		if _, ok := values[prefix+"RUNTIME_RELAY_KEY"]; ok {
 			t.Fatal("scripts must not inherit relay credentials")
 		}
-		for suffix, want := range map[string]string{
-			"RUN_ID": launch.RunID, "SCRIPT_RUN_ID": launch.RunID, "PROJECT_ID": launch.ProjectID,
-			"SESSION_TOKEN": launch.SessionToken, "RUNTIME_ENDPOINT": launch.RuntimeEndpoint,
-			"EVENT_FILE": event, "EVENT_HOP": "3", "CLI_PATH": r.aibPath,
-		} {
-			if values[prefix+suffix] != want {
-				t.Errorf("%s%s missing or not scoped to this script", prefix, suffix)
-			}
+	}
+	for suffix, want := range map[string]string{
+		"RUN_ID": launch.RunID, "SCRIPT_RUN_ID": launch.RunID, "PROJECT_ID": launch.ProjectID,
+		"SESSION_TOKEN": launch.SessionToken, "RUNTIME_ENDPOINT": launch.RuntimeEndpoint,
+		"EVENT_FILE": event, "EVENT_HOP": "3", "CLI_PATH": r.aibPath,
+	} {
+		if values["FORKSELF_"+suffix] != want {
+			t.Errorf("FORKSELF_%s missing or not scoped to this script", suffix)
+		}
+		if _, ok := values["AIB_"+suffix]; ok {
+			t.Errorf("unexpected legacy AIB_%s injected into script environment", suffix)
 		}
 	}
 }
@@ -152,10 +155,10 @@ value = json.load(sys.stdin)
 with open(os.environ["FORKSELF_EVENT_FILE"], "r", encoding="utf-8") as f:
     assert json.load(f) == value
 assert value["order"] == 7
-assert os.environ["AIB_PROJECT_ID"] == "project_fixture"
-assert os.environ["AIB_EVENT_HOP"] == "2"
-assert os.environ["AIB_RUN_ID"] == "srun_node_fixture"
-assert "AI_BUILDER_ENROLLMENT_TOKEN" not in os.environ
+assert os.environ["FORKSELF_PROJECT_ID"] == "project_fixture"
+assert os.environ["FORKSELF_EVENT_HOP"] == "2"
+assert os.environ["FORKSELF_RUN_ID"] == "srun_node_fixture"
+assert "AI_BUILDER_ENROLLMENT_TOKEN" not in os.environ and "AIB_RUN_ID" not in os.environ
 for stream in (sys.stdout, sys.stderr):
     secret = os.environ["DEPLOY_KEY"]
     stream.write(secret[:8])
@@ -202,10 +205,10 @@ func TestScriptNodeEmitsFollowupEvent(t *testing.T) {
 		Input: json.RawMessage(`{"id":"evt_start","payload":{"order":7}}`),
 		Code: `import json, os, sys, urllib.request
 event = json.load(sys.stdin)
-assert os.environ["AIB_EVENT_HOP"] == "2"
+assert os.environ["FORKSELF_EVENT_HOP"] == "2"
 body = {"summary": "completed", "payload": event["payload"], "dedupKey": event["id"]}
-request = urllib.request.Request(os.environ["AIB_RUNTIME_ENDPOINT"] + "/api/v1/event-sources/evsrc_followup/emit",
-    json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["AIB_SESSION_TOKEN"]})
+request = urllib.request.Request(os.environ["FORKSELF_RUNTIME_ENDPOINT"] + "/api/v1/event-sources/evsrc_followup/emit",
+    json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["FORKSELF_SESSION_TOKEN"]})
 with urllib.request.urlopen(request, timeout=8) as result:
     assert result.status == 201
     print(json.load(result)["event"]["id"])
@@ -390,7 +393,7 @@ func TestAIBScriptCommandsAndNoRuntimeCredentialFallback(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/api/v1/scripts/scr_fixture/run" {
-			if r.Header.Get("X-AIBuilder-Client") != "cli" {
+			if r.Header.Get("X-ForkSelf-Client") != "cli" {
 				t.Error("CLI provenance missing")
 			}
 			fmt.Fprint(w, `{"run":{"id":"srun_fixture","status":"queued"}}`)
@@ -405,8 +408,8 @@ func TestAIBScriptCommandsAndNoRuntimeCredentialFallback(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
-	t.Setenv("AIB_SESSION_TOKEN", "asrun_srun_fixture.valid")
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asrun_srun_fixture.valid")
 	for _, args := range [][]string{
 		{"list", "--personal"}, {"save", "--name", "Fixture", "--runtime", "python", "--code-file", "-"}, {"show", "scr_fixture"},
 		{"run", "scr_fixture", "--wait"}, {"status", "srun_fixture"}, {"logs", "srun_fixture", "--follow"}, {"cancel", "srun_fixture"},
@@ -419,14 +422,14 @@ func TestAIBScriptCommandsAndNoRuntimeCredentialFallback(t *testing.T) {
 			t.Fatal(out.String())
 		}
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "asrun_srun_fixture.expired")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asrun_srun_fixture.expired")
 	var out bytes.Buffer
 	err := RunAIB(context.Background(), []string{"script", "list", "--personal"}, strings.NewReader(""), &out)
 	if err == nil || !strings.Contains(err.Error(), "Script runtime token expired") || out.Len() != 0 {
 		t.Fatal(err, out.String())
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "")
-	t.Setenv("AIB_RUN_ID", "srun_fixture")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_RUN_ID", "srun_fixture")
 	if err = RunAIB(context.Background(), []string{"script", "list", "--personal"}, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "injected") {
 		t.Fatal(err)
 	}

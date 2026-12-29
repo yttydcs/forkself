@@ -243,8 +243,8 @@ func (h *Handler) requireScope(ctx context.Context, tx pgx.Tx, req *http.Request
 		if err := remoteTransport(req); err != nil {
 			return err
 		}
-		if req.Header.Get("X-AIBuilder-Request") != "1" {
-			return problem(403, "BROWSER_HEADER_REQUIRED", "Send X-AIBuilder-Request: 1.")
+		if req.Header.Get("X-ForkSelf-Request") != "1" {
+			return problem(403, "BROWSER_HEADER_REQUIRED", "Send X-ForkSelf-Request: 1.")
 		}
 	}
 	if req.Pattern == "POST /api/v1/sessions" || req.Pattern == "POST /api/v1/workspaces" {

@@ -20,7 +20,7 @@ export const PAGE_LIMIT = 100
 export const MAX_VIRTUAL_SCROLL_HEIGHT = 16_000_000
 export const MAX_CACHED_PAGES = 32
 export const JUMP_FETCH_DEBOUNCE_MS = 90
-export const NUMBER_FORMAT_STORAGE_KEY = 'aibuilder.tableNumberFormats.v1'
+export const NUMBER_FORMAT_STORAGE_KEY = 'forkself.tableNumberFormats.v1'
 
 export type FilterDraftRow = {
   id: string

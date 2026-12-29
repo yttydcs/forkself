@@ -338,7 +338,7 @@ describe('Controller boundary', () => {
     expect(JSON.parse(String(login[1].body))).not.toHaveProperty('rememberMe')
     expect(login[1].credentials).toBe('include')
     expect(loginHeaders.get('Authorization')).toBeNull()
-    expect(loginHeaders.get('X-AIBuilder-Request')).toBe('1')
+    expect(loginHeaders.get('X-ForkSelf-Request')).toBe('1')
     expect(loginHeaders.get('X-CSRF-Token')).toBeNull()
     expect(createHeaders.get('X-CSRF-Token')).toBe(auth.csrfToken)
     expect(createHeaders.get('Idempotency-Key')).toMatch(/^[a-f0-9]{32}$/)

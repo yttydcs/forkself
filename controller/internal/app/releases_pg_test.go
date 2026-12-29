@@ -22,7 +22,7 @@ func TestAppPostgresUpstreamNodeRelease(t *testing.T) {
 	binaries := map[string][]byte{
 		"linux-amd64":                       bytes.Repeat([]byte("controller OTA"), 100000),
 		"forkself-node-linux-arm64":         []byte("ARM64 fixture"),
-		"ai-builder-node-windows-amd64.exe": []byte("Windows fixture"),
+		"forkself-node-windows-amd64.exe": []byte("Windows fixture"),
 	}
 	var checksums strings.Builder
 	for name, binary := range binaries {

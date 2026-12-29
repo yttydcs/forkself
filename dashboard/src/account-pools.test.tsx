@@ -26,7 +26,7 @@ const caps = { prompt: true, interrupt: true, permissions: true, resume: true, s
 const machineA: Machine = {
   id: 'machine_a',
   ownerId: 'owner',
-  name: 'WATCHOUT · 本机',
+  name: 'DEV-BOX · 本机',
   os: 'windows',
   arch: 'amd64',
   version: '1',
@@ -118,7 +118,7 @@ const samplePool: AccountPool = {
         checkedAt: '2026-12-02T12:00:00Z',
       },
       activeBindings: [
-        { machineId: 'machine_a', machineName: 'WATCHOUT · 本机', harnessId: 'codex', busy: true },
+        { machineId: 'machine_a', machineName: 'DEV-BOX · 本机', harnessId: 'codex', busy: true },
       ],
     },
     {
@@ -349,7 +349,7 @@ describe('Account Pools UI, Slot Binding, Project Override & Failover Notice', (
     expect(within(codexCard).getByText('健康 1')).toBeTruthy()
     expect(within(codexCard).getByText('冷却中 1')).toBeTruthy()
     expect(within(codexCard).getByText('自动换号已开启')).toBeTruthy()
-    expect(within(codexCard).getByText(/WATCHOUT · 本机 \/ Codex/)).toBeTruthy()
+    expect(within(codexCard).getByText(/DEV-BOX · 本机 \/ Codex/)).toBeTruthy()
 
     // Reset cooldown on Codex member
     fireEvent.click(within(codexCard).getByRole('button', { name: /解除冷却/ }))
@@ -393,7 +393,7 @@ describe('Account Pools UI, Slot Binding, Project Override & Failover Notice', (
 
     // Switch directly to 机器账号 and confirm pool badge is shown on slot row
     fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
-    const codexSlotRow = await screen.findByRole('article', { name: /WATCHOUT · 本机 · Codex/ })
+    const codexSlotRow = await screen.findByRole('article', { name: /DEV-BOX · 本机 · Codex/ })
     expect(within(codexSlotRow).getByText('账号池：Codex 核心主力池')).toBeTruthy()
     expect(within(codexSlotRow).getByRole('button', { name: /切换账号池/ })).toBeTruthy()
 

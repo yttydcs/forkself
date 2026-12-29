@@ -23,7 +23,6 @@ import (
 	k8swait "k8s.io/apimachinery/pkg/util/wait"
 )
 
-const legacyClusterEnvConfigMapName = "ai-builder-cluster-env"
 const clusterEnvConfigMapName = "forkself-cluster-env"
 
 var validClusterEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
@@ -279,19 +278,23 @@ func runKubernetesClusterOperation(ctx context.Context, r RemoteRequest) (json.R
 		for envKey, envVal := range p.Env {
 			secretData[envKey] = []byte(envVal)
 		}
-		secretData["AI_BUILDER_ENROLLMENT_TOKEN"] = []byte(p.EnrollmentToken)
-		secretData["AI_BUILDER_CONTROLLER_URL"] = []byte(p.ControllerURL)
-		secretData["AI_BUILDER_WORKER_NAME"] = []byte(p.PodName)
+		secretData["FORKSELF_ENROLLMENT_TOKEN"] = []byte(p.EnrollmentToken)
+		secretData["FORKSELF_CONTROLLER_URL"] = []byte(p.ControllerURL)
+		secretData["FORKSELF_WORKER_NAME"] = []byte(p.PodName)
 		if p.WorkspaceStorage == "platform" {
 			// First-class workspaces on emptyDir must share their pinned Worker.
-			secretData["AI_BUILDER_CAPACITY"] = []byte("4")
+			secretData["FORKSELF_CAPACITY"] = []byte("4")
 		}
 		secret, err = k.core.Secrets(p.Namespace).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Labels: clusterPodLabels(p)}, Type: corev1.SecretTypeOpaque, Data: secretData}, metav1.CreateOptions{})
 	}
 	if err != nil {
 		return nil, kubeError(err, true)
 	}
-	if !ownedClusterObject(secret.ObjectMeta, p) || string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"]) != p.EnrollmentToken {
+	existingEnrollment := string(secret.Data["FORKSELF_ENROLLMENT_TOKEN"])
+	if existingEnrollment == "" {
+		existingEnrollment = string(secret.Data["AI_BUILDER_ENROLLMENT_TOKEN"])
+	}
+	if !ownedClusterObject(secret.ObjectMeta, p) || existingEnrollment != p.EnrollmentToken {
 		return nil, remoteError("CLUSTER_OBJECT_CONFLICT", "Worker Secret identity or enrollment differs")
 	}
 	pod, err := k.core.Pods(p.Namespace).Get(ctx, p.PodName, metav1.GetOptions{})
@@ -300,7 +303,6 @@ func runKubernetesClusterOperation(ctx context.Context, r RemoteRequest) (json.R
 		yes, no := true, false
 		fsGroupPolicy := corev1.FSGroupChangeOnRootMismatch
 		envFrom := []corev1.EnvFromSource{
-			{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: legacyClusterEnvConfigMapName}, Optional: &yes}},
 			{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: clusterEnvConfigMapName}, Optional: &yes}},
 			{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}},
 		}
@@ -407,11 +409,11 @@ func runKubernetesNodeOperation(ctx context.Context, r RemoteRequest) (json.RawM
 	for k, v := range n.Env {
 		desiredSecret[k] = []byte(v)
 	}
-	desiredSecret["AI_BUILDER_CONTROLLER_URL"] = []byte(n.ControllerURL)
-	desiredSecret["AI_BUILDER_WORKER_NAME"] = []byte(n.MachineName)
-	desiredSecret["AI_BUILDER_CAPACITY"] = []byte(strconv.Itoa(n.Capacity))
+	desiredSecret["FORKSELF_CONTROLLER_URL"] = []byte(n.ControllerURL)
+	desiredSecret["FORKSELF_WORKER_NAME"] = []byte(n.MachineName)
+	desiredSecret["FORKSELF_CAPACITY"] = []byte(strconv.Itoa(n.Capacity))
 	if n.EnrollmentToken != "" {
-		desiredSecret["AI_BUILDER_ENROLLMENT_TOKEN"] = []byte(n.EnrollmentToken)
+		desiredSecret["FORKSELF_ENROLLMENT_TOKEN"] = []byte(n.EnrollmentToken)
 	}
 
 	secret, err := k.core.Secrets(n.Namespace).Get(ctx, secretName, metav1.GetOptions{})
@@ -435,7 +437,6 @@ func runKubernetesNodeOperation(ctx context.Context, r RemoteRequest) (json.RawM
 	yes, no := true, false
 	fsGroupPolicy := corev1.FSGroupChangeOnRootMismatch
 	envFrom := []corev1.EnvFromSource{
-		{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: legacyClusterEnvConfigMapName}, Optional: &yes}},
 		{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: clusterEnvConfigMapName}, Optional: &yes}},
 		{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}},
 	}

@@ -13,7 +13,7 @@ import (
 
 func TestM4AIBDeviceCommandsAndHelp(t *testing.T) {
 	m3Home(t)
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("d", 32))
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("d", 32))
 	var method, path string
 	var body map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +30,7 @@ func TestM4AIBDeviceCommandsAndHelp(t *testing.T) {
 		io.WriteString(w, `{"ok":true}`)
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	for _, tc := range []struct {
 		args   []string
 		action string
@@ -65,7 +65,7 @@ func TestM4AIBDeviceCommandsAndHelp(t *testing.T) {
 			}
 		}
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
 	for _, args := range [][]string{{"device", "--help"}, {"device", "list", "--help"}, {"device", "query", "--help"}, {"device", "logs", "--help"}, {"device", "exec", "--help"}} {
 		var out bytes.Buffer
 		if err := RunAIB(context.Background(), args, nil, &out); err != nil || out.Len() == 0 {

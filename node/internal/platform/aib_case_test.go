@@ -16,8 +16,8 @@ func TestCaseRuntimeEnvironment(t *testing.T) {
 	r := &Runtime{}
 	c := Command{SessionID: "session_demo", Payload: map[string]any{"runtimeEndpoint": "http://localhost:24000", "sessionToken": "asess_" + strings.Repeat("a", 32), "caseId": "case_test", "projectId": "project_demo"}}
 	profile, err := r.runtimeProfile(HarnessConfig{}, c)
-	if err != nil || profile.runtimeEnv["AIB_PROJECT_ID"] != "project_demo" || profile.runtimeEnv["AIB_CASE_ID"] != "case_test" || profile.runtimeEnv["FORKSELF_CASE_ID"] != "case_test" {
-		t.Fatal(profile.runtimeEnv["AIB_CASE_ID"], err)
+	if err != nil || profile.runtimeEnv["FORKSELF_PROJECT_ID"] != "project_demo" || profile.runtimeEnv["FORKSELF_CASE_ID"] != "case_test" || profile.runtimeEnv["AIB_CASE_ID"] != "" {
+		t.Fatal(profile.runtimeEnv["FORKSELF_CASE_ID"], profile.runtimeEnv["AIB_CASE_ID"], err)
 	}
 	c.Payload["caseId"] = []any{"case_test"}
 	if _, err = r.runtimeProfile(HarnessConfig{}, c); err == nil {
@@ -29,9 +29,7 @@ func TestAIBCaseUsesSavedSessionCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, key := range []string{"AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY", "AIB_SESSION_ID", "AIB_RUN_ID", "AIB_SCRIPT_RUN_ID"} {
-		t.Setenv(key, "")
-	}
+	unsetRuntimeEnv(t)
 	token := "asess_" + strings.Repeat("c", 32)
 	paths := make(chan string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,17 +68,17 @@ func TestAIBCaseUsesSavedSessionCredential(t *testing.T) {
 
 func caseTestServer(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
-	t.Setenv("AIB_RUNTIME_RELAY_KEY", "")
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("c", 32))
-	t.Setenv("AIB_PROJECT_ID", "P")
-	t.Setenv("AIB_CASE_ID", "C")
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("c", 32))
+	t.Setenv("FORKSELF_PROJECT_ID", "P")
+	t.Setenv("FORKSELF_CASE_ID", "C")
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 }
 
 func TestAIBCaseQuestions(t *testing.T) {
-	t.Setenv("AIB_SESSION_ID", "session_worker")
+	t.Setenv("FORKSELF_SESSION_ID", "session_worker")
 	for _, tc := range []struct{ args, path, body string }{
 		{"case ask C --text pick", "emit", `{"caseOwnerReply":true,"eventType":"agent.question","summary":"pick","title":"Case 业务决策","workCaseId":"C"}`},
 		{"case answer intr_1 --text yes", "answer", `{"answerText":"yes","interactionId":"intr_1"}`},
@@ -118,7 +116,7 @@ func TestAIBCaseEscalateRequiresDelegatedQuestionAndSession(t *testing.T) {
 	caseTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 	})
-	t.Setenv("AIB_SESSION_ID", "session_owner")
+	t.Setenv("FORKSELF_SESSION_ID", "session_owner")
 	for _, args := range [][]string{
 		{"case", "escalate", "case_1", "--text", "reason"},
 		{"case", "escalate", "intr_", "--text", "reason"},
@@ -132,12 +130,12 @@ func TestAIBCaseEscalateRequiresDelegatedQuestionAndSession(t *testing.T) {
 		}
 	}
 	args := []string{"case", "escalate", "intr_1", "--text", "reason"}
-	t.Setenv("AIB_SESSION_ID", "")
+	t.Setenv("FORKSELF_SESSION_ID", "")
 	if err := RunAIB(t.Context(), args, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "inside a Case session") {
 		t.Fatalf("missing session ID: %v", err)
 	}
-	t.Setenv("AIB_SESSION_ID", "session_owner")
-	t.Setenv("AIB_SESSION_TOKEN", "asrun_"+strings.Repeat("b", 32))
+	t.Setenv("FORKSELF_SESSION_ID", "session_owner")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asrun_"+strings.Repeat("b", 32))
 	if err := RunAIB(t.Context(), args, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "session runtime credential") {
 		t.Fatalf("non-session token: %v", err)
 	}
@@ -276,8 +274,8 @@ func TestAIBCaseRejectsInvalidArguments(t *testing.T) {
 		}
 	}
 	for _, args := range []string{"case list", "case budget", "task claim T"} {
-		t.Setenv("AIB_PROJECT_ID", "")
-		t.Setenv("AIB_CASE_ID", "")
+		t.Setenv("FORKSELF_PROJECT_ID", "")
+		t.Setenv("FORKSELF_CASE_ID", "")
 		if err := RunAIB(t.Context(), strings.Fields(args), nil, io.Discard); err == nil {
 			t.Errorf("missing context: %s", args)
 		}
@@ -369,7 +367,7 @@ func TestAIBCaseWebAndLargeDetail(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"case": map[string]string{"id": "C"}, "submissions": []map[string]string{{"summary": summary}}})
 	})
-	t.Setenv("AIB_SESSION_TOKEN", "amem_"+strings.Repeat("a", 32))
+	t.Setenv("FORKSELF_SESSION_TOKEN", "amem_"+strings.Repeat("a", 32))
 	var out bytes.Buffer
 	if err := RunAIB(t.Context(), strings.Fields("case show C"), nil, &out); err != nil || !strings.Contains(out.String(), summary) {
 		t.Fatalf("large case detail: %v", err)
@@ -407,7 +405,7 @@ func TestAIBCaseCompactWork(t *testing.T) {
 		}
 		io.WriteString(w, work)
 	})
-	t.Setenv("AIB_CASE_ID", "")
+	t.Setenv("FORKSELF_CASE_ID", "")
 	var out bytes.Buffer
 	if err := RunAIB(t.Context(), strings.Fields("case work C"), nil, &out); err != nil {
 		t.Fatal(err)

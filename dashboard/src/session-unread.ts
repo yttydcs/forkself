@@ -4,7 +4,7 @@ export const resultEventTypes = new Set(['assistant_delta', 'assistant_message',
 export const completedResultStatuses = new Set<SessionStatus>(['idle', 'closed', 'error', 'interrupted'])
 export const maximumReadCheckpoints = 2000
 const maximumStoredBytes = 768_000
-const storagePrefix = 'aibuilder:read-results:v1:'
+const storagePrefix = 'forkself:read-results:v1:'
 
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 type Observation = { id: string; status: SessionStatus; sequence?: number; hasSummary: boolean }

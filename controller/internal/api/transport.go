@@ -10,8 +10,8 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/contract"
 )
 
-const ExpectedActorHeader = "X-AIBuilder-Expected-Actor"
-const ActorIDHeader = "X-AIBuilder-Actor-Id"
+const ExpectedActorHeader = "X-ForkSelf-Expected-Actor"
+const ActorIDHeader = "X-ForkSelf-Actor-Id"
 
 type actorResponseHeaderKey struct{}
 
@@ -76,13 +76,13 @@ func (s Transport) Wrap(next http.Handler) http.Handler {
 					if policy.Storage && (h == "range" || h == "if-none-match" || h == "if-range") {
 						continue
 					}
-					if h != "" && h != "authorization" && h != "content-type" && h != "idempotency-key" && h != "x-csrf-token" && h != "x-aibuilder-request" && h != "mcp-protocol-version" && h != "x-share-view-token" && h != "x-aibuilder-client" && h != "content-encoding" && h != "x-aibuilder-expected-actor" {
+					if h != "" && h != "authorization" && h != "content-type" && h != "idempotency-key" && h != "x-csrf-token" && h != "x-forkself-request" && h != "mcp-protocol-version" && h != "x-share-view-token" && h != "x-forkself-client" && h != "content-encoding" && h != "x-forkself-expected-actor" {
 						WriteError(w, invalid("Unsupported browser request header."))
 						return
 					}
 				}
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-CSRF-Token, X-AIBuilder-Request, MCP-Protocol-Version, X-Share-View-Token, X-AIBuilder-Client, Content-Encoding, "+ExpectedActorHeader)
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-CSRF-Token, X-ForkSelf-Request, MCP-Protocol-Version, X-Share-View-Token, X-ForkSelf-Client, Content-Encoding, "+ExpectedActorHeader)
 				if settingsAPIRequest {
 					w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
 				}

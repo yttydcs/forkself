@@ -10,10 +10,9 @@ const scriptProgressLineLimit = 32 << 10
 
 // A prefix can straddle writes. Preserve the script's original marker in its log.
 func scriptProgressPrefix(line []byte) string {
-	for _, prefix := range []string{"::forkself:progress ", "::aib:progress "} {
-		if bytes.HasPrefix(line, []byte(prefix)) || bytes.HasPrefix([]byte(prefix), line) {
-			return prefix
-		}
+	const prefix = "::forkself:progress "
+	if bytes.HasPrefix(line, []byte(prefix)) || bytes.HasPrefix([]byte(prefix), line) {
+		return prefix
 	}
 	return ""
 }

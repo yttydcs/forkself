@@ -55,8 +55,8 @@ func (h *Handler) remoteAccount(r api.Registrar, pattern string, write bool, fn 
 		if err := remoteTransport(req); err != nil {
 			return 0, nil, err
 		}
-		if write && req.Header.Get("X-AIBuilder-Request") != "1" {
-			return 0, nil, problem(403, "BROWSER_HEADER_REQUIRED", "Send X-AIBuilder-Request: 1.")
+		if write && req.Header.Get("X-ForkSelf-Request") != "1" {
+			return 0, nil, problem(403, "BROWSER_HEADER_REQUIRED", "Send X-ForkSelf-Request: 1.")
 		}
 		return fn(req, a, raw)
 	})

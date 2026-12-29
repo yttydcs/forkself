@@ -113,6 +113,9 @@ func TestIncompleteRuntimeDoesNotUseOtherCredentials(t *testing.T) {
 	}
 	t.Setenv("AIB_RUNTIME_ENDPOINT", "https://old.invalid")
 	t.Setenv("AIB_SESSION_TOKEN", "legacy")
+	if _, ok := injectedAIBCredentials(); ok {
+		t.Fatal("removed AIB_* runtime variables must not supply credentials")
+	}
 	t.Setenv("FORKSELF_SESSION_TOKEN", "current")
 	creds, ok := injectedAIBCredentials()
 	if !ok || creds.Endpoint != "" {

@@ -264,7 +264,7 @@ func BuildProjectTemplateChangeSet(templateID string, scope kernel.ScopeRef, lab
 			Entry:             "implement",
 			MaxLoops:          3,
 			WakeBudgetPerHour: 6,
-			JudgePaths:        []string{".forkself/judge/**", ".ai-builder/judge/**"},
+			JudgePaths:        []string{".forkself/judge/**"},
 			Observe:           kernel.Observe{Seconds: 0, OnRegression: "fail"},
 			Autonomy:          "L1",
 			Nodes: map[string]kernel.Node{
@@ -294,7 +294,7 @@ func BuildProjectTemplateChangeSet(templateID string, scope kernel.ScopeRef, lab
 			Entry:             "plan",
 			MaxLoops:          3,
 			WakeBudgetPerHour: 6,
-			JudgePaths:        []string{".forkself/judge/**", ".ai-builder/judge/**"},
+			JudgePaths:        []string{".forkself/judge/**"},
 			Observe:           kernel.Observe{Seconds: 0, OnRegression: "fail"},
 			Autonomy:          "L1",
 			Nodes: map[string]kernel.Node{
@@ -376,7 +376,7 @@ func BuildProjectTemplateChangeSet(templateID string, scope kernel.ScopeRef, lab
 			Entry:             "bringup",
 			MaxLoops:          3,
 			WakeBudgetPerHour: 4,
-			JudgePaths:        []string{".forkself/judge/**", ".ai-builder/judge/**"},
+			JudgePaths:        []string{".forkself/judge/**"},
 			Observe:           kernel.Observe{Seconds: 0, OnRegression: "fail"},
 			Autonomy:          "L1",
 			Nodes: map[string]kernel.Node{

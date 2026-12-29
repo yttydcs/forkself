@@ -22,7 +22,7 @@ import { Button, Tooltip, useFloatingPosition } from './ui'
 const EMPTY_NATIVE_VALUES: Record<string, string> = {}
 const EMPTY_TOKENS: readonly Token[] = []
 const EMPTY_REFERENCES: readonly ComposerReferenceOption[] = []
-const REFERENCE_DRAG_MIME = 'application/x-aibuilder-reference'
+const REFERENCE_DRAG_MIME = 'application/x-forkself-reference'
 
 function isExternalFileDrag(dataTransfer: DataTransfer | null | undefined): boolean {
   if (!dataTransfer) return false

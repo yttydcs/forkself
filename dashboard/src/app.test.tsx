@@ -1082,7 +1082,7 @@ describe('live conversation-first workspace', () => {
 
     // Forged foreign-account drag payload is explicitly rejected without mutating layout
     const forgedStore = new Map<string, string>([
-      ['application/x-ai-builder-workspace-drag+json', JSON.stringify({
+      ['application/x-forkself-workspace-drag+json', JSON.stringify({
         version: 1,
         instanceId: 'forged-instance',
         accountScope: 'https://evil.example::other-user',
@@ -1092,7 +1092,7 @@ describe('live conversation-first workspace', () => {
     const forgedDT = {
       setData: () => {},
       getData: (type: string) => forgedStore.get(type) ?? '',
-      types: ['application/x-ai-builder-workspace-drag+json'],
+      types: ['application/x-forkself-workspace-drag+json'],
       files: [],
       effectAllowed: 'copy',
       dropEffect: 'copy',

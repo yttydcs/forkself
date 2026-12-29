@@ -68,8 +68,8 @@ func TestAIBResidentRestrictions(t *testing.T) {
 }
 
 func TestAIBResidentPromoteNeedsSession(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "")
-	t.Setenv("AIB_RUNTIME_RELAY_KEY", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "")
 	var out bytes.Buffer
 	if err := RunAIB(t.Context(), []string{"resident", "promote", "--help"}, nil, &out); err != nil || !strings.Contains(out.String(), "SESSION_ID|self") {
 		t.Fatalf("help unavailable: %q %v", out.String(), err)

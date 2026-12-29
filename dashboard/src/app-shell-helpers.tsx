@@ -173,7 +173,7 @@ export function AccountBoundaryGate({
       previousFocus.current = document.activeElement instanceof HTMLElement && scope.current?.contains(document.activeElement) ? document.activeElement : null
       dialogs.current = [...(scope.current?.querySelectorAll<HTMLDialogElement>('dialog[open]') ?? [])]
       for (const dialog of dialogs.current) dialog.close()
-      window.dispatchEvent(new Event('aibuilder:account-suspended'))
+      window.dispatchEvent(new Event('forkself:account-suspended'))
     } else {
       for (const dialog of dialogs.current) if (dialog.isConnected && scope.current?.contains(dialog) && !dialog.open) dialog.showModal()
       dialogs.current = []

@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main' && (vars.FORKSELF_PRODUCTION_DEPLOY || vars.AIB_PRODUCTION_DEPLOY) == 'true'
+    if: github.ref == 'refs/heads/main' && vars.FORKSELF_PRODUCTION_DEPLOY == 'true'
     runs-on: ubuntu-latest
     environment: production
     defaults:

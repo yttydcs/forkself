@@ -17,12 +17,12 @@ import (
 
 func deliveryEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"AIB_RUNTIME_RELAY_KEY", "AIB_RUN_ID", "AIB_SCRIPT_RUN_ID"} {
+	for _, key := range []string{"FORKSELF_RUNTIME_RELAY_KEY", "FORKSELF_RUN_ID", "FORKSELF_SCRIPT_RUN_ID"} {
 		t.Setenv(key, "")
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "asess_delivery_test")
-	t.Setenv("AIB_SESSION_ID", "session_delivery")
-	t.Setenv("AIB_PROJECT_ID", "project_must_not_be_sent")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_delivery_test")
+	t.Setenv("FORKSELF_SESSION_ID", "session_delivery")
+	t.Setenv("FORKSELF_PROJECT_ID", "project_must_not_be_sent")
 }
 
 func TestAIBFileDeliver(t *testing.T) {
@@ -37,10 +37,10 @@ func TestAIBFileDeliver(t *testing.T) {
 	} {
 		t.Run(tc.filename, func(t *testing.T) {
 			deliveryEnv(t)
-			token := os.Getenv("AIB_SESSION_TOKEN")
+			token := os.Getenv("FORKSELF_SESSION_TOKEN")
 			if tc.relay {
 				token = "relay_delivery_test"
-				t.Setenv("AIB_RUNTIME_RELAY_KEY", token)
+				t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", token)
 			}
 			// Generated artifacts may live in the harness's own directory.
 			local := filepath.Join(t.TempDir(), tc.filename)
@@ -76,7 +76,7 @@ func TestAIBFileDeliver(t *testing.T) {
 				fmt.Fprintf(w, "{\"attachment\":{\"assetId\":\"asset_a\",\"name\":%q,\"size\":%d,\"mediaType\":%q,\"previewable\":%t}}", name, len(tc.content), tc.mediaType, tc.mediaType == "image/png")
 			}))
 			defer srv.Close()
-			t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+			t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 			var out bytes.Buffer
 			if err := RunAIB(t.Context(), args, nil, &out); err != nil {
 				t.Fatal(err)
@@ -97,7 +97,7 @@ func TestAIBFileDeliverLocalChecks(t *testing.T) {
 		t.Error("invalid calls must not send a file")
 	}))
 	defer srv.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 	dir := t.TempDir()
 	local := filepath.Join(dir, "report.md")
 	if err := os.WriteFile(local, []byte("test"), 0600); err != nil {
@@ -127,20 +127,20 @@ func TestAIBFileDeliverLocalChecks(t *testing.T) {
 	link := filepath.Join(t.TempDir(), "linked")
 	fixtureTransferLink(t, dir, link)
 	reject(filepath.Join(link, filepath.Base(local)))
-	t.Setenv("AIB_RUN_ID", "run_test")
+	t.Setenv("FORKSELF_RUN_ID", "run_test")
 	reject(local)
-	t.Setenv("AIB_RUN_ID", "")
-	t.Setenv("AIB_SESSION_TOKEN", "personal_token")
+	t.Setenv("FORKSELF_RUN_ID", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "personal_token")
 	reject(local)
-	t.Setenv("AIB_SESSION_TOKEN", "")
-	t.Setenv("AIB_SESSION_ID", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_SESSION_ID", "")
 	if err := RunAIB(t.Context(), []string{"file", "deliver", local}, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "active ForkSelf session") {
 		t.Fatalf("expected session-only credentials error, got %v", err)
 	}
 	if err := os.Truncate(local, 64<<20+1); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "asess_delivery_test")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_delivery_test")
 	reject(local)
 	for _, args := range [][]string{{"--help"}, {"file", "--help"}, {"file", "deliver", "--help"}} {
 		var out bytes.Buffer
@@ -167,7 +167,7 @@ func TestAIBFileDeliverRejectsInvalidReceipts(t *testing.T) {
 		io.WriteString(w, "{\"attachment\":{\"assetId\":\"asset_bad\",\"name\":\"report.md\",\"size\":3,\"mediaType\":\"text/plain\"}}")
 	}))
 	defer srv.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 	for _, msg := range []string{"DENIED", "inconsistent attachment"} {
 		var out bytes.Buffer
 		err := RunAIB(t.Context(), []string{"file", "deliver", local, "--format", "json"}, nil, &out)

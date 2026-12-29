@@ -57,10 +57,10 @@ func TestAIBEventAndMessageWire(t *testing.T) {
 				_, _ = w.Write([]byte(`{"ok":true}`))
 			}))
 			defer server.Close()
-			t.Setenv("AIB_SESSION_TOKEN", "asrun_fixture")
-			t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
-			t.Setenv("AIB_PROJECT_ID", "project_demo")
-			t.Setenv("AIB_SESSION_ID", "session_demo")
+			t.Setenv("FORKSELF_SESSION_TOKEN", "asrun_fixture")
+			t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
+			t.Setenv("FORKSELF_PROJECT_ID", "project_demo")
+			t.Setenv("FORKSELF_SESSION_ID", "session_demo")
 			input := `{"count":2}`
 			if tc.name == "subscribe" {
 				input = `{"tableMode":"append","columnMappings":[{"columnId":"Title","jsonPath":"$.summary"}]}`

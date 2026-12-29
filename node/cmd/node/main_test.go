@@ -10,8 +10,8 @@ import (
 func TestAIBExecutableAndSubcommandModes(t *testing.T) {
 	originalArgs, originalOut := os.Args, os.Stdout
 	t.Cleanup(func() { os.Args, os.Stdout = originalArgs, originalOut })
-	t.Setenv("AI_BUILDER_NODE_CONFIG", "")
-	t.Setenv("AI_BUILDER_NODE_STATE", "")
+	t.Setenv("FORKSELF_NODE_CONFIG", "")
+	t.Setenv("FORKSELF_NODE_STATE", "")
 	for _, tc := range []struct {
 		args          []string
 		versionPrefix string
@@ -22,14 +22,10 @@ func TestAIBExecutableAndSubcommandModes(t *testing.T) {
 		{[]string{"fs", "--help"}, ""},
 		{[]string{"fs.exe", "--help"}, ""},
 		{[]string{"forkself-node", "fs", "--help"}, ""},
-		{[]string{"aib", "--help"}, ""},
-		{[]string{"aib.exe", "--help"}, ""},
-		{[]string{"ai-builder-node", "aib", "--help"}, ""},
 		{[]string{"forkself", "--version"}, "forkself "},
 		{[]string{"forkself-node", "forkself", "--version"}, "forkself "},
 		{[]string{"fs", "--version"}, "forkself "},
 		{[]string{"forkself-node", "fs", "-v"}, "forkself "},
-		{[]string{"ai-builder-node", "aib", "-v"}, "forkself "},
 		{[]string{"forkself-node", "--version"}, "forkself-node "},
 		{[]string{"forkself-node.update.tmp", "--version"}, "forkself-node "},
 	} {
@@ -64,6 +60,15 @@ func TestAIBExecutableAndSubcommandModes(t *testing.T) {
 		}
 		if !strings.Contains(string(out.raw), "forkself session send") || !strings.Contains(string(out.raw), "forkself workspace") {
 			t.Fatal(args, err, out.err, string(out.raw))
+		}
+	}
+	for _, legacy := range [][]string{
+		{"aib", "--help"},
+		{"forkself-node", "aib", "--help"},
+	} {
+		os.Args = legacy
+		if err := run(); err == nil || !strings.Contains(err.Error(), "FORKSELF_NODE_CONFIG") {
+			t.Fatalf("expected legacy CLI alias %v to be rejected, got %v", legacy, err)
 		}
 	}
 }

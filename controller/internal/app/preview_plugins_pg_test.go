@@ -60,7 +60,7 @@ func TestPersonalPreviewPluginHTTP(t *testing.T) {
 		require(t, err)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		req.Header.Set("Origin", owner.url)
-		req.Header.Set("X-AIBuilder-Request", "1")
+		req.Header.Set("X-ForkSelf-Request", "1")
 		if owner.cookie != nil {
 			req.AddCookie(owner.cookie)
 			req.Header.Set("X-CSRF-Token", owner.csrf)
@@ -171,7 +171,7 @@ func TestPersonalPreviewPluginQuotaConcurrent(t *testing.T) {
 	a, c := serveApp(t, appTestConfig(t, testkit.Postgres(t)))
 	c.signIn("bootstrap", "plugin-quota@example.test", "")
 	res, _ := c.request("GET", previewPluginsURL, "", "", "", 200)
-	user := res.Header.Get("X-AIBuilder-Actor-Id")
+	user := res.Header.Get("X-ForkSelf-Actor-Id")
 	plugin := func(i int) control.PreviewPluginDetail {
 		p, err := control.InspectPreviewPlugin(previewPluginZIP(t, fmt.Sprintf("plugin-%d", i), "<p>demo</p>"))
 		require(t, err)

@@ -26,7 +26,7 @@ describe('workspace drag validation and cross-window protocol boundaries', () =>
     expect(parseAndValidateWorkspaceDrag(valid, 'inst-1', 'https://workspace.example::user-2').ok).toBe(false)
     expect(parseAndValidateWorkspaceDrag('{"version":2}', 'inst-1', 'https://workspace.example::user-1').ok).toBe(false)
     expect(parseAndValidateWorkspaceDrag('not-json', 'inst-1', 'https://workspace.example::user-1').ok).toBe(false)
-    expect(WORKSPACE_DRAG_MIME).toBe('application/x-ai-builder-workspace-drag+json')
+    expect(WORKSPACE_DRAG_MIME).toBe('application/x-forkself-workspace-drag+json')
   })
 
   it('builds minimal popout URLs without hashes or sensitive parameters and rejects malformed popout queries', () => {

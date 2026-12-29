@@ -83,7 +83,7 @@ flowchart LR
 
 以下示例单独启动控制面。启动前请配置 PostgreSQL 连接，关闭数据表时可不使用 Elasticsearch。
 
-升级时请沿用原数据库、管理令牌和存储目录。旧的 `AI_BUILDER_*` 变量仍可用，同名的 `FORKSELF_*` 变量优先，即使显式设为空值也不会回退。
+升级时请沿用原数据库、管理令牌和存储目录，并使用 `FORKSELF_*` 配置环境变量。
 
 ### Docker 启动
 
@@ -152,7 +152,7 @@ Controller 启动必须提供显式 PostgreSQL DSN。控制面数据、加密会
 | --- | --- |
 | 账号初始化 | 首个管理员通过根令牌 Proof 完成 bootstrap，后续成员通过一次性项目邀请加入 |
 | 口令与会话 | Go 1.25 标准库 PBKDF2-HMAC-SHA256（600,000 次迭代 + 独立随机盐）。工作台默认勾选「保持登录」，连续 30 天未使用后过期，取消勾选后固定 12 小时。可在账户设置中退出其他浏览器。会话令牌仅存哈希，HTTPS 使用 `__Host-` + `Secure` + `HttpOnly` + `SameSite=Lax` Cookie |
-| 浏览器写保护 | 严格校验 `Origin`、`X-CSRF-Token`、稳定 UUID `Idempotency-Key` 与 `X-AIBuilder-Request: 1`，可选 `X-AIBuilder-Expected-Actor` 防切号误写 |
+| 浏览器写保护 | 严格校验 `Origin`、`X-CSRF-Token`、稳定 UUID `Idempotency-Key` 与 `X-ForkSelf-Request: 1`，可选 `X-ForkSelf-Expected-Actor` 防切号误写 |
 | 项目权限边界 | `owner` 管理成员与邀请，`editor` 发起并控制项目会话，`viewer` 只读共享历史；项目授权不是操作系统沙箱，强隔离请使用独立 OS 账户或容器 |
 | 节点注册与投递 | 注册令牌单次有效（默认 15 分钟过期）；Node 令牌仅限本机作用域；有序命令持续重试直至 ACK，重复投递安全幂等，内容冲突返回 `409` |
 | 凭据托管边界 | 未启用号池同步时模型登录态仅留在执行节点；启用多机号池同步时采用信封加密（随机 32 字节 Master DEK + `HKDF-SHA256(FORKSELF_ADMIN_TOKEN)` + AES-256-GCM，支持 `FORKSELF_PREVIOUS_ADMIN_TOKEN` 无损轮换）托管并仅下发至已授权的受信 Node |

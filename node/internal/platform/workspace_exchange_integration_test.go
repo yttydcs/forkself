@@ -50,12 +50,12 @@ func TestCrossMachineWorkspaceExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	clusterAck(t, a.client, cmd, map[string]bool{"ok": true})
-	t.Setenv("AIB_RUNTIME_ENDPOINT", peer.url)
-	t.Setenv("AIB_RUNTIME_RELAY_KEY", "")
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", peer.url)
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "")
 	local := stringValue(cmd.Payload, "sessionToken")
 	cli := func(token string, wantError bool, args ...string) map[string]any {
 		t.Helper()
-		t.Setenv("AIB_SESSION_TOKEN", token)
+		t.Setenv("FORKSELF_SESSION_TOKEN", token)
 		var out bytes.Buffer
 		err := RunAIB(t.Context(), append(args, "--format", "json"), nil, &out)
 		if (err != nil) != wantError {

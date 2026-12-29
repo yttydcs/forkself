@@ -547,7 +547,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
   })
 
   it('resizes by keyboard, restores the saved width on mount, and resets to 280px on double-click', () => {
-    const storageKey = 'ai-builder:rail-width'
+    const storageKey = 'forkself:rail-width'
     const current = props()
     const renderRail = () => render(<WorkspaceRail {...current} />)
     window.localStorage.removeItem(storageKey)

@@ -60,7 +60,7 @@ func (c *client) request(method, path, body, token, key string, expected int) (*
 		r.Header.Set("Idempotency-Key", key)
 	}
 	r.Header.Set("Origin", c.url)
-	r.Header.Set("X-AIBuilder-Request", "1")
+	r.Header.Set("X-ForkSelf-Request", "1")
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -101,7 +101,7 @@ func (c *client) signIn(mode, email, token string) {
 		c.testing.Fatalf("invalid account cookie: %v", res.Cookies())
 	}
 	c.cookie, c.csrf = res.Cookies()[0], out["csrfToken"].(string)
-	if res.Header.Get("X-AIBuilder-Actor-Id") != out["user"].(map[string]any)["id"] {
+	if res.Header.Get("X-ForkSelf-Actor-Id") != out["user"].(map[string]any)["id"] {
 		c.testing.Fatal("actor header did not match cookie")
 	}
 }
@@ -395,7 +395,7 @@ func TestAppPostgresUpgradeAndRestart(t *testing.T) {
 	if !errors.As(err, &check) || check.Code != "23514" || check.ConstraintName != "aib_cp_session_archives_ciphertext_check" {
 		t.Fatalf("expected migrated archive size check, got %v", err)
 	}
-	who.cookie = &http.Cookie{Name: "ai_builder_session", Value: "cookie-secret-for-old-data"}
+	who.cookie = &http.Cookie{Name: "forkself_session", Value: "cookie-secret-for-old-data"}
 	_, p := who.request("GET", "/api/v1/projects/p", "", "", "", 200)
 	if p["project"].(map[string]any)["name"] != "Project" {
 		t.Fatal(p)

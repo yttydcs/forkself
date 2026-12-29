@@ -18,8 +18,6 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 node
 COPY --from=builder /node /usr/local/bin/forkself-node
 RUN ln -s /usr/local/bin/forkself-node /usr/local/bin/forkself && \
-    ln -s /usr/local/bin/forkself-node /usr/local/bin/ai-builder-node && \
-    ln -s /usr/local/bin/forkself-node /usr/local/bin/aib && \
     mkdir -p /usr/local/lib/forkself/aliases && \
     ln -s /usr/local/bin/forkself-node /usr/local/lib/forkself/aliases/fs
 ENV PATH="${PATH}:/usr/local/lib/forkself/aliases"

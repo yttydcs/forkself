@@ -141,7 +141,7 @@ func bootstrap(t *testing.T, server *httptest.Server) readiness {
 	req.Header.Set("Authorization", "Bearer "+proof)
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-AIBuilder-Request", "1")
+	req.Header.Set("X-ForkSelf-Request", "1")
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

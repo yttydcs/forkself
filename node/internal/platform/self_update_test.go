@@ -27,8 +27,8 @@ func TestNodeBuildReport(t *testing.T) {
 		BuildVersion, BuildChannel, BuildCommit, BuildTime, ReleasePublicKeyHex = version, channel, commit, built, pubKey
 	})
 	BuildVersion, BuildChannel, BuildCommit, BuildTime, ReleasePublicKeyHex = "dev-21-2b4851b", "dev", "2b4851b", "2026-12-08T14:00:00Z", ""
-	t.Setenv("AI_BUILDER_OTA_PUBLIC_KEY", "")
-	t.Setenv("AI_BUILDER_REQUIRE_SIGNED_OTA", "")
+	t.Setenv("FORKSELF_OTA_PUBLIC_KEY", "")
+	t.Setenv("FORKSELF_REQUIRE_SIGNED_OTA", "")
 	r := &Runtime{store: &Store{}, cfg: Config{Name: "node", Capacity: 1}, updateMode: "binary"}
 	for _, payload := range []map[string]any{r.machinePayload(), r.heartbeatPayload()} {
 		if payload["version"] != BuildVersion || payload["nodeChannel"] != BuildChannel || payload["nodeCommit"] != BuildCommit ||
@@ -41,13 +41,13 @@ func TestNodeBuildReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AI_BUILDER_OTA_PUBLIC_KEY", hex.EncodeToString(pub))
+	t.Setenv("FORKSELF_OTA_PUBLIC_KEY", hex.EncodeToString(pub))
 	for _, payload := range []map[string]any{r.machinePayload(), r.heartbeatPayload()} {
 		if payload["signedSelfUpdate"] != true {
 			t.Fatalf("expected signedSelfUpdate=true when valid OTA public key is configured: %+v", payload)
 		}
 	}
-	t.Setenv("AI_BUILDER_OTA_PUBLIC_KEY", "not-a-valid-key")
+	t.Setenv("FORKSELF_OTA_PUBLIC_KEY", "not-a-valid-key")
 	if r.heartbeatPayload()["signedSelfUpdate"] != false {
 		t.Fatal("expected signedSelfUpdate=false when configured OTA public key is invalid")
 	}
@@ -63,7 +63,7 @@ func TestNodeBuildReport(t *testing.T) {
 		}
 	}
 	t.Setenv("KUBERNETES_SERVICE_HOST", "kubernetes.example.test")
-	t.Setenv("AI_BUILDER_SELF_UPDATE", "")
+	t.Setenv("FORKSELF_SELF_UPDATE", "")
 	if mode := localSelfUpdateMode(); mode != "container" {
 		t.Fatalf("Kubernetes mode = %q", mode)
 	}
@@ -266,7 +266,7 @@ func TestNodeUpdateEd25519SignatureVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	pubHex := hex.EncodeToString(pub)
-	t.Setenv("AI_BUILDER_OTA_PUBLIC_KEY", pubHex)
+	t.Setenv("FORKSELF_OTA_PUBLIC_KEY", pubHex)
 
 	checksum := fmt.Sprintf("%x", sha256.Sum256([]byte("signed-node-binary")))
 	platform := runtime.GOOS + "/" + runtime.GOARCH
@@ -355,17 +355,17 @@ func TestNodeUpdatePublicKeyPriorityAndFailClosed(t *testing.T) {
 	buildSig := hex.EncodeToString(ed25519.Sign(buildPriv, msg))
 	envSig := hex.EncodeToString(ed25519.Sign(envPriv, msg))
 
-	// Build-time ReleasePublicKeyHex MUST take precedence over AI_BUILDER_OTA_PUBLIC_KEY.
+	// Build-time ReleasePublicKeyHex MUST take precedence over FORKSELF_OTA_PUBLIC_KEY.
 	ReleasePublicKeyHex = hex.EncodeToString(buildPub)
-	t.Setenv("AI_BUILDER_OTA_PUBLIC_KEY", hex.EncodeToString(envPub))
-	t.Setenv("AI_BUILDER_REQUIRE_SIGNED_OTA", "")
+	t.Setenv("FORKSELF_OTA_PUBLIC_KEY", hex.EncodeToString(envPub))
+	t.Setenv("FORKSELF_REQUIRE_SIGNED_OTA", "")
 	if !signedSelfUpdateEnabled() {
 		t.Fatal("expected signedSelfUpdateEnabled=true when ReleasePublicKeyHex is valid")
 	}
 	if err := verifyNodeUpdateSignature(selfUpdatePayload{
 		version: "v3.0.0", platform: platform, checksum: checksum, size: size, signature: envSig,
 	}); err == nil {
-		t.Fatal("environment variable AI_BUILDER_OTA_PUBLIC_KEY must not override compile-time ReleasePublicKeyHex")
+		t.Fatal("environment variable FORKSELF_OTA_PUBLIC_KEY must not override compile-time ReleasePublicKeyHex")
 	}
 	if err := verifyNodeUpdateSignature(selfUpdatePayload{
 		version: "v3.0.0", platform: platform, checksum: checksum, size: size, signature: buildSig,
@@ -375,19 +375,19 @@ func TestNodeUpdatePublicKeyPriorityAndFailClosed(t *testing.T) {
 
 	// Requiring signed OTA without any configured key must report signedSelfUpdate=false and fail closed.
 	ReleasePublicKeyHex = ""
-	t.Setenv("AI_BUILDER_OTA_PUBLIC_KEY", "")
-	t.Setenv("AI_BUILDER_REQUIRE_SIGNED_OTA", "true")
+	t.Setenv("FORKSELF_OTA_PUBLIC_KEY", "")
+	t.Setenv("FORKSELF_REQUIRE_SIGNED_OTA", "true")
 	if signedSelfUpdateEnabled() {
 		t.Fatal("expected signedSelfUpdateEnabled=false without a configured key")
 	}
 	if err := verifyNodeUpdateSignature(selfUpdatePayload{
 		version: "v3.0.0", platform: platform, checksum: checksum, size: size,
 	}); err == nil {
-		t.Fatal("expected AI_BUILDER_REQUIRE_SIGNED_OTA=true without a key to fail closed")
+		t.Fatal("expected FORKSELF_REQUIRE_SIGNED_OTA=true without a key to fail closed")
 	}
 
 	// Without key or REQUIRE_SIGNED_OTA, unsigned self-hosted upgrades remain allowed and signedSelfUpdate is false.
-	t.Setenv("AI_BUILDER_REQUIRE_SIGNED_OTA", "")
+	t.Setenv("FORKSELF_REQUIRE_SIGNED_OTA", "")
 	if signedSelfUpdateEnabled() {
 		t.Fatal("expected signedSelfUpdateEnabled=false when unconfigured")
 	}
@@ -441,8 +441,8 @@ func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
 		}
 	}
 
-	// 4. scriptProcessEnv keeps only allowlisted OS vars + scoped run AIB_SESSION_TOKEN, never host secrets or nodeToken.
-	r := &Runtime{aibPath: filepath.Join(t.TempDir(), "aib")}
+	// 4. scriptProcessEnv keeps only allowlisted OS vars + scoped run FORKSELF_SESSION_TOKEN, never host secrets or nodeToken.
+	r := &Runtime{aibPath: filepath.Join(t.TempDir(), "forkself")}
 	scriptEnv, envErr := r.scriptProcessEnv(scriptLaunch{
 		RunID:           "srun_123",
 		ProjectID:       "proj_1",
@@ -458,12 +458,12 @@ func TestSubprocessEnvIsolationAndStatePermissions(t *testing.T) {
 	if envErr != nil {
 		t.Fatal(envErr)
 	}
-	for _, forbidden := range []string{"FORKSELF_ENROLLMENT_TOKEN", "AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AI_BUILDER_OVERRIDE", "FORKSELF_OVERRIDE", "AIB_FAKE", "AIB_RUNTIME_RELAY_KEY", "UNRELATED_HOST_SECRET"} {
+	for _, forbidden := range []string{"FORKSELF_ENROLLMENT_TOKEN", "AI_BUILDER_ENROLLMENT_TOKEN", "AI_BUILDER_NODE_STATE", "AI_BUILDER_OVERRIDE", "FORKSELF_OVERRIDE", "AIB_FAKE", "AIB_SESSION_TOKEN", "AIB_RUNTIME_RELAY_KEY", "UNRELATED_HOST_SECRET"} {
 		if hasKey(scriptEnv, forbidden) {
 			t.Fatalf("scriptProcessEnv leaked %s", forbidden)
 		}
 	}
-	if !hasKey(scriptEnv, "AIB_SESSION_TOKEN") || !hasKey(scriptEnv, "USER_PARAM") {
+	if !hasKey(scriptEnv, "FORKSELF_SESSION_TOKEN") || !hasKey(scriptEnv, "USER_PARAM") {
 		t.Fatalf("scriptProcessEnv missing expected scoped env vars: %v", scriptEnv)
 	}
 

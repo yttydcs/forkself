@@ -368,7 +368,7 @@ export function useFloatingPosition({
     document.addEventListener('mousedown', handleOutside, true)
     window.addEventListener('scroll', handleViewportChange, true)
     window.addEventListener('resize', handleViewportChange)
-    window.addEventListener('aibuilder:account-suspended', suspend)
+    window.addEventListener('forkself:account-suspended', suspend)
     window.visualViewport?.addEventListener('resize', handleViewportChange)
     window.visualViewport?.addEventListener('scroll', handleViewportChange)
     return () => {
@@ -376,7 +376,7 @@ export function useFloatingPosition({
       document.removeEventListener('mousedown', handleOutside, true)
       window.removeEventListener('scroll', handleViewportChange, true)
       window.removeEventListener('resize', handleViewportChange)
-      window.removeEventListener('aibuilder:account-suspended', suspend)
+      window.removeEventListener('forkself:account-suspended', suspend)
       window.visualViewport?.removeEventListener('resize', handleViewportChange)
       window.visualViewport?.removeEventListener('scroll', handleViewportChange)
     }
@@ -853,7 +853,7 @@ function ContextMenuPortal({
     document.addEventListener('keydown', handleKey, true)
     window.addEventListener('scroll', handleScroll, true)
     window.addEventListener('resize', handleClose)
-    window.addEventListener('aibuilder:account-suspended', handleClose)
+    window.addEventListener('forkself:account-suspended', handleClose)
     window.visualViewport?.addEventListener('resize', handleClose)
     window.visualViewport?.addEventListener('scroll', handleClose)
     return () => {
@@ -862,7 +862,7 @@ function ContextMenuPortal({
       document.removeEventListener('keydown', handleKey, true)
       window.removeEventListener('scroll', handleScroll, true)
       window.removeEventListener('resize', handleClose)
-      window.removeEventListener('aibuilder:account-suspended', handleClose)
+      window.removeEventListener('forkself:account-suspended', handleClose)
       window.visualViewport?.removeEventListener('resize', handleClose)
       window.visualViewport?.removeEventListener('scroll', handleClose)
     }

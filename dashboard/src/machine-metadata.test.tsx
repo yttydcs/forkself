@@ -101,7 +101,7 @@ describe('machine metadata API', () => {
     const writes = (fetcher.mock.calls as unknown as [string, RequestInit][]).filter(([url]) => url.endsWith('/machines/m/metadata'))
     expect(writes).toHaveLength(2)
     expect(JSON.parse(String(writes[0][1].body))).toEqual(input)
-    expect(writes[0][1].headers).toMatchObject({ 'X-CSRF-Token': 'synthetic', 'X-AIBuilder-Request': '1' })
+    expect(writes[0][1].headers).toMatchObject({ 'X-CSRF-Token': 'synthetic', 'X-ForkSelf-Request': '1' })
     expect((writes[0][1].headers as Record<string, string>)['Idempotency-Key']).toBe((writes[1][1].headers as Record<string, string>)['Idempotency-Key'])
   })
 

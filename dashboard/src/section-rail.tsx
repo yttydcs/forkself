@@ -13,7 +13,7 @@ import { Button } from './ui'
 export const RAIL_MIN_WIDTH = 220
 export const RAIL_MAX_WIDTH = 420
 export const RAIL_DEFAULT_WIDTH = 280
-const RAIL_WIDTH_STORAGE_KEY = 'ai-builder:rail-width'
+const RAIL_WIDTH_STORAGE_KEY = 'forkself:rail-width'
 
 function clampRailWidth(value: number): number {
   return Math.min(RAIL_MAX_WIDTH, Math.max(RAIL_MIN_WIDTH, Math.round(value)))

@@ -21,7 +21,7 @@ const caps = { prompt: true, interrupt: true, permissions: true, resume: true, s
 const machineA: Machine = {
   id: 'machine_a',
   ownerId: 'owner',
-  name: 'WATCHOUT · 本机',
+  name: 'DEV-BOX · 本机',
   os: 'windows',
   arch: 'amd64',
   version: '1',
@@ -237,7 +237,7 @@ describe('explicitly authorized plugin account sync', () => {
     fireEvent.click(screen.getByRole('button', { name: /下发到机器/ }))
     const dialog = within(screen.getByRole('dialog', { name: /下发账号：工作插件/ }))
     expect(dialog.queryByLabelText(/Worker-02/)).toBeNull()
-    expect(dialog.getByLabelText(/WATCHOUT/)).toBeTruthy()
+    expect(dialog.getByLabelText(/DEV-BOX/)).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: '开始下发' }))
     await waitFor(() => expect(push).toHaveBeenCalledWith({
       accountId: cloud.id, expectedAccountVersion: cloud.version, targets: [target],
@@ -457,7 +457,7 @@ describe('two-domain cloud & machine account synchronization UI', () => {
     await screen.findByText('工作主号')
 
     fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
-    await screen.findByText('WATCHOUT · 本机')
+    await screen.findByText('DEV-BOX · 本机')
 
     // All 4 harnesses visible with accurate status & warnings
     expect(screen.getByText('受钥匙串保护')).toBeTruthy()
@@ -521,9 +521,9 @@ describe('two-domain cloud & machine account synchronization UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /下发到机器/ }))
     const pushDialog = screen.getByRole('dialog', { name: /下发账号：工作主号/ })
 
-    // Worker-02 (unsynced) is pre-selected by default while WATCHOUT already holds this OAuth account
+    // Worker-02 (unsynced) is pre-selected by default while DEV-BOX already holds this OAuth account
     const workerCheckbox = within(pushDialog).getByLabelText(/Worker-02/) as HTMLInputElement
-    const watchoutCheckbox = within(pushDialog).getByLabelText(/WATCHOUT · 本机 \/ Codex CLI/) as HTMLInputElement
+    const watchoutCheckbox = within(pushDialog).getByLabelText(/DEV-BOX · 本机 \/ Codex CLI/) as HTMLInputElement
     expect(workerCheckbox.checked).toBe(true)
     expect(watchoutCheckbox.checked).toBe(false)
 
@@ -542,7 +542,7 @@ describe('two-domain cloud & machine account synchronization UI', () => {
 
     // Test rollback button on machine tab
     fireEvent.click(screen.getByRole('tab', { name: /机器账号/ }))
-    const codexRow = screen.getByRole('article', { name: /WATCHOUT · 本机 · Codex CLI/ })
+    const codexRow = screen.getByRole('article', { name: /DEV-BOX · 本机 · Codex CLI/ })
     fireEvent.click(within(codexRow).getByRole('button', { name: /回滚/ }))
     const rbDialog = screen.getByRole('dialog', { name: '回滚上次下发的本地凭据？' })
     fireEvent.click(within(rbDialog).getByRole('button', { name: '确认回滚' }))
@@ -627,7 +627,7 @@ describe('two-domain cloud & machine account synchronization UI', () => {
     expect(screen.getByRole('region', { name: 'Codex' })).toBeTruthy()
 
     // Drifted Codex row offers "回拉更新" pre-selected to update cloud_codex_1
-    const watchoutCodex = screen.getByRole('article', { name: /WATCHOUT · 本机 · Codex CLI/ })
+    const watchoutCodex = screen.getByRole('article', { name: /DEV-BOX · 本机 · Codex CLI/ })
     await within(watchoutCodex).findByText('本地已更新 · 工作主号')
     fireEvent.click(within(watchoutCodex).getByRole('button', { name: /回拉更新/ }))
     const pullDialog = screen.getByRole('dialog', { name: '从机器拉取到云端' })

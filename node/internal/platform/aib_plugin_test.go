@@ -61,7 +61,7 @@ func TestAIBPluginDev(t *testing.T) {
 		fmt.Fprintf(w, `{"attachment":{"assetId":"asset_demo","name":%q,"size":%d,"mediaType":"application/zip"}}`, payload.Name, len(payload.Data))
 	}))
 	defer srv.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 	for _, format := range []string{"compact", "json"} {
 		var out bytes.Buffer
 		if err := RunAIB(t.Context(), []string{"plugin", "dev", dir, "--format", format}, nil, &out); err != nil {
@@ -80,7 +80,7 @@ func TestAIBPluginDevChecks(t *testing.T) {
 		t.Error("invalid plugin calls must not send a request")
 	}))
 	defer srv.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 	for _, args := range [][]string{{"--help"}, {"plugin", "--help"}, {"plugin", "dev", "--help"}} {
 		var out bytes.Buffer
 		if err := RunAIB(t.Context(), args, nil, &out); err != nil || !strings.Contains(out.String(), "forkself plugin dev DIR") {
@@ -120,11 +120,11 @@ func TestAIBPluginDevChecks(t *testing.T) {
 	link := filepath.Join(t.TempDir(), "linked")
 	fixtureTransferLink(t, dir, link)
 	reject("dev", link)
-	t.Setenv("AIB_RUN_ID", "run_script")
+	t.Setenv("FORKSELF_RUN_ID", "run_script")
 	reject("dev", dir)
-	t.Setenv("AIB_RUN_ID", "")
-	t.Setenv("AIB_SESSION_TOKEN", "amem_personal")
+	t.Setenv("FORKSELF_RUN_ID", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "amem_personal")
 	reject("dev", dir)
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
 	reject("dev", dir)
 }

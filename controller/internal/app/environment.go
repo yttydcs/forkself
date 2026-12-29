@@ -1,23 +1,15 @@
 package app
 
-import (
-	"os"
-	"strings"
-)
+import "os"
 
-// ControllerEnv looks up the current setting before any legacy spelling.
-// An explicit empty value must clear old credentials, not reactivate them.
+// ControllerEnv reads ForkSelf configuration variables.
+// An explicit empty FORKSELF_GITHUB_TOKEN clears the generic GITHUB_TOKEN fallback.
 func ControllerEnv(name string) string {
 	if value, ok := os.LookupEnv(name); ok {
 		return value
 	}
-	suffix, ok := strings.CutPrefix(name, "FORKSELF_")
-	if !ok {
-		return ""
-	}
-	legacy := os.Getenv("AI_BUILDER_" + suffix)
-	if name == "FORKSELF_GITHUB_TOKEN" && strings.TrimSpace(legacy) == "" {
+	if name == "FORKSELF_GITHUB_TOKEN" {
 		return os.Getenv("GITHUB_TOKEN")
 	}
-	return legacy
+	return ""
 }

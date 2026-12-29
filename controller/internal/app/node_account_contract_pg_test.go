@@ -17,9 +17,9 @@ import (
 // This opt-in test posts the Node's actual durable ACK bytes through ServeHTTP;
 // it does not reconstruct an account DTO or duplicate the Controller validator.
 func TestNodeAccountAcknowledgementsThroughControllerHTTP(t *testing.T) {
-	directory := os.Getenv("AI_BUILDER_NODE_ACCOUNT_CONTRACT_DIR")
-	output := os.Getenv("AI_BUILDER_NODE_ACCOUNT_HTTP_OUTPUT")
-	sourceFile := os.Getenv("AI_BUILDER_NODE_ACCOUNT_SOURCE_MANIFEST")
+	directory := os.Getenv("FORKSELF_NODE_ACCOUNT_CONTRACT_DIR")
+	output := os.Getenv("FORKSELF_NODE_ACCOUNT_HTTP_OUTPUT")
+	sourceFile := os.Getenv("FORKSELF_NODE_ACCOUNT_SOURCE_MANIFEST")
 	external := directory != ""
 	if !external {
 		directory = "testdata/node-account"

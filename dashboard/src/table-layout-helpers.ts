@@ -7,7 +7,7 @@ export const DEFAULT_ROW_HEIGHT = 36
 export const MIN_COL_WIDTH = 60
 export const MAX_COL_WIDTH = 1000
 
-const LAYOUT_STORAGE_PREFIX = 'aibuilder.tableLayout.v1'
+const LAYOUT_STORAGE_PREFIX = 'forkself.tableLayout.v1'
 const MAX_STORED_CUSTOM_ROWS = 400
 
 export const ROW_HEIGHT_PRESETS: ReadonlyArray<{ id: string; label: string; px: number }> = [

@@ -5,7 +5,7 @@ export function authTransactionId(): string {
 export function openAuthSync(origin: string, receive: (message: AuthTransition) => void) {
   const sender = authTransactionId()
   let channel: BroadcastChannel | undefined
-  try { if (typeof BroadcastChannel !== 'undefined') channel = new BroadcastChannel(`aibuilder:account-transitions:v1:${origin}`) } catch { channel = undefined }
+  try { if (typeof BroadcastChannel !== 'undefined') channel = new BroadcastChannel(`forkself:account-transitions:v1:${origin}`) } catch { channel = undefined }
   if (channel) channel.onmessage = event => {
     const message = event.data
     if (!message || message.version !== 1 || message.origin !== origin || message.sender === sender || !['begin', 'settled'].includes(message.type) || !/^[a-f0-9]{32}$/.test(message.sender) || !/^[a-f0-9]{32}$/.test(message.transaction)) return

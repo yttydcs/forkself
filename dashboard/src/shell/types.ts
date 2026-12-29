@@ -53,7 +53,7 @@ export type SharedOpenStatus = 'opening' | 'ready' | { error: string }
 
 export const EMPTY_SESSION_ATTACHMENTS: ComposerAttachmentItem[] = []
 export const EMPTY_CLOUD_SKILLS: readonly CloudSkillSummary[] = []
-export const EMAIL_ACTION_SESSION_KEY = 'aibuilder.pendingEmailActionToken'
+export const EMAIL_ACTION_SESSION_KEY = 'forkself.pendingEmailActionToken'
 
 export function readPendingEmailActionToken(): string | null {
   const fromLoc = parseEmailActionTokenFromLocation(window.location.pathname, window.location.search)

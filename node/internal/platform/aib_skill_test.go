@@ -41,10 +41,10 @@ func TestAIBSkillListAndPull(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("AIB_SESSION_TOKEN", token)
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_SESSION_TOKEN", token)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	private := t.TempDir()
-	t.Setenv("AIB_SKILL_CACHE_DIR", private)
+	t.Setenv("FORKSELF_SKILL_CACHE_DIR", private)
 
 	var out bytes.Buffer
 	run := func(args ...string) error {

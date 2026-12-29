@@ -58,11 +58,10 @@ Each release uses a new tag. Existing GitHub release assets are never replaced. 
 
 Images use `ghcr.io/<owner>/<repository>/{controller,dashboard,node,worker}`. The first three target Linux amd64 and arm64. The Node worker is built for Linux amd64 on publishing runs. To mirror to ACR, configure all four repository secrets `ACR_REGISTRY`, `ACR_NAMESPACE`, `ACR_USERNAME` and `ACR_PASSWORD`. The ACR repository names are `forkself-controller`, `forkself-dashboard`, `forkself-node` and `forkself-node-worker`.
 
-## Upgrading a release pipeline
+## Release artifacts
 
-- The Go module paths are `github.com/yttydcs/forkself/controller` and `github.com/yttydcs/forkself/node`. Update custom link flags and import paths. Release bundles contain `forkself-node-<platform>`, `forkself-controller-<platform>` and `forkself-dashboard-dist.tar.gz`.
-- Upgrade the Controller before pointing existing Nodes at a release with the new names. It accepts both generations of file names as well as bare platform names. Keep the configured source until a complete release and checksums are available. The OTA signature format has not changed.
-- Existing `AIB_PUBLISH`, `AIB_RELEASE_CARDS` and `AIB_PRODUCTION_DEPLOY` variables remain fallbacks when the corresponding new repository variable is unset. Set the new variable explicitly to `false` to disable an old opt-in. Review ACR permissions and the release bot's image mapping before enabling publication. Set `DEPLOY_COMPOSE_DIR` to the existing installation path, e.g. `/opt/ai-builder`, before any deployment.
+- The Go module paths are `github.com/yttydcs/forkself/controller` and `github.com/yttydcs/forkself/node`. Release bundles contain `forkself-node-<platform>`, `forkself-controller-<platform>` and `forkself-dashboard-dist.tar.gz`.
+- Keep the configured release source until a complete release and checksums are available. Review ACR permissions and the release bot's image mapping before enabling `FORKSELF_PUBLISH=true`.
 
 ## Production
 

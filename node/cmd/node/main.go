@@ -28,7 +28,7 @@ func main() {
 }
 
 func isCLIName(name string) bool {
-	return name == "forkself" || name == "fs" || name == "aib"
+	return name == "forkself" || name == "fs"
 }
 
 func run() error {

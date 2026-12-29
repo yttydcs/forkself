@@ -12,20 +12,16 @@ func TestControllerVariablePrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("GITHUB_TOKEN", "generic")
-	t.Setenv("AI_BUILDER_GITHUB_TOKEN", "")
+	t.Setenv("AI_BUILDER_GITHUB_TOKEN", "ignored-legacy")
 	if ControllerEnv(key) != "generic" {
-		t.Fatal("missing token fallback")
-	}
-	t.Setenv("AI_BUILDER_GITHUB_TOKEN", "legacy")
-	if ControllerEnv(key) != "legacy" {
-		t.Fatal("missed existing controller configuration")
+		t.Fatal("missing generic GITHUB_TOKEN fallback")
 	}
 	t.Setenv(key, "new")
 	if ControllerEnv(key) != "new" {
-		t.Fatal("legacy value overrode explicit configuration")
+		t.Fatal("explicit FORKSELF_GITHUB_TOKEN lost")
 	}
 	t.Setenv(key, "")
 	if ControllerEnv(key) != "" {
-		t.Fatal("explicit blank must clear all fallback values")
+		t.Fatal("explicit blank must clear fallback values")
 	}
 }

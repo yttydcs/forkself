@@ -9,7 +9,7 @@ import { Button, Tooltip, useFloatingPosition } from './ui'
 import './session-sharing.css'
 
 const MAX_VISIBLE_AVATARS = 6
-const SHARE_TABLE_FOCUS_KEY = 'aibuilder.table.shareFocus'
+const SHARE_TABLE_FOCUS_KEY = 'forkself.table.shareFocus'
 
 const shareTableFocusListeners = new Set<() => void>()
 

@@ -18,8 +18,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOAMD64=v1 go build -tri
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build --chown=65532:65532 /data /data
 COPY --from=build /controller /forkself-controller
-# Use the lower-priority spelling for image defaults so existing runtime overrides still win.
-ENV AI_BUILDER_HTTP_ADDR=0.0.0.0:24000
-ENV AI_BUILDER_STORAGE_DIR=/data/storage
+ENV FORKSELF_HTTP_ADDR=0.0.0.0:24000
+ENV FORKSELF_STORAGE_DIR=/data/storage
 EXPOSE 24000
 ENTRYPOINT ["/forkself-controller"]

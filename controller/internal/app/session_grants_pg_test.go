@@ -223,7 +223,7 @@ func TestSessionGrantResidentPG(t *testing.T) {
 		req.Header.Set("Origin", owner.url)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-CSRF-Token", owner.csrf)
-		req.Header.Set("X-AIBuilder-Request", "1")
+		req.Header.Set("X-ForkSelf-Request", "1")
 		req.Header.Set("Idempotency-Key", fmt.Sprintf("127a32a9-02ae-4121-b621-%012d", i))
 		done := make(chan error, 1)
 		go func() {

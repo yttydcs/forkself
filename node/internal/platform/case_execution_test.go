@@ -143,8 +143,8 @@ func TestCaseExecutionWire(t *testing.T) {
 	}
 }
 func TestAIBAutomationRuntime(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
-	t.Setenv("AIB_RUNTIME_RELAY_KEY", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "")
 	requests := make(chan string, 5)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.URL.RequestURI()
@@ -157,7 +157,7 @@ func TestAIBAutomationRuntime(t *testing.T) {
 		io.WriteString(w, "{}")
 	}))
 	defer srv.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 	for _, action := range []string{"discover", "validate", "dry-run", "apply"} {
 		args := []string{"automation", action}
 		if action != "discover" {
@@ -191,8 +191,8 @@ func TestCaseAccountExecution(t *testing.T) {
 }
 
 func TestAIBAutomationHumanRollback(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "amem_"+strings.Repeat("c", 32))
-	t.Setenv("AIB_RUNTIME_RELAY_KEY", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "amem_"+strings.Repeat("c", 32))
+	t.Setenv("FORKSELF_RUNTIME_RELAY_KEY", "")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Scope                          struct{ Scope, ID string }
@@ -204,7 +204,7 @@ func TestAIBAutomationHumanRollback(t *testing.T) {
 		io.WriteString(w, "{}")
 	}))
 	defer srv.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", srv.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", srv.URL)
 	if err := RunAIB(t.Context(), []string{"automation", "rollback", "--project", "p", "--target-version", "1", "--expected-version", "2"}, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}

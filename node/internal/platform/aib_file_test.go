@@ -16,8 +16,8 @@ import (
 
 func TestAIBFileCommands(t *testing.T) {
 	const token = "asess_file_test"
-	t.Setenv("AIB_SESSION_TOKEN", token)
-	t.Setenv("AIB_PROJECT_ID", "project_current")
+	t.Setenv("FORKSELF_SESSION_TOKEN", token)
+	t.Setenv("FORKSELF_PROJECT_ID", "project_current")
 	content := bytes.Repeat([]byte("binary\x00\xff"), 200000)
 	filepathRoot := t.TempDir()
 	local := filepath.Join(filepathRoot, "original.bin")
@@ -70,7 +70,7 @@ func TestAIBFileCommands(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	run := func(expected string, args ...string) {
 		t.Helper()
 		var output bytes.Buffer
@@ -111,7 +111,7 @@ func TestAIBFileCommands(t *testing.T) {
 }
 
 func TestAIBFileDownloadFailurePreservesDestination(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_file_test")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_file_test")
 	destination := filepath.Join(t.TempDir(), "download.bin")
 	if err := os.WriteFile(destination, []byte("existing file"), 0600); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestAIBFileDownloadFailurePreservesDestination(t *testing.T) {
 		io.WriteString(w, "truncated")
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	for id, message := range map[string]string{"asset_denied": "FORBIDDEN", "asset_truncated": "unexpected EOF"} {
 		err := RunAIB(context.Background(), []string{"file", "download", id, "--out", destination}, strings.NewReader(""), io.Discard)
 		if err == nil || !strings.Contains(err.Error(), message) {
@@ -139,7 +139,7 @@ func TestAIBFileDownloadFailurePreservesDestination(t *testing.T) {
 }
 
 func TestAIBFileValidatesArgumentsBeforeAuthentication(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
 	for _, args := range [][]string{
 		{"list", "--project", "project_a", "--personal"},
 		{"upload"},

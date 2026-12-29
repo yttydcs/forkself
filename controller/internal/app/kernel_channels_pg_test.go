@@ -45,7 +45,7 @@ func TestAppPostgresCaseCardRace(t *testing.T) {
 	req.AddCookie(c.cookie)
 	req.Header.Set("Origin", c.url)
 	req.Header.Set("X-CSRF-Token", c.csrf)
-	req.Header.Set("X-AIBuilder-Request", "1")
+	req.Header.Set("X-ForkSelf-Request", "1")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "accba8d2-97ab-4bc7-8c00-012345678921")
 	done := make(chan error, 1)

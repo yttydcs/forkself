@@ -12,8 +12,8 @@ const MAX_VISIBLE_AVATARS = 6
 const MAX_MESSAGE_READER_AVATARS = 3
 const PRESENCE_POLL_MS = 8_000
 const FOCUS_THROTTLE_MS = 800
-const TAB_ID_STORAGE_KEY = 'ai-builder:presence-tab-id'
-export const SHARE_READING_POSITION_KEY = 'ai-builder:share-reading-position'
+const TAB_ID_STORAGE_KEY = 'forkself:presence-tab-id'
+export const SHARE_READING_POSITION_KEY = 'forkself:share-reading-position'
 
 const shareFocusListeners = new Set<() => void>()
 

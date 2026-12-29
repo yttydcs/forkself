@@ -18,8 +18,6 @@ ForkSelf（分身）是一个开源、可自托管的 AI 编程工作台。打�
 
 ## 在自己的机器上运行
 
-已经部署过 AI Builder 的用户，请先[核对存储卷配置](#已经在用-ai-builder)，再从新目录启动。
-
 克隆一次仓库即可获得完整源码。Docker Compose 负责启动 PostgreSQL、Controller 和 Dashboard。本机 Node 在你选定的目录执行编程任务。
 
 ```sh
@@ -38,12 +36,6 @@ cd forkself
 | [Node](node/README.zh-CN.md) | Windows 与 Linux 执行端、Worker 镜像和 `forkself` 命令行工具 |
 
 三个组件可以独立构建。[官方技能](https://github.com/yttydcs/forkself-skills)仍然单独维护。使用中遇到问题，直接在[这里反馈](https://github.com/yttydcs/forkself/issues)，无需先判断属于哪个组件。
-
-## 已经在用 AI Builder？
-
-Node 提供 `forkself` 命令和 `$forkself` 技能。托管会话内可用简写 `fs`，机器上已有同名命令时请用 `forkself`。原有 `aib` 命令和 `AI_BUILDER_*` 配置仍可用，新配置 `FORKSELF_*` 优先。调整设备配置前请看[已有安装的升级步骤](docs/quickstart.zh-CN.md#已有安装)，切换 Node 更新源前请看[发布说明](docs/ci.md)。
-
-保留原来的 `.env`、存储配置和备份。更换目录后，Compose 可能根据新目录名创建项目并挂载空卷。启动前用 `docker compose ls` 查看原项目名，将 `COMPOSE_PROJECT_NAME` 设为原项目的实际名称（若原 PostgreSQL 数据卷使用旧默认库名，请在 `.env` 中补充 `POSTGRES_DB=ai_builder`），并核对新旧配置的存储卷映射。如果已经初始化过的工作台再次要求创建首个管理员，请先停下来检查数据库连接和存储卷。
 
 ## 许可
 

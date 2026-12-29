@@ -85,7 +85,7 @@ Run each example from `controller/` in the repository. For the complete stack, s
 
 These examples start the Controller alone. Provide a PostgreSQL DSN. Elasticsearch is optional when data tables are disabled.
 
-Existing installations can continue using the `AI_BUILDER_*` configuration names. A `FORKSELF_*` variable takes precedence even when explicitly empty. Reuse your existing PostgreSQL database, admin token and storage location on upgrades.
+Reuse your existing PostgreSQL database, admin token and storage location on upgrades.
 
 ### Docker
 
@@ -158,7 +158,7 @@ Controller requires an explicit PostgreSQL DSN. PostgreSQL stores control-plane 
 | --- | --- |
 | Account bootstrap | Existing owner Bearer proof creates the first account. Later accounts join by invitation. Email is the local login identifier. Legacy owner Bearer access retains its first-account compatibility scope. Personal resources require the signed-in account. |
 | Passwords and sessions | PBKDF2-HMAC-SHA256, 600,000 iterations, per-password salt, and 15–128 Unicode-character passwords. The dashboard defaults to keeping you signed in for 30 days after your last activity. Clear the checkbox for a fixed 12-hour login. You can sign out other browsers in account settings. Opaque session tokens are hashed at rest. HTTPS uses a `__Host-` cookie with `Secure`, `HttpOnly`, `SameSite=Lax`, and `Path=/`. Local loopback HTTP uses a separate HttpOnly cookie. |
-| Browser writes | Exact Origin checks and cookie-authenticated writes use `X-CSRF-Token` and stable UUID `Idempotency-Key` headers. Auth bootstrap, login, and registration send JSON with `X-AIBuilder-Request: 1`. Use HTTPS and a trusted reverse proxy outside loopback. Clients can pin the expected signed-in actor using `X-AIBuilder-Expected-Actor` to detect an account change before a write. |
+| Browser writes | Exact Origin checks and cookie-authenticated writes use `X-CSRF-Token` and stable UUID `Idempotency-Key` headers. Auth bootstrap, login, and registration send JSON with `X-ForkSelf-Request: 1`. Use HTTPS and a trusted reverse proxy outside loopback. Clients can pin the expected signed-in actor using `X-ForkSelf-Expected-Actor` to detect an account change before a write. |
 | Project scope | Owners manage memberships and invitations. Editors start and control project sessions. Viewers read shared history. Only a machine owner enrolls or revokes it and grants a directory. Project access grants trusted execution under that machine's OS/Harness account. Use separate OS accounts or containers for filesystem isolation. |
 | Native history | Owners can deliberately share a native thread into a project. Other members can access confirmed native IDs for that project, machine, and Harness. Directory grants and native-thread sharing are separate authorization checks. Imported threads share their continuing history. |
 | Enrollment and delivery | Enrollment tokens are single-use and expire after 15 minutes by default. A Node token is scoped to its own machine and loses access on revocation. Ordered commands redeliver until ACK. Stable command and event IDs make repeated deliveries safe and conflicting content returns `409`. |

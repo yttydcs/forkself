@@ -14,8 +14,8 @@ import (
 )
 
 func TestAIBTableCommands(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_table_fixture")
-	t.Setenv("AIB_PROJECT_ID", "project_current")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_table_fixture")
+	t.Setenv("FORKSELF_PROJECT_ID", "project_current")
 	var mu sync.Mutex
 	var requests []string
 	var bodies []map[string]any
@@ -46,7 +46,7 @@ func TestAIBTableCommands(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	run := func(input string, args ...string) string {
 		t.Helper()
 		var output bytes.Buffer
@@ -98,7 +98,7 @@ func TestAIBTableCommands(t *testing.T) {
 }
 
 func TestAIBTableInputValidation(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
 	for _, args := range [][]string{
 		{"table", "query", "../bad"},
 		{"table", "create", "--project", "project_a", "--personal"},

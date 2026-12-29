@@ -7,7 +7,6 @@ description: Use for ForkSelf-managed sessions or explicit ForkSelf requests inv
 
 Apply this skill only to work managed by ForkSelf or explicitly requested through ForkSelf. Outside that scope, keep the current host's delegation tools. An installed CLI or skill alone does not make a session managed.
 Use `forkself --help` and each command's `--help` for current parameters.
-On older Nodes without a `forkself` command, use `aib` with the same arguments.
 `forkself` uses the injected session identity; never print or copy its token.
 
 ## Ground the task

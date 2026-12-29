@@ -189,7 +189,7 @@ Usage:
   forkself auth status
   forkself auth logout
 All data commands accept --format compact|json. Memory, file, table, script, event source and channel scope default to FORKSELF_PROJECT_ID.
-Use --help on a command for its flags. New credentials live in ~/.forkself/credentials.json. Existing ~/.aib/credentials.json files remain in use.
+Use --help on a command for its flags. Saved credentials live in ~/.forkself/credentials.json.
 `
 
 type aibCredentials struct {
@@ -260,20 +260,7 @@ func aibCredentialPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	current := filepath.Join(home, ".forkself", "credentials.json")
-	legacy := filepath.Join(home, ".aib", "credentials.json")
-	if _, err := os.Lstat(legacy); errors.Is(err, os.ErrNotExist) {
-		return current, nil
-	} else if err != nil {
-		return "", err
-	}
-	// Do not silently switch identities, including after logout.
-	if _, err := os.Lstat(current); errors.Is(err, os.ErrNotExist) {
-		return legacy, nil
-	} else if err != nil {
-		return "", err
-	}
-	return "", errors.New("both ~/.aib/credentials.json and ~/.forkself/credentials.json exist; move the unused file aside before continuing")
+	return filepath.Join(home, ".forkself", "credentials.json"), nil
 }
 func injectedAIBCredentials() (aibCredentials, bool) {
 	endpoint := runtimeEnvValue("RUNTIME_ENDPOINT")
@@ -360,7 +347,7 @@ func (c *aibClient) openBody(ctx context.Context, method, path, contentType stri
 	r.ContentLength = size
 	r.Header.Set("Content-Type", contentType)
 	if method == "POST" && strings.HasPrefix(path, "/scripts/") && strings.HasSuffix(path, "/run") {
-		r.Header.Set("X-AIBuilder-Client", "cli")
+		r.Header.Set("X-ForkSelf-Client", "cli")
 	}
 	if c.credentials.Token != "" {
 		r.Header.Set("Authorization", "Bearer "+c.credentials.Token)
@@ -371,7 +358,7 @@ func (c *aibClient) openBody(ctx context.Context, method, path, contentType stri
 	if method != "GET" {
 		if c.credentials.Token == "" {
 			r.Header.Set("Origin", strings.TrimRight(c.credentials.Endpoint, "/"))
-			r.Header.Set("X-AIBuilder-Request", "1")
+			r.Header.Set("X-ForkSelf-Request", "1")
 			r.Header.Set("X-CSRF-Token", c.credentials.CSRF)
 		}
 		key := c.idempotencyKey
@@ -1040,7 +1027,7 @@ func aibLogin(ctx context.Context, endpoint, email string, passwordStdin, tokenS
 			return err
 		}
 		for _, cookie := range response.Cookies() {
-			if cookie.Name == "ai_builder_session" || cookie.Name == "__Host-ai_builder_session" {
+			if cookie.Name == "forkself_session" || cookie.Name == "__Host-forkself_session" {
 				c.CookieName, c.Cookie = cookie.Name, cookie.Value
 			}
 		}

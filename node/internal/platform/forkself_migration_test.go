@@ -18,13 +18,13 @@ func TestForkSelfConfigEnv(t *testing.T) {
 	}
 	t.Setenv("FORKSELF_TEST_MIGRATION", "")
 	if got := ConfigEnv("FORKSELF_TEST_MIGRATION"); got != "" {
-		t.Fatal("explicit empty must override a legacy variable")
+		t.Fatal("explicit empty must stay empty")
 	}
 	if err := os.Unsetenv("FORKSELF_TEST_MIGRATION"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ConfigEnv("FORKSELF_TEST_MIGRATION"); got != "legacy" {
-		t.Fatal(got)
+	if got := ConfigEnv("FORKSELF_TEST_MIGRATION"); got != "" {
+		t.Fatalf("removed AI_BUILDER_* fallback must not be read, got %q", got)
 	}
 }
 
@@ -34,43 +34,40 @@ func TestForkSelfCredentialPaths(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	legacy := filepath.Join(home, ".aib", "credentials.json")
 	current := filepath.Join(home, ".forkself", "credentials.json")
-	if path, err := aibCredentialPath(); err != nil || path != current {
-		t.Fatal(path, err)
-	}
 	if err := syncAtomic(legacy, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	if path, err := aibCredentialPath(); err != nil || path != legacy {
+	if path, err := aibCredentialPath(); err != nil || path != current {
 		t.Fatal(path, err)
-	}
-	if err := syncAtomic(current, []byte("{}")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := aibCredentialPath(); err == nil {
-		t.Fatal("ambiguous credentials should fail before login or logout")
 	}
 }
 
 func TestForkSelfCLIAliases(t *testing.T) {
 	originalPath := os.Getenv("PATH")
-	path, err := prepareAIB(filepath.Join(t.TempDir(), "state.json"))
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	staleLegacy := filepath.Join(statePath+".bin", "aib"+suffix)
+	if err := syncAtomic(staleLegacy, []byte("stale")); err != nil {
+		t.Fatal(err)
+	}
+	path, err := prepareAIB(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if os.Getenv("PATH") != originalPath {
 		t.Fatal("CLI setup changed the Node process PATH")
 	}
-	suffix := ""
-	if runtime.GOOS == "windows" {
-		suffix = ".exe"
-	}
 	if filepath.Base(path) != "forkself"+suffix {
 		t.Fatal(path)
 	}
-	for _, name := range []string{"forkself", "aib"} {
-		if info, err := os.Stat(filepath.Join(filepath.Dir(path), name+suffix)); err != nil || !info.Mode().IsRegular() {
-			t.Fatal(name, err)
-		}
+	if info, err := os.Stat(filepath.Join(filepath.Dir(path), "forkself"+suffix)); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("forkself", err)
+	}
+	if _, err := os.Stat(staleLegacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected stale legacy aib alias to be removed, got %v", err)
 	}
 	userDir := t.TempDir()
 	t.Setenv("PATH", managedCLIPath(path, userDir))

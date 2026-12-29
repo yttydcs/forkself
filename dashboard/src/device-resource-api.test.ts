@@ -22,7 +22,7 @@ describe('personal device API transport', () => {
     const calls = (fetcher.mock.calls as unknown as [string, RequestInit][]).filter(([url]) => url.endsWith('/credentials/credential'))
     expect(calls).toHaveLength(2)
     expect(JSON.parse(String(calls[1][1].body))).toMatchObject({ expectedVersion: 1, secret: input.secret })
-    expect(calls[0][1].headers).toMatchObject({ 'X-CSRF-Token': 'only-memory', 'X-AIBuilder-Request': '1' })
+    expect(calls[0][1].headers).toMatchObject({ 'X-CSRF-Token': 'only-memory', 'X-ForkSelf-Request': '1' })
     expect((calls[0][1].headers as Record<string, string>)['Idempotency-Key']).toBe((calls[1][1].headers as Record<string, string>)['Idempotency-Key'])
     expect(JSON.stringify(api)).not.toContain(input.secret)
   })

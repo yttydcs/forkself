@@ -74,7 +74,7 @@ func TestAppPostgresNodeOutboxAfterRestart(t *testing.T) {
 		require(t, err)
 		req.Header.Set("Authorization", "Bearer "+tc.token)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-AIBuilder-Node-Instance", "test-instance")
+		req.Header.Set("X-ForkSelf-Node-Instance", "test-instance")
 		got := <-receiveJSON(req)
 		require(t, got.err)
 		if got.status != tc.status {

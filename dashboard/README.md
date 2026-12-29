@@ -82,7 +82,7 @@ npm ci
 FORKSELF_CONTROLLER_URL=http://127.0.0.1:24000 npm run dev -- --strictPort
 ```
 
-In PowerShell, set `$env:FORKSELF_CONTROLLER_URL = 'http://127.0.0.1:24000'` before running `npm run dev -- --strictPort`. This variable is the Controller's root origin and drives Vite's same-origin proxy. Older installations may still use `AI_BUILDER_CONTROLLER_URL`. If both variables are set, `FORKSELF_CONTROLLER_URL` takes precedence, including an empty value to disable the proxy.
+In PowerShell, set `$env:FORKSELF_CONTROLLER_URL = 'http://127.0.0.1:24000'` before running `npm run dev -- --strictPort`. This variable is the Controller's root origin and drives Vite's same-origin proxy (set to empty to disable the proxy).
 
 Open `http://127.0.0.1:24002`. Choose first-account setup, enter the Controller owner proof token, and set your email identifier, display name, and password. Then enroll a Node, open **New conversation (新对话)**, and pick a machine, directory, and Harness. [Node quick start](../node/README.md)
 

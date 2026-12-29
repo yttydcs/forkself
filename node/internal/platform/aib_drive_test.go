@@ -17,7 +17,7 @@ func TestAIBDriveCommands(t *testing.T) {
 	const remote = "/folder/file + 测试.bin"
 	payload := bytes.Repeat([]byte("drive\x00\xff"), 750000)
 	sum := sha256.Sum256(payload)
-	t.Setenv("AIB_SESSION_TOKEN", token)
+	t.Setenv("FORKSELF_SESSION_TOKEN", token)
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source.bin")
 	destination := filepath.Join(dir, "local.bin")
@@ -68,7 +68,7 @@ func TestAIBDriveCommands(t *testing.T) {
 		}
 	}))
 	defer api.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", api.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", api.URL)
 	run := func(want string, args ...string) {
 		t.Helper()
 		var out bytes.Buffer

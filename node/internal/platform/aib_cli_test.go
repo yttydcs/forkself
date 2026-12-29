@@ -22,14 +22,14 @@ func TestAIBCLIHelpAndRuntimeSubcommands(t *testing.T) {
 	if err := aibEndpoint("http://controller.lan:24000"); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
-	t.Setenv("AIB_PROJECT_ID", "project_current")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_"+strings.Repeat("a", 32))
+	t.Setenv("FORKSELF_PROJECT_ID", "project_current")
 	var path, method string
 	var body map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, method = r.URL.RequestURI(), r.Method
 		body = nil
-		if r.Header.Get("Authorization") != "Bearer "+os.Getenv("AIB_SESSION_TOKEN") {
+		if r.Header.Get("Authorization") != "Bearer "+os.Getenv("FORKSELF_SESSION_TOKEN") {
 			t.Error("missing runtime token")
 		}
 		if r.Method == "POST" {
@@ -41,7 +41,7 @@ func TestAIBCLIHelpAndRuntimeSubcommands(t *testing.T) {
 		io.WriteString(w, `{"ok":true}`)
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 	for _, tc := range []struct {
 		args         []string
 		path, method string
@@ -69,7 +69,7 @@ func TestAIBCLIHelpAndRuntimeSubcommands(t *testing.T) {
 			t.Fatal("missing default project", body)
 		}
 	}
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "")
 	for _, args := range [][]string{{"--help"}, {"session", "send", "--help"}, {"memory", "save", "--help"}, {"auth", "login", "--help"}} {
 		var out bytes.Buffer
 		if err := RunAIB(context.Background(), args, strings.NewReader(""), &out); err != nil || out.Len() == 0 {
@@ -83,8 +83,8 @@ func TestAIBCLIHelpAndRuntimeSubcommands(t *testing.T) {
 	}
 }
 func TestAIBMemoryPhaseOneRequests(t *testing.T) {
-	t.Setenv("AIB_SESSION_TOKEN", "asess_example")
-	t.Setenv("AIB_PROJECT_ID", "project_example")
+	t.Setenv("FORKSELF_SESSION_TOKEN", "asess_example")
+	t.Setenv("FORKSELF_PROJECT_ID", "project_example")
 	type request struct {
 		method, path string
 		body         map[string]any
@@ -112,7 +112,7 @@ func TestAIBMemoryPhaseOneRequests(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("AIB_RUNTIME_ENDPOINT", server.URL)
+	t.Setenv("FORKSELF_RUNTIME_ENDPOINT", server.URL)
 
 	run := func(method, path string, args ...string) (string, map[string]any) {
 		t.Helper()
@@ -222,17 +222,27 @@ func TestAIBMemoryTreeEscapesTerminalControls(t *testing.T) {
 	}
 }
 
+func unsetRuntimeEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"FORKSELF_SESSION_TOKEN", "FORKSELF_RUNTIME_RELAY_KEY", "FORKSELF_SESSION_ID", "FORKSELF_RUN_ID", "FORKSELF_SCRIPT_RUN_ID", "FORKSELF_PROJECT_ID", "FORKSELF_RUNTIME_ENDPOINT"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestAIBAuthPrivateCredentialsAndLogout(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("AIB_SESSION_TOKEN", "")
+	unsetRuntimeEnv(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/auth/login" {
-			if r.Header.Get("X-AIBuilder-Request") != "1" || r.Header.Get("Origin") == "" {
+			if r.Header.Get("X-ForkSelf-Request") != "1" || r.Header.Get("Origin") == "" {
 				t.Error("missing login origin/header")
 			}
-			http.SetCookie(w, &http.Cookie{Name: "ai_builder_session", Value: strings.Repeat("c", 32)})
+			http.SetCookie(w, &http.Cookie{Name: "forkself_session", Value: strings.Repeat("c", 32)})
 			io.WriteString(w, `{"csrfToken":"csrf"}`)
 			return
 		}
@@ -344,15 +354,16 @@ func TestAIBRuntimeEnvironmentInjectionAndSecretMask(t *testing.T) {
 	select {
 	case event := <-got:
 		values := event["environment"].(map[string]any)
-		for _, prefix := range []string{"FORKSELF_", "AIB_"} {
-			for key, want := range map[string]string{
-				"SESSION_TOKEN": token, "RUNTIME_ENDPOINT": "http://localhost:24000",
-				"SESSION_ID": "session_env", "PROJECT_ID": "project_env", "CLI_PATH": r.aibPath,
-				"SKILL_CACHE_DIR": cloudSkillStoragePath(r.store.path), "RUNTIME_RELAY_KEY": "",
-			} {
-				if values[prefix+key] != want {
-					t.Fatalf("incorrect scoped variable %s%s", prefix, key)
-				}
+		for key, want := range map[string]string{
+			"SESSION_TOKEN": token, "RUNTIME_ENDPOINT": "http://localhost:24000",
+			"SESSION_ID": "session_env", "PROJECT_ID": "project_env", "CLI_PATH": r.aibPath,
+			"SKILL_CACHE_DIR": cloudSkillStoragePath(r.store.path), "RUNTIME_RELAY_KEY": "",
+		} {
+			if values["FORKSELF_"+key] != want {
+				t.Fatalf("incorrect scoped variable FORKSELF_%s: got %v, want %q", key, values["FORKSELF_"+key], want)
+			}
+			if values["AIB_"+key] != "" {
+				t.Fatalf("expected legacy variable AIB_%s to be omitted/stripped, got %v", key, values["AIB_"+key])
 			}
 		}
 		if !strings.HasPrefix(values["PATH"].(string), filepath.Dir(r.aibPath)+string(os.PathListSeparator)) {

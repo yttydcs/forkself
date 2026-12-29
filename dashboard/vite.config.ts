@@ -6,13 +6,12 @@ import { loadEnv } from 'vite'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const key = env.FORKSELF_CONTROLLER_URL !== undefined ? 'FORKSELF_CONTROLLER_URL' : 'AI_BUILDER_CONTROLLER_URL'
-  const value = env[key]?.trim()
+  const value = env.FORKSELF_CONTROLLER_URL?.trim()
   let target: string | undefined
   if (value) {
     const url = new URL(value)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-      throw new Error(key + ' must be an HTTP(S) root origin without credentials, path, query or fragment.')
+      throw new Error('FORKSELF_CONTROLLER_URL must be an HTTP(S) root origin without credentials, path, query or fragment.')
     }
     target = url.origin
   }

@@ -5,7 +5,7 @@ const defaults: Filters = { projects: true, machines: false, archived: false }
 const listeners = new Set<(scope: string, filters: Filters) => void>()
 
 export function workspaceFilterKey(scope: string) {
-  return `ai-builder:workspace-filters:${scope}`
+  return `forkself:workspace-filters:${scope}`
 }
 
 export function readWorkspaceFilters(scope: string | null): Filters {

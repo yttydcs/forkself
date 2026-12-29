@@ -58,7 +58,7 @@ func TestAccountAssetLimitEnvironment(t *testing.T) {
 	}
 }
 
-func TestLegacyControllerConfiguration(t *testing.T) {
+func TestControllerConfigurationRejectsRemovedLegacyVariables(t *testing.T) {
 	for _, key := range []string{"FORKSELF_POSTGRES_DSN", "FORKSELF_ADMIN_TOKEN", "FORKSELF_STORAGE_DIR"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
@@ -69,19 +69,19 @@ func TestLegacyControllerConfiguration(t *testing.T) {
 	t.Setenv("AI_BUILDER_ADMIN_TOKEN", appAdmin)
 	t.Setenv("AI_BUILDER_STORAGE_DIR", "/legacy")
 	t.Setenv("FORKSELF_CAP_TABLES", "false")
+	if _, err := ConfigureEnvironment(); err == nil {
+		t.Fatal("removed AI_BUILDER_* variables must no longer satisfy ForkSelf configuration")
+	}
+	t.Setenv("FORKSELF_POSTGRES_DSN", "postgres://fixture/current")
+	t.Setenv("FORKSELF_ADMIN_TOKEN", appAdmin)
+	t.Setenv("FORKSELF_STORAGE_DIR", "/new")
 	c, err := ConfigureEnvironment()
 	require(t, err)
-	if c.PostgresDSN != "postgres://fixture/legacy" || c.AdminToken != appAdmin || c.StorageDirectory != "/legacy" {
-		t.Fatal("legacy configuration did not load")
-	}
-	t.Setenv("FORKSELF_STORAGE_DIR", "/new")
-	c, err = ConfigureEnvironment()
-	require(t, err)
-	if c.StorageDirectory != "/new" {
-		t.Fatal("new storage setting lost")
+	if c.PostgresDSN != "postgres://fixture/current" || c.AdminToken != appAdmin || c.StorageDirectory != "/new" {
+		t.Fatal("current FORKSELF_* configuration did not load")
 	}
 	t.Setenv("FORKSELF_ADMIN_TOKEN", "")
 	if _, err := ConfigureEnvironment(); err == nil {
-		t.Fatal("accepted a stale admin token")
+		t.Fatal("accepted an empty admin token")
 	}
 }
