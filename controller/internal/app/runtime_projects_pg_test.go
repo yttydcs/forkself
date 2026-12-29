@@ -114,9 +114,11 @@ func TestRuntimeProjectsManageAndBootstrapPG(t *testing.T) {
 	if len(projWorkspaces) == 0 {
 		t.Fatalf("expected project workspace for %s", newProjectID)
 	}
-	wsID := projWorkspaces[0].(map[string]any)["id"].(string)
+	wsObj := projWorkspaces[0].(map[string]any)
+	wsID := wsObj["id"].(string)
+	wsPath := wsObj["path"].(string)
 	projSessionID := owner.account("/api/v1/sessions",
-		fmt.Sprintf(`{"projectId":%q,"workspaceId":%q,"machineId":%q,"harnessId":"codex","cwd":"/workspace/forkself","title":"Active Work"}`, newProjectID, wsID, machineID),
+		fmt.Sprintf(`{"projectId":%q,"workspaceId":%q,"machineId":%q,"harnessId":"codex","cwd":%q,"title":"Active Work"}`, newProjectID, wsID, machineID, wsPath),
 		201)["id"].(string)
 
 	// While session open command is pending / session is opening, project delete must fail with 409 PROJECT_ACTIVE_WORK.
