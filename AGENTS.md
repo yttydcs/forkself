@@ -34,6 +34,9 @@ npm --prefix dashboard run typecheck
 npm --prefix dashboard run lint
 npm --prefix dashboard run test:run
 npm --prefix dashboard run build -- --outDir dist-verify
+
+# Release & embedded skill parity checks
+python3 -m unittest discover -s .github/scripts
 ```
 
 - Validate external inputs at API/CLI boundaries and report explicit errors rather than silent fallbacks.
