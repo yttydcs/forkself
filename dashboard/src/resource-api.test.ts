@@ -5,6 +5,34 @@ const json = (value: unknown) => new Response(JSON.stringify(value), { headers: 
 const asset = { id: 'asset', name: 'result.txt', size: 6, version: 1, mediaType: 'text/plain', previewable: false, createdAt: '2026-11-28T00:00:00Z', updatedAt: '2026-11-28T00:00:00Z' }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 describe('private resource API transport', () => {
+  it('keeps slow attachment transfers alive without ignoring cancellation', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/auth/me')) return json({ user, csrfToken: 'csrf' })
+        return new Promise<Response>((resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+          setTimeout(() => resolve(url.endsWith('/assets') ? json({ asset }) : new Response('result')), 45_000)
+        })
+      })
+      vi.stubGlobal('fetch', fetcher)
+      const api = new PlatformApi('https://controller.example')
+      await api.me()
+      const input = { name: 'result.txt', contentBase64: 'cmVzdWx0' }
+      const transfer = Promise.all([api.createAsset(input), api.assetContent('asset')])
+      const checked = expect(transfer).resolves.toMatchObject([{ id: 'asset' }, { size: 6 }])
+      await vi.advanceTimersByTimeAsync(46_000)
+      await checked
+      const abort = new AbortController()
+      const pending = api.createAsset(input, abort.signal)
+      const cancelled = expect(pending).rejects.toBeDefined()
+      await vi.advanceTimersByTimeAsync(10)
+      abort.abort()
+      await cancelled
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('keeps an ambiguous upload retry idempotent and carries account CSRF boundaries', async () => {
     let attempts = 0
     const fetcher = vi.fn(async (url: string) => { if (url.endsWith('/auth/me')) return json({ user, csrfToken: 'csrf-only-memory' }); if (++attempts === 1) throw new TypeError('network'); return json({ asset }) })

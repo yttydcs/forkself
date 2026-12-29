@@ -904,6 +904,48 @@ describe('Composer UI interactions', () => {
     }
   })
 
+  it('accepts a 12.48 MiB RAR and prevents batches over 64 MiB before upload', async () => {
+    const onUploadAsset = vi.fn(async (file: File) => ({ assetId: file.name, size: file.size }))
+    const onSubmit = vi.fn()
+    const { container } = render(<Composer value="" onChange={vi.fn()} onSubmit={onSubmit} placeholder="消息" canSend onUploadAsset={onUploadAsset} />)
+    const input = container.querySelector('input[type=file]')!
+    const archive = new File(['rar'], 'archive.rar', { type: 'application/vnd.rar' })
+    Object.defineProperty(archive, 'size', { value: Math.round(12.48 * 1024 * 1024) })
+    fireEvent.change(input, { target: { files: [archive] } })
+    expect(onUploadAsset).toHaveBeenCalledWith(archive)
+    await screen.findByText('12.5 MB')
+    const rest = new File(['zip'], 'rest.zip')
+    Object.defineProperty(rest, 'size', { value: 64 * 1024 * 1024 - archive.size })
+    fireEvent.change(input, { target: { files: [rest, new File(['x'], 'extra.txt')] } })
+    expect(onUploadAsset).toHaveBeenCalledTimes(2)
+    expect(onUploadAsset).toHaveBeenLastCalledWith(rest)
+    expect(screen.getByRole('alert').textContent).toContain('64 MiB')
+    await waitFor(() => expect(screen.queryByText('上传中…')).toBeNull())
+    const send = screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText('移除附件 extra.txt'))
+    fireEvent.click(send)
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ assetId: 'archive.rar' }), expect.objectContaining({ assetId: 'rest.zip' })],
+    }))
+  })
+
+  it('waits for upload slots and skips waiting files removed from the draft', async () => {
+    let fail!: (error: Error) => void
+    const onUploadAsset = vi.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue({ assetId: 'last' })
+    render(<Composer value="" onChange={vi.fn()} onSubmit={vi.fn()} placeholder="消息" canSend onUploadAsset={onUploadAsset} />)
+    const files = ['one', 'two', 'three', 'four'].map(name => new File(['x'], name))
+    fireEvent.paste(screen.getByRole('textbox'), { clipboardData: { files } })
+    expect(onUploadAsset).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByLabelText('移除附件 three'))
+    fail(new Error('上传失败'))
+    await waitFor(() => expect(onUploadAsset).toHaveBeenCalledTimes(3))
+    expect(onUploadAsset).toHaveBeenLastCalledWith(files[3])
+  })
+
   it('waits for explicit re-upload if the project changes while a file is uploading', async () => {
     const file = new File(['idea'], 'draft.txt', { type: 'text/plain' })
     let finish!: (attachment: MessageAttachment) => void
