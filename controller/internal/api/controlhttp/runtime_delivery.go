@@ -35,6 +35,7 @@ func (h *Handler) saveDelivery(w http.ResponseWriter, req *http.Request) (int, a
 		return 0, nil, problem(429, "RESOURCE_BUSY", "Retry this delivery after the other uploads finish.")
 	}
 	defer store.ReleaseWriteSlot()
+	req.Body = api.AssetUploadBody(w, req.Body)
 	raw, err := api.ReadJSON(w, req, api.BodyPolicy{
 		Limit: (store.Limits().MaxAssetBytes+2)/3*4 + 8192, RequireJSON: true,
 		LimitMessage: "File delivery exceeds the configured size limit.", ReadError: "Unable to read the file delivery.",

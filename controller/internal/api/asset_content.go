@@ -2,12 +2,47 @@ package api
 
 import (
 	"bytes"
+	"io"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
+
+const assetTransferTimeout = 5 * time.Minute
+
+type assetUploadBody struct {
+	io.ReadCloser
+	controller   *http.ResponseController
+	end, refresh time.Time
+}
+
+// AssetUploadBody is for authenticated, slot-limited transfers only. A stalled
+// client must not reserve a shared resource write slot for the whole window.
+func AssetUploadBody(w http.ResponseWriter, body io.ReadCloser) io.ReadCloser {
+	rc := http.NewResponseController(w)
+	end := time.Now().Add(assetTransferTimeout)
+	_ = rc.SetWriteDeadline(end.Add(30 * time.Second))
+	return &assetUploadBody{ReadCloser: body, controller: rc, end: end}
+}
+
+func (body *assetUploadBody) Read(p []byte) (int, error) {
+	now := time.Now()
+	if !now.Before(body.end) {
+		return 0, os.ErrDeadlineExceeded
+	}
+	if !now.Before(body.refresh) {
+		deadline := now.Add(30 * time.Second)
+		if deadline.After(body.end) {
+			deadline = body.end
+		}
+		_ = body.controller.SetReadDeadline(deadline)
+		body.refresh = now.Add(15 * time.Second)
+	}
+	return body.ReadCloser.Read(p)
+}
 
 func SVGPreview(name, mediaType string, size int64) bool {
 	if size <= 0 || size > 256<<10 {
@@ -94,5 +129,6 @@ func ServeAssetContent(w http.ResponseWriter, r *http.Request, name, mediaType s
 	}
 	header.Set("Content-Type", mediaType)
 	header.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(assetTransferTimeout))
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
 }
