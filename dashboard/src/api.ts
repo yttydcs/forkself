@@ -1455,6 +1455,8 @@ function requestId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+const ASSET_TRANSFER_TIMEOUT_MS = 330_000
+
 type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; public?: boolean; bearer?: string; sensitive?: boolean; credentials?: RequestCredentials; guardIdentity?: boolean; fingerprint?: string; accountTransition?: boolean; headers?: Record<string, string>; timeoutMs?: number; compressBody?: boolean; keepalive?: boolean; idempotencyKey?: string; allowStatuses?: readonly number[]; responseType?: 'blob' }
 
 async function maybeGzipJsonBody(serialized: string): Promise<{ body: BodyInit; compressed: boolean }> {
@@ -2435,7 +2437,7 @@ export class PlatformApi {
   async createAsset(input: { name: string; contentBase64: string; sessionId?: string; projectId?: string }, signal?: AbortSignal) {
     const attempt = this.assetAttempts.get(input) ?? requestId()
     this.assetAttempts.set(input, attempt)
-    return this.request('/assets', input, signal, parseAssetResponse, { fingerprint: `asset-upload:${attempt}` })
+    return this.request('/assets', input, signal, parseAssetResponse, { fingerprint: `asset-upload:${attempt}`, timeoutMs: ASSET_TRANSFER_TIMEOUT_MS })
   }
   async uploadAsset(input: { name: string; contentBase64: string; sessionId?: string; projectId?: string }, signal?: AbortSignal) {
     return this.createAsset(input, signal)
@@ -2768,7 +2770,7 @@ export class PlatformApi {
   async configurationVariables(signal?: AbortSignal) { return this.request('/configuration-variables', undefined, signal, parseConfigurationVariablesResponse) }
   async saveConfigurationVariables(input: SaveConfigurationVariablesInput, signal?: AbortSignal) { return this.request('/configuration-variables', input, signal, parseConfigurationVariablesResponse, { sensitive: true }) }
   async deleteConfiguration(id: string, expectedVersion: number, signal?: AbortSignal) { return this.request(`/configurations/${encodeURIComponent(id)}/delete`, { expectedVersion }, signal, parseResourceDeleted) }
-  async assetContent(id: string, preview = false, signal?: AbortSignal) { return this.resourceBlob(`/assets/${encodeURIComponent(id)}/content${preview ? '?preview=1' : ''}`, signal) }
+  async assetContent(id: string, preview = false, signal?: AbortSignal) { return this.resourceBlob(`/assets/${encodeURIComponent(id)}/content${preview ? '?preview=1' : ''}`, signal, ASSET_TRANSFER_TIMEOUT_MS) }
   async exportConfiguration(id: string, signal?: AbortSignal) { return this.resourceBlob(`/configurations/${encodeURIComponent(id)}/export`, signal) }
   async resourceSyncTargets(input: { machineId: string; harnessId: string }, signal?: AbortSignal) { return this.request('/resource-sync/targets', input, signal, parseSyncOperation) }
   async resourceSyncPreview(input: { resourceId: string; expectedVersion: number; machineId: string; harnessId: string; targetId: string; scope: 'user' }, signal?: AbortSignal) { return this.request('/resource-sync/preview', input, signal, parseSyncOperation) }
@@ -2842,7 +2844,7 @@ export class PlatformApi {
   async memoryTokens(signal?: AbortSignal) { return this.accountTokens(signal) }
   async createMemoryToken(input: MemoryTokenCreateInput, signal?: AbortSignal) { return this.createAccountToken(input, signal) }
   async revokeMemoryToken(id: string, signal?: AbortSignal) { return this.revokeAccountToken(id, signal) }
-  private async resourceBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  private async resourceBlob(path: string, signal?: AbortSignal, timeoutMs = 30_000): Promise<Blob> {
     if (this.legacy || !this.user) throw new ApiError('请使用账户登录后访问个人资源。', 403, 'ACCOUNT_REQUIRED')
     if (signal?.aborted) throw cancelled(signal)
     const expected = this.revision
@@ -2853,7 +2855,7 @@ export class PlatformApi {
     this.privateRequests.add(timeout)
     const abort = () => timeout.abort(signal?.reason)
     signal?.addEventListener('abort', abort, { once: true })
-    const timer = window.setTimeout(() => timeout.abort(), 30_000)
+    const timer = window.setTimeout(() => timeout.abort(), timeoutMs)
     try {
       const response = await fetch(`${this.origin}/api/v1${path}`, { credentials: 'include', redirect: 'error', cache: 'no-store', signal: timeout.signal })
       this.assertRequestScope(expected, fence)

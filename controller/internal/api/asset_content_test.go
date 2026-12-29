@@ -3,12 +3,65 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
+
+type transferRecorder struct {
+	*httptest.ResponseRecorder
+	read, write time.Time
+}
+
+func (w *transferRecorder) SetReadDeadline(at time.Time) error {
+	w.read = at
+	return nil
+}
+
+func (w *transferRecorder) SetWriteDeadline(at time.Time) error {
+	w.write = at
+	return nil
+}
+
+func TestAssetUploadDeadlines(t *testing.T) {
+	w := &transferRecorder{ResponseRecorder: httptest.NewRecorder()}
+	before := time.Now()
+	wrapped := ReleaseBeforeWrite(&jsonResponseWriter{ResponseWriter: w}, func() {})
+	body := AssetUploadBody(wrapped, io.NopCloser(strings.NewReader("abc"))).(*assetUploadBody)
+	if body.end.Before(before.Add(5*time.Minute)) || !w.write.After(body.end) {
+		t.Fatal("missing upload window or response time")
+	}
+	var buf [1]byte
+	if _, err := body.Read(buf[:]); err != nil || w.read.Before(before.Add(15*time.Second)) || !w.read.Before(body.end) {
+		t.Fatalf("stalled upload must time out before the transfer window ends: %v, %v", w.read, err)
+	}
+	// Advance to the final refresh without waiting for the network timeout.
+	body.refresh = time.Time{}
+	body.end = time.Now().Add(time.Second)
+	if _, err := body.Read(buf[:]); err != nil || !w.read.Equal(body.end) {
+		t.Fatalf("deadline reset beyond the upload window: %v, %v", w.read, err)
+	}
+	body.end = time.Now().Add(-time.Second)
+	if _, err := body.Read(buf[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expired upload returned %v", err)
+	}
+}
+
+func TestAssetDownloadDeadline(t *testing.T) {
+	w := &transferRecorder{ResponseRecorder: httptest.NewRecorder()}
+	before := time.Now()
+	ServeAssetContent(ReleaseBeforeWrite(w, func() {}), httptest.NewRequest("GET", "/content", nil),
+		"archive.rar", "application/octet-stream", []byte("rar"), false)
+	if w.Code != 200 || w.Body.String() != "rar" || !w.read.IsZero() || w.write.Before(before.Add(5*time.Minute)) {
+		t.Fatalf("unexpected download: status %d, read %v, write %v", w.Code, w.read, w.write)
+	}
+}
 
 func TestAssetContentDisposition(t *testing.T) {
 	for _, tc := range []struct {
