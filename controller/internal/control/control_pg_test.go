@@ -80,7 +80,7 @@ func TestControlSchemaPG(t *testing.T) {
 			must(t, <-errs)
 		}
 		versions := pgValue[[]int](t, pool, "SELECT array_agg(version ORDER BY version) FROM aib_cp_schema_migrations")
-		if !slices.Equal(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}) {
+		if !slices.Equal(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22}) {
 			t.Fatalf("versions %v", versions)
 		}
 		if !pgValue[bool](t, pool, `SELECT to_regclass('aib_cp_preview_plugins') IS NOT NULL`) {
@@ -92,6 +92,9 @@ func TestControlSchemaPG(t *testing.T) {
 		}
 		settings, err := identity.New(pool).Settings(t.Context())
 		must(t, err)
+		if settings.AttachmentQuota != nil {
+			t.Fatal("a fresh install should inherit the configured attachment quota")
+		}
 		if settings.Version != 1 || settings.NodeUpdate.ReleaseSourceURL != "https://api.github.com/repos/yttydcs/forkself/releases" || !settings.NodeUpdate.RequireIdle || settings.NodeUpdate.CheckIntervalMinutes != 30 {
 			t.Fatalf("settings %#v", settings)
 		}

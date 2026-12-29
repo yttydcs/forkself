@@ -91,7 +91,7 @@ func TestSystemSettingsAttachmentQuotaPG(t *testing.T) {
 	cfg := appTestConfig(t, testkit.Postgres(t))
 	cfg.Now = time.Now
 	a, owner := serveApp(t, cfg)
-	owner.signIn("Quota Admin", "quota-admin@example.test", "")
+	owner.signIn("bootstrap", "quota-admin@example.test", "")
 
 	_, got := owner.request("GET", "/api/v1/system-settings", "", "", "", 200)
 	settingsObj := got["settings"].(map[string]any)

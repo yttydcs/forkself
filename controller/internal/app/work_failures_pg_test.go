@@ -53,6 +53,7 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 			// Drive the real delivery worker manually, including a fresh worker after restart.
 			a.cancel()
 			a.workers.Wait()
+			a.messageStore.Close()
 			if legacy {
 				_, err := a.state.Exec(ctx, `UPDATE aib_cp_session_events SET event_json=event_json-'data' WHERE session_id=$1 AND event_json->>'type'='user_message'`, dev)
 				require(t, err)
@@ -236,6 +237,8 @@ func TestWorkFailureOwnerNotice(t *testing.T) {
 				// two fresh processes racing to publish the same owner notice.
 				exe, err := os.Executable()
 				require(t, err)
+				_, err = a.state.Exec(ctx, "CREATE TABLE test_notice_workers (pid integer PRIMARY KEY)")
+				require(t, err)
 				var children []*exec.Cmd
 				for range 2 {
 					child := exec.CommandContext(ctx, exe, "-test.run=^TestWorkFailureOwnerNotice$")
@@ -402,6 +405,21 @@ func runWorkFailurePump(t *testing.T) {
 	store, err := messaging.Open(pool, false, time.Now, messaging.Control{})
 	require(t, err)
 	defer store.Close()
+	// Race the two publishers only after both schema migrations have released
+	// their exclusive locks, just as the Controller finishes startup before work.
+	_, err = pool.Exec(t.Context(), "INSERT INTO test_notice_workers VALUES ($1)", os.Getpid())
+	require(t, err)
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		var ready int
+		require(t, pool.QueryRow(t.Context(), "SELECT count(*) FROM test_notice_workers").Scan(&ready))
+		if ready == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of 2 notice workers completed startup", ready)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	ports := casePorts{app: &App{state: pool, messageStore: store}, cfg: Config{Now: time.Now}}
 	require(t, ports.checkWorkFailures(t.Context(), &workNoticeKey{}))
 }
