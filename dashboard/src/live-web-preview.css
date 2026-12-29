@@ -1,0 +1,73 @@
+.preview-capture-live {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.preview-capture-live[inert] { position: absolute; inset: 0; visibility: hidden }
+.live-web-preview {
+  flex: 1 1 0;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+.live-web-site, .live-web-entry, .live-web-draft {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.live-web-entry { overflow: auto }
+.live-web-entry .form { width: min(420px, 100%); margin: auto }
+.live-web-site iframe {
+  display: block;
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+  border: 0;
+  background: white;
+}
+.live-web-draft { background: var(--surface-subtle) }
+.live-web-draft::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 2px var(--review-ink);
+}
+.web-still-hint {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  margin-right: 6px;
+  color: var(--foreground);
+}
+.live-web-bar > span { min-width: 0 }
+.live-web-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* Keep the site's viewport stable while switching to and from a still. */
+.live-web-hint { position: relative; min-width: 104px }
+.live-web-hint:has(.button) span { visibility: hidden }
+.live-web-hint .button { position: absolute; top: 50%; left: 0; transform: translateY(-50%) }
+.live-web-capture { display: inline-flex; flex: none; align-items: center; gap: 2px }
+.live-web-capture .action-menu-trigger { width: 26px; min-height: 30px; height: 30px }
+@container preview (max-width: 320px) {
+  .live-web-bar { flex-wrap: wrap }
+  .live-web-bar .attachment-preview-tools { margin-left: auto }
+}

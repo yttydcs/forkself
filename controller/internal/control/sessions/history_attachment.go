@@ -197,10 +197,9 @@ type storedReply struct {
 	body     []byte
 }
 
-// Look both ways from the supplied event. Starting at an arbitrary delta
-// could strip a code fence, a quote or another link with the same filename.
-func historyReply(ctx context.Context, tx pgx.Tx, s Session, source string) (storedReply, error) {
-	rows, err := tx.Query(ctx, `WITH timeline AS NOT MATERIALIZED (
+// File retrieval and reply annotations must agree on the events that break
+// a stream of assistant deltas.
+const replyTimeline = `WITH timeline AS NOT MATERIALIZED (
  SELECT sequence,event_id,event_json->>'type' AS kind,event_json FROM aib_cp_session_events
  WHERE session_id=$1 AND (
    event_json->>'type' IN ('assistant_message','assistant_delta','user_message','error','delegation_started',
@@ -211,7 +210,12 @@ func historyReply(ctx context.Context, tx pgx.Tx, s Session, source string) (sto
    OR (event_json->>'type' IN ('tool_call','tool_result')
      AND coalesce(event_json#>>'{data,toolCallId}',event_json#>>'{data,id}','') !~* '^[0-9a-f-]{8,}:')
  )
-), source AS (
+)`
+
+// Look both ways from the supplied event. Starting at an arbitrary delta
+// could strip a code fence, a quote or another link with the same filename.
+func historyReply(ctx context.Context, tx pgx.Tx, s Session, source string) (storedReply, error) {
+	rows, err := tx.Query(ctx, replyTimeline+`, source AS (
  SELECT sequence,kind FROM timeline t WHERE event_id=$2 AND (kind='assistant_message'
  OR kind='assistant_delta' AND (SELECT kind FROM timeline WHERE sequence<t.sequence ORDER BY sequence DESC LIMIT 1) IS DISTINCT FROM 'assistant_delta')
 )

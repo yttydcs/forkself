@@ -1,0 +1,6 @@
+.reply-selection-origin { position: fixed; top: 0; left: 0; z-index: var(--z-popover) }
+.reply-reviews .review-bar-list { max-height: min(65dvh, 600px) }
+.reply-reviews .review-bar-note:hover { background: var(--surface-subtle) }
+.reply-reviews .review-bar-quote { white-space: pre-wrap; overflow-wrap: anywhere }
+.reply-reviews blockquote { max-height: 25dvh; overflow: auto; margin: 0 }
+.reply-reviews textarea { width: 100%; resize: vertical }

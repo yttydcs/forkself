@@ -44,6 +44,30 @@ func TestReviewDocumentType(t *testing.T) {
 	}
 }
 
+func TestReviewElementRequiresScreenshot(t *testing.T) {
+	const body = `{"text":"Move","region":{"x":0,"y":0,"width":1,"height":1,"element":{"tag":"button"}}}`
+	var in sessions.ReviewNoteInput
+	if err := decode([]byte(body), &in); err != nil {
+		t.Fatal(err)
+	}
+	image := sessions.Attachment{Name: "screenshot.png", MediaType: "image/png", Previewable: true}
+	if err := validateReviewAnchor(image, in); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []sessions.Attachment{
+		{Name: "asset.svg", MediaType: "image/svg+xml", Size: 123},
+		{Name: "page.html", MediaType: "text/html", Size: 123},
+		{Name: "image.png", MediaType: "application/pdf", Previewable: true},
+	} {
+		if err := validateReviewAnchor(file, in); err == nil {
+			t.Errorf("accepted element on %s", file.MediaType)
+		}
+	}
+	if err := decode([]byte(`{"region":{"element":{"tag":"a","href":"https://example.test/"}}}`), &in); err == nil {
+		t.Fatal("unexpected element attributes should not be stored")
+	}
+}
+
 func TestReviewDocumentExcludesOtherAnchors(t *testing.T) {
 	file := sessions.Attachment{Name: "report.pdf", MediaType: "application/pdf"}
 	for _, raw := range []string{

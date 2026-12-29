@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DocumentMarker, ReviewCanvas } from './document-review'
 import type { ImageReviewOverlay } from './image-viewer'
+import { PreviewCaptureContext } from './preview-capture-context'
 import { IsolatedHtmlPreview } from './isolated-html-preview'
 
 export type PreviewSelection = { text: string; x: number; y: number }
@@ -27,6 +28,7 @@ export function WebPreview({ source, review, onSelection }: {
   review?: ImageReviewOverlay
   onSelection?: (selection: PreviewSelection | null) => void
 }) {
+  const capture = useContext(PreviewCaptureContext)
   const host = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ x: 0, y: 0 })
@@ -66,7 +68,8 @@ export function WebPreview({ source, review, onSelection }: {
           width: Math.round(rect.width), height: Math.round(rect.height), scrollX: scroll.x, scrollY: scroll.y,
         },
       })}>
-        <IsolatedHtmlPreview source={source} inactive={review?.placing} scrollToPosition={target}
+        <IsolatedHtmlPreview source={source} registerCapture={capture?.registerCapture}
+          inactive={capture?.reading || review?.placing} scrollToPosition={target}
           onScrollPosition={(x, y) => setScroll(current => x === current.x && y === current.y ? current : { x, y })}
           onTextSelection={selection => {
             const rect = surface.current?.getBoundingClientRect()
@@ -74,7 +77,7 @@ export function WebPreview({ source, review, onSelection }: {
               ? { text: selection.text, x: rect.left + selection.x * scale, y: rect.top + selection.y * scale }
               : null)
           }} />
-        {review?.pins.map(pin => {
+        {!capture?.reading && review?.pins.map(pin => {
           if (pin.document?.kind !== 'web') return null
           const { scrollX, scrollY } = pin.document.viewport
           return <DocumentMarker key={pin.id} pin={pin} review={review}

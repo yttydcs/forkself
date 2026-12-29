@@ -39,11 +39,14 @@ export function useAttachmentReview(api: PlatformApi, target: ReviewTarget, init
     })
   }, [api, target, fail])
 
-  const save = useCallback((note: ReviewNote) => {
+  const change = useCallback((id: string, note?: ReviewNote, previous?: ReviewNote) => {
     setData(current => {
       if (!current) return current
-      const notes = current.notes.some(n => n.id === note.id)
-        ? current.notes.map(n => n.id === note.id ? note : n) : [...current.notes, note]
+      if (!note) return { ...current, notes: current.notes.filter(n => n.id !== id) }
+      const found = current.notes.find(n => n.id === id)
+      // A newer poll may already have observed another edit or deletion while the write was in flight.
+      if (previous && (!found || previous.text !== found.text || previous.resolved !== found.resolved)) return current
+      const notes = found ? current.notes.map(n => n.id === id ? note : n) : [...current.notes, note]
       return { ...current, notes }
     })
     refresh()
@@ -81,5 +84,9 @@ export function useAttachmentReview(api: PlatformApi, target: ReviewTarget, init
       pending.current?.abort()
     }
   }, [disabled, refresh, api, channel])
-  return { data, error, refresh, save, fail }
+  return {
+    data, error, refresh, fail,
+    save: (note: ReviewNote, previous?: ReviewNote) => change(note.id, note, previous),
+    remove: (id: string) => change(id),
+  }
 }

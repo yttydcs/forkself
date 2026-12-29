@@ -30,6 +30,7 @@ import {
   hasExplicitNewContext,
   isWorkView,
   openAttachmentPane,
+  openWebsitePane,
   openOrFocusWorkView,
   openResource,
   panesOf,
@@ -182,6 +183,7 @@ export function useShellNavigation({
     if (resource.kind === 'work-overview') return '工作总览'
     if (resource.kind === 'work-usage') return '运行统计'
     if (resource.kind === 'attachment') return '文件预览'
+    if (resource.kind === 'website') return '网页预览'
     if (resource.kind === 'session') return sessionTitles.get(resource.sessionId) ?? '对话'
     if (resource.kind === 'case') return resource.title || 'Case 看板'
     if (resource.kind === 'project') return projectNames.get(resource.projectId) ?? '项目'
@@ -529,6 +531,15 @@ export function useWorkspaceRouting({
           }
           placement = 'tab'
         }
+      }
+      if (resource.kind === 'website' && sourcePaneId) {
+        const limit = workspaceOpenLimit(workspaceRef.current, 'right')
+        if (limit) {
+          toast.warning(limit)
+          return false
+        }
+        setWorkspace(current => openWebsitePane(current, sourcePaneId, resource))
+        return
       }
       if (resource.kind === 'attachment' && sourcePaneId) {
         const limit = attachmentPaneLimit(workspaceRef.current, resource.sessionId, resource.viewId)

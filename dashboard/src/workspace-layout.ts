@@ -55,6 +55,7 @@ const resourceFields = {
     requireModelReview: optional(value => requireLayout(typeof value === 'boolean', '模型确认标记无效。')),
   },
   session: { sessionId: remoteId },
+  website: { sessionId: remoteId, pageId: layoutId },
   attachment: {
     sessionId: remoteId, assetId: remoteId,
     viewId: optional(value => requireLayout(typeof value === 'string' &&

@@ -44,11 +44,11 @@ function pinBounds(pin: HTMLElement) {
   } : button
 }
 
-export function useReviewCallout(popover: RefObject<HTMLElement | null>, open: boolean, pinId?: string, anchor?: Bounds) {
+export function useReviewCallout(popover: RefObject<HTMLElement | null>, open: boolean, pinId?: string, anchor?: Bounds, scope?: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const card = popover.current
     const bar = card?.parentElement
-    const stage = bar?.closest('.review-host')?.querySelector('.attachment-preview-stage')
+    const stage = scope?.current ?? bar?.closest('.review-host')?.querySelector('.attachment-preview-stage')
     if (!open || !card || !stage || !bar) return
     const nav = stage.querySelector('.preview-navigator')
     const position = () => {
@@ -76,5 +76,5 @@ export function useReviewCallout(popover: RefObject<HTMLElement | null>, open: b
       movement?.disconnect()
       stage.removeEventListener('scroll', position, true)
     }
-  }, [popover, open, pinId, anchor])
+  }, [popover, open, pinId, anchor, scope])
 }

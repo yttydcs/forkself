@@ -3,7 +3,7 @@ import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'reac
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
 import type { EarlierHistory } from '@/use-earlier-history'
-import type { ReviewCitation } from '@/review-citation'
+import { mergeCitations, reconcileReviewDrafts, type ReviewCitation } from '@/review-citation'
 import { withReviewImages } from '@/review-message'
 import type {
   ComposerAttachmentItem,
@@ -34,7 +34,7 @@ import { useSessionWorkCases } from '@/use-session-work-cases'
 import { Notice } from '@/ui'
 import { SessionCatalogLoader, SessionLivePane } from '@/app-shell-helpers'
 import type { NewConversationSnapshot } from '@/new-conversation'
-import type { OpenPlacement, Resource } from '@/workspace-state'
+import { createWebsiteResource, type OpenPlacement, type Resource } from '@/workspace-state'
 import { EMPTY_SESSION_ATTACHMENTS } from './types'
 import type {
   AuthPhase,
@@ -295,6 +295,11 @@ const SessionBody = memo(function SessionBody({
   const openAttachment = useCallback(({ assetId }: MessageAttachment, sourceId?: string) => {
     open({ kind: 'attachment', sessionId: sourceId ?? session.id, assetId }, 'right', paneId)
   }, [open, session.id, paneId])
+  const identity = api.identityKey
+  const openWebsite = useCallback((url: string) => {
+    if (!paneId || api.identityKey !== identity) return
+    open(createWebsiteResource(session.id, identity, url), 'right', paneId)
+  }, [api, identity, open, session.id, paneId])
   const citeResource = useCallback((item: ResourceActivityData) => {
     if (item.resourceKind !== 'table' && item.resourceKind !== 'memory' && item.resourceKind !== 'drive_file' && item.resourceKind !== 'session') return
     injectComposerReference(`pane:${paneId}`, {
@@ -469,6 +474,12 @@ const SessionBody = memo(function SessionBody({
             startupError={startError?.phase === 'open' ? startError.message : null}
             actionError={sessionErrors[session.id] ?? (startError?.phase === 'message' ? startError.message : null)}
             draft={draft}
+            replyReview={isSessionOwner && !session.sharedAccess && !session.archivedAt && session.residentScope !== 'system' && !readOnly ? {
+              onDraft: entry => setReviewDrafts(prev => ({
+                ...prev, [session.id]: mergeCitations(prev[session.id] ?? [], [entry]),
+              })),
+              onNotesChange: notes => setReviewDrafts(prev => reconcileReviewDrafts(prev, session.id, null, notes)),
+            } : undefined}
             review={citations?.length && isSessionOwner && !session.sharedAccess ? {
               entries: citations, onRemove: entry => removeCitations([entry]),
               onOpen: paneId && !isPopoutMode ? openAttachment : undefined,
@@ -567,6 +578,9 @@ const SessionBody = memo(function SessionBody({
             }
             apiOrigin={api.origin}
             onOpenAttachment={paneId && !isPopoutMode ? openAttachment : undefined}
+            onOpenWebsite={paneId && !isPopoutMode && !accountLocked && authPhase === 'authenticated' &&
+              isSessionOwner && !readOnly && !session.sharedAccess && !session.archivedAt &&
+              session.residentScope !== 'system' ? openWebsite : undefined}
             attachmentUrl={shareViewToken ? (assetId, preview) => sessionAttachmentUrl(api.origin, session.id, assetId, preview, shareViewToken) : undefined}
             onUploadAsset={!readOnly && !api.hasLegacyCredential && Boolean(api.currentUser) ? uploadComposerAsset : undefined}
             attachments={sessionAttachments[session.id] ?? EMPTY_SESSION_ATTACHMENTS}

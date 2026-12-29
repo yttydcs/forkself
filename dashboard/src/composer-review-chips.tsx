@@ -11,14 +11,14 @@ type Props = ComposerReview & { disabled: boolean }
 export function ComposerReviewChips({ entries, ...actions }: Props) {
   if (!entries.length) return null
   return <div className="composer-review-chips" role="group" aria-label="已引用的标注">
-    {entries.map(entry => <ReviewChip key={entry.file.assetId + ':' + entry.note.id} entry={entry} {...actions} />)}
+    {entries.map(entry => <ReviewChip key={entry.note.id} entry={entry} {...actions} />)}
   </div>
 }
 
-function ReviewChip({ entry, disabled, onRemove, onOpen }: Omit<Props, 'entries'> & { entry: ReviewCitation }) {
+function ReviewChip({ entry, disabled, onRemove, onOpen, onOpenReply }: Omit<Props, 'entries'> & { entry: ReviewCitation }) {
   const { number, file, note } = entry
   const [open, setOpen] = useState(false)
-  const name = file.name || '文件'
+  const name = file ? file.name || '文件' : 'AI 回复'
   const label = `标注 #${number}，${name}`
   return <div className="composer-review-chip">
     <Popover open={open} onOpenChange={setOpen}>
@@ -33,13 +33,17 @@ function ReviewChip({ entry, disabled, onRemove, onOpen }: Omit<Props, 'entries'
           <bdi>{note.author}</bdi>
         </div>
         <bdi className="composer-review-file">{name}</bdi>
-        {deliveredPreview(file) === 'image' && <div className="composer-review-file">
+        {file && deliveredPreview(file) === 'image' && <div className="composer-review-file">
           {note.region ? '发送时附上标记全图和局部图' : '发送时附上整张图片'}
         </div>}
         {note.quote && <blockquote>{note.quote}</blockquote>}
-        {note.region?.document && <blockquote>{reviewLocation(note.region)}</blockquote>}
+        {(note.region?.document || note.region?.element) && <blockquote>{reviewLocation(note.region)}</blockquote>}
         <p>{note.text}</p>
-        {onOpen && <Button variant="quiet" size="sm" disabled={disabled} onClick={() => {
+        {!entry.file && onOpenReply && <Button variant="quiet" size="sm" disabled={disabled} onClick={() => {
+          setOpen(false)
+          onOpenReply(entry.note.sequence)
+        }}><ExternalLink size={13} aria-hidden />定位原回复</Button>}
+        {file && onOpen && <Button variant="quiet" size="sm" disabled={disabled} onClick={() => {
           setOpen(false)
           onOpen(file)
         }}><ExternalLink size={13} aria-hidden />打开原文件</Button>}

@@ -1,10 +1,13 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
+import { htmlElementChannel } from './html-elements'
+import type { PreviewSurface } from './preview-capture-context'
 import { isolatedHtmlDocument, previewPermissions } from './isolated-html-document'
 
 type Position = { x: number; y: number }
 type PreviewProps = {
   source: string
   inactive?: boolean
+  registerCapture?: (surface: PreviewSurface | null) => void
   scrollToPosition?: Position
   onScrollPosition?: (x: number, y: number) => void
   onTextSelection?: (selection: Position & { text: string } | null) => void
@@ -20,17 +23,36 @@ function sendScroll(port: MessagePort | undefined, position?: Position) {
 }
 
 export function IsolatedHtmlPreview(props: PreviewProps) {
-  const { source, inactive = false, scrollToPosition } = props
+  const { source, inactive = false, scrollToPosition, registerCapture } = props
   const srcDoc = useMemo(() => isolatedHtmlDocument(source), [source])
   const frame = useRef<HTMLIFrameElement>(null)
   const port = useRef<MessagePort | undefined>(undefined)
+  const elements = useRef<ReturnType<typeof htmlElementChannel> | undefined>(undefined)
   const latest = useRef(props)
 
   useLayoutEffect(() => { latest.current = props })
-  useLayoutEffect(() => () => {
+  function disconnect() {
+    elements.current?.cancel()
+    elements.current = undefined
     port.current?.close()
     port.current = undefined
-  }, [source])
+  }
+
+  useLayoutEffect(() => disconnect, [source])
+  useLayoutEffect(() => {
+    const element = frame.current
+    if (!registerCapture || !element) return
+    let active = true
+    registerCapture({
+      element,
+      readElements: signal => active && elements.current ? elements.current.read(signal) : Promise.resolve(null),
+    })
+    return () => {
+      active = false
+      elements.current?.cancel()
+      registerCapture(null)
+    }
+  }, [source, registerCapture])
   useLayoutEffect(() => { sendScroll(port.current, scrollToPosition) }, [scrollToPosition])
   useLayoutEffect(() => {
     // WebKit can keep typing into a focused nested input after iframe.blur().
@@ -42,16 +64,21 @@ export function IsolatedHtmlPreview(props: PreviewProps) {
   }, [inactive])
 
   function connect() {
+    disconnect()
     const wrapper = frame.current?.contentWindow
-    if (!wrapper?.length) return
-    port.current?.close()
+    if (!frame.current || !wrapper?.length) return
     const { port1, port2 } = new MessageChannel()
     port.current = port1
+    elements.current = htmlElementChannel(frame.current, port1)
     // Treat even messages on this preview's private channel as untrusted.
     port1.onmessage = ({ data }: MessageEvent<unknown>) => {
       const element = frame.current
       if (port.current !== port1 || !element || !data || typeof data !== 'object' || !('type' in data)) return
       const { onScrollPosition, onTextSelection, inactive } = latest.current
+      if (data.type === 'elements') {
+        elements.current?.receive(data)
+        return
+      }
       if (data.type === 'clear') {
         if (!inactive) onTextSelection?.(null)
         return
@@ -67,8 +94,8 @@ export function IsolatedHtmlPreview(props: PreviewProps) {
         })
       }
     }
-    // Opaque origins require "*". Only the inner frame receives this port
-    // and only a pair of scroll offsets is ever sent over it.
+    // Opaque origins require "*". Send the inner frame only scroll offsets
+    // or a numbered snapshot request through its private channel.
     wrapper[0].postMessage('preview', '*', [port2])
     sendScroll(port1, latest.current.scrollToPosition)
   }

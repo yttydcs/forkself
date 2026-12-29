@@ -83,6 +83,21 @@ function residentRail(workspace: WorkspaceState) {
 }
 
 describe('workspace capacity and lazy surfaces', () => {
+  it('routes website previews into the originating split and respects the pane limit', () => {
+    const resource = { kind: 'website' as const, sessionId: 's', pageId: 'a'.repeat(32) }
+    const workspace = { tabs: [tab('t0', MAX_WORKSPACE_PANES - 1, { kind: 'session', sessionId: 's' })], activeTabId: 't0' }
+    const { args, result } = controls(workspace)
+    const open = () => act(() => { result.current.routing.open(resource, 'right', 't0-0') })
+    open()
+    const full = activeWorkspace(args.workspaceRef.current)
+    const panes = panesOf(full.root)
+    expect(panes[1].resource).toBe(resource)
+    expect(full.focusedPaneId).toBe(panes[1].id)
+    open()
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(WORKSPACE_PANE_LIMIT_MESSAGE)
+    expect(activeWorkspace(args.workspaceRef.current)).toBe(full)
+  })
+
   it('routes a comparison to the file pane and warns when no more independent views fit', () => {
     const file = { kind: 'attachment' as const, sessionId: 's', assetId: 'a', viewId: 'web' }
     const workspace = { tabs: [tab('t0', MAX_WORKSPACE_PANES - 1, file)], activeTabId: 't0' }

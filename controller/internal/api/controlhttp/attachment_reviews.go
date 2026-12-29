@@ -3,6 +3,7 @@ package controlhttp
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -16,12 +17,18 @@ import (
 )
 
 const reviewPath = "/api/v1/sessions/{id}/attachments/{assetId}/review"
+const replyReviewPath = "/api/v1/sessions/{id}/reply-reviews"
 
 func (h *Handler) registerAttachmentReviews(r api.Registrar) {
 	r.HandleHTTP("GET "+reviewPath, h.readOwnerReview)
 	r.HandleHTTP("GET "+reviewPath+"/content", h.readOwnerReview)
-	h.account(r, "POST "+reviewPath+"/notes", SessionOwner, true, h.addOwnerReviewNote)
-	h.account(r, "POST "+reviewPath+"/notes/{noteId}/resolve", SessionOwner, true, h.resolveReviewNote)
+	h.account(r, "GET "+replyReviewPath, SessionOwner, false, h.readReplyReviews)
+	for _, path := range []string{reviewPath + "/notes", replyReviewPath + "/{sequence}/notes"} {
+		h.registerOwnerNoteWrite(r, path, h.addOwnerReviewNote)
+		h.registerOwnerNoteWrite(r, path+"/{noteId}/resolve", h.resolveReviewNote)
+		h.registerOwnerNoteWrite(r, path+"/{noteId}/edit", h.editReviewNote)
+		h.registerOwnerNoteWrite(r, path+"/{noteId}/delete", h.deleteReviewNote)
+	}
 	h.account(r, "POST "+reviewPath+"/invites", SessionOwner, true, h.createReviewInvite)
 	h.account(r, "POST "+reviewPath+"/invites/{inviteId}/revoke", SessionOwner, true, h.revokeReviewInvite)
 
@@ -30,21 +37,64 @@ func (h *Handler) registerAttachmentReviews(r api.Registrar) {
 	r.Handle("POST /api/v1/attachment-reviews/notes", api.BodyPolicy{Limit: 16 << 10, RequireJSON: true}, h.addGuestReviewNote)
 }
 
-func (h *Handler) ownerReview(req *http.Request, a Actor) (sessions.ReviewTarget, sessions.Attachment, error) {
-	var target sessions.ReviewTarget
-	if req.Header.Get("X-Share-View-Token") != "" || req.URL.Query().Has("viewToken") {
-		return target, sessions.Attachment{}, missing()
+func (h *Handler) registerOwnerNoteWrite(r api.Registrar, path string, endpoint Endpoint) {
+	write := h.accountHandler(SessionOwner, true, nil, endpoint)
+	r.Handle("POST "+path, controlJSON, func(w http.ResponseWriter, req *http.Request, raw []byte) {
+		// A replay can return a prior response without entering ownerReview.
+		if len(req.Header.Values("X-Share-View-Token")) != 0 {
+			api.WriteError(w, missing())
+			return
+		}
+		write(w, req, raw)
+	})
+}
+
+func (h *Handler) ownerReviewSession(req *http.Request, a Actor) (sessions.View, error) {
+	if len(req.Header.Values("X-Share-View-Token")) != 0 || req.URL.Query().Has("viewToken") {
+		return sessions.View{}, missing()
 	}
 	v, err := h.Control.Sessions.View(req.Context(), h.Viewer(a, ""), req.PathValue("id"), h.now())
 	if err != nil {
-		return target, sessions.Attachment{}, err
+		return sessions.View{}, err
 	}
 	if v.OwnerID != a.Principal.UserID || v.ResidentScope == "system" {
+		return sessions.View{}, missing()
+	}
+	return v, nil
+}
+
+func (h *Handler) ownerReview(req *http.Request, a Actor) (sessions.ReviewTarget, sessions.Attachment, error) {
+	var target sessions.ReviewTarget
+	if id := req.PathValue("noteId"); id != "" && !contract.EntityID(id).Valid() {
 		return target, sessions.Attachment{}, missing()
 	}
+	v, err := h.ownerReviewSession(req, a)
+	if err != nil {
+		return target, sessions.Attachment{}, err
+	}
 	target = sessions.ReviewTarget{SessionID: v.ID, OwnerID: v.OwnerID, ProjectID: v.ProjectID, AssetID: req.PathValue("assetId")}
+	if raw := req.PathValue("sequence"); raw != "" {
+		sequence, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || sequence <= 0 || strconv.FormatInt(sequence, 10) != raw {
+			return target, sessions.Attachment{}, invalid("Use a positive reply sequence number.")
+		}
+		target.ReplySequence = sequence
+		if req.PathValue("noteId") == "" {
+			err = h.Control.Sessions.CheckReviewReply(req.Context(), v, sequence)
+		}
+		return target, sessions.Attachment{}, err
+	}
 	file, err := h.reviewFile(req.Context(), target, v.LastSequence)
 	return target, file, err
+}
+
+func (h *Handler) readReplyReviews(req *http.Request, a Actor, _ []byte) (int, any, error) {
+	v, err := h.ownerReviewSession(req, a)
+	if err != nil {
+		return 0, nil, err
+	}
+	notes, err := h.Control.Sessions.ReplyReviewNotes(req.Context(), v)
+	return 200, map[string]any{"notes": notes}, err
 }
 
 func (h *Handler) reviewFile(ctx context.Context, target sessions.ReviewTarget, through int64) (sessions.Attachment, error) {
@@ -88,7 +138,7 @@ func (h *Handler) readOwnerReview(w http.ResponseWriter, req *http.Request) {
 		h.downloadAttachment(w, req, target.AssetID)
 		return
 	}
-	notes, err := h.Control.Sessions.ReviewNotes(req.Context(), target)
+	notes, err := h.Control.Sessions.ReviewNotes(req.Context(), target, true)
 	if err != nil {
 		api.WriteError(w, err)
 		return
@@ -133,6 +183,10 @@ func matchesReviewDocument(file sessions.Attachment, kind string) bool {
 func validateReviewAnchor(file sessions.Attachment, in sessions.ReviewNoteInput) error {
 	model := resources.ModelPreview(file.MediaType, file.Size)
 	if in.Region != nil {
+		if in.Region.Element != nil && (!file.Previewable || !resources.Previewable(file.MediaType) ||
+			in.Region.Document != nil || in.Region.Model != nil || in.Quote != "") {
+			return invalid("Use an element box only on a screenshot, without additional anchors.")
+		}
 		if doc := in.Region.Document; doc != nil {
 			if in.Region.Model != nil || in.Quote != "" || !matchesReviewDocument(file, doc.Kind) {
 				return invalid("Use a document position matching this file, without a model point or separate quotation.")
@@ -154,15 +208,26 @@ func validateReviewAnchor(file sessions.Attachment, in sessions.ReviewNoteInput)
 
 func (h *Handler) addOwnerReviewNote(req *http.Request, a Actor, raw []byte) (int, any, error) {
 	var in sessions.ReviewNoteInput
-	if err := decode(raw, &in); err != nil {
+	if req.PathValue("sequence") != "" {
+		var reply struct {
+			Text  string `json:"text"`
+			Quote string `json:"quote"`
+		}
+		if err := decode(raw, &reply); err != nil {
+			return 0, nil, err
+		}
+		in.Text, in.Quote = reply.Text, reply.Quote
+	} else if err := decode(raw, &in); err != nil {
 		return 0, nil, err
 	}
 	target, file, err := h.ownerReview(req, a)
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := validateReviewAnchor(file, in); err != nil {
-		return 0, nil, err
+	if target.ReplySequence == 0 {
+		if err := validateReviewAnchor(file, in); err != nil {
+			return 0, nil, err
+		}
 	}
 	user, err := h.Control.Identity.User(req.Context(), target.OwnerID)
 	if err != nil {
@@ -192,6 +257,39 @@ func (h *Handler) resolveReviewNote(req *http.Request, a Actor, raw []byte) (int
 	}
 	note, err := h.Control.Sessions.ResolveReviewNote(req.Context(), target, req.PathValue("noteId"), *in.Resolved)
 	return 200, map[string]any{"note": note}, err
+}
+
+func (h *Handler) editReviewNote(req *http.Request, a Actor, raw []byte) (int, any, error) {
+	var in struct {
+		Text         string `json:"text"`
+		ExpectedText string `json:"expectedText"`
+	}
+	if err := decode(raw, &in); err != nil {
+		return 0, nil, err
+	}
+	target, _, err := h.ownerReview(req, a)
+	if err != nil {
+		return 0, nil, err
+	}
+	note, err := h.Control.Sessions.EditReviewNote(req.Context(), target, req.PathValue("noteId"), in.ExpectedText, in.Text)
+	return 200, map[string]any{"note": note}, err
+}
+
+func (h *Handler) deleteReviewNote(req *http.Request, a Actor, raw []byte) (int, any, error) {
+	var in struct {
+		ExpectedText string `json:"expectedText"`
+	}
+	if err := decode(raw, &in); err != nil {
+		return 0, nil, err
+	}
+	target, _, err := h.ownerReview(req, a)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := h.Control.Sessions.DeleteReviewNote(req.Context(), target, req.PathValue("noteId"), in.ExpectedText); err != nil {
+		return 0, nil, err
+	}
+	return ok()
 }
 
 func (h *Handler) createReviewInvite(req *http.Request, a Actor, raw []byte) (int, any, error) {
@@ -284,7 +382,7 @@ func (h *Handler) readGuestReview(w http.ResponseWriter, req *http.Request) {
 		}
 		notes := grant.Snapshot
 		if notes == nil {
-			notes, err = h.Control.Sessions.ReviewNotes(ctx, grant.Target)
+			notes, err = h.Control.Sessions.ReviewNotes(ctx, grant.Target, false)
 			if err != nil {
 				return err
 			}

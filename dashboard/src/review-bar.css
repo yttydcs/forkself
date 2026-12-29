@@ -170,18 +170,28 @@
   white-space: nowrap;
   overflow: hidden;
 }
-.review-bar .review-bar-reference-all { font-size: var(--text-sm); color: var(--review-ink) }
+.review-bar-popover-head:has(.review-bar-filter) {
+  padding: 8px 8px 8px 12px;
+  gap: 2px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+.review-bar .review-bar-filter { margin-right: auto }
+.review-bar-tools .button.review-bar-reference-all {
+  margin-left: auto;
+  color: var(--review-ink);
+}
 .review-bar-popover:is(.is-single, .is-editing) { width: min(310px, calc(100cqw - 24px)) }
-.review-bar .review-bar-filter { margin: 6px 10px 2px; flex: none; width: auto }
 .review-bar-tools {
   display: flex;
   flex-wrap: wrap;
+  flex: none;
   gap: 2px;
   border-top: 1px solid var(--border);
-  padding: 5px;
+  padding: 6px 8px;
   color: var(--muted-foreground);
 }
-.review-bar-tools .button { color: inherit }
+.review-bar-tools .button { font-size: var(--text-sm); color: inherit }
 .review-bar-tools .button:hover { color: var(--foreground) }
 .review-bar-popover.is-single .review-bar-popover-head {
   position: absolute;
@@ -194,7 +204,7 @@
   min-height: 60px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 5px;
+  padding: 0 6px;
 }
 .review-bar-popover.is-single .review-bar-list { padding: 0 }
 .review-bar-empty {
@@ -205,8 +215,18 @@
   line-height: var(--leading-base);
 }
 .review-bar-empty strong { color: var(--foreground); font-weight: 500 }
-.review-bar-note { padding: 10px; border-radius: var(--radius-md) }
-.review-bar-note + .review-bar-note { margin-top: 4px }
+.review-bar-note {
+  --note-inset: 28px;
+  padding: 12px 8px 9px;
+  border-radius: var(--radius-md);
+}
+.review-bar-note + .review-bar-note { position: relative }
+.review-bar-note + .review-bar-note::before {
+  content: '';
+  position: absolute;
+  inset: 0 8px auto;
+  border-top: 1px solid var(--border);
+}
 .review-bar-popover:not(.is-single) .review-bar-note:hover { background: var(--surface-subtle) }
 .review-bar-popover:not(.is-single) .review-bar-note.is-selected { background: var(--review-tint) }
 .review-bar-note-main {
@@ -218,16 +238,17 @@
   border-radius: var(--radius-xs);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
+  gap: 4px;
   overflow-wrap: anywhere;
   font: inherit;
   color: inherit;
 }
+.review-bar-note-main > :not(.review-bar-byline) { margin-left: var(--note-inset) }
 .review-bar-note-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .review-bar-byline {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   color: var(--muted-foreground);
   font-size: var(--text-xs);
@@ -257,9 +278,31 @@
   font-weight: 600;
   color: var(--foreground);
 }
-.review-bar-byline > span { flex: none }
 .review-bar-byline time, .review-bar-resolved-tag { margin-left: auto; flex: none }
 .review-bar-resolved-tag { color: var(--success) }
+.review-bar-location {
+  min-width: 0;
+  font-size: var(--text-sm);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.review-bar-location::before { content: '·'; padding-right: 8px }
+.review-bar-author-name:has(+ .review-bar-location) { flex-shrink: 0; max-width: 35% }
+.is-single .review-bar-byline:has(.review-bar-location) { flex-wrap: wrap; row-gap: 4px }
+.is-single .review-bar-location {
+  order: 1;
+  width: 100%;
+  padding-left: var(--note-inset);
+  white-space: normal;
+}
+.is-single .review-bar-location::before { content: none }
+.review-bar-popover:not(.is-single) .review-bar-note-main .review-bar-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .review-bar-quote {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -273,18 +316,41 @@
 .review-bar-note-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px;
-  margin: 8px -5px -4px;
+  margin: 4px -5px -3px calc(var(--note-inset) - 5px);
+}
+.review-bar-manage {
+  display: flex;
+  margin-left: auto;
+}
+.review-bar-manage .button {
+  width: var(--control-sm);
+  justify-content: center;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .review-bar-note:not(:hover, :focus-within) .review-bar-manage { opacity: 0 }
 }
 .review-bar-note-actions .button {
   height: var(--control-sm);
   padding: 0 5px;
+  gap: 4px;
   color: var(--muted-foreground);
   font-size: var(--text-sm);
 }
 .review-bar-note-actions .button:hover { color: var(--foreground) }
+.review-bar-note-actions .review-bar-delete:is(:hover, :focus-visible) { color: var(--destructive) }
+.review-note-excerpt {
+  max-height: min(12em, 32dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  background: var(--muted);
+  line-height: var(--leading-base);
+}
+.review-note-excerpt strong { font-size: var(--text-sm); color: var(--muted-foreground) }
+.review-note-excerpt p { margin: 4px 0 0; white-space: pre-wrap }
 .review-bar-error {
   flex: none;
   margin: 6px 10px 0;
@@ -301,16 +367,19 @@
   .review-bar > .button { padding-inline: 4px }
   .review-bar-author { width: 56px; padding-inline: 6px }
   .review-bar-input { padding-inline: 6px }
-  .review-bar-byline { flex-wrap: wrap; gap: 4px }
+  .review-bar-tools .button { padding-inline: 5px }
 }
 @container preview (width < 280px) {
-  .review-bar-popover-head:has(.review-bar-reference-all) strong { display: none }
-  .review-bar .review-bar-reference-all { margin-right: auto; padding-inline: 0 }
+  .review-bar-note { --note-inset: 0px }
+  .review-bar-byline { gap: 5px }
+  .review-bar-popover-head:has(.review-bar-filter) { padding-inline: 6px; gap: 0 }
   .review-bar .review-bar-filter button { padding-inline: 3px }
 }
 @media (pointer: coarse) {
+  .review-bar-manage .button { width: 36px }
   .review-bar { --review-control: var(--control-lg) }
   .review-bar > .button { height: 36px; min-width: 32px }
+  .review-bar-note-actions .button { height: 36px; min-width: 36px }
 }
 @media (prefers-reduced-motion: no-preference) {
   .review-bar-popover { animation: review-enter 130ms ease-out }

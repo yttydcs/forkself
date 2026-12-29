@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { ApiError, PlatformApi, newReviewGuest } from './api'
-import type { ReviewData, ReviewOwner, ReviewRegion, ReviewTarget } from './attachment-review-contract'
+import type { ReviewData, ReviewNote, ReviewOwner, ReviewRegion, ReviewTarget } from './attachment-review-contract'
 import { isOfficeKind } from './attachment-preview'
 import { defaultPreviewViewId } from './preview-views'
+import { PreviewCaptureContext } from './preview-capture-context'
 import { DocumentReview } from './document-review'
 import { AttachmentViewer, deliveredPreview, usePreviewView, type AttachmentPreviewProps } from './conversation-attachments'
 import type { ReviewCitation } from './review-citation'
@@ -19,8 +20,11 @@ import { errorMessage } from './use-platform'
 import './attachment-review.css'
 
 export type ReviewActions = {
+  readOnly?: boolean
+  initialAnnotation?: { region?: ReviewRegion; elements?: readonly ReviewRegion[] }
   projectId?: string
   onDraft?: (entries: ReviewCitation[]) => void
+  onNotesChange?: (assetId: string, notes: readonly ReviewNote[]) => void
   onSnapshot?: (file: MessageAttachment) => void
 }
 
@@ -30,21 +34,28 @@ type OwnerPreview = AttachmentPreviewProps & ReviewActions & {
   snapshot?: ReviewData
 }
 
-export function ReviewableAttachment({ api, target, snapshot, projectId, onDraft, onSnapshot, ...preview }: OwnerPreview) {
+export function ReviewableAttachment({ api, target, snapshot, projectId, readOnly, initialAnnotation, onDraft, onNotesChange, onSnapshot, ...preview }: OwnerPreview) {
   const { sessionId, assetId } = target
   const owner = useMemo(() => ({ sessionId, assetId }), [sessionId, assetId])
   const [sharing, setSharing] = useState(false)
   const review = useAttachmentReview(api, owner, snapshot)
+  const notify = useRef(onNotesChange)
+  useLayoutEffect(() => { notify.current = onNotesChange }, [onNotesChange])
+  useLayoutEffect(() => {
+    const { data } = review
+    if (data && data !== snapshot && data.file.assetId === assetId) notify.current?.(assetId, data.notes)
+  }, [assetId, review.data, snapshot])
   const closeShare = () => setSharing(false)
   const actions = <div className="conversation-actions">
-    {deliveredPreview(preview.attachment) && <ShareButton subject="预览" shared={!!review.data?.invites.length} onClick={() => setSharing(true)} />}
+    {!readOnly && deliveredPreview(preview.attachment) && <ShareButton subject="预览" shared={!!review.data?.invites.length} onClick={() => setSharing(true)} />}
     {preview.actions}
   </div>
   return <>
-    <Surface api={api} target={owner} review={review} preview={{ ...preview, actions }}
-      projectId={projectId} onSnapshot={onSnapshot}
-      onDraft={snapshot && onDraft ? entries => onDraft(entries.map(entry => ({ ...entry, includeOriginal: true }))) : onDraft} />
-    {sharing && <ReviewInvites api={api} target={owner} projectId={projectId} invites={review.data?.invites ?? []}
+    <Surface api={api} target={owner} readOnly={readOnly} review={review} preview={{ ...preview, actions }}
+      projectId={projectId} initialAnnotation={initialAnnotation} onSnapshot={onSnapshot}
+      onDraft={snapshot && onDraft ? entries => onDraft(entries.map(entry => entry.file
+        ? { ...entry, includeOriginal: true } : entry)) : onDraft} />
+    {!readOnly && sharing && <ReviewInvites api={api} target={owner} projectId={projectId} invites={review.data?.invites ?? []}
       loading={!review.data} error={review.error} refresh={review.refresh} close={closeShare} />}
   </>
 }
@@ -137,18 +148,19 @@ type SurfaceProps = ReviewActions & {
   preview: AttachmentPreviewProps
 }
 
-function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId }: SurfaceProps) {
+function Surface({ api, target, readOnly, review, preview, onDraft, onSnapshot, projectId, initialAnnotation }: SurfaceProps) {
   const ref = useRef<HTMLDivElement>(null)
+  const capture = useContext(PreviewCaptureContext)
   const view = usePreviewView(preview)
-  const [marking, setMarking] = useState(false)
+  const [marking, setMarking] = useState(!!initialAnnotation)
   const [webSelection, setWebSelection] = useState<PreviewSelection | null>(null)
   const [selection, setSelection] = useState<string>()
   const [focus, setFocus] = useState<{id: string; region: ReviewRegion}>()
-  const [noteView, setNoteView] = useState<NoteView>(null)
+  const [noteView, setNoteView] = useState<NoteView>(initialAnnotation?.region ? initialAnnotation : null)
   const composing = useRef(false)
-  const { data, error, save, fail, refresh } = review
+  const { data, error, save, remove, fail, refresh } = review
   const owner = 'sessionId' in target
-  const writable = !!data && (owner || data.permission === 'comment')
+  const writable = !!data && (owner ? !readOnly : data.permission === 'comment')
   const placing = writable && marking
   const kind = view.preview
   const spatial = kind === 'image' || kind === 'model'
@@ -157,6 +169,13 @@ function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId 
   const region = writable && typeof noteView === 'object' ? noteView?.region : undefined
   const temporaryPin = 'pending-annotation'
   const selectedId = noteView === 'single' ? selection : region ? temporaryPin : undefined
+
+  useLayoutEffect(() => {
+    if (!selection || !data || data.notes.some(note => note.id === selection)) return
+    setSelection(undefined)
+    setFocus(undefined)
+    setNoteView(current => current === 'single' ? null : current)
+  }, [data, selection])
 
   function locate(anchor?: ReviewRegion) {
     const doc = anchor?.document
@@ -185,17 +204,19 @@ function Surface({ api, target, review, preview, onDraft, onSnapshot, projectId 
   const pins = useMemo(() => data?.notes.flatMap((note, i) =>
     note.region ? [{ ...note.region, id: note.id, number: i + 1, label: note.text.slice(0, 100), resolved: note.resolved }] : []) ?? [], [data])
   const snapshotButton = owner && !spatial && !office && onSnapshot && <ReviewSnapshotButton api={api}
-    sessionId={target.sessionId} projectId={projectId} web={defaultPreviewViewId(preview.attachment) === 'web'}
+    sessionId={target.sessionId} projectId={projectId} web={view.builtin?.capture}
     sourceName={preview.attachment.name} onReady={onSnapshot} />
   const bar = <>
     {!data && !error && <span className="review-access" role="status">正在加载标注…</span>}
-    {data && <ReviewNotes api={api} target={target} data={data} selection={selection} select={select}
+    {writable && owner && view.builtin?.capture && capture?.button}
+    {data && <ReviewNotes api={api} target={target} data={data} writable={writable} selection={selection} select={select}
       snapshotButton={snapshotButton} view={noteView} setView={setNoteView} locate={locate} selectedId={selectedId}
       active={view.active} webSelection={webSelection} clearWeb={() => setWebSelection(null)}
       placing={placing} toggleMode={toggleMode} canLocate={canLocate}
-      save={save} fail={fail} onDraft={onDraft} refresh={refresh} />}
+      save={save} remove={remove} fail={fail} onDraft={onDraft} refresh={refresh} />}
   </>
   const overlay = data ? {
+    elements: initialAnnotation?.elements,
     dismissNote: noteView ? () => setNoteView(null) : undefined,
     pins: region ? [...pins, { ...region, number: data.notes.length + 1, id: temporaryPin }] : pins,
     selectedId, placing: placing && canLocate,

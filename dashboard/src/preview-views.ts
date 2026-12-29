@@ -25,6 +25,7 @@ export type PreviewView = {
   layout: 'document' | 'spatial' | 'media' | 'web'
   location?: 'area' | 'line' | 'surface' | 'block' | 'cell'
   quote?: boolean
+  capture?: boolean
 }
 
 type Format = ReturnType<typeof formatPreview>
@@ -66,7 +67,7 @@ const builtins: Record<NonNullable<PreviewKind>, BuiltinView[]> = {
   code: [
     {
       ...textPlugin, id: 'web', label: '网页预览', icon: Globe, layout: 'web', fileTypes: 'HTML',
-      renderer: WebPreview, location: 'area', quote: true,
+      renderer: WebPreview, capture: true, location: 'area', quote: true,
       accepts: file => /\.html?$/i.test(file.name ?? '') || (!file.name?.includes('.') && mediaTypeOf(file) === 'text/html'),
     },
     source,

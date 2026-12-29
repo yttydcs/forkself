@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useState } from 'react'
 import type { ComponentProps, Dispatch, DragEvent as ReactDragEvent, SetStateAction } from 'react'
 import { Button, Notice } from '@/ui'
 import { useToast } from '@/toast'
+import { DraftSlotContext, previewDraftKey, usePreviewDrafts } from '@/preview-drafts'
 import { WorkspaceCanvas } from '@/workspace-canvas'
 import type { ActiveCanvasDrag } from '@/workspace-canvas'
 import { WorkspaceRail } from '@/workspace-rail'
@@ -204,13 +205,18 @@ export const WorkspaceSection = memo(function WorkspaceSection({
     },
     [onPopoutRemote],
   )
+  const drafts = usePreviewDrafts(workspace.tabs, paneContext.identityKey)
   const renderPane = useMemo(() => {
     const renderer = (tabActive: boolean): ComponentProps<typeof WorkspaceCanvas>['render'] =>
-      (pane, actions, isSplit, dragHandle) => <WorkspacePaneContent
-        pane={pane} actions={actions} isSplit={isSplit} dragHandle={dragHandle}
-        tabActive={tabActive} ctx={paneContext} />
+      (pane, actions, isSplit, dragHandle) => {
+        const content = <WorkspacePaneContent
+          pane={pane} actions={actions} isSplit={isSplit} dragHandle={dragHandle}
+          tabActive={tabActive} ctx={paneContext} />
+        const key = previewDraftKey(pane)
+        return key ? <DraftSlotContext.Provider key={key} value={{ key, drafts }}>{content}</DraftSlotContext.Provider> : content
+      }
     return { active: renderer(true), hidden: renderer(false) }
-  }, [paneContext])
+  }, [paneContext, drafts])
 
   return (
     <div className="primary-section" hidden={hidden}>

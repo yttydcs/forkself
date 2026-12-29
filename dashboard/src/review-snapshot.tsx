@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Camera, ExternalLink, History, ImagePlus, Monitor, RefreshCw } from 'lucide-react'
+import type { StillImage } from './preview-drafts'
+import { cropReviewImage } from './review-crop'
 import type { Asset } from './resource-contract'
 import type { PlatformApi } from './api'
 import { encodeFileToBase64, formatAttachmentSize, MAX_ATTACHMENT_BYTES } from './composer-helpers'
+import type { HtmlElementReader } from './html-elements'
+import type { ReviewRegion } from './attachment-review-contract'
+import { stableElements } from './web-capture'
 import type { MessageAttachment } from './types'
 import { Button, Modal, Notice } from './ui'
 import './review-snapshot.css'
@@ -13,6 +18,7 @@ export type ReviewSnapshotTarget = {
   sessionId: string
   projectId?: string
   onReady: (file: MessageAttachment) => void
+  onOpenWebsite?: (url: string) => void
 }
 
 type ReviewSnapshotProps = ReviewSnapshotTarget & {
@@ -58,8 +64,16 @@ async function readFrame(file: File) {
   }
 }
 
-async function captureFrame(signal: AbortSignal) {
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+type SnapshotCapture = {
+  readElements?: HtmlElementReader
+  isCurrent?: () => boolean
+  options: DisplayMediaStreamOptions
+  prepare: (track: MediaStreamTrack) => Promise<void>
+}
+
+async function captureFrame(signal: AbortSignal, capture?: SnapshotCapture) {
+  const readElements = capture?.readElements
+  const stream = await navigator.mediaDevices.getDisplayMedia(capture?.options ?? { video: true, audio: false })
   const video = document.createElement('video')
   let stopped = false
   const stop = () => {
@@ -69,34 +83,56 @@ async function captureFrame(signal: AbortSignal) {
     video.srcObject = null
   }
   let timer: number | undefined
+  let abort: (() => void) | undefined
   try {
     signal.throwIfAborted()
-    signal.addEventListener('abort', stop, { once: true })
-    video.muted = true
-    video.playsInline = true
-    video.srcObject = stream
-    await Promise.race([
-      video.play(),
-      new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new Error('未收到画面，请重试或直接粘贴截图。')), 8000)
-      }),
-    ])
+    const interrupted = new Promise<never>((_, reject) => {
+      abort = () => {
+        stop()
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      timer = window.setTimeout(() => reject(new Error('未收到画面，请重试或直接粘贴截图。')), 8000)
+    })
+    async function start() {
+      // A region capture must be cropped before the video can see even its first frame.
+      if (capture) await capture.prepare(stream.getVideoTracks()[0])
+      if (stopped) return
+      const before = readElements && await readElements(signal)
+      signal.throwIfAborted()
+      if (stopped) return
+      video.muted = true
+      video.playsInline = true
+      video.srcObject = stream
+      await video.play()
+      return before
+    }
+    const before = await Promise.race([start(), interrupted])
     signal.throwIfAborted()
-    return drawFrame(video, video.videoWidth, video.videoHeight)
+    if (capture?.isCurrent && !capture.isCurrent()) throw new Error('预览视图已变化，请重新定格。')
+    const canvas = drawFrame(video, video.videoWidth, video.videoHeight)
+    stop()
+    const elements = readElements
+      ? stableElements(before ?? null, before ? await readElements(signal) : null, canvas)
+      : undefined
+    return { canvas, elements }
   } finally {
     window.clearTimeout(timer)
-    signal.removeEventListener('abort', stop)
+    if (abort) signal.removeEventListener('abort', abort)
     stop()
   }
 }
 
-async function snapshotBlob(signal: AbortSignal, file?: File) {
-  const canvas = file ? await readFrame(file) : await captureFrame(signal)
+async function snapshotBlob(signal: AbortSignal, input?: File | SnapshotCapture) {
+  const { canvas, elements } = input instanceof File
+    ? { canvas: await readFrame(input), elements: undefined }
+    : await captureFrame(signal, input)
   signal.throwIfAborted()
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, file?.type ?? 'image/png', 0.96))
+  const type = input instanceof File ? input.type : 'image/png'
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, 0.96))
   if (!blob || !formats.has(blob.type)) throw new Error('截图生成失败，请换一张图片重试。')
   if (blob.size > MAX_ATTACHMENT_BYTES) throw new Error(`截图超过 ${sizeLimit}，请裁剪后再试。`)
-  return blob
+  return { blob, elements }
 }
 
 export function ReviewSnapshotButton(props: ReviewSnapshotProps) {
@@ -139,33 +175,39 @@ function SessionPictures({ api, sessionId, projectId, onReady }: ReviewSnapshotT
   </div>
 }
 
-function SnapshotDialog({ api, sessionId, projectId, sourceUrl, sourceName, web, onReady, close }: ReviewSnapshotProps & { close: () => void }) {
-  const [history, setHistory] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
+export function useReviewSnapshot({ api, sessionId, projectId, onReady }: ReviewSnapshotTarget,
+  workspace?: { image?: StillImage }) {
   const operation = useRef<AbortController | null>(null)
   const attempt = useRef<Parameters<PlatformApi['uploadAsset']>[0] | null>(null)
-  const [preview, setPreview] = useState<{ url: string; blob: Blob }>()
-  const [busy, setBusy] = useState<'reading' | 'uploading'>()
+  const [preview, setPreview] = useState<StillImage | undefined>(workspace?.image)
+  const [busy, setBusy] = useState<'reading' | 'uploading' | 'cropping'>()
   const [error, setError] = useState('')
-  const source = reviewSnapshotSource(sourceUrl)
-  const isWeb = web || !!source
-  const canCapture = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
   const [identity] = useState(() => api.identityKey)
   useEffect(() => () => operation.current?.abort(), [])
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url) }, [preview])
+  const managed = !!workspace
+  useEffect(() => () => { if (preview && !managed) URL.revokeObjectURL(preview.url) }, [preview, managed])
 
-  async function prepare(file?: File) {
+  function reset(message = '') {
     if (operation.current) return
-    setHistory(false)
+    attempt.current = null
+    setPreview(undefined)
+    setError(message)
+  }
+
+  async function prepare(input?: File | SnapshotCapture) {
+    if (operation.current) return
+    // Cancelling a tab picker should leave the previous local draft available.
+    if (input && (!(input instanceof File) || managed)) setError('')
+    else reset()
     const request = new AbortController()
     operation.current = request
-    attempt.current = null
     setBusy('reading')
-    setError('')
-    setPreview(undefined)
     try {
-      const blob = await snapshotBlob(request.signal, file)
-      if (!request.signal.aborted) setPreview({ blob, url: URL.createObjectURL(blob) })
+      const { blob, elements } = await snapshotBlob(request.signal, input)
+      if (request.signal.aborted) return
+      attempt.current = null
+      setPreview({ blob, elements, url: URL.createObjectURL(blob), capturedAt: new Date() })
+      return true
     } catch (caught) {
       if (!request.signal.aborted) setError(caught instanceof DOMException
         ? '未能截取画面。你可以重新授权，或直接粘贴截图。'
@@ -176,23 +218,26 @@ function SnapshotDialog({ api, sessionId, projectId, sourceUrl, sourceName, web,
     }
   }
 
-  useEffect(() => {
-    const paste = (event: ClipboardEvent) => {
-      if (event.target instanceof Element && event.target !== document.body && !input.current?.closest('dialog')?.contains(event.target)) return
-      const files = event.clipboardData?.files
-      if (!files?.length) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (operation.current) return
-      if (files.length !== 1) {
-        setPreview(undefined)
-        attempt.current = null
-        setError('请一次粘贴一张图片。')
-      } else void prepare(files[0])
+  async function crop(region: ReviewRegion) {
+    if (!preview || operation.current) return
+    const request = new AbortController()
+    operation.current = request
+    setBusy('cropping')
+    setError('')
+    try {
+      const blob = await cropReviewImage(preview.blob, region, request.signal)
+      if (request.signal.aborted) return
+      attempt.current = null
+      // Cropping changes every coordinate. Do not keep labels from excluded pixels.
+      setPreview({ blob, url: URL.createObjectURL(blob), capturedAt: preview.capturedAt })
+      return true
+    } catch (caught) {
+      if (!request.signal.aborted) setError(caught instanceof Error ? caught.message : '裁剪失败，请重试。')
+    } finally {
+      operation.current = null
+      setBusy(undefined)
     }
-    document.addEventListener('paste', paste, true)
-    return () => document.removeEventListener('paste', paste, true)
-  }, [])
+  }
 
   async function upload() {
     if (!preview || operation.current) return
@@ -215,7 +260,8 @@ function SnapshotDialog({ api, sessionId, projectId, sourceUrl, sourceName, web,
       }
       if (!asset.previewable || !formats.has(asset.mediaType)) throw new Error('截图已上传，但平台无法预览，请更换图片格式。')
       onReady({ assetId: asset.id, name: asset.name, mediaType: asset.mediaType, size: asset.size, previewable: asset.previewable })
-      close()
+      attempt.current = null
+      setPreview(undefined)
     } catch (caught) {
       if (!request.signal.aborted) setError(caught instanceof Error ? caught.message : '上传失败，请重试。')
     } finally {
@@ -224,24 +270,64 @@ function SnapshotDialog({ api, sessionId, projectId, sourceUrl, sourceName, web,
     }
   }
 
+  return { preview, busy, error, identity, prepare, reset, upload, crop, dismissError: () => setError('') }
+}
+
+export function SnapshotDialog({ api, sessionId, projectId, sourceUrl, sourceName, web, onReady, close, mode, onImage }: ReviewSnapshotProps & {
+  close: () => void
+  mode?: 'history' | 'image'
+  onImage?: (file: File) => void
+}) {
+  const [history, setHistory] = useState(mode === 'history')
+  const [loaded, setLoaded] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const source = reviewSnapshotSource(sourceUrl)
+  const isWeb = web || !!source
+  const canCapture = !mode && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  const { preview, busy, error, identity, prepare, reset, upload } = useReviewSnapshot({
+    api, sessionId, projectId, onReady: file => { onReady(file); close() },
+  })
+
+  function choose(file: File) {
+    if (onImage) {
+      onImage(file)
+      close()
+    } else void prepare(file)
+  }
+
+  useEffect(() => {
+    const paste = (event: ClipboardEvent) => {
+      if (event.target instanceof Element && event.target !== document.body && !input.current?.closest('dialog')?.contains(event.target)) return
+      const files = event.clipboardData?.files
+      if (!files?.length) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (files.length !== 1) reset('请一次粘贴一张图片。')
+      else {
+        setHistory(false)
+        choose(files[0])
+      }
+    }
+    document.addEventListener('paste', paste, true)
+    return () => document.removeEventListener('paste', paste, true)
+  }, [])
+
   return <Modal title={history ? '本会话图片' : '截图标注'} close={close} preventClose={busy === 'uploading'} wide>
     <div className="dialog-body review-snapshot" aria-busy={!!busy}>
       <input hidden type="file" ref={input} aria-label="选择截图文件" accept={[...formats.keys()].join(',')} onChange={event => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
-        if (file) void prepare(file)
+        if (file) choose(file)
       }} />
       {history ? <SessionPictures api={api} sessionId={sessionId} projectId={projectId} onReady={file => {
-        if (api.identityKey !== identity) return setError('账号已变化，请关闭后重新打开。')
+        if (api.identityKey !== identity) return reset('账号已变化，请关闭后重新打开。')
         onReady(file)
         close()
       }} /> : <>
         <div className="review-snapshot-stage" aria-live="polite">
           {preview ? <>
-            <img src={preview.url} alt="待上传的截图" onError={() => {
-              setPreview(undefined)
-              setError('无法预览截图，请换一张图片重试。')
-            }} />
+            <img src={preview.url} alt="待上传的截图" onLoad={() => setLoaded(preview.url)}
+              onError={() => reset('无法预览截图，请换一张图片重试。')} />
             <span className="field-hint">本地预览 · {formatAttachmentSize(preview.blob.size)}</span>
           </> : busy ? <span role="status">正在获取截图…</span> : <>
             {source && !source.search && !source.hash
@@ -271,18 +357,16 @@ function SnapshotDialog({ api, sessionId, projectId, sourceUrl, sourceName, web,
       {error && <Notice tone="error">{error}</Notice>}
       <div className="dialog-actions">
         <Button className="dialog-actions-start" variant="quiet" size="sm" disabled={!!busy} onClick={() => {
-          setError('')
-          if (preview) {
-            attempt.current = null
-            setPreview(undefined)
-          } else setHistory(value => !value)
+          reset()
+          if (!preview) setHistory(value => !value)
         }}>
           {preview ? <><RefreshCw size={14} aria-hidden />更换截图</> : history
             ? <><ArrowLeft size={14} aria-hidden />返回</>
             : <><History size={14} aria-hidden />本会话图片</>}
         </Button>
         <Button disabled={busy === 'uploading'} onClick={close}>取消</Button>
-        {!history && <Button variant="primary" disabled={!preview || !!busy} onClick={() => void upload()}>
+        {!history && <Button variant="primary" disabled={!preview || !!busy || (!!mode && loaded !== preview.url)}
+          onClick={() => void upload()}>
           {busy === 'uploading' ? '上传中…' : '上传并标注'}
         </Button>}
       </div>

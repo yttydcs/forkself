@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"strings"
@@ -17,6 +18,16 @@ import (
 const reviewAPI = "/api/v1/attachment-reviews/"
 
 const modelNote = `{"text":"Smooth this edge","region":{"x":0.5,"y":0.1,"width":0,"height":0,"model":{"point":[0.4,0,0.5],"yaw":0,"pitch":-0.2,"zoom":1.25}}}`
+
+func sharedOwnerNote(t *testing.T, raw any) map[string]any {
+	t.Helper()
+	note := maps.Clone(raw.(map[string]any))
+	if note["canEdit"] != true {
+		t.Fatal("expected an editable owner note", note)
+	}
+	delete(note, "canEdit")
+	return note
+}
 
 type reviewPage struct {
 	client        *client
@@ -170,7 +181,7 @@ func TestAttachmentReviewPG(t *testing.T) {
 	visitor.id = page
 	call("content?preview=1", viewToken, "", "", 403)
 	shared := call("view", viewToken, "", "", 200)
-	if !reflect.DeepEqual(shared, map[string]any{"file": empty["file"], "permission": "view", "notes": []any{pin}}) {
+	if !reflect.DeepEqual(shared, map[string]any{"file": empty["file"], "permission": "view", "notes": []any{sharedOwnerNote(t, pin)}}) {
 		t.Fatal(shared)
 	}
 	call("content?preview=1", viewToken, "", "", 200)
@@ -209,6 +220,45 @@ func TestAttachmentReviewPG(t *testing.T) {
 	if len(live) != 2 || live[0].(map[string]any)["resolved"] != true {
 		t.Fatal("live view did not update", live)
 	}
+	notePath := "/notes/" + pin["id"].(string)
+	const edit = `{"expectedText":"Move the button","text":"  Move it left  "}`
+	const remove = `{"expectedText":"Move it left"}`
+	owner.account(report+notePath+"/edit", edit, 404)
+	owner.account(report+notePath+"/delete", remove, 404)
+	for _, bad := range []string{
+		`{"text":"no original"}`, `{"expectedText":"original"}`, `{"expectedText":"original","text":" "}`,
+		`{"expectedText":"original","text":"x\u0000y"}`, `{"expectedText":"original","text":"` + strings.Repeat("字", 2001) + `"}`,
+		`{"expectedText":"original","text":"new","region":null}`, `{"expectedText":"original","text":"new","author":"App Tester"}`,
+	} {
+		owner.account(path+notePath+"/edit", bad, 400)
+	}
+	owner.account(path+notePath+"/delete", `{}`, 400)
+	owner.account(path+notePath+"/delete", edit, 400)
+	owner.request("POST", path+notePath+"/edit", edit, "", "", 400)
+	const editKey = "b21dca9d-4131-45b8-9041-f73918dc1aa8"
+	_, edited := owner.request("POST", path+notePath+"/edit", edit, "", editKey, 200)
+	_, retried := owner.request("POST", path+notePath+"/edit", edit, "", editKey, 200)
+	want := maps.Clone(pin)
+	want["resolved"], want["text"] = true, "Move it left"
+	if !reflect.DeepEqual(edited["note"], want) || !reflect.DeepEqual(edited, retried) {
+		t.Fatal("editing changed other fields or failed to replay", edited, retried)
+	}
+	owner.account(path+notePath+"/edit", edit, 409)
+	owner.account(path+notePath+"/delete", `{"expectedText":"Move the button"}`, 409)
+	if got := call("view", token, "", "", 200)["notes"].([]any); !reflect.DeepEqual(got[0], sharedOwnerNote(t, want)) {
+		t.Fatal("live guest did not see updated note", got)
+	}
+	const deleteKey = "a56d1450-fa4f-40a6-9874-b0c653b5bc11"
+	_, deleted := owner.request("POST", path+notePath+"/delete", remove, "", deleteKey, 200)
+	_, retried = owner.request("POST", path+notePath+"/delete", remove, "", deleteKey, 200)
+	if deleted["ok"] != true || !reflect.DeepEqual(deleted, retried) {
+		t.Fatal("delete failed to replay", deleted, retried)
+	}
+	owner.account(path+notePath+"/delete", remove, 404)
+	if !reflect.DeepEqual(shared, call("view", viewToken, "", "", 200)) ||
+		!reflect.DeepEqual(call("view", token, "", "", 200)["notes"], []any{first["note"]}) {
+		t.Fatal("editing or deleting changed the snapshot or left a stale live note")
+	}
 	for i := 1; i <= 20; i++ {
 		status := 201
 		if i == 20 {
@@ -238,7 +288,7 @@ func TestAttachmentReviewPG(t *testing.T) {
 	// A link must lose access when its issuer can no longer share project data.
 	link := owner.account(report+"/invites", publicLive+`"permission":"comment","expiresInHours":720}`, 201)["token"].(string)
 	reportView := call("view", link, "", "", 200)
-	if !reflect.DeepEqual(reportView["notes"], quoted["notes"]) {
+	if !reflect.DeepEqual(reportView["notes"], []any{sharedOwnerNote(t, quoted["notes"].([]any)[0])}) {
 		t.Fatal("unexpected notes for shared report", reportView)
 	}
 	_, err = app.state.Exec(t.Context(), `UPDATE aib_cp_project_members SET role='viewer' WHERE project_id=$1`, project)
@@ -247,6 +297,41 @@ func TestAttachmentReviewPG(t *testing.T) {
 	call("content?preview=1", link, "", "", 410)
 	call("notes", link, body, key, 410)
 	owner.account(report+"/invites", publicLive+`"permission":"comment","expiresInHours":24}`, 403)
+	owner.request("POST", path+notePath+"/edit", edit, "", editKey, 403)
+	owner.request("POST", path+notePath+"/delete", remove, "", deleteKey, 403)
+	_, readonly := owner.request("GET", report, "", "", "", 200)
+	if readonly["notes"].([]any)[0].(map[string]any)["canEdit"] != false {
+		t.Fatal("read-only project role still has an edit action", readonly)
+	}
+}
+
+func TestAttachmentReviewElementPG(t *testing.T) {
+	_, owner, _, _, _, project, open := setupWorkProject(t)
+	session, _ := open("Prototype screenshot")
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	body := fmt.Sprintf(`{"name":"snapshot.png","sessionId":%q,"projectId":%q,"contentBase64":%q}`, session, project, png)
+	id := owner.account("/api/v1/assets", body, 201)["asset"].(map[string]any)["id"].(string)
+	path := "/api/v1/sessions/" + session + "/attachments/" + id + "/review"
+	const raw = `{"text":"Adjust","region":{"x":0.1,"y":0.2,"width":0.25,"height":0.5,"element":{"tag":"button","id":"confirm","className":"btn primary","label":"确认","color":"#123456","fontSize":"14px"}}}`
+	owner.account(path+"/notes", strings.Replace(raw, "14px", "14rem", 1), 400)
+	owner.account(path+"/notes", strings.Replace(raw, `"text"`, `"quote":"other","text"`, 1), 400)
+	added := owner.account(path+"/notes", raw, 201)["note"].(map[string]any)
+	var expected map[string]any
+	require(t, json.Unmarshal([]byte(raw), &expected))
+	if !reflect.DeepEqual(expected["region"], added["region"]) {
+		t.Fatal("element context lost on write", added)
+	}
+	token := owner.account(path+"/invites", `{"scope":"public","audience":"all","permission":"view","contentMode":"snapshot","expiresInHours":1}`, 201)["token"].(string)
+	edit := path + "/notes/" + added["id"].(string) + "/edit"
+	changed := owner.account(edit, `{"text":"Darker","expectedText":"Adjust"}`, 200)["note"].(map[string]any)
+	_, saved := owner.request("GET", path, "", "", "", 200)
+	if !reflect.DeepEqual(expected["region"], changed["region"]) || !reflect.DeepEqual(saved["notes"], []any{changed}) {
+		t.Fatal("element context lost after editing", saved)
+	}
+	v := reviewPage{client: &client{testing: t, url: owner.url}, id: "79e96653c0d104db8a4f8f14c23ceca7"}
+	if got := v.call("view", token, "", "", 200)["notes"]; !reflect.DeepEqual(got, []any{sharedOwnerNote(t, added)}) {
+		t.Fatal("snapshot should retain original note and selection", got)
+	}
 }
 
 func TestAttachmentReviewModelPG(t *testing.T) {
@@ -272,7 +357,7 @@ func TestAttachmentReviewModelPG(t *testing.T) {
 	owner.account(review+"/notes", `{"text":"missing coordinates","region":{"x":0,"y":0,"width":0,"height":0}}`, 400)
 	owner.account(review+"/notes", `{"text":"wrong target","quote":"text"}`, 400)
 	owner.account(review+"/notes", strings.Replace(modelNote, `"zoom":1.25`, `"zoom":0`, 1), 400)
-	pin := owner.account(review+"/notes", modelNote, 201)["note"]
+	pin := sharedOwnerNote(t, owner.account(review+"/notes", modelNote, 201)["note"])
 	snapshot := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"view","contentMode":"snapshot","expiresInHours":1}`, 201)["token"].(string)
 	live := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"comment","contentMode":"live","expiresInHours":1}`, 201)["token"].(string)
 	v := reviewPage{client: &client{testing: t, url: owner.url}, id: "79e96653c0d104db8a4f8f14c23ceca7", content: stl}
@@ -320,9 +405,12 @@ func TestAttachmentReviewWebAndSourcePG(t *testing.T) {
 	v.call("notes", snapshot, source, "463bd710-0724-4920-8521-6979fa755851", 403)
 	second := v.call("notes", live, source, key, 201)["note"]
 	_, saved := owner.request("GET", review, "", "", "", 200)
-	if !reflect.DeepEqual(saved["notes"], []any{first, second}) ||
-		!reflect.DeepEqual(v.call("view", live, "", "", 200)["notes"], saved["notes"]) ||
-		!reflect.DeepEqual(v.call("view", snapshot, "", "", 200)["notes"], []any{first}) {
+	guestNote := maps.Clone(second.(map[string]any))
+	guestNote["canEdit"] = false
+	shared := sharedOwnerNote(t, first)
+	if !reflect.DeepEqual(saved["notes"], []any{first, guestNote}) ||
+		!reflect.DeepEqual(v.call("view", live, "", "", 200)["notes"], []any{shared, second}) ||
+		!reflect.DeepEqual(v.call("view", snapshot, "", "", 200)["notes"], []any{shared}) {
 		t.Fatal("web and source positions did not survive authorized readback")
 	}
 }
@@ -346,7 +434,7 @@ func TestAttachmentReviewDocumentPG(t *testing.T) {
 	const note = `{"text":"确认汇总","region":{"x":0.5,"y":0.25,"width":0,"height":0,"document":` + anchor + `}}`
 	owner.account(review+"/notes", strings.Replace(note, anchor, `{"kind":"pdf","page":1}`, 1), 400)
 	owner.account(review+"/notes", `{"quote":"x",`+note[1:], 400)
-	first := owner.account(review+"/notes", note, 201)["note"]
+	first := sharedOwnerNote(t, owner.account(review+"/notes", note, 201)["note"])
 	snapshot := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"view","contentMode":"snapshot","expiresInHours":1}`, 201)["token"].(string)
 	live := owner.account(review+"/invites", `{"scope":"public","audience":"all","permission":"comment","contentMode":"live","expiresInHours":1}`, 201)["token"].(string)
 	v := reviewPage{client: &client{testing: t, url: owner.url}, id: "79e96653c0d104db8a4f8f14c23ceca7"}
@@ -385,7 +473,8 @@ func TestAttachmentReviewProjectPG(t *testing.T) {
 	projectPath := "/api/v1/projects/" + project
 	viewer := &client{testing: t, url: owner.url}
 	invitation := owner.account(projectPath+"/invitations", `{"role":"viewer","permanent":true}`, 201)
-	res, account := viewer.request("POST", "/api/v1/auth/register", fmt.Sprintf(`{"name":"Leah","email":"leah@example.test","password":%q,"inviteToken":%q}`, appPassword, invitation["inviteToken"]), "", "", 200)
+	// Identical display names do not make a project visitor the session owner.
+	res, account := viewer.request("POST", "/api/v1/auth/register", fmt.Sprintf(`{"name":"App Tester","email":"leah@example.test","password":%q,"inviteToken":%q}`, appPassword, invitation["inviteToken"]), "", "", 200)
 	viewer.cookie, viewer.csrf = res.Cookies()[0], account["csrfToken"].(string)
 	userID := account["user"].(map[string]any)["id"].(string)
 	config := `{"scope":"project","audience":"members","contentMode":"live","permission":"comment","expiresInHours":0,"maxViews":1,"memberIds":`
@@ -415,10 +504,27 @@ func TestAttachmentReviewProjectPG(t *testing.T) {
 	page.call("notes", token, note, key, 403)
 	viewer.csrf = csrf
 	posted := page.call("notes", token, note, key, 201)
-	if posted["note"].(map[string]any)["author"] != "Leah" {
+	guestNote := posted["note"].(map[string]any)
+	if guestNote["author"] != "App Tester" || guestNote["canEdit"] != nil {
 		t.Fatal(posted)
 	}
+	notePath := path + "/notes/" + guestNote["id"].(string)
+	const edit = `{"expectedText":"Please revise","text":"Approved"}`
+	const remove = `{"expectedText":"Please revise"}`
+	viewer.account(notePath+"/edit", edit, 404)
+	viewer.account(notePath+"/delete", remove, 404)
+	owner.account(notePath+"/edit", edit, 403)
+	resolved := owner.account(notePath+"/resolve", `{"resolved":true}`, 200)["note"].(map[string]any)
+	if resolved["canEdit"] != false || resolved["text"] != "Please revise" {
+		t.Fatal("visitor note became editable or changed", resolved)
+	}
+	owner.account(notePath+"/delete", remove, 200)
+	if got := page.call("view", token, "", "", 200)["notes"]; !reflect.DeepEqual(got, []any{}) {
+		t.Fatal("owner delete did not remove guest note", got)
+	}
 	viewer.request("GET", route+"/events", "", "", "", 404)
+	viewer.request("GET", route+"/reply-reviews", "", "", "", 404)
+	viewer.account(route+"/reply-reviews/1/notes", `{"quote":"Report","text":"Feedback"}`, 404)
 	viewer.request("GET", path, "", "", "", 404)
 	viewer.request("GET", route+"/attachments/"+assetID, "", "", "", 404)
 

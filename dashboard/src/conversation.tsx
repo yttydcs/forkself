@@ -5,7 +5,7 @@ import { useIncrementalTranscript } from './incremental-transcript'
 import { useEarlierHistory, type EarlierHistory } from './use-earlier-history'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
+import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, Globe, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
 import type { Case, CaseMergeBackResult, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, SessionInboxItem, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
 import { friendlyWorkspace, ProposalCard } from './case-chat'
 import type { ProposalActions, Resolution } from './case-chat'
@@ -57,6 +57,7 @@ import { DeviceIcon } from './device-icon'
 import { MachineIcon } from './machine-icon'
 import { SessionActivity } from './session-activity'
 import { MessagePresenceReaders, SessionPresenceBar, isSelfViewer } from './session-presence'
+import { ReplyReviews, type ReplyReviewActions } from './reply-reviews'
 import { MessageMarkdown } from './message-markdown'
 import type { ReviewSnapshotTarget } from './review-snapshot'
 import { ShareButton } from './share-button'
@@ -1866,6 +1867,7 @@ type ConversationProps = {
   apiOrigin?: string
   attachmentUrl?: (assetId: string, preview: boolean) => string
   onOpenAttachment?: (attachment: MessageAttachment, sourceId?: string) => void
+  onOpenWebsite?: (url: string) => void
   onUploadAsset?: (file: File, projectId?: string) => Promise<MessageAttachment>
   attachments?: ComposerAttachmentItem[]
   onAttachmentsChange?: Dispatch<SetStateAction<ComposerAttachmentItem[]>>
@@ -1886,6 +1888,7 @@ type ConversationProps = {
   onDelete?: () => void
   onReadThrough?: (sequence: number) => void
   draft?: string
+  replyReview?: ReplyReviewActions
   review?: ComposerReview
   onDraftChange?: Dispatch<SetStateAction<string>>
   tokens?: readonly Token[]
@@ -2159,7 +2162,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
             {readers}
           </div>
         )}
-        <div className="message-content">
+        <div className="message-content" data-reply-sequence={allowDeviceLinks ? replyCutoffSequence : undefined}>
           {handoffFrom ? (
             <div className="message-handoff-row">
               <Tooltip content={`在右侧分屏打开原会话：${handoffFrom.title}${handoffFrom.upToSequence ? `（截至 #${handoffFrom.upToSequence}）` : ''}`}>
@@ -2415,6 +2418,7 @@ function ConversationInner({
   apiOrigin,
   attachmentUrl,
   onOpenAttachment,
+  onOpenWebsite,
   onUploadAsset,
   attachments,
   onAttachmentsChange,
@@ -2434,6 +2438,7 @@ function ConversationInner({
   onDelete,
   onReadThrough,
   draft,
+  replyReview,
   review,
   onDraftChange,
   tokens = noTokens,
@@ -3200,8 +3205,8 @@ function ConversationInner({
 
   const messageView = useMemo<MessageView>(() => ({
     session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
-    snapshot: canRetrieve && api && !api.hasLegacyCredential && onOpenAttachment
-      ? { api, sessionId: session.id, projectId: session.projectId || undefined, onReady: onOpenAttachment }
+    snapshot: canRetrieve && api && !api.hasLegacyCredential && session.residentScope !== 'system' && onOpenAttachment
+      ? { api, sessionId: session.id, projectId: session.projectId || undefined, onReady: onOpenAttachment, onOpenWebsite }
       : undefined,
     canRetrieve, resolveAttachmentUrl, openAttachment, retrieve, handleReferenceClick, handleOpenResourceItem,
     openRelatedSession, workCases, workCasesById, highlightedResourceKey, resourceCardCallbacks, effectiveBusy,
@@ -3210,7 +3215,7 @@ function ConversationInner({
     session, sessionMap, currentUser, harness, harnessDisplay, readOnly, historyReady, skillIndex, api,
     canRetrieve, resolveAttachmentUrl, openAttachment, retrieve, handleReferenceClick, handleOpenResourceItem,
     openRelatedSession, workCases, workCasesById, highlightedResourceKey, resourceCardCallbacks, effectiveBusy,
-    onBranchSession, onHandoff, onHandoffCase, onSaveMemory, onOpenAttachment,
+    onBranchSession, onHandoff, onHandoffCase, onSaveMemory, onOpenAttachment, onOpenWebsite,
   ])
 
   const emptyStateHeading = session.status === 'opening' || starting
@@ -3337,6 +3342,15 @@ function ConversationInner({
               <ExternalLink size={14} />
             </Button>
           ) : null}
+          {replyReview && canRetrieve && api && <ReplyReviews key={session.id} api={api} sessionId={session.id}
+            stage={scroll} actions={replyReview} onJump={handleJumpToSequence} />}
+          {messageView.snapshot?.onOpenWebsite && (
+            <Button variant="quiet" size="sm" className="icon-button"
+              aria-label="输入网址预览并标注网页" title="输入网址预览并标注网页"
+              onClick={() => onOpenWebsite?.('')}>
+              <Globe size={15} aria-hidden />
+            </Button>
+          )}
           {onSaveMemory ? (
             <Button variant="quiet" aria-label="存为记忆" title="存为记忆" onClick={() => onSaveMemory()}>
               <BookmarkPlus size={15} /><span>存为记忆</span>
@@ -3718,7 +3732,7 @@ function ConversationInner({
             label="会话消息"
             value={text}
             onChange={(next) => setText(next)}
-            review={review}
+            review={review && { ...review, onOpenReply: handleJumpToSequence }}
             onSubmit={payload => send(payload, review?.entries)}
             placeholder={placeholder}
             disabled={ownerRequired || readOnly || (!online && !canDraftOffline) || !session.capabilities.prompt || showRecovery || session.status === 'closing'}

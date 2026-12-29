@@ -60,6 +60,80 @@ function overlay() {
 }
 
 describe('image review', () => {
+  it('previews a control rather than its label, and returns only the selected element on click', () => {
+    const button = { x: .25, y: .25, width: .5, height: .5, element: { tag: 'button', label: '保存' } }
+    const text = { x: .4, y: .4, width: .2, height: .2, element: { tag: 'span' } }
+    const review = { ...overlay(), elements: [text, button] }
+    const { img, viewport, container, rerender } = preview(1200, 800, review)
+    const point = { pointerId: 1, button: 0, clientX: 300, clientY: 200 }
+    const highlight = () => container.querySelector<HTMLElement>('.image-review-region.is-hovered')
+    fireEvent.pointerMove(img, point)
+    expect(highlight()?.style.left).toBe('150px')
+    expect(highlight()?.style.height).toBe('200px')
+    fireEvent.pointerMove(img, { ...point, altKey: true })
+    expect(highlight()).toBeNull()
+    fireEvent.pointerMove(img, point)
+    fireEvent.pointerLeave(viewport)
+    expect(highlight()).toBeNull()
+    fireEvent.pointerMove(img, point)
+    fireEvent.pointerDown(img, point)
+    expect(highlight()).toBeNull()
+    expect(review.onPlace).not.toHaveBeenCalled()
+    fireEvent.pointerUp(viewport, point)
+    expect(review.onPlace).toHaveBeenCalledExactlyOnceWith(button)
+    fireEvent.pointerMove(img, point)
+    rerender(<ImageViewer src="/one.png" alt="图表" review={{ ...review, elements: [] }} />)
+    expect(highlight()).toBeNull()
+    fireEvent.pointerDown(img, point)
+    fireEvent.pointerUp(viewport, point)
+    expect(review.onPlace).toHaveBeenLastCalledWith({ x: .5, y: .5, width: 0, height: 0 })
+  })
+
+  it('bypasses element snapping on Alt, on a drag and outside the matched region', () => {
+    const box = { x: .25, y: .25, width: .5, height: .5, element: { tag: 'div' } }
+    const review = { ...overlay(), elements: [box] }
+    const { img, viewport } = preview(1200, 800, review)
+    const point = { pointerId: 1, button: 0, clientX: 300, clientY: 200 }
+    const edge = { ...point, clientX: 75, clientY: 50 }
+    fireEvent.pointerDown(img, { ...point, altKey: true })
+    fireEvent.pointerUp(viewport, point)
+    fireEvent.pointerDown(img, point)
+    fireEvent.pointerMove(viewport, edge)
+    fireEvent.pointerUp(viewport, edge)
+    fireEvent.pointerDown(img, edge)
+    fireEvent.pointerUp(viewport, edge)
+    fireEvent.pointerDown(img, point)
+    fireEvent.pointerMove(viewport, edge)
+    fireEvent.pointerUp(viewport, point)
+    expect(review.onPlace.mock.calls).toEqual([
+      [{ x: .5, y: .5, width: 0, height: 0 }],
+      [{ x: .125, y: .125, width: .375, height: .375 }],
+      [{ x: .125, y: .125, width: 0, height: 0 }],
+      [{ x: .5, y: .5, width: 0, height: 0 }],
+    ])
+  })
+
+  it('keeps element highlights aligned after zoom and rotation and supports the keyboard crosshair', () => {
+    const text = { x: .375, y: .375, width: .125, height: .125, element: { tag: 'span', label: '金额' } }
+    const group = { x: .25, y: .25, width: .5, height: .5, element: { tag: 'div' } }
+    const review = { ...overlay(), elements: [group, text] }
+    const { img, viewport, container } = preview(1200, 800, review)
+    fireEvent.click(tool('顺时针旋转'))
+    fireEvent.click(tool('原始大小'))
+    const point = { pointerId: 1, button: 0, clientX: 350, clientY: 125 }
+    fireEvent.pointerMove(img, point)
+    const box = container.querySelector<HTMLElement>('.image-review-region.is-hovered')!
+    expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['300px', '50px', '100px', '150px'])
+    fireEvent.pointerDown(img, point)
+    fireEvent.pointerUp(viewport, point)
+    expect(review.onPlace).toHaveBeenCalledExactlyOnceWith(text)
+    viewport.focus()
+    fireEvent.click(viewport, { detail: 0 })
+    expect(review.onPlace).toHaveBeenLastCalledWith(group)
+    fireEvent.click(viewport, { detail: 0, altKey: true })
+    expect(review.onPlace).toHaveBeenLastCalledWith({ x: .5, y: .5, width: 0, height: 0 })
+  })
+
   it('uses the first canvas click to dismiss an open note without changing zoom', () => {
     const dismissNote = vi.fn()
     const { img, viewport } = preview(1200, 800, { ...overlay(), placing: false, dismissNote })

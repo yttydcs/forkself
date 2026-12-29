@@ -1,16 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Dispatch, FormEvent, KeyboardEvent, ReactNode, SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
 import {
-  ArrowUp, Check, CornerDownLeft, FileText, MessageSquareText, PencilLine, RefreshCw, RotateCcw, X,
+  ArrowUp, Check, CornerDownLeft, FileText, MessageSquareText, PencilLine, RefreshCw, RotateCcw, Trash2, X,
 } from 'lucide-react'
-import type { PlatformApi } from './api'
+import { ApiError, type PlatformApi } from './api'
 import type { ReviewData, ReviewNote, ReviewRegion, ReviewTarget } from './attachment-review-contract'
 import { deliveredPreview } from './attachment-preview'
-import { documentLocation, reviewLocation, type ReviewCitation } from './review-citation'
+import { documentLocation, elementLabel, reviewLocation, type ReviewCitation } from './review-citation'
 import { ReviewSelection } from './review-selection'
 import type { PreviewSelection } from './web-preview'
 import type { PreviewView } from './preview-views'
-import { Button, Notice, SegmentedControl } from './ui'
+import { Button, ConfirmDialog, Notice, SegmentedControl } from './ui'
 import { errorMessage } from './use-platform'
 import { useReviewCallout, type Bounds } from './review-callout'
 import './review-bar.css'
@@ -23,6 +24,7 @@ type Props = {
   api: PlatformApi
   target: ReviewTarget
   data: ReviewData
+  writable: boolean
   selection?: string
   select: (id: string) => void
   view: NoteView
@@ -35,7 +37,8 @@ type Props = {
   placing: boolean
   toggleMode: () => void
   canLocate: boolean
-  save: (note: ReviewNote) => void
+  save: (note: ReviewNote, previous?: ReviewNote) => void
+  remove: (id: string) => void
   fail: (error: unknown) => void
   onDraft?: (entries: ReviewCitation[]) => void
   refresh: () => void
@@ -43,8 +46,8 @@ type Props = {
 }
 
 const filters = [
-  { value: 'unresolved', label: '未解决' },
   { value: 'all', label: '全部' },
+  { value: 'unresolved', label: '未解决' },
   { value: 'resolved', label: '已解决' },
 ] as const
 
@@ -60,13 +63,134 @@ function formatFullTime(value: string) {
   return date.toLocaleString()
 }
 
+export type NoteAction = 'edit' | 'delete'
+type NoteButtonsProps = {
+  note: Pick<ReviewNote, 'text' | 'author' | 'resolved' | 'canEdit'>
+  disabled?: boolean
+  onReference?: () => void
+  onResolve?: () => void
+}
+type NoteMutations = {
+  onEdit: (text: string, expectedText: string) => Promise<void>
+  onDelete: (expectedText: string) => Promise<void>
+  refresh: () => void
+}
+
+export function NoteBody({ note, number, wholeFile }: { note: ReviewNote; number: number; wholeFile?: string }) {
+  const region = note.region
+  const doc = region?.document
+  const location = region?.element ? elementLabel(region.element)
+    : doc ? documentLocation(doc) + ('excerpt' in doc && doc.excerpt ? ' · ' + doc.excerpt : '')
+      : !region && !note.quote ? wholeFile : undefined
+  return <>
+    <span className="review-bar-byline">
+      <b className="review-bar-index">{number}</b>
+      <strong className="review-bar-author-name" title={note.author}>{note.author}</strong>
+      {location && <span className="review-bar-location" title={region?.element ? reviewLocation(region) : location}>
+        {location}
+      </span>}
+      {note.resolved
+        ? <span className="review-bar-resolved-tag">已解决</span>
+        : <time dateTime={note.createdAt} title={formatFullTime(note.createdAt)}>{formatNoteTime(note.createdAt)}</time>}
+    </span>
+    <span className="review-bar-message">{note.text}</span>
+    {note.quote && <span className="review-bar-quote" title={note.quote}>{note.quote}</span>}
+  </>
+}
+
+export function NoteButtons({ note, disabled, onReference, onResolve, open }: NoteButtonsProps & { open: (action: NoteAction) => void }) {
+  return (
+    <div className="review-bar-note-actions">
+      {onReference && <Button size="sm" variant="quiet" disabled={disabled} onClick={onReference}
+        title="引用到会话" aria-label="引用到会话">
+        <CornerDownLeft size={14} aria-hidden />引用
+      </Button>}
+      {onResolve && <Button variant="quiet" size="sm" disabled={disabled} onClick={onResolve}>
+        {note.resolved ? <><RotateCcw size={14} aria-hidden />重开</> : <><Check size={14} aria-hidden />解决</>}
+      </Button>}
+      <div className="review-bar-manage">
+        {note.canEdit === true && <Button variant="quiet" size="sm" aria-label="编辑标注" title="编辑标注"
+          aria-haspopup="dialog" disabled={disabled} onClick={() => open('edit')}>
+          <PencilLine size={14} aria-hidden />
+        </Button>}
+        <Button variant="quiet" size="sm" aria-label="删除标注" title="删除标注" className="review-bar-delete"
+          aria-haspopup="dialog" disabled={disabled} onClick={() => open('delete')}>
+          <Trash2 size={14} aria-hidden />
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export function NoteDialog({ note, editing, missing, close, onEdit, onDelete, refresh }: NoteMutations & {
+  note: NoteButtonsProps['note']
+  editing: boolean
+  missing?: boolean
+  close: () => void
+}) {
+  // Pin the original body across polls so a refresh cannot silently rebase a pending edit or deletion.
+  const [expectedText, setExpectedText] = useState(note.text)
+  const [text, setText] = useState(note.text)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const composing = useRef(false)
+  const stale = note.text !== expectedText
+  const trimmed = text.trim()
+  const tooLong = Array.from(trimmed).length > 2000
+  const problem = missing ? (editing ? '标注已被删除。你仍可复制下面的草稿。' : '标注已被删除。')
+    : stale ? '标注已被修改，请先核对最新内容。' : editing && note.canEdit !== true ? '你已无权编辑这条标注。' : ''
+  const blocked = !!problem || (editing && (!trimmed || trimmed === expectedText || tooLong))
+
+  async function submit() {
+    if (busy || blocked) return
+    setBusy(true)
+    setError('')
+    try {
+      if (editing) await onEdit(trimmed, expectedText)
+      else await onDelete(expectedText)
+      close()
+    } catch (err) {
+      setError(errorMessage(err))
+      refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return createPortal(<ConfirmDialog title={editing ? '编辑标注' : '删除这条标注？'} variant={editing ? 'primary' : 'danger'}
+    confirmLabel={editing ? '保存修改' : '确认删除'} busyLabel={editing ? '正在保存…' : '正在删除…'}
+    busy={busy} disabled={blocked} onCancel={close} onConfirm={submit}
+    error={problem || error}>
+    {!missing && (!editing || stale) && <div className="review-note-excerpt">
+      <strong>{note.author}</strong>
+      <p>{note.text}</p>
+    </div>}
+    {editing ? <>
+      {!missing && stale && note.canEdit === true && <Button size="sm" disabled={busy} onClick={() => {
+        setExpectedText(note.text)
+        setError('')
+      }}>已核对，保留草稿继续编辑</Button>}
+      <textarea data-modal-autofocus aria-label="标注内容" rows={5} value={text} disabled={busy} readOnly={missing}
+        onChange={event => setText(event.target.value)}
+        onCompositionStart={() => { composing.current = true }}
+        onCompositionEnd={() => { composing.current = false }}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing ||
+            composing.current || event.keyCode === 229) return
+          event.preventDefault()
+          void submit()
+        }} />
+      {tooLong && <Notice tone="error">标注内容最多 2000 字。</Notice>}
+    </> : !missing && <p>{stale ? '请取消后重新选择要删除的标注。' : '删除后无法恢复。已发送的消息和已分享的快照将保留原文。'}</p>}
+  </ConfirmDialog>, document.body)
+}
+
 export function ReviewNotes({
-  api, target, data, selection, select, view, setView, locate, selectedId, active, webSelection, clearWeb,
-  placing, toggleMode, canLocate, save, fail, onDraft, refresh, snapshotButton,
+  api, target, data, writable, selection, select, view, setView, locate, selectedId, active, webSelection, clearWeb,
+  placing, toggleMode, canLocate, save, remove, fail, onDraft, refresh, snapshotButton,
 }: Props) {
   const owner = 'sessionId' in target
   const anonymous = !owner && !target.token.startsWith('arptok_')
-  const writable = owner || data.permission === 'comment'
   const kind = deliveredPreview(data.file)
   const viewId = active?.id
   const canQuote = active?.quote
@@ -76,6 +200,9 @@ export function ReviewNotes({
 
   const [author, setAuthor] = useState('')
   const [draft, setDraft] = useState<{ anchor: Anchor; text: string }>()
+  // Keep the editor alive if a poll removes its row or moves it out of the current filter.
+  const [action, setAction] = useState<{ note: ReviewNote; type: NoteAction }>()
+  const currentNote = action && data.notes.find(item => item.id === action.note.id)
   const [filter, setFilter] = useState<Filter>('unresolved')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -166,7 +293,7 @@ export function ReviewNotes({
     const editor = field.current
     try {
       if (note && owner) {
-        save(await api.resolveReviewNote(target, note.id, !note.resolved))
+        save(await api.resolveReviewNote(target, note.id, !note.resolved), note)
       } else {
         const added = await api.addReviewNote(target, {
           text: text.trim(),
@@ -183,7 +310,10 @@ export function ReviewNotes({
         }
       }
     } catch (err) {
-      fail(err)
+      if (note && err instanceof ApiError && err.status === 404) {
+        setError('这条标注已不存在。')
+        refresh()
+      } else fail(err)
     } finally {
       setBusy(false)
     }
@@ -255,13 +385,8 @@ export function ReviewNotes({
         role={anchor ? 'dialog' : 'region'} aria-label={anchor ? '编辑标注' : single ? '当前标注' : '标注列表'}>
         <div className="review-bar-popover-head">
           {listOpen && <>
-            <strong>标注列表</strong>
-            {owner && onDraft && unresolved > 0 &&
-              <Button variant="quiet" size="sm" className="review-bar-reference-all" disabled={busy}
-                onClick={() => reference(data.notes.flatMap((note, index) =>
-                  note.resolved ? [] : [{ file: data.file, note, number: index + 1 }]))}>
-                引用未解决标注
-              </Button>}
+            <SegmentedControl ariaLabel="筛选标注" className="review-bar-filter"
+              size="sm" options={filters} value={filter} onChange={setFilter} />
             <Button variant="quiet" size="sm" className="review-bar-icon-btn"
               aria-label="刷新标注" title="刷新标注" onClick={refresh}>
               <RefreshCw size={14} aria-hidden />
@@ -269,7 +394,8 @@ export function ReviewNotes({
           </>}
           {anchor && <>
             <strong title={region && reviewLocation(region)}>
-              {region?.document ? documentLocation(region.document)
+              {region?.element ? elementLabel(region.element)
+                : region?.document ? documentLocation(region.document)
                 : region ? region.width ? '框选区域' : '已定位' : quote ? '选中文字' : '整份文件'}
             </strong>
             {(region || quote) && <Button variant="quiet" size="sm" disabled={busy}
@@ -285,8 +411,6 @@ export function ReviewNotes({
             <X size={15} aria-hidden />
           </Button>
         </div>
-        {listOpen && <SegmentedControl ariaLabel="筛选标注" className="review-bar-filter"
-          size="sm" inline={false} options={filters} value={filter} onChange={setFilter} />}
         {error && !anchor && <Notice tone="error" className="review-bar-error">{error}</Notice>}
         {notes && <div className="review-bar-list" ref={list}>
           {!notes.length && <div className="review-bar-empty">
@@ -294,22 +418,8 @@ export function ReviewNotes({
             {writable && !data.notes.length && <span>{canLocate ? '开启标注模式后，' + placeHint + '。' : '点击「标注」写下对这份文件的意见。'}</span>}
           </div>}
           {notes.map(({ note, number }) => {
-            const body = <>
-              <span className="review-bar-byline">
-                <b className="review-bar-index">{number}</b>
-                <strong className="review-bar-author-name">{note.author}</strong>
-                {!note.region && !note.quote && <span>{kind === 'image' ? '整张图' : kind === 'model' ? '整个模型' : '整份文件'}</span>}
-                {note.resolved
-                  ? <span className="review-bar-resolved-tag">已解决</span>
-                  : <time dateTime={note.createdAt} title={formatFullTime(note.createdAt)}>{formatNoteTime(note.createdAt)}</time>}
-              </span>
-              {note.region?.document && <span className="review-bar-quote">
-                {documentLocation(note.region.document)}
-                {'excerpt' in note.region.document && note.region.document.excerpt && ' · ' + note.region.document.excerpt}
-              </span>}
-              {note.quote && <span className="review-bar-quote">{note.quote}</span>}
-              <span className="review-bar-message">{note.text}</span>
-            </>
+            const body = <NoteBody note={note} number={number}
+              wholeFile={kind === 'image' ? '整张图' : kind === 'model' ? '整个模型' : '整份文件'} />
             return <article key={note.id} className={'review-bar-note'
               + (selection === note.id ? ' is-selected' : '') + (note.resolved ? ' is-resolved' : '')}>
               {single ? <div className="review-bar-note-main">{body}</div> :
@@ -317,15 +427,9 @@ export function ReviewNotes({
                   onClick={() => select(note.id)}>
                   {body}
                 </button>}
-              {owner && <div className="review-bar-note-actions">
-                {onDraft && <Button size="sm" variant="quiet" disabled={busy}
-                  onClick={() => reference([{ file: data.file, note, number }])}>
-                  <CornerDownLeft size={14} aria-hidden />引用到会话
-                </Button>}
-                <Button variant="quiet" size="sm" disabled={busy} onClick={() => void mutate(note)}>
-                  {note.resolved ? <><RotateCcw size={14} aria-hidden />重开</> : <><Check size={14} aria-hidden />解决</>}
-                </Button>
-              </div>}
+              {owner && writable && <NoteButtons note={note} disabled={busy}
+                onReference={onDraft && (() => reference([{ file: data.file, note, number }]))}
+                onResolve={() => void mutate(note)} open={type => setAction({ note, type })} />}
             </article>
           })}
         </div>}
@@ -338,6 +442,12 @@ export function ReviewNotes({
             <FileText size={14} aria-hidden />标注整份文件
           </Button>
           {snapshotButton}
+          {owner && onDraft && unresolved > 0 && filter !== 'resolved' &&
+            <Button variant="quiet" size="sm" className="review-bar-reference-all" disabled={busy}
+              onClick={() => reference(data.notes.flatMap((note, index) =>
+                note.resolved ? [] : [{ file: data.file, note, number: index + 1 }]))}>
+              <CornerDownLeft size={14} aria-hidden />引用未解决标注
+            </Button>}
         </div>}
         {anchor && <form className="review-bar-main" onSubmit={handleSubmit}>
           {quote && <div className="review-bar-quote" title={quote}>{quote}</div>}
@@ -388,6 +498,13 @@ export function ReviewNotes({
           </div>
         </form>}
       </div>}
+      {owner && writable && action && <NoteDialog note={currentNote ?? action.note} editing={action.type === 'edit'} missing={!currentNote}
+        close={() => setAction(undefined)} refresh={refresh}
+        onEdit={async (text, expected) => save(await api.editReviewNote(target, action.note.id, text, expected), currentNote)}
+        onDelete={async expected => {
+          await api.deleteReviewNote(target, action.note.id, expected)
+          remove(action.note.id)
+        }} />}
     </div>
   )
 }

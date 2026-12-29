@@ -103,7 +103,7 @@
 .image-review-pin:focus-visible { outline: 2px solid var(--review-ink, var(--primary)); outline-offset: 2px }
 .image-review-target { display: none }
 .image-viewer-viewport:focus-visible + .image-review-overlay .image-review-target { display: block }
-.image-review-target::before, .image-review-region.is-draft:not(.is-box)::before {
+.image-review-target:not(.is-box)::before, .image-review-region.is-draft:not(.is-box)::before {
   content: '';
   display: block;
   transform: translate(-50%, -50%);

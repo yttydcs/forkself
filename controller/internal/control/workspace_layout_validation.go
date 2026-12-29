@@ -330,6 +330,11 @@ var layoutResourceFields = map[string]struct {
 func validLayoutResource(value any) bool {
 	resource, _ := value.(map[string]any)
 	kind, _ := resource["kind"].(string)
+	if kind == "website" {
+		// The entry URL can contain credentials. Only opaque IDs may sync.
+		session, _ := resource["sessionId"].(string)
+		return len(resource) == 3 && contract.EntityID(session).Valid() && layoutID(resource["pageId"]) != ""
+	}
 	if kind == "attachment" {
 		// Only the scoped IDs and a built-in view can persist. Rebuild credentials at display time.
 		session, _ := resource["sessionId"].(string)

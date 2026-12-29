@@ -7,6 +7,7 @@ export function resolveMachineSection(value: unknown): MachineSection {
 }
 export type DockPosition = 'center' | 'left' | 'right' | 'top' | 'bottom'
 export type OpenPlacement = 'focused' | 'tab' | 'left' | 'right' | 'top' | 'bottom'
+export type WebsiteResource = { kind: 'website'; sessionId: string; pageId: string }
 
 export type RemoteResource =
   | { kind: 'terminal'; sessionId: string }
@@ -26,6 +27,7 @@ export type Resource = RemoteResource
       resumeTitle?: string
     }
   | { kind: 'session'; sessionId: string }
+  | WebsiteResource
   | { kind: 'attachment'; sessionId: string; assetId: string; viewId?: string }
   | { kind: 'work-overview' }
   | { kind: 'work-usage' }
@@ -89,6 +91,21 @@ export function workspaceOpenLimit(state: WorkspaceState, placement: OpenPlaceme
 function createId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+}
+
+// Only the resource object created by a local click can carry an address.
+// Restored layouts and other windows may know the IDs but must start blank.
+const websiteEntries = new WeakMap<WebsiteResource, { sessionId: string; identityKey: string; url: string }>()
+
+export function createWebsiteResource(sessionId: string, identityKey: string, url: string): WebsiteResource {
+  const resource: WebsiteResource = { kind: 'website', sessionId, pageId: createId() }
+  if (url) websiteEntries.set(resource, { sessionId, identityKey, url })
+  return resource
+}
+
+export function websiteAddress(resource: WebsiteResource, identityKey: string): string {
+  const entry = websiteEntries.get(resource)
+  return entry?.identityKey === identityKey && entry.sessionId === resource.sessionId ? entry.url : ''
 }
 
 function createPane(resource: Resource): Pane { return { type: 'pane', id: createId(), resource } }
@@ -197,6 +214,14 @@ export function openResource(state: WorkspaceState, resource: Resource, placemen
   })
 }
 
+export function openWebsitePane(state: WorkspaceState, sourcePaneId: string, resource: WebsiteResource): WorkspaceState {
+  return updateActive(state, tab => {
+    const source = panesOf(tab.root).find(pane => pane.id === sourcePaneId)?.resource
+    if (source?.kind !== 'session' || source.sessionId !== resource.sessionId) return tab
+    return placeBeside(tab, sourcePaneId, resource, 'right')
+  })
+}
+
 function findAttachmentPane(panes: Pane[], sessionId: string, assetId?: string) {
   return panes.find(({ resource }) => resource.kind === 'attachment' && resource.sessionId === sessionId &&
     (assetId === undefined || resource.assetId === assetId))
@@ -301,7 +326,8 @@ function removePane(root: LayoutNode, paneId: string): LayoutNode | null {
 
 // A deleted session may appear in multiple tabs, including inactive locked ones.
 export function removeDeletedSessionViews(state: WorkspaceState, ids: ReadonlySet<string>): WorkspaceState {
-  const matches = (pane: Pane) => pane.resource.kind === 'session' && ids.has(pane.resource.sessionId)
+  const matches = ({ resource }: Pane) =>
+    (resource.kind === 'session' || resource.kind === 'website') && ids.has(resource.sessionId)
   const tabs: WorkspaceTab[] = []
   let changed = false
   let nextIndex = 0

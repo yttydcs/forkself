@@ -1584,9 +1584,10 @@ import type { LayoutPatch, LayoutSnapshot } from './workspace-layout'
 import { parseWorkOverview } from './work-overview-contract'
 import { parseSessionGrants, SessionGrantContractError, type SessionGrantChange } from './session-grants-contract'
 import {
-  parseAttachmentReview, parseCreatedReviewInvite, parseReviewNote, reviewClientId, reviewId, reviewInviteInput, reviewNoteInput, reviewToken, ReviewContractError,
+  parseAttachmentReview, parseCreatedReviewInvite, parseReviewNote, reviewClientId, reviewId, reviewInviteInput, reviewNoteInput, reviewNoteText, reviewToken, ReviewContractError,
   type ReviewData, type ReviewGuest, type ReviewInvite, type ReviewInviteInput, type ReviewNote, type ReviewNoteInput, type ReviewOwner, type ReviewTarget,
 } from './attachment-review-contract'
+import { parseReplyNoteResult, parseReplyNotes, replyNoteInput, replySequence, type ReplyNoteInput, type ReplyReviewNote } from './reply-review-contract'
 import { parseWorkUsage, UsageContractError, type UsageQuery } from './work-usage-contract'
 import type { BudgetInput, CaseCommand, NewTask, NewWorkCase, TaskCommand, ReassignReview } from './case-board-contract'
 
@@ -3126,6 +3127,23 @@ export class PlatformApi {
       return note
     })
   }
+  async editReviewNote(target: ReviewOwner, noteId: string, text: string, expectedText: string, signal?: AbortSignal): Promise<ReviewNote> {
+    const body = { text: reviewNoteText(text), expectedText: reviewNoteText(expectedText) }
+    return this.request(`${ownerReviewPath(target)}/notes/${reviewId(noteId)}/edit`, body, signal, value => {
+      const note = parseReviewNote(object(value, '标注响应').note)
+      if (note.id !== noteId || note.text !== body.text) throw new ReviewContractError('标注修改结果与请求不一致。')
+      return note
+    })
+  }
+  async deleteReviewNote(target: ReviewOwner, noteId: string, expectedText: string, signal?: AbortSignal): Promise<void> {
+    return this.deleteNoteAt(`${ownerReviewPath(target)}/notes/${reviewId(noteId)}`, expectedText, signal)
+  }
+  private deleteNoteAt(path: string, expectedText: string, signal?: AbortSignal): Promise<void> {
+    const body = { expectedText: reviewNoteText(expectedText) }
+    return this.request(`${path}/delete`, body, signal, value => {
+      if (object(value, '标注响应').ok !== true) throw new ReviewContractError('标注未删除。')
+    })
+  }
   async createReviewInvite(
     target: ReviewOwner, input: ReviewInviteInput, signal?: AbortSignal,
   ): Promise<{ invite: ReviewInvite; token: string }> {
@@ -3136,6 +3154,38 @@ export class PlatformApi {
     return this.request(`${ownerReviewPath(target)}/invites/${reviewId(inviteId)}/revoke`, {}, signal, value => {
       if (object(value, '标注邀请响应').revoked !== true) throw new ReviewContractError('标注邀请未撤销。')
     })
+  }
+  private replyReviewPath(sessionId: string) {
+    const id = reviewId(sessionId)
+    if (this.legacy) throw new ApiError('请使用会话所有者账户登录。', 403, 'ACCOUNT_REQUIRED')
+    if (this.getShareViewToken(id)) throw new ApiError('分享视图无法访问回复标注。', 403, 'SHARE_READ_ONLY')
+    return `/sessions/${id}/reply-reviews`
+  }
+  private replyNotesPath(sessionId: string, sequence: number) {
+    return `${this.replyReviewPath(sessionId)}/${replySequence(sequence)}/notes`
+  }
+  async replyNotes(sessionId: string, signal?: AbortSignal): Promise<ReplyReviewNote[]> {
+    return this.request(this.replyReviewPath(sessionId), undefined, signal, parseReplyNotes)
+  }
+  async createReplyNote(sessionId: string, sequence: number, input: ReplyNoteInput, signal?: AbortSignal): Promise<ReplyReviewNote> {
+    const body = replyNoteInput(input)
+    return this.request(this.replyNotesPath(sessionId, sequence), body, signal,
+      value => parseReplyNoteResult(value, { sequence, ...body }))
+  }
+  async editReplyNote(
+    sessionId: string, sequence: number, id: string, text: string, expectedText: string, signal?: AbortSignal,
+  ): Promise<ReplyReviewNote> {
+    const body = { text: reviewNoteText(text), expectedText: reviewNoteText(expectedText) }
+    return this.request(`${this.replyNotesPath(sessionId, sequence)}/${reviewId(id)}/edit`, body, signal,
+      value => parseReplyNoteResult(value, { sequence, id, text: body.text }))
+  }
+  async resolveReplyNote(sessionId: string, sequence: number, id: string, resolved: boolean, signal?: AbortSignal): Promise<ReplyReviewNote> {
+    if (typeof resolved !== 'boolean') throw new ReviewContractError('标注处理状态无效。')
+    return this.request(`${this.replyNotesPath(sessionId, sequence)}/${reviewId(id)}/resolve`, { resolved }, signal,
+      value => parseReplyNoteResult(value, { sequence, id, resolved }))
+  }
+  async deleteReplyNote(sessionId: string, sequence: number, id: string, expectedText: string, signal?: AbortSignal): Promise<void> {
+    return this.deleteNoteAt(`${this.replyNotesPath(sessionId, sequence)}/${reviewId(id)}`, expectedText, signal)
   }
   // Splitting a pane re-mounts the conversation in the same commit. Keep a
   // bounded set of private previews only for the lifetime of its viewers.

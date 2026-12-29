@@ -1,4 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { ArrowLeft } from 'lucide-react'
+import { previewCandidates } from '@/preview-views'
+import { PreviewCaptureScope } from '@/preview-capture-scope'
+import { regionCapture } from '@/web-capture'
+import type { SaveWebStill } from '@/use-web-still'
+import './WebsitePane.css'
 import { ApiError, sessionAttachmentUrl, type PlatformApi } from '@/api'
 import { ReviewableAttachment, type ReviewActions } from '@/attachment-review'
 import type { ReviewData } from '@/attachment-review-contract'
@@ -32,6 +38,33 @@ export function SessionAttachmentPane(props: Props) {
     )
   }
   return <AuthorizedAttachment {...props} />
+}
+
+type ScreenshotProps = Pick<Props, 'api' | 'sessionId' | 'actions' | 'leadingAction'> & {
+  review: ReviewActions
+  children: (capture: SaveWebStill, showImage: boolean, open: (file: MessageAttachment) => void) => ReactNode
+}
+
+// Keep the original page mounted while the saved image is being reviewed. The
+// element index belongs to this capture only and must never enter layout sync.
+export function ScreenshotPane({ api, sessionId, review, actions, leadingAction, children }: ScreenshotProps) {
+  const [image, setImage] = useState<{ assetId: string; initialAnnotation?: ReviewActions['initialAnnotation'] }>()
+  const capture: SaveWebStill = (file, region, elements) =>
+    setImage({ assetId: file.assetId, initialAnnotation: { region, elements } })
+  const open = (file: MessageAttachment) => setImage({ assetId: file.assetId })
+  return <>
+    <div className="website-pane-live" inert={!!image} aria-hidden={!!image}>
+      {children(capture, !!image, open)}
+    </div>
+    {image && <AuthorizedAttachment key={image.assetId} api={api} sessionId={sessionId} assetId={image.assetId}
+      active available review={{ ...review, initialAnnotation: image.initialAnnotation, onSnapshot: undefined }}
+      leadingAction={leadingAction} actions={<>
+        <Button size="sm" variant="quiet" onClick={() => setImage(undefined)}>
+          <ArrowLeft size={14} aria-hidden />返回网页
+        </Button>
+        {actions}
+      </>} />}
+  </>
 }
 
 function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, actions, leadingAction, viewId, onViewChange, onOpenView }: Props) {
@@ -71,6 +104,17 @@ function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, acti
           ? (source: string, name: string, signal: AbortSignal) => api.previewSessionImage(sessionId, source, name, assetId, signal) : undefined,
       }
       if (!owner) return <AttachmentPreview {...preview} />
+      if (review?.onSnapshot && previewCandidates(file).plugins.some(plugin => plugin.capture) && regionCapture()) {
+        return <ScreenshotPane api={api} sessionId={sessionId} review={review} actions={actions} leadingAction={leadingAction}>
+          {(capture, saved, open) => (
+            <PreviewCaptureScope target={{ api, sessionId, projectId: review.projectId, onReady: open }}
+              onCapture={capture} actions={actions} leadingAction={leadingAction}>
+              <ReviewableAttachment {...preview} {...review} api={api} target={{ sessionId, assetId }}
+                actions={!saved && actions} leadingAction={!saved && leadingAction} />
+            </PreviewCaptureScope>
+          )}
+        </ScreenshotPane>
+      }
       return <ReviewableAttachment {...preview} {...review} api={api} target={{ sessionId, assetId }}
         snapshot={snapshot} resolveUrl={snapshot
           ? (id, inline) => resolveUrl(id, false) + '/review/content' + (inline ? '?preview=1' : '?download=1')

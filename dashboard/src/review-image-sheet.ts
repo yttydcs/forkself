@@ -14,7 +14,7 @@ function marks(entries: readonly ReviewCitation[]): Mark[] {
   if (!entries.length || entries.length > 8) throw new Error('每张图片一次可引用 1–8 条位置标注。')
   const used = new Set<number>()
   return entries.map(({ file, note, number }) => {
-    if (!file.assetId || file.assetId !== entries[0].file.assetId || !Number.isSafeInteger(number) ||
+    if (!file?.assetId || file.assetId !== entries[0].file?.assetId || !Number.isSafeInteger(number) ||
       number < 1 || number > 500 || used.has(number)) throw new Error('请重新选择同一张图片的标注。')
     used.add(number)
     const r = note.region

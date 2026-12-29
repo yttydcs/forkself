@@ -7,6 +7,7 @@ import {
   closePane,
   closeTab,
   computeClosedWorkspace,
+  createWebsiteResource,
   createWorkspaceState,
   detachPaneToTab,
   dockResourceAtPane,
@@ -19,6 +20,7 @@ import {
   mergeTabIntoPane,
   movePaneToPane,
   openAttachmentPane,
+  openWebsitePane,
   openOrFocusWorkView,
   openResource,
   openResourceAtTabIndex,
@@ -30,6 +32,7 @@ import {
   resolveMachineSection,
   setWorkspaceTabLocked,
   splitPane,
+  websiteAddress,
   workspaceOpenLimit,
 } from './workspace-state'
 import type { LayoutNode, Split, WorkspaceState, WorkspaceTab } from './workspace-state'
@@ -173,6 +176,30 @@ describe('workspace capacity', () => {
     const singleSource: WorkspaceState = { ...fits, tabs: [...fits.tabs, workspaceTab('third')] }
     expect(mergeTabIntoPane(singleSource, 'third', 'target-0', 'right')).toBe(singleSource)
     expect(mergeTabIntoPane(singleSource, 'third', 'target-0', 'center')).not.toBe(singleSource)
+  })
+})
+
+describe('session website panes', () => {
+  it('opens beside the source session, rejects stale clicks and keeps the URL out of synced layouts', () => {
+    const state = { tabs: [workspaceTab('a', 3)], activeTabId: 'a' }
+    const url = 'https://example.test/private?token=sensitive#part'
+    const page = createWebsiteResource('a-1', 'owner:1', url)
+    const manual = createWebsiteResource('a-1', 'owner:1', '')
+    expect(page.pageId).toMatch(/^[0-9a-f]{32}$/)
+    expect(page.pageId).not.toBe(manual.pageId)
+    expect(websiteAddress(page, 'owner:1')).toBe(url)
+    expect(websiteAddress(manual, 'owner:1')).toBe('')
+    expect(websiteAddress(page, 'other:2')).toBe('')
+    expect(websiteAddress(structuredClone(page), 'owner:1')).toBe('')
+    expect(openWebsitePane(state, 'a-2', page)).toBe(state)
+    const opened = openWebsitePane(state, 'a-1', page)
+    const active = activeWorkspace(opened)
+    const panes = panesOf(active.root)
+    expect(panes.map(pane => pane.id)).toEqual(['a-0', 'a-1', active.focusedPaneId, 'a-2'])
+    expect(panes[2].resource).toBe(page)
+    expect(JSON.stringify(opened)).not.toContain('sensitive')
+    const removed = removeDeletedSessionViews(opened, new Set(['a-1']))
+    expect(panesOf(activeWorkspace(removed).root).map(pane => pane.id)).toEqual(['a-0', 'a-2'])
   })
 })
 

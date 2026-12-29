@@ -1,0 +1,7 @@
+/* Keep the iframe's viewport and in-page navigation intact while reviewing a still. */
+.website-pane-live {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.website-pane-live[inert] { visibility: hidden }

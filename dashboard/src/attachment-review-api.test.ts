@@ -99,6 +99,49 @@ describe('attachment review API', () => {
     ])
   })
 
+  it('sends only text and the prior body to owner edit and delete routes', async () => {
+    const api = new PlatformApi(origin)
+    const edited = { ...note, text: '改为右侧对齐', canEdit: true }
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ file, notes: [{ ...note, canEdit: false }, { ...edited, id: 'other' }], invites: [] }))
+      .mockResolvedValueOnce(json({ note: edited }))
+      .mockResolvedValueOnce(json({ ok: true }))
+    vi.stubGlobal('fetch', fetcher)
+    expect((await api.getAttachmentReview(owner)).notes.map(item => item.canEdit)).toEqual([false, true])
+    expect(await api.editReviewNote(owner, note.id, ' ' + edited.text + ' ', note.text)).toEqual(edited)
+    await api.deleteReviewNote(owner, note.id, edited.text)
+    const url = origin + '/api/v1/sessions/session-1/attachments/asset-1/review/notes/arn_1'
+    const calls = fetcher.mock.calls.slice(1)
+    expect(calls.map(([path]) => path)).toEqual([url + '/edit', url + '/delete'])
+    for (const [, init] of calls) expect(init).toMatchObject({ method: 'POST', credentials: 'include' })
+    expect(calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { text: edited.text, expectedText: note.text }, { expectedText: edited.text },
+    ])
+  })
+
+  it('rejects invalid note changes, malformed permissions, mismatched edits and unconfirmed deletions', async () => {
+    const api = new PlatformApi(origin)
+    const fetcher = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetcher)
+    for (const input of [' ', 'a\0b', '📌'.repeat(2001)]) {
+      await expect(api.editReviewNote(owner, note.id, input, note.text)).rejects.toThrow(ReviewContractError)
+      await expect(api.editReviewNote(owner, note.id, '新内容', input)).rejects.toThrow(ReviewContractError)
+      await expect(api.deleteReviewNote(owner, note.id, input)).rejects.toThrow(ReviewContractError)
+    }
+    await expect(api.editReviewNote(owner, '../', '新内容', note.text)).rejects.toThrow(ReviewContractError)
+    await expect(api.deleteReviewNote(owner, '..', note.text)).rejects.toThrow(ReviewContractError)
+    expect(fetcher).not.toHaveBeenCalled()
+    const invalid = { code: 'INVALID_RESPONSE' }
+    fetcher.mockResolvedValueOnce(json({ file, notes: [{ ...note, canEdit: 'true' }], invites: [] }))
+    await expect(api.getAttachmentReview(owner)).rejects.toMatchObject(invalid)
+    for (const changed of [{ ...note, id: 'other', text: '新内容' }, note]) {
+      fetcher.mockResolvedValueOnce(json({ note: changed }))
+      await expect(api.editReviewNote(owner, note.id, '新内容', note.text)).rejects.toMatchObject(invalid)
+    }
+    fetcher.mockResolvedValueOnce(json({ ok: false }))
+    await expect(api.deleteReviewNote(owner, note.id, note.text)).rejects.toMatchObject(invalid)
+  })
+
   it.each(['cookie', 'bearer'])('isolates guest requests from %s authentication and sends the invite only as a header', async mode => {
     const api = new PlatformApi(origin, mode === 'bearer' ? 'private-user-credential' : undefined)
     if (mode === 'cookie') {

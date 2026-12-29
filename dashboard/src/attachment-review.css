@@ -11,10 +11,12 @@
   container: review-host / size;
   position: relative;
   flex: 1 1 0;
+}
+.review-host, .live-web-draft, .reply-selection-origin, .reply-reviews {
   --review-ink: oklch(0.52 0.17 258);
   --review-tint: color-mix(in oklab, var(--review-ink) 9%, var(--surface));
 }
-.dark .review-host { --review-ink: oklch(0.78 0.12 258) }
+.dark :is(.review-host, .live-web-draft, .reply-selection-origin, .reply-reviews) { --review-ink: oklch(0.78 0.12 258) }
 .review-access {
   font-size: var(--text-sm);
   color: var(--muted-foreground);

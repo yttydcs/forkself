@@ -153,6 +153,54 @@ async function waitForWorkspace() {
 describe('live conversation-first workspace', () => {
   const sidebar = { filters: { projects: true, machines: true, archived: false } }
 
+  it.each(['viewer', 'editor'] as const)('keeps visitor notes readable for a session owner with project role %s', async myRole => {
+    const file = { assetId: 'asset_1', name: '设计.png', mediaType: 'image/png', size: 100, previewable: true }
+    const note = { id: 'arn_1', text: '这里要突出', author: '访客', resolved: false, canEdit: false, createdAt: session.createdAt }
+    vi.spyOn(PlatformApi.prototype, 'getSessionAttachment').mockResolvedValue(file)
+    vi.spyOn(PlatformApi.prototype, 'getAttachmentReview').mockResolvedValue({ file, notes: [note], invites: [] })
+    const layout = openResource(createWorkspaceState(), { kind: 'attachment', sessionId: session.id, assetId: file.assetId })
+    setup({
+      layout: { revision: 9, layout: { ...layout, sidebar } },
+      currentSession: { ...session, projectId: project.id },
+      projects: [{ ...project, ownerId: 'project-owner', myRole }],
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /标注列表/ }))
+    expect(screen.getByText(note.text)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '编辑标注' })).toBeNull()
+    for (const name of ['开启标注模式', '标注整份文件', '分享预览', '引用到会话', '解决', '删除标注']) {
+      expect(!!screen.queryByRole('button', { name }), name).toBe(myRole === 'editor')
+    }
+  })
+
+  it('opens a website only on demand in a session split and syncs opaque IDs without its address', async () => {
+    const initial = openResource(createWorkspaceState(), { kind: 'session', sessionId: session.id })
+    const address = 'https://site.example.test/private?token=private-value#section'
+    const fetcher = setup({
+      layout: { revision: 9, layout: { ...initial, sidebar } },
+      events: [event(1, 'assistant_message', '[查看报告](' + address + ')')],
+    })
+    const button = await screen.findByRole('button', { name: '在工作台预览并标注网页' })
+    expect(screen.queryByTitle('网页实时预览')).toBeNull()
+    fireEvent.click(button)
+    const frame = await screen.findByTitle('网页实时预览')
+    expect(frame.getAttribute('src')).toBe(address)
+    expect(screen.getByRole('link', { name: '查看报告' }).getAttribute('href')).toBe(address)
+    await waitFor(() => {
+      const writes = fetcher.mock.calls.filter(([url, init]) => url.endsWith('/workspace-layout') && init?.method === 'POST')
+        .map(([, init]) => String(init?.body))
+      const split = writes.find(body => body.includes('"kind":"website"'))
+      expect(split).toBeDefined()
+      expect(writes.join('')).not.toContain('private-value')
+      expect(JSON.parse(split!).tabs[0].root.second.resource).toEqual({
+        kind: 'website', sessionId: session.id, pageId: expect.stringMatching(/^[0-9a-f]{32}$/),
+      })
+    })
+    expect(screen.getByTitle('网页实时预览')).toBe(frame)
+    fireEvent.click(screen.getByRole('button', { name: '输入网址预览并标注网页' }))
+    expect(await screen.findByLabelText('入口网址')).toBeTruthy()
+    expect(screen.getAllByTitle('网页实时预览')).toEqual([frame])
+  })
+
   it('keeps the login form hidden after a failed startup probe and reconnects on network recovery', async () => {
     vi.spyOn(PlatformApi.prototype, 'me').mockRejectedValueOnce(new ApiError('服务不可达', 502, 'BAD_GATEWAY'))
     setup()

@@ -1,3 +1,4 @@
+import { deliveredPreview } from './attachment-preview'
 import { createContractValidators, isValidRfc3339Timestamp } from './shared/contract-validators'
 import type { MessageAttachment } from './types'
 
@@ -11,9 +12,15 @@ export type DocumentAnchor =
   | { kind: 'pdf' | 'pptx'; page: number }
   | { kind: 'xlsx'; sheet: string; cell: string; excerpt?: string }
   | { kind: 'docx'; block: number; excerpt?: string }
-export type ReviewRegion = { x: number; y: number; width: number; height: number; model?: ReviewModelAnchor; document?: DocumentAnchor }
+export type ReviewElement = {
+  tag: string; label?: string; id?: string; className?: string; color?: string; fontSize?: string
+}
+export type ReviewRegion = {
+  x: number; y: number; width: number; height: number
+  model?: ReviewModelAnchor; document?: DocumentAnchor; element?: ReviewElement
+}
 export type ReviewNoteInput = { text: string; region?: ReviewRegion; quote?: string; author?: string }
-export type ReviewNote = ReviewNoteInput & { id: string; author: string; createdAt: string; resolved: boolean }
+export type ReviewNote = ReviewNoteInput & { id: string; author: string; createdAt: string; resolved: boolean; canEdit?: boolean }
 export type ReviewPermission = 'view' | 'comment'
 export type ReviewScope = 'public' | 'project'
 export type ReviewInviteInput = {
@@ -108,6 +115,38 @@ function parseDocumentAnchor(value: unknown): DocumentAnchor {
   return { kind, sheet, cell, ...extra }
 }
 
+const elementKeys = new Set(['tag', 'label', 'id', 'className', 'color', 'fontSize'])
+const cssIdentifier = /^[A-Za-z_][A-Za-z0-9_-]{0,47}$/
+
+export function parseReviewElement(value: unknown): ReviewElement {
+  const data = asObject(value, '标注元素')
+  if (Object.keys(data).some(key => !elementKeys.has(key))) throw new ReviewContractError('标注元素包含不支持的属性。')
+  const tag = asString(data.tag, '元素标签')
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(tag)) throw new ReviewContractError('元素标签无效。')
+  const element: ReviewElement = { tag }
+  for (const key of ['label', 'id', 'className', 'color', 'fontSize'] as const) {
+    if (data[key] !== undefined) element[key] = asString(data[key], '元素属性')
+  }
+  const { label, id, className, color, fontSize } = element
+  if (label !== undefined && (!label.trim() || label.length > 160 || Array.from(label).length > 80 ||
+    /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(label))) {
+    throw new ReviewContractError('元素描述须为 1 至 80 字的单行文本。')
+  }
+  if (id !== undefined && !cssIdentifier.test(id)) throw new ReviewContractError('元素 ID 无效。')
+  if (className !== undefined) {
+    const names = className.split(' ', 4)
+    if (names.length > 3 || names.some(name => !cssIdentifier.test(name))) throw new ReviewContractError('元素类名无效。')
+  }
+  if (color !== undefined && !/^#[a-fA-F0-9]{6}$/.test(color)) throw new ReviewContractError('元素颜色无效。')
+  if (fontSize !== undefined) {
+    const size = Number.parseFloat(fontSize)
+    if (!/^(0|[1-9][0-9]{0,3})(\.[0-9]{1,4})?px$/.test(fontSize) || size <= 0 || size > 1024) {
+      throw new ReviewContractError('元素字号无效。')
+    }
+  }
+  return element
+}
+
 function parseRegion(value: unknown): ReviewRegion {
   const data = asObject(value, '标注位置')
   const x = asNumber(data.x, '横坐标')
@@ -116,6 +155,12 @@ function parseRegion(value: unknown): ReviewRegion {
   const height = asNumber(data.height, '高度')
   if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > 1 || y + height > 1 || (width === 0) !== (height === 0)) {
     throw new ReviewContractError('标注位置超出图片或选区不完整。')
+  }
+  if (data.element !== undefined) {
+    if (!width || !height || data.document !== undefined || data.model !== undefined) {
+      throw new ReviewContractError('元素标注只能附在截图选框上。')
+    }
+    return { x, y, width, height, element: parseReviewElement(data.element) }
   }
   if (data.document !== undefined) {
     const document = parseDocumentAnchor(data.document)
@@ -131,12 +176,18 @@ function parseRegion(value: unknown): ReviewRegion {
   return { x, y, width, height }
 }
 
+export function reviewNoteText(value: unknown) {
+  const text = asIdentifier(value, '标注内容')
+  if (text.includes('\0')) throw new ReviewContractError('标注内容包含无效字符。')
+  if (Array.from(text).length > 2000) throw new ReviewContractError('标注内容最多 2000 字。')
+  return text
+}
+
 function noteBody(data: Record<string, unknown>) {
-  const text = asIdentifier(data.text, '标注内容')
+  const text = reviewNoteText(data.text)
   const quote = asOptionalString(data.quote, '标注引用')
   if (quote && data.region != null) throw new ReviewContractError('请选择位置或原文引用其中一种。')
-  if (text.includes('\0') || quote?.includes('\0')) throw new ReviewContractError('标注内容或引用包含无效字符。')
-  if (Array.from(text).length > 2000) throw new ReviewContractError('标注内容最多 2000 字。')
+  if (quote?.includes('\0')) throw new ReviewContractError('标注引用包含无效字符。')
   if (quote && Array.from(quote).length > 500) throw new ReviewContractError('引用内容最多 500 字。')
   return { text, ...(quote ? { quote } : {}), ...(data.region == null ? {} : { region: parseRegion(data.region) }) }
 }
@@ -157,6 +208,7 @@ export function parseReviewNote(value: unknown): ReviewNote {
   return {
     ...noteBody(data), id: reviewId(data.id), author: asIdentifier(data.author, '标注人'),
     createdAt: timestamp(data.createdAt), resolved: asBoolean(data.resolved, '标注处理状态'),
+    ...(data.canEdit !== undefined && { canEdit: asBoolean(data.canEdit, '标注编辑权限') }),
   }
 }
 
@@ -220,6 +272,9 @@ export function parseAttachmentReview(
   reviewId(file.assetId)
   if (file.size == null || !Number.isSafeInteger(file.size) || file.size < 0) throw new ReviewContractError('标注文件大小无效。')
   const notes = asArray(data.notes, '标注').map(parseReviewNote)
+  if (notes.some(note => note.region?.element) && deliveredPreview(file) !== 'image') {
+    throw new ReviewContractError('文件不支持截图元素标注。')
+  }
   if (new Set(notes.map(item => item.id)).size !== notes.length) throw new ReviewContractError('返回了重复的标注。')
   if ('token' in target) return { file, notes, invites: [], permission: reviewPermission(data.permission) }
   if (file.assetId !== target.assetId) throw new ReviewContractError('标注文件与请求不一致。')

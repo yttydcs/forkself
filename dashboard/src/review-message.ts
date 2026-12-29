@@ -10,7 +10,7 @@ const perSheet = 8
 function imageGroups(entries: readonly ReviewCitation[]) {
   const groups = new Map<string, { file: MessageAttachment; includeOriginal: boolean; notes: ReviewCitation[] }>()
   for (const entry of entries) {
-    if (deliveredPreview(entry.file) !== 'image') continue
+    if (!entry.file || deliveredPreview(entry.file) !== 'image') continue
     const group = groups.get(entry.file.assetId) ?? { file: entry.file, includeOriginal: false, notes: [] as ReviewCitation[] }
     // Private screenshots become visible to the session only when their original is sent.
     if (entry.includeOriginal) group.includeOriginal = true
@@ -65,7 +65,7 @@ export async function withReviewImages(api: PlatformApi, sessionId: string, proj
       const blob = await renderReviewSheet(source, group.slice(start, start + perSheet))
       const contentBase64 = await encodeFileToBase64(blob)
       // Leave room for the prefix and extension within the server's 180-byte filename limit.
-      const stem = Array.from((group[0].file.name || '图片').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|\p{Cc}]/gu, '_')).slice(0, 40).join('')
+      const stem = Array.from((file.name || '图片').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|\p{Cc}]/gu, '_')).slice(0, 40).join('')
       const name = `标注-${page}-${stem}.${blob.type === 'image/png' ? 'png' : 'jpg'}`
       checkIdentity()
       const asset = await api.uploadAsset({ sessionId, projectId, name, contentBase64 })

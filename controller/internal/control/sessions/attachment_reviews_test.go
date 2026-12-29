@@ -5,7 +5,67 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/yttydcs/forkself/controller/internal/contract"
 )
+
+func TestReviewNoteText(t *testing.T) {
+	for _, text := range []string{"", " \n\t", "abc\x00", "\xff", strings.Repeat("字", 2001)} {
+		if validReviewText(text) {
+			t.Errorf("accepted invalid text of %d bytes", len(text))
+		}
+	}
+	if !validReviewText(strings.Repeat("字", 2000)) {
+		t.Fatal("note length must count characters")
+	}
+}
+
+func TestReplyReviewKey(t *testing.T) {
+	file := ReviewTarget{AssetID: "asset_42"}
+	reply := ReviewTarget{ReplySequence: 42}
+	other := ReviewTarget{ReplySequence: 43}
+	if file.noteKey() != file.AssetID || contract.EntityID(reply.noteKey()).Valid() || reply.noteKey() == other.noteKey() {
+		t.Fatal("reply keys must be distinct and cannot be file IDs")
+	}
+}
+
+func TestReviewElement(t *testing.T) {
+	const box = `"x":0.25,"y":0.75,"width":0.5,"height":0.25`
+	const valid = `{"tag":"button","id":"confirm","className":"btn btn-primary _v2","label":"确认","color":"#18A0ff","fontSize":"12.5px"}`
+	check := func(position, element string, want bool) {
+		t.Helper()
+		raw := `{` + position + `,"element":` + element + `}`
+		var region ReviewRegion
+		if err := json.Unmarshal([]byte(raw), &region); err != nil {
+			t.Fatal(err)
+		}
+		if region.valid() != want {
+			t.Errorf("expected valid=%t for %s", want, raw)
+		}
+	}
+	check(box, valid, true)
+	check(box, `{"tag":"my-control2"}`, true)
+	check(`"x":0.25,"y":0.75,"width":0,"height":0`, valid, false)
+	check(box+`,"document":{"kind":"pdf","page":1}`, valid, false)
+	check(box+`,"model":{"point":[0,0,0],"yaw":0,"pitch":0,"zoom":1}`, valid, false)
+	for _, bad := range []string{
+		`{}`, `{"tag":"BUTTON"}`, `{"tag":"<a>"}`, `{"tag":"3d"}`,
+		`{"tag":"p","id":"#a"}`, `{"tag":"p","id":"1test"}`, `{"tag":"p","className":"a b c d"}`,
+		`{"tag":"p","className":"a  b"}`, `{"tag":"p","className":"x:y"}`,
+		`{"tag":"p","label":" "}`, `{"tag":"p","label":"X\nY"}`, `{"tag":"p","label":"x\u2028y"}`, `{"tag":"p","label":"\u202eabc"}`,
+		`{"tag":"p","color":"red"}`, `{"tag":"p","color":"#fff"}`, `{"tag":"p","color":"#123456ff"}`,
+		`{"tag":"p","fontSize":"0px"}`, `{"tag":"p","fontSize":"1024.1px"}`,
+		`{"tag":"p","fontSize":"12em"}`, `{"tag":"p","fontSize":"1e2px"}`, `{"tag":"p","fontSize":"12px;"}`,
+	} {
+		check(box, bad, false)
+	}
+	for _, n := range []int{0, 1} {
+		check(box, fmt.Sprintf(`{"tag":%q}`, strings.Repeat("a", 32+n)), n == 0)
+		check(box, fmt.Sprintf(`{"tag":"a","label":%q}`, strings.Repeat("📖", 80+n)), n == 0)
+		check(box, fmt.Sprintf(`{"tag":"a","id":%q}`, strings.Repeat("a", 48+n)), n == 0)
+		check(box, fmt.Sprintf(`{"tag":"a","className":"x %s y"}`, strings.Repeat("a", 48+n)), n == 0)
+	}
+}
 
 func TestReviewDocumentPosition(t *testing.T) {
 	const point = `"x":0.25,"y":0.75,"width":0,"height":0`

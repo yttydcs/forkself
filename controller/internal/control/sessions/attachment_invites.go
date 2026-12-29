@@ -123,7 +123,7 @@ func (r *Repository) CreateReviewInvite(ctx context.Context, target ReviewTarget
 		var snapshot []ReviewNote
 		if in.ContentMode == "snapshot" {
 			var err error
-			snapshot, err = r.ReviewNotes(ctx, target)
+			snapshot, err = r.ReviewNotes(ctx, target, false)
 			if err != nil {
 				return err
 			}

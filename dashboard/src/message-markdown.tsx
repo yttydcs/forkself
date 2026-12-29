@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useMemo, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { BookOpen, Check, Copy, FileCode, FileCode2, FileText, Folder, HardDrive, Image as ImageIcon, Table2 } from 'lucide-react'
+import { BookOpen, Check, Copy, FileCode, FileCode2, FileText, Folder, Globe, HardDrive, Image as ImageIcon, Table2 } from 'lucide-react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import type { Components, ExtraProps, Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -15,7 +15,7 @@ import { segmentReferenceHighlights } from './composer-helpers'
 import { DeviceIcon } from './device-icon'
 import { HarnessIcon } from './harness-icon'
 import { MachineIcon } from './machine-icon'
-import { Tooltip } from './ui'
+import { Button, Tooltip } from './ui'
 import { MermaidBlock } from './mermaid-block'
 import { useStreamingRanges } from './streaming-text'
 import type { StreamingRange } from './streaming-text'
@@ -195,8 +195,19 @@ function MarkdownLink({ href, node, title, children }: {
   }
   const link = <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
   const labeledLink = title ? <Tooltip content={title}>{link}</Tooltip> : link
-  if (!snapshot || node?.tagName !== 'a' || !reviewSnapshotSource(href)) return labeledLink
-  return <>{labeledLink}<ReviewSnapshotButton {...snapshot} inline sourceUrl={href} /></>
+  if (!snapshot || node?.tagName !== 'a') return labeledLink
+  const source = reviewSnapshotSource(href)
+  if (!source) return labeledLink
+  const preview = snapshot.onOpenWebsite && source.origin !== window.location.origin && source.origin !== snapshot.api.origin
+  return <>
+    {labeledLink}
+    {preview && <Button variant="quiet" size="sm" className="review-snapshot-inline"
+      aria-label="在工作台预览并标注网页" title="在工作台预览并标注网页"
+      onClick={event => { event.stopPropagation(); snapshot.onOpenWebsite?.(source.href) }}>
+      <Globe size={14} aria-hidden />
+    </Button>}
+    <ReviewSnapshotButton {...snapshot} inline sourceUrl={href} />
+  </>
 }
 
 function InlineRefIcon({ item }: { item: MessageReference }) {

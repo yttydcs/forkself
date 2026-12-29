@@ -1,7 +1,8 @@
 import { memo } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import type { PlatformApi } from '@/api'
-import { mergeCitations } from '@/review-citation'
+import type { ReviewActions } from '@/attachment-review'
+import { mergeCitations, reconcileReviewDrafts } from '@/review-citation'
 import type {
   CreateWorkspaceInput,
   Machine,
@@ -27,7 +28,7 @@ import type { RemoteSession as ExternalSession } from '@/remote-contract'
 import type { PrimarySection } from '@/primary-navigation'
 import type { MemoryFocusTarget, TableFocusTarget } from '@/memory-workspace'
 import type { ScriptsFocusTarget } from '@/scripts-workspace'
-import { canManageProject } from '@/composer-helpers'
+import { canCreateProjectSession, canManageProject } from '@/composer-helpers'
 import { LazyBoundary } from '@/lazy-boundary'
 import { ModuleLoadingFallback } from '@/app-public-routes'
 import { ProjectLoader } from '@/app-shell-helpers'
@@ -58,6 +59,7 @@ import type {
 } from './types'
 import { SessionViewPane } from './SessionViewPane'
 import { SessionAttachmentPane } from './SessionAttachmentPane'
+import { WebsitePane } from './WebsitePane'
 import type { SessionViewPaneProps } from './SessionViewPane'
 
 type ToastLike = {
@@ -198,15 +200,41 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     sessionViewSharedProps, hasMemorySaveTarget, toast,
   } = ctx
 
-  if (resource.kind === 'attachment') {
+  if (resource.kind === 'attachment' || resource.kind === 'website') {
     const session = allSessions.find((item) => item.id === resource.sessionId)
+    const active = tabActive && section === 'workspace' && !accountLocked
+    const readOnly = !!session?.projectId && !canCreateProjectSession(projects.find(project => project.id === session.projectId)?.myRole)
+    const canDraft = !readOnly && !session?.archivedAt
+    const review: ReviewActions | undefined = session?.ownerId && session.ownerId === activeUser?.id && !api.hasLegacyCredential &&
+      !session.sharedAccess && session.residentScope !== 'system' ? {
+        projectId: session.projectId || undefined,
+        readOnly,
+        onSnapshot: !canDraft ? undefined : file => {
+          open({ kind: 'attachment', sessionId: session.id, assetId: file.assetId }, 'right')
+        },
+        onNotesChange: (assetId, notes) => sessionViewSharedProps.setReviewDrafts(prev =>
+          reconcileReviewDrafts(prev, session.id, assetId, notes)),
+        onDraft: !canDraft ? undefined : entries => {
+          const id = session.id
+          sessionViewSharedProps.setReviewDrafts(prev => {
+            const merged = mergeCitations(prev[id] ?? [], entries)
+            return merged === prev[id] ? prev : { ...prev, [id]: merged }
+          })
+          toast.success('标注已引用到原会话，等待发送')
+        },
+      } : undefined
+    if (resource.kind === 'website') {
+      return <WebsitePane key={JSON.stringify([identityKey, resource.sessionId, session?.projectId, resource.pageId])}
+        api={api} resource={resource} active={active} review={canDraft ? review : undefined}
+        actions={actions} leadingAction={dragHandle} />
+    }
     const shared = !api.hasLegacyCredential && session?.ownerId && session.ownerId !== activeUser?.id
     const ready = !shared || sharedOpenState[resource.sessionId] === 'ready'
     const viewToken = shared && ready ? api.getShareViewToken(resource.sessionId) : undefined
     const available = session && ready && (!shared || viewToken)
     return (
       <SessionAttachmentPane
-        key={JSON.stringify([identityKey, resource.sessionId, resource.assetId])}
+        key={JSON.stringify([identityKey, resource.sessionId, session?.projectId, resource.assetId])}
         api={api}
         sessionId={resource.sessionId}
         assetId={resource.assetId}
@@ -218,22 +246,8 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
         }}
         onOpenView={viewId => open({ ...resource, viewId }, 'right', pane.id)}
         viewToken={viewToken}
-        review={session?.ownerId && session.ownerId === activeUser?.id && !api.hasLegacyCredential &&
-          !session.sharedAccess && session.residentScope !== 'system' ? {
-            projectId: session.projectId,
-            onSnapshot: session.archivedAt ? undefined : file => {
-              open({ kind: 'attachment', sessionId: session.id, assetId: file.assetId }, 'right')
-            },
-            onDraft: session.archivedAt ? undefined : entries => {
-              const id = session.id
-              sessionViewSharedProps.setReviewDrafts(prev => {
-                const merged = mergeCitations(prev[id] ?? [], entries)
-                return merged === prev[id] ? prev : { ...prev, [id]: merged }
-              })
-              toast.success('标注已引用到原会话，等待发送')
-            },
-          } : undefined}
-        active={tabActive && section === 'workspace' && !accountLocked}
+        review={review}
+        active={active}
         available={Boolean(available)}
         actions={actions}
         leadingAction={dragHandle}

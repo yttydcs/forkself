@@ -9,12 +9,14 @@ type ImageViewerProps = {
   alt: string
   onError?: () => void
   onBackdropClick?: () => void
+  compactTools?: boolean
   review?: ImageReviewOverlay
 }
 
 type Point = { x: number; y: number }
 export type ImageReviewRegion = ReviewRegion
 export type ImageReviewOverlay = {
+  elements?: readonly ReviewRegion[]
   dismissNote?: () => void
   pins: readonly (ImageReviewRegion & { id: string; number: number; label?: string; resolved?: boolean })[]
   selectedId?: string
@@ -120,6 +122,26 @@ function markRegion(start: Point, end: Point, view: View, scale: number): ImageR
   return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width, height }
 }
 
+const interactiveTags = new Set(['a', 'button', 'label', 'summary'])
+
+// A control usually includes its text and icon. Prefer it to those descendants,
+// then choose the tightest match regardless of the order returned by the frame.
+function elementAt(elements: readonly ReviewRegion[] | undefined, point: Point) {
+  if (!elements) return
+  let match: ReviewRegion | undefined
+  let interactive = false
+  for (const region of elements) {
+    if (!region.element || region.width <= 0 || region.height <= 0 ||
+      point.x < region.x || point.y < region.y || point.x >= region.x + region.width || point.y >= region.y + region.height) continue
+    const control = interactiveTags.has(region.element.tag)
+    if (!match || (control !== interactive ? control : region.width * region.height < match.width * match.height)) {
+      match = region
+      interactive = control
+    }
+  }
+  return match
+}
+
 function regionStyle(view: View, scale: number, region: ImageReviewRegion) {
   const { x, y } = rotatePoint({
     x: (region.x + region.width / 2 - .5) * view.imageWidth * scale,
@@ -137,7 +159,7 @@ export function ImageViewer(props: ImageViewerProps) {
   return <ImageCanvas key={props.src} {...props} />
 }
 
-function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewerProps) {
+function ImageCanvas({ src, alt, onError, onBackdropClick, review, compactTools }: ImageViewerProps) {
   const image = useRef<HTMLImageElement>(null)
   const viewport = useRef<HTMLButtonElement>(null)
   const pointers = useRef(new Map<number, Point>())
@@ -146,8 +168,13 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
   const [broken, setBroken] = useState(false)
   const [view, setView] = useState(initial)
   const { scale, fitted, minZoom, ready } = geometry(view)
-  const [drawing, setDrawing] = useState<{ pointerId: number; start: Point; region: ImageReviewRegion } | null>(null)
+  const [drawing, setDrawing] = useState<{
+    pointerId: number; start: Point; region: ImageReviewRegion; tapOrigin?: Point
+  } | null>(null)
+  const [hover, setHover] = useState<{ view: View; region: ReviewRegion }>()
   const placing = ready && review?.placing
+  const elements = placing && review.elements?.length ? review.elements : undefined
+  const hovered = hover?.view === view && elements?.includes(hover.region) ? hover.region : undefined
   const lastSelection = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     if (!ready || lastSelection.current === review?.selectedId) return
@@ -190,6 +217,7 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
   function start(event: PointerEvent<HTMLButtonElement>) {
     const active = pointers.current
     if (event.button !== 0 || active.size >= 2) return
+    if (hover) setHover(undefined)
     moved.current = active.size > 0 || Boolean(placing || review?.dismissNote)
     review?.dismissNote?.()
     backdrop.current = event.target === event.currentTarget
@@ -199,7 +227,8 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
     if (placing && active.size === 1) {
       const start = imagePoint(view, scale, p)
       if (start.x >= 0 && start.y >= 0 && start.x <= 1 && start.y <= 1) {
-        setDrawing({ pointerId: event.pointerId, start, region: { ...start, width: 0, height: 0 } })
+        const tapOrigin = elements && !event.altKey ? p : undefined
+        setDrawing({ pointerId: event.pointerId, start, tapOrigin, region: { ...start, width: 0, height: 0 } })
       }
     } else if (drawing) {
       setDrawing(null)
@@ -209,12 +238,18 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
   function move(event: PointerEvent<HTMLButtonElement>) {
     const active = pointers.current
     const from = active.get(event.pointerId)
-    if (!from) return
+    if (!from) {
+      if (!elements || active.size || event.pointerType === 'touch') return
+      const hit = event.altKey ? undefined : elementAt(elements, imagePoint(view, scale, relativePoint(event.currentTarget, event)))
+      if (hit !== hovered) setHover(hit && { view, region: hit })
+      return
+    }
     const to = relativePoint(event.currentTarget, event)
     if (placing && drawing?.pointerId === event.pointerId) {
       active.set(event.pointerId, to)
       const region = markRegion(drawing.start, clampPoint(imagePoint(view, scale, to)), view, scale)
-      setDrawing({ ...drawing, region })
+      const tapOrigin = drawing.tapOrigin && distance(drawing.tapOrigin, to) < 3 ? drawing.tapOrigin : undefined
+      setDrawing({ ...drawing, region, tapOrigin })
       return
     }
     if (!moved.current && distance(from, to) < (event.pointerType === 'touch' ? 4 : 2)) return
@@ -233,8 +268,11 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
     if (!pointers.current.delete(event.pointerId) || drawing?.pointerId !== event.pointerId) return
     setDrawing(null)
     if (event.type === 'pointerup' && placing) {
-      const end = clampPoint(imagePoint(view, scale, relativePoint(event.currentTarget, event)))
-      review.onPlace(markRegion(drawing.start, end, view, scale))
+      const to = relativePoint(event.currentTarget, event)
+      const end = clampPoint(imagePoint(view, scale, to))
+      const { start, tapOrigin } = drawing
+      const hit = tapOrigin && !event.altKey && distance(tapOrigin, to) < 3 ? elementAt(elements, start) : undefined
+      review.onPlace(hit ?? markRegion(start, end, view, scale))
     }
   }
 
@@ -290,6 +328,10 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
   if (broken) return <div className="image-viewer-error" role="alert">无法预览此图片，请尝试下载。</div>
   const label = placing ? '在图片上标注' : isFit ? (enlargeSmall ? '放大图片' : '查看原始大小') : '恢复适应窗口'
   const keyboardPoint = placing ? { ...clampPoint(imagePoint(view, scale, center)), width: 0, height: 0 } : null
+  const keyboardHit = keyboardPoint && !drawing ? elementAt(elements, keyboardPoint) : undefined
+  const description = elements
+    ? '单击选择元素，按住 Alt 单击标记位置，拖动自由框选。方向键移动图片，回车选择准星处的元素或位置。'
+    : '单击标注位置，拖动框选区域。也可以用方向键移动图片，按回车标注准星位置。'
   const percent = ready ? `${Math.round(scale * 100) || '<1'}%` : '—'
   return (
     <div className="image-viewer" onKeyDown={keyDown}>
@@ -300,7 +342,8 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
           className={`image-viewer-viewport${placing ? ' is-placing' : ''}`}
           aria-label={label}
           aria-pressed={placing ? undefined : !isFit}
-          aria-description={placing ? '单击标注位置，拖动框选区域。也可以用方向键移动图片，按回车标注准星位置。' : undefined}
+          aria-description={placing ? description : undefined}
+          onPointerLeave={() => { if (hover) setHover(undefined) }}
           onPointerDown={start}
           onPointerMove={move}
           onPointerUp={end}
@@ -308,7 +351,7 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
           onLostPointerCapture={end}
           onClick={event => {
             if (review?.placing) {
-              if (!event.detail && keyboardPoint) review.onPlace(keyboardPoint)
+              if (!event.detail && keyboardPoint) review.onPlace(event.altKey ? keyboardPoint : keyboardHit ?? keyboardPoint)
               return
             }
             if (event.detail && moved.current) return
@@ -348,11 +391,15 @@ function ImageCanvas({ src, alt, onError, onBackdropClick, review }: ImageViewer
             })}
             {placing && drawing && <div className={`image-review-region is-draft${drawing.region.width ? ' is-box' : ''}`}
               style={regionStyle(view, scale, drawing.region)} />}
-            {keyboardPoint && !drawing && <div className="image-review-target" style={regionStyle(view, scale, keyboardPoint)} />}
+            {hovered && !drawing && <div className="image-review-region is-box is-hovered" aria-hidden
+              style={regionStyle(view, scale, hovered)} />}
+            {keyboardPoint && !drawing && !hovered && <div aria-hidden
+              className={keyboardHit ? 'image-review-target image-review-region is-box' : 'image-review-target'}
+              style={regionStyle(view, scale, keyboardHit ?? keyboardPoint)} />}
           </div>
         )}
       </div>
-      <PreviewNavigator label="图片工具" percent={percent} compact={view.height < 310 || view.width < 295}
+      <PreviewNavigator label="图片工具" percent={percent} compact={!!compactTools || view.height < 310 || view.width < 295}
         overview={ready && <ImageMinimap image={image} view={view} scale={scale}
           onPan={offset => setView(prev => bounded({ ...prev, ...offset }))} />}
         min={scale <= minZoom} max={scale >= maxZoom} original={view.zoom === 1}
