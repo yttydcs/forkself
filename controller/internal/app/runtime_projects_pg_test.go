@@ -41,7 +41,7 @@ func TestRuntimeProjectsManageAndBootstrapPG(t *testing.T) {
 		t.Fatalf("expected pending approval, got %v", ask)
 	}
 	interactionID := ask["interactionId"].(string)
-	res := owner.account("/api/v1/messages/inbox/"+interactionID+"/respond", `{"via":"web","optionId":"allow"}`, 200)
+	res := owner.account("/api/v1/messages/interactions/"+interactionID+"/respond", `{"via":"web","optionId":"allow"}`, 200)
 	if res["outcome"] != "won" {
 		t.Fatalf("unexpected approval outcome: %v", res)
 	}
