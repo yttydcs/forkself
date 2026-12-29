@@ -298,6 +298,21 @@ func (s *Service) AcknowledgeSession(ctx context.Context, node fleet.Node, in Se
 			if current == nil || in.NativeConfig == nil || c.Type != "open" && c.Type != "message" {
 				return nil, nil
 			}
+			hasIntent, err := s.Fleet.HasNativeConfigIntentTx(ctx, tx, c.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !hasIntent {
+				if !fleet.ValidNativeConfigResult(*in.NativeConfig, ack.OK) {
+					return nil, contract.NewProblem(400, "INVALID_REQUEST", "Invalid native configuration confirmation.")
+				}
+				if in.NativeConfig.State == "confirmed" {
+					current.ConfigState, current.ConfigOptions, current.ModelID = "confirmed", in.NativeConfig.ConfigOptions, in.NativeConfig.ModelID
+				} else if !ack.OK && in.NativeConfig.State == "unknown" {
+					current.ConfigState, current.ConfigOptions = "unknown", nil
+				}
+				return nil, nil
+			}
 			applied, err := s.Fleet.SettleNativeConfig(ctx, tx, node, c.ID, *in.NativeConfig, ack.OK, now)
 			if err != nil {
 				var p *contract.Problem

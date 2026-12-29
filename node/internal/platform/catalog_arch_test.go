@@ -691,3 +691,46 @@ func TestCatalogFinalResumedAccountRotationReadsEffectiveEffort(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogACPOpenAndLiveInspectionConfirmEffectiveEffort(t *testing.T) {
+	profile := nativeCatalogProfile(t, "acp", "acp-fallback")
+	r := catalogRuntime(t, profile)
+	var confirmed NativeConfigResult
+	openCmd := Command{
+		ID: "open-acp-confirm", MachineID: "node-fixture", SessionID: "session-acp-confirm", Type: "open",
+		Payload: map[string]any{"harnessId": profile.ID, "cwd": r.cfg.Roots[0], "modelId": "reasoning", "configOptions": map[string]string{"thought_level": "deeper"}},
+	}
+	if err := r.openWithConfig(openCmd, &confirmed); err != nil {
+		t.Fatal(err)
+	}
+	if confirmed.State != "confirmed" || confirmed.ModelID != "reasoning" || confirmed.ConfigOptions["thought_level"] != "deeper" {
+		t.Fatalf("expected openWithConfig to confirm active model and thought_level, got %+v", confirmed)
+	}
+
+	live, err := r.inspection(Command{
+		ID: "inspect-live-acp",
+		Payload: map[string]any{"harnessId": profile.ID, "cwd": r.cfg.Roots[0], "kind": "catalog", "sessionId": openCmd.SessionID, "modelId": "reasoning"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if configCurrentValues(live.ConfigOptions)["thought_level"] == "" {
+		t.Fatalf("expected live session catalog to report non-empty thought_level, got %+v", live.ConfigOptions)
+	}
+
+	var msgConfirmed NativeConfigResult
+	future, err := r.beginPromptWithConfig(Command{
+		ID: "msg-acp-confirm", SessionID: openCmd.SessionID,
+		Payload: map[string]any{"text": "Switch thinking level", "configOptions": map[string]string{"thought_level": "deep"}},
+	}, &msgConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-future; err != nil {
+		t.Fatal(err)
+	}
+	if msgConfirmed.State != "confirmed" || msgConfirmed.ModelID != "reasoning" || msgConfirmed.ConfigOptions["thought_level"] != "deep" {
+		t.Fatalf("expected beginPromptWithConfig to confirm updated thought_level, got %+v", msgConfirmed)
+	}
+	r.wg.Wait()
+}

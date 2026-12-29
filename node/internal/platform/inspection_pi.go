@@ -233,11 +233,37 @@ func piThinkingConfig(options []NativeConfigValue, current string) []NativeConfi
 	return []NativeConfigOption{{ID: "thinking_level", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: current, Options: options}}
 }
 
+func (p *Pi) ConfirmedConfig() NativeConfigResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.confirmed
+}
+
+func (p *Pi) recordPiConfirmedState(state map[string]any) {
+	model := objectValue(state, "model")
+	provider, id := stringValue(model, "provider"), stringValue(model, "id")
+	if provider == "" || id == "" {
+		return
+	}
+	values := map[string]string{}
+	if value := stringValue(state, "thinkingLevel"); validConfigIdentity(value) {
+		values["thinking_level"] = value
+	}
+	actual := confirmedNativeConfig(provider+"/"+id, values)
+	if actual.State != "confirmed" {
+		return
+	}
+	p.mu.Lock()
+	p.confirmed = actual
+	p.mu.Unlock()
+}
+
 func (p *Pi) nativeConfig(ctx context.Context) ([]NativeConfigOption, string, error) {
 	state, err := p.call(ctx, "get_state", nil)
 	if err != nil {
 		return nil, "", err
 	}
+	p.recordPiConfirmedState(state)
 	model := objectValue(state, "model")
 	provider, id := stringValue(model, "provider"), stringValue(model, "id")
 	modelID := provider + "/" + id
@@ -288,6 +314,7 @@ func (p *Pi) selectConfig(ctx context.Context, selected map[string]string) error
 	if err != nil {
 		return err
 	}
+	p.recordPiConfirmedState(state)
 	model := objectValue(state, "model")
 	if stringValue(state, "thinkingLevel") != selected["thinking_level"] || stringValue(model, "provider")+"/"+stringValue(model, "id") != modelID {
 		return errors.New("Pi did not confirm the selected thinking level")
@@ -308,6 +335,9 @@ func (p *Pi) rememberPiDefault(state map[string]any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.defaultConfig = confirmedNativeConfig(provider+"/"+id, values)
+	if p.defaultConfig.State == "confirmed" {
+		p.confirmed = p.defaultConfig
+	}
 	p.modelDefaults = map[string]map[string]string{p.defaultConfig.ModelID: values}
 }
 
@@ -527,6 +557,11 @@ func (p *Pi) selectModel(ctx context.Context, modelID string) error {
 	if stringValue(selected, "provider") != stringValue(params, "provider") || stringValue(selected, "id") != stringValue(params, "modelId") {
 		return p.options.unconfirmedModel("Pi did not confirm the selected model")
 	}
+	p.mu.Lock()
+	if p.confirmed.ModelID != modelID {
+		p.confirmed = confirmedNativeConfig(modelID, nil)
+	}
+	p.mu.Unlock()
 	return nil
 }
 

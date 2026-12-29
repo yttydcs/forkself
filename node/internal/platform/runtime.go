@@ -1458,7 +1458,13 @@ func (r *Runtime) openWithConfig(c Command, confirmed *NativeConfigResult) error
 		r.mu.Unlock()
 		return err
 	}
-	r.reportModelFallback(c.SessionID, s, confirmed)
+	if !r.reportModelFallback(c.SessionID, s, confirmed) && confirmed != nil {
+		if provider, ok := s.adapter.(confirmedConfigAdapter); ok {
+			if actual := provider.ConfirmedConfig(); actual.State == "confirmed" {
+				*confirmed = actual
+			}
+		}
+	}
 	r.collectSessionCatalog(c.SessionID, s)
 	return nil
 }
@@ -1798,6 +1804,13 @@ func (r *Runtime) beginPromptWithConfig(c Command, confirmed *NativeConfigResult
 		var configurationError *nativeConfigurationError
 		if errors.As(err, &configurationError) && configurationError.Result.State == "unknown" && !harnessExited(err) {
 			err = r.retireUnknownConfiguration(c.SessionID, s, err)
+		}
+		if err == nil && confirmed != nil && confirmed.State == "" {
+			if provider, ok := s.adapter.(confirmedConfigAdapter); ok {
+				if actual := provider.ConfirmedConfig(); actual.State == "confirmed" {
+					*confirmed = actual
+				}
+			}
 		}
 		done <- finish(err)
 	}()

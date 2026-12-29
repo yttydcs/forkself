@@ -680,6 +680,7 @@ func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, r
 		if i < 0 {
 			return false, nil
 		}
+		options = preserveDefaultCurrentValues(options, incoming.Models[i]["configOptions"])
 		tag, err := tx.Exec(ctx, `INSERT INTO aib_cp_catalog_models(machine_id,harness_id,model_id,observation_seq,config_options)
             VALUES($1,$2,$3,$4,$5) ON CONFLICT(machine_id,harness_id,model_id) DO UPDATE
             SET observation_seq=excluded.observation_seq,config_options=excluded.config_options
@@ -689,6 +690,15 @@ func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, r
 		}
 		incoming.Models[i]["configOptions"] = options
 	} else {
+		var prevSnapshot catalogSnapshot
+		prevByModel := map[string]json.RawMessage{}
+		if len(c.Snapshot) > 0 && json.Unmarshal(c.Snapshot, &prevSnapshot) == nil {
+			for _, pm := range prevSnapshot.Models {
+				if id := catalogModelID(pm); id != "" && len(pm["configOptions"]) > 0 {
+					prevByModel[id] = pm["configOptions"]
+				}
+			}
+		}
 		rows, err := tx.Query(ctx, `SELECT model_id,config_options,observation_seq FROM aib_cp_catalog_models
             WHERE machine_id=$1 AND harness_id=$2`, op.MachineID, op.HarnessID)
 		if err != nil {
@@ -708,9 +718,16 @@ func applyCatalog(ctx context.Context, tx pgx.Tx, op Inspection, model string, r
 			current[state.ID] = state
 		}
 		for _, m := range incoming.Models {
-			previous := current[catalogModelID(m)]
+			id := catalogModelID(m)
+			previous := current[id]
+			priorOptions := previous.Options
+			if len(priorOptions) == 0 {
+				priorOptions = prevByModel[id]
+			}
 			if len(previous.Options) > 0 && (previous.Seq > seq || len(m["configOptions"]) == 0) {
 				m["configOptions"] = previous.Options
+			} else if len(m["configOptions"]) > 0 && len(priorOptions) > 0 {
+				m["configOptions"] = preserveDefaultCurrentValues(m["configOptions"], priorOptions)
 			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_catalog_models WHERE machine_id=$1 AND harness_id=$2 AND observation_seq<=$3`,
@@ -821,4 +838,71 @@ func (r *Repository) ObserveCatalog(ctx context.Context, node Node, id, event, h
 		return dropped, nil, nil
 	}
 	return dropped, changes(op.MachineID, "catalog", op.HarnessID), nil
+}
+
+func preserveDefaultCurrentValues(incoming, previous json.RawMessage) json.RawMessage {
+	if len(incoming) == 0 || len(previous) == 0 {
+		return incoming
+	}
+	var next []map[string]any
+	var prev []struct {
+		ID           string `json:"id"`
+		CurrentValue string `json:"currentValue"`
+	}
+	if json.Unmarshal(incoming, &next) != nil || json.Unmarshal(previous, &prev) != nil {
+		return incoming
+	}
+	prevCurrent := make(map[string]string, len(prev))
+	for _, p := range prev {
+		if p.ID != "" && p.CurrentValue != "" {
+			prevCurrent[p.ID] = p.CurrentValue
+		}
+	}
+	if len(prevCurrent) == 0 {
+		return incoming
+	}
+	changed := false
+	for _, opt := range next {
+		id, _ := opt["id"].(string)
+		cur, _ := opt["currentValue"].(string)
+		want := prevCurrent[id]
+		if id == "" || cur != "" || want == "" {
+			continue
+		}
+		if optionHasChoice(opt["options"], want) {
+			opt["currentValue"] = want
+			changed = true
+		}
+	}
+	if !changed {
+		return incoming
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return incoming
+	}
+	return raw
+}
+
+func optionHasChoice(raw any, target string) bool {
+	items, ok := raw.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if nested, ok := entry["options"].([]any); ok {
+			if optionHasChoice(nested, target) {
+				return true
+			}
+			continue
+		}
+		if val, _ := entry["value"].(string); val == target {
+			return true
+		}
+	}
+	return false
 }

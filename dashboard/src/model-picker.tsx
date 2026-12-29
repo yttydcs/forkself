@@ -55,12 +55,14 @@ function choiceDisplayName(entry: ModelPickerNativeOption): string {
 function ThoughtProgressSlider({
   option,
   activeIndex,
+  hasSelection,
   disabled,
   host,
   onSelect,
 }: {
   option: NativeConfigOption
   activeIndex: number
+  hasSelection: boolean
   disabled: boolean
   host: HTMLElement
   onSelect: (value: string) => void
@@ -75,9 +77,9 @@ function ThoughtProgressSlider({
 
   const count = option.options.length
   const maxIndex = Math.max(1, count - 1)
-  const ratio = activeIndex / maxIndex
-  const activeChoice = option.options[activeIndex]
-  const previewIndex = dragging ? activeIndex : hoveredIndex !== null ? hoveredIndex : keyboardFocused ? activeIndex : null
+  const ratio = hasSelection ? activeIndex / maxIndex : 0
+  const activeChoice = hasSelection ? option.options[activeIndex] : undefined
+  const previewIndex = dragging ? (hoveredIndex ?? activeIndex) : hoveredIndex !== null ? hoveredIndex : keyboardFocused && hasSelection ? activeIndex : null
   const previewChoice = previewIndex !== null ? option.options[previewIndex] : undefined
 
   function indexFromClientX(clientX: number): number {
@@ -154,12 +156,17 @@ function ThoughtProgressSlider({
           value={activeIndex}
           disabled={disabled}
           aria-label={option.name}
-          aria-valuetext={activeChoice?.name ?? ''}
+          aria-valuetext={activeChoice?.name ?? '默认'}
           onPointerDown={event => {
             if (disabled) return
             pointerDownRef.current = true
             setDragging(true)
-            setHoveredIndex(indexFromClientX(event.clientX))
+            const pointed = indexFromClientX(event.clientX)
+            setHoveredIndex(pointed)
+            if (!hasSelection && pointed === activeIndex) {
+              const nextChoice = option.options[pointed]
+              if (nextChoice) onSelect(nextChoice.value)
+            }
           }}
           onFocus={() => {
             if (!pointerDownRef.current) setKeyboardFocused(true)
@@ -174,11 +181,11 @@ function ThoughtProgressSlider({
           }}
         />
         <div ref={railRef} className="model-picker-slider-rail" aria-hidden="true">
-          <div className="model-picker-slider-fill" />
+          {hasSelection ? <div className="model-picker-slider-fill" /> : null}
           {option.options.map((choice, idx) => (
             <span
               key={choice.value}
-              className={`model-picker-slider-stop${idx <= activeIndex ? ' is-filled' : ''}${idx === activeIndex ? ' is-current' : ''}${idx === hoveredIndex && !disabled ? ' is-hovered' : ''}`}
+              className={`model-picker-slider-stop${hasSelection && idx <= activeIndex ? ' is-filled' : ''}${hasSelection && idx === activeIndex ? ' is-current' : ''}${idx === hoveredIndex && !disabled ? ' is-hovered' : ''}`}
               style={{ '--stop-ratio': String(idx / maxIndex) } as CSSProperties}
             />
           ))}
@@ -520,8 +527,9 @@ export function ModelPicker({
             const isThoughtSlider = role === 'thought' && entry.option.options.length >= 2
             const isSplitMode = index === firstModeIndex && Boolean(autoApproveControl)
             const matchedIndex = entry.option.options.findIndex(choice => choice.value === entry.value)
-            const activeIndex = matchedIndex >= 0 ? matchedIndex : 0
-            const activeChoice = entry.option.options[activeIndex]
+            const hasSelection = matchedIndex >= 0
+            const activeIndex = hasSelection ? matchedIndex : 0
+            const activeChoice = hasSelection ? entry.option.options[matchedIndex] : undefined
             const group = (
               <div className={`model-picker-option-group${isSplitMode ? ' model-picker-mode-native' : ''}`} key={isSplitMode ? undefined : entry.option.id}>
                 <div className="model-picker-option-head">
@@ -530,13 +538,14 @@ export function ModelPicker({
                     <span className="model-picker-option-label">{entry.option.name}</span>
                   </span>
                   {isThoughtSlider ? (
-                    <span className="model-picker-option-value">{activeChoice?.name ?? entry.value}</span>
+                    <span className="model-picker-option-value">{activeChoice?.name ?? (entry.value || '默认')}</span>
                   ) : null}
                 </div>
                 {isThoughtSlider ? (
                   <ThoughtProgressSlider
                     option={entry.option}
                     activeIndex={activeIndex}
+                    hasSelection={hasSelection}
                     disabled={optionsDisabled}
                     host={host}
                     onSelect={nextValue => {

@@ -266,6 +266,23 @@ describe('searchable model selection and account pins', () => {
       />,
     )
     expect((within(dialog).getByRole('slider', { name: 'Thinking Level' }) as HTMLInputElement).value).toBe('0')
+    expect(dialog.querySelector('.model-picker-option-value')?.textContent).toBe('unknown-level')
+
+    // Empty value (unset native default) shows '默认' instead of pretending 'Low' is selected, while still allowing index 0 ('low') to be clicked
+    onThoughtChange.mockClear()
+    view.rerender(
+      <ModelPicker
+        models={models.slice(0, 3)}
+        value="native-model-0"
+        onChange={vi.fn()}
+        nativeOptions={[{ option: thoughtOption, value: '', onChange: onThoughtChange }]}
+      />,
+    )
+    expect(dialog.querySelector('.model-picker-option-value')?.textContent).toBe('默认')
+    expect(group.querySelector('.model-picker-slider-fill')).toBeNull()
+    expect(group.querySelector('.model-picker-slider-stop.is-current')).toBeNull()
+    fireEvent.pointerDown(within(dialog).getByRole('slider', { name: 'Thinking Level' }), { clientX: 109 })
+    expect(onThoughtChange).toHaveBeenCalledWith('low')
 
     // Escape still closes the popup when focus is on the slider
     fireEvent.keyDown(slider, { key: 'Escape' })

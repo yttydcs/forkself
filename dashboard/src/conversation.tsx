@@ -3767,8 +3767,8 @@ function ConversationInner({
             contextKey={`${session.machineId}::${session.harnessId}::${session.cwd}::${session.projectId ?? ''}::session:${session.id}`}
             onRequestModelSettings={modelId => onMachine(modelId)}
             currentNativeModelId={session.configState === 'confirmed' ? session.modelId : undefined}
-            confirmedConfigOptions={session.configState === 'confirmed' && (activeModelId || session.modelId) === session.modelId ? session.configOptions : undefined}
-            configurationRevision={session.configState === 'confirmed' ? `${session.modelId ?? ''}:${JSON.stringify(session.configOptions ?? {})}:${lastErrorSequence}` : ''}
+            confirmedConfigOptions={session.configState !== 'unknown' && (activeModelId || session.modelId) === session.modelId ? session.configOptions : undefined}
+            configurationRevision={session.configState !== 'unknown' ? `${session.modelId ?? ''}:${JSON.stringify(session.configOptions ?? {})}:${lastErrorSequence}` : ''}
             modelSelection={modelSelection}
             selectedModelId={activeModelId}
             onModelChange={(next) => {
