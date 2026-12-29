@@ -16,7 +16,7 @@ import { BranchSessionModal, type BranchTarget } from './conversation-branch'
 export { BranchSessionModal, type BranchSessionModalProps } from './conversation-branch'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
-import { buildSkillHighlightIndex, canCreateProjectSession, isDirectoryWithinRoots, MAX_ATTACHMENTS, restoreComposerAttachment, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
+import { attachmentBytes, buildSkillHighlightIndex, canCreateProjectSession, isDirectoryWithinRoots, MAX_ATTACHMENTS, MAX_MESSAGE_ATTACHMENT_BYTES, restoreComposerAttachment, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import { catalogAutoRefreshSignal } from './catalog-status'
 import type { EnsureCatalogFn, EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { GitDiffModal } from './git-diff-modal'
@@ -2895,9 +2895,13 @@ function ConversationInner({
       ...current,
       ...(restored ?? []).filter(file => !current.some(existing => existing.assetId === file.assetId)),
     ]
-    if (restored?.length && appendFiles(draft.items).length > MAX_ATTACHMENTS) {
-      toast.error(`合并后将超过 ${MAX_ATTACHMENTS} 个附件，请先移除草稿中的部分附件。排队消息已保留。`)
-      return
+    if (restored?.length) {
+      const merged = appendFiles(draft.items)
+      if (merged.length > MAX_ATTACHMENTS || attachmentBytes(merged) > MAX_MESSAGE_ATTACHMENT_BYTES) {
+        const limit = merged.length > MAX_ATTACHMENTS ? `${MAX_ATTACHMENTS} 个附件` : '64 MiB 附件总量'
+        toast.error(`合并后将超过 ${limit}，请先移除草稿中的部分附件。排队消息已保留。`)
+        return
+      }
     }
     void updateQueue(async () => {
       if (action === 'steer') {

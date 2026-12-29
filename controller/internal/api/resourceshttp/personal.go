@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -23,9 +24,12 @@ import (
 
 func (s *Handler) Personal(w http.ResponseWriter, r *http.Request) {
 	assets := strings.HasPrefix(r.URL.Path, "/api/v1/assets")
+	uploading := r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets"
 	var userID string
 	var err error
-	if !assets {
+	// Check the account before accepting a slow body. Recheck access and scope
+	// under the usual control lock after the transfer, before mutating anything.
+	if !assets || uploading {
 		userID, err = s.control.PersonalAccount(r)
 		if err != nil {
 			writeError(w, err)
@@ -63,23 +67,28 @@ func (s *Handler) Personal(w http.ResponseWriter, r *http.Request) {
 			writeError(w, problem(429, "RESOURCE_BUSY", "Other personal-resource writes are in progress; retry this request with the same key."))
 			return
 		}
-		defer s.resources.ReleaseWriteSlot()
+		releaseSlot := sync.OnceFunc(s.resources.ReleaseWriteSlot)
+		defer releaseSlot()
 		limit := s.resources.Limits().MaxConfigurationBytes*6 + 8192
 		if preferences {
 			limit = 1 << 20
 		}
-		if assets && r.PathValue("id") == "" {
+		if uploading {
 			limit = ((s.resources.Limits().MaxAssetBytes+2)/3)*4 + 8192
+			w = api.ReleaseBeforeWrite(w, releaseSlot)
+			r.Body = api.AssetUploadBody(w, r.Body)
 		}
 		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				if assets && r.PathValue("id") == "" {
+				if uploading {
 					writeError(w, problem(413, "RESOURCE_TOO_LARGE", fmt.Sprintf("单个附件大小不能超过 %s，可由管理员在「配置 → 系统设置」调高上限。", resources.FormatQuotaBytes(s.resources.Limits().MaxAssetBytes))))
 				} else {
 					writeError(w, problem(413, "RESOURCE_TOO_LARGE", "The resource request exceeds the configured size limit."))
 				}
+			} else if uploading && errors.Is(err, os.ErrDeadlineExceeded) {
+				writeError(w, problem(408, "UPLOAD_TIMEOUT", "Attachment upload timed out. Retry with the same key."))
 			} else {
 				writeError(w, invalid("Unable to read the resource request."))
 			}
@@ -109,8 +118,12 @@ func (s *Handler) Personal(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		if uploading && userID != access.UserID {
+			writeError(w, problem(409, "AUTH_ACTOR_MISMATCH", "The signed-in account has changed."))
+			return
+		}
 		userID = access.UserID
-		if r.Method == "POST" && id == "" {
+		if uploading {
 			if err := decodeBody(raw, &upload); err != nil {
 				writeError(w, err)
 				return

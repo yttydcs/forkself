@@ -3,7 +3,7 @@ import type { RefObject } from 'react'
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import type { AccountPool } from './account-sync-contract'
-import { encodeFileToBase64 } from './composer-helpers'
+import { encodeFileToBase64, formatAttachmentSize, MAX_MESSAGE_ATTACHMENT_BYTES } from './composer-helpers'
 import type { ComposerReferenceOption } from './composer-helpers'
 import type { Credential, DeviceProfile, DeviceType } from './device-resource-contract'
 import type { MemoryScope, MemoryScopeInfo } from './memory-contract'
@@ -269,16 +269,39 @@ export function useComposerReferences(options: {
     }
   }, [api, authPhase, identityAbortRef])
 
+  // Share only an in-flight lookup so the next selection sees changes to the site quota.
+  const quotaLookup = useRef<{ signal: AbortSignal; request: Promise<number | undefined> } | null>(null)
   const uploadComposerAsset = useCallback(async (file: File, projectId?: string): Promise<MessageAttachment> => {
     const startedIdentity = api.identityKey
     const signal = identityAbortRef.current.signal
     if (signal.aborted || !api.accountVerified || api.hasLegacyCredential || !api.currentUser) {
       throw new ApiError('登录状态需要重新确认，已中止附件上传。', 0, 'AUTH_RECHECK_REQUIRED')
     }
-    const contentBase64 = await encodeFileToBase64(file)
-    if (signal.aborted || api.identityKey !== startedIdentity || !api.accountVerified) {
-      throw new ApiError('账户已变化或登录状态已失效，已中止附件上传。', 0, 'AUTH_CONTEXT_CHANGED')
+    const checkIdentity = () => {
+      if (signal.aborted || api.identityKey !== startedIdentity || !api.accountVerified) {
+        throw new ApiError('账户已变化或登录状态已失效，已中止附件上传。', 0, 'AUTH_CONTEXT_CHANGED')
+      }
     }
+    if (quotaLookup.current?.signal !== signal) {
+      const request = api.systemSettings(signal)
+        .then(({ settings }) => settings.attachmentQuota?.maxAssetBytes)
+        .catch((error) => {
+          if (signal.aborted || (error instanceof ApiError && (error.status === 401 || error.code.startsWith('AUTH_')))) throw error
+          // Older Controllers may not expose settings. The upload endpoint enforces the actual quota.
+          console.warn('无法读取附件配额，将由上传接口校验文件大小。', error)
+          return undefined
+        })
+        .finally(() => {
+          if (quotaLookup.current?.request === request) quotaLookup.current = null
+        })
+      quotaLookup.current = { signal, request }
+    }
+    const quota = await quotaLookup.current.request
+    checkIdentity()
+    const limit = Math.min(quota ?? MAX_MESSAGE_ATTACHMENT_BYTES, MAX_MESSAGE_ATTACHMENT_BYTES)
+    if (file.size > limit) throw new Error(`单个文件不能超过 ${formatAttachmentSize(limit)}。`)
+    const contentBase64 = await encodeFileToBase64(file)
+    checkIdentity()
     const asset = await api.createAsset({ name: file.name, contentBase64, ...(projectId ? { projectId } : {}) }, signal)
     if (asset.projectId !== projectId) {
       throw new ApiError('附件与当前对话的归属不一致，请重新上传。', 0, 'ATTACHMENT_SCOPE_MISMATCH')

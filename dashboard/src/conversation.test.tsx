@@ -636,6 +636,17 @@ describe('session inbox', () => {
     expect(screen.getByLabelText('排队中的消息')).toBeTruthy()
   })
 
+  it('preserves queued messages when the merged files would exceed 64 MiB', async () => {
+    const cancel = vi.fn()
+    const load = vi.fn().mockResolvedValue([{ ...items[0], attachments: [queuedImage] }])
+    const attachments = [{ ...queuedImage, localId: 'local', assetId: 'existing', status: 'ready' as const, size: 64 * 1024 * 1024 }]
+    render(<Conversation {...baseProps} session={running} busy={false} onAction={vi.fn()}
+      attachments={attachments} onAttachmentsChange={vi.fn()} onLoadSessionInbox={load} onCancelQueuedMessage={cancel} />)
+    fireEvent.click(await screen.findByLabelText('返回编辑'))
+    await screen.findByText(/合并后将超过 64 MiB/)
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
   it('supports editing a legacy ID-only file without losing the rest of the inbox', async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(Response.json({ items: [{ ...items[0], text: '', attachments: [{ assetId: 'legacy' }] }, items[1]] }))

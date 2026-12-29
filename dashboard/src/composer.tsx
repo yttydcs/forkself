@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { ArrowUp, BookOpen, FileCode, FileText, Folder, HardDrive, Loader2, Paperclip, RotateCw, ShieldOff, Square, Table2, X } from 'lucide-react'
 import type { ComposerAttachmentItem, Harness, InspectResult, MessageAttachment, MessageInput, MessageReference, Model, SessionContextUsage, Token } from './types'
 import { buildSkillHighlightIndex, detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedCloudSkillIds, extractReferencedSkillIds, filterReferenceOptions, formatAttachmentSize, listActiveReferences, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, type ComposerReferenceOption, type ReferenceFilterKind } from './composer-helpers'
+import { attachmentBytes, MAX_ATTACHMENTS, MAX_MESSAGE_ATTACHMENT_BYTES, type ComposerReferenceOption, type ReferenceFilterKind } from './composer-helpers'
 import { describeCatalogStatus, describeModelSettingsStatus, hasModelSettingsFailure, isModelSettingsUnloaded } from './catalog-status'
 import type { EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { WORKSPACE_DRAG_MIME } from './workspace-window-sync'
@@ -23,6 +23,8 @@ const EMPTY_NATIVE_VALUES: Record<string, string> = {}
 const EMPTY_TOKENS: readonly Token[] = []
 const EMPTY_REFERENCES: readonly ComposerReferenceOption[] = []
 const REFERENCE_DRAG_MIME = 'application/x-forkself-reference'
+// The Controller accepts two concurrent resource writes. Keep queued files unencoded.
+const MAX_CONCURRENT_UPLOADS = 2
 
 function isExternalFileDrag(dataTransfer: DataTransfer | null | undefined): boolean {
   if (!dataTransfer) return false
@@ -374,12 +376,15 @@ export function Composer({
 
   function startAttachmentUpload(localId: string, file: File, projectId?: string) {
     const uploadFn = onUploadAssetRef.current
-    if (!uploadFn || activeUploadsRef.current.has(localId)) return
+    if (!uploadFn || activeUploadsRef.current.has(localId) || activeUploadsRef.current.size >= MAX_CONCURRENT_UPLOADS) return
     activeUploadsRef.current.add(localId)
     const isPending = (item: ComposerAttachmentItem) =>
       item.localId === localId && item.status === 'uploading' && item.projectId === projectId
     const upload = projectId ? uploadFn(file, projectId) : uploadFn(file)
     void upload
+      .finally(() => {
+        activeUploadsRef.current.delete(localId)
+      })
       .then((uploaded) => {
         if (!mountedRef.current) return
         updateAttachments((current) => current.map((item) => (
@@ -406,12 +411,9 @@ export function Composer({
             : item
         )))
       })
-      .finally(() => {
-        activeUploadsRef.current.delete(localId)
-      })
   }
 
-  // Recover orphaned `uploading` attachments restored from a pane snapshot after remount/move/split.
+  // Start waiting uploads as slots free up, including drafts restored after remount/move/split.
   useEffect(() => {
     const orphaned = effectiveAttachments.filter(
       (item) => item.status === 'uploading' && !activeUploadsRef.current.has(item.localId),
@@ -455,15 +457,17 @@ export function Composer({
 
     const added: ComposerAttachmentItem[] = []
     const toUpload: Array<{ localId: string; file: File }> = []
+    let bytes = attachmentBytes(attachmentsRef.current.filter(item => item.file || item.assetId))
     for (const file of accepted) {
       const localId = `att-${Date.now()}-${++attachmentSeqRef.current}`
       const mediaType = file.type || 'application/octet-stream'
       const isImage = mediaType.startsWith('image/')
-      const previewUrl = isImage && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+      const exceedsLimit = bytes + file.size > MAX_MESSAGE_ATTACHMENT_BYTES
+      const previewUrl = !exceedsLimit && isImage && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
         ? URL.createObjectURL(file)
         : undefined
       if (previewUrl) createdUrlsRef.current.add(previewUrl)
-      if (file.size > MAX_ATTACHMENT_BYTES) {
+      if (exceedsLimit) {
         added.push({
           localId,
           name: file.name || '未命名文件',
@@ -471,9 +475,10 @@ export function Composer({
           size: file.size,
           previewUrl,
           status: 'error',
-          error: '单个文件不能超过 10 MB',
+          error: '每条消息的附件合计不能超过 64 MiB，请分批发送。',
         })
       } else {
+        bytes += file.size
         added.push({
           localId,
           name: file.name || '未命名文件',

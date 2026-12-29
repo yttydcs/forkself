@@ -4,7 +4,13 @@ import { validCloudSkillSlug, type CloudSkillSummary } from './cloud-skill-contr
 import type { DeviceType } from './device-resource-contract'
 
 export const MAX_ATTACHMENTS = 8
+export const MAX_MESSAGE_ATTACHMENT_BYTES = 64 * 1024 * 1024
+// Review screenshots and annotated images have a separate rendering budget.
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+export function attachmentBytes(files: readonly { size?: number }[]) {
+  return files.reduce((total, file) => total + (file.size ?? 0), 0)
+}
 
 export function restoreComposerAttachment(file: MessageAttachment, localId: string, projectId: string | undefined, previewUrl: string): ComposerAttachmentItem {
   return {
