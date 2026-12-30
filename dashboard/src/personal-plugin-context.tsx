@@ -34,7 +34,7 @@ function AccountPlugins({ api, verified, children }: { api: PlatformApi; verifie
     api.previewPlugins(request.signal).then(list => {
       if (request.signal.aborted) return
       setPlugins(previous => previous.length === list.length && list.every((entry, i) =>
-        entry.sha256 === previous[i].sha256 && entry.enabled === previous[i].enabled) ? previous : list)
+        entry.sha256 === previous[i].sha256 && entry.enabled === previous[i].enabled && entry.icon === previous[i].icon) ? previous : list)
       setError(undefined)
       setLoading(false)
     }, cause => {

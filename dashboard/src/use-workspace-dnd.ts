@@ -8,12 +8,14 @@ import type { NewConversationSnapshot } from './new-conversation'
 import type { RemoteSession as ExternalSession } from './remote-contract'
 import type { ToastApi } from './toast'
 import type { Project, Session, User } from './types'
+import type { PreviewSession } from './preview-session-contract'
 import type { ActiveCanvasDrag } from './workspace-canvas'
 import {
   activateTab,
   activeWorkspace,
   canAddWorkspacePanes,
   canAddWorkspaceTab,
+  createPreviewSessionResource,
   detachPaneToTab,
   dockResourceAtPane,
   focusPane,
@@ -27,7 +29,7 @@ import {
   WORKSPACE_PANE_LIMIT_MESSAGE,
   WORKSPACE_TAB_LIMIT_MESSAGE,
 } from './workspace-state'
-import type { DockPosition, Pane, RemoteResource, WorkspaceState } from './workspace-state'
+import type { DockPosition, Pane, RemoteResource, Resource, WorkspaceState } from './workspace-state'
 import {
   WORKSPACE_DRAG_MIME,
   createRandomToken,
@@ -45,6 +47,7 @@ export function useWorkspaceDnd(options: {
   workspaceRef: RefObject<WorkspaceState>
   setWorkspace: Dispatch<SetStateAction<WorkspaceState>>
   allSessions: readonly Session[]
+  previewSessions?: readonly PreviewSession[]
   projects: readonly Project[]
   remoteSessions: readonly ExternalSession[]
   remoteDevices: readonly DeviceProfile[]
@@ -67,6 +70,7 @@ export function useWorkspaceDnd(options: {
     workspaceRef,
     setWorkspace,
     allSessions,
+    previewSessions = [],
     projects,
     remoteSessions,
     remoteDevices,
@@ -138,9 +142,21 @@ export function useWorkspaceDnd(options: {
       source,
     })
     event.dataTransfer.setData(WORKSPACE_DRAG_MIME, payload)
-    event.dataTransfer.effectAllowed = source.kind === 'rail-session' || source.kind === 'rail-resource' ? 'copy' : 'move'
+    event.dataTransfer.effectAllowed = source.kind === 'rail-session' || source.kind === 'rail-preview' || source.kind === 'rail-resource' ? 'copy' : 'move'
     setActiveDrag(source)
   }, [cancelMoveMode, dragAccountScope])
+
+  const resolveRailPaneDrop = useCallback((event: ReactDragEvent<HTMLElement>): Resource | null => {
+    const raw = event.dataTransfer.getData(WORKSPACE_DRAG_MIME)
+    if (!raw) return null
+    const parsed = parseAndValidateWorkspaceDrag(raw, dragInstanceIdRef.current, dragAccountScope)
+    if (!parsed.ok) return null
+    const dragSource = parsed.source
+    if (dragSource.kind !== 'pane') return null
+    const tab = workspaceRef.current.tabs.find((item) => item.id === dragSource.tabId)
+    const pane = tab ? panesOf(tab.root).find((item) => item.id === dragSource.paneId) : undefined
+    return pane ? pane.resource : null
+  }, [dragAccountScope, workspaceRef])
 
   const endWorkspaceDrag = useCallback(() => {
     setActiveDrag(null)
@@ -241,6 +257,29 @@ export function useWorkspaceDnd(options: {
       onInjectReference(`pane:${targetPane.id}`, option)
       return
     }
+    if (source.kind === 'rail-preview') {
+      if (!previewSessions.some((item) => item.id === source.previewSessionId)) {
+        toast.error('无法打开该 Preview Session：已移除或当前账户无权访问。')
+        return
+      }
+      const resource = createPreviewSessionResource(source.previewSessionId)
+      const samePreview = targetPane.resource.kind === 'preview-session' && targetPane.resource.previewSessionId === source.previewSessionId
+      const centerMode = isDisposableNewPane(targetPane) ? 'replace' : 'new-tab'
+      if (position === 'center' && centerMode === 'new-tab' && !samePreview && !canAddWorkspaceTab(current)) {
+        toast.warning(WORKSPACE_TAB_LIMIT_MESSAGE)
+        return
+      }
+      if (position !== 'center' && !canAddWorkspacePanes(activeTab)) {
+        toast.warning(WORKSPACE_PANE_LIMIT_MESSAGE)
+        return
+      }
+      if (position === 'center' && centerMode === 'replace') {
+        bumpPaneRevision(targetPane.id)
+        cleanupRemovedPanes([targetPane.id])
+      }
+      setWorkspace((state) => dockResourceAtPane(state, resource, targetPaneId, position, centerMode))
+      return
+    }
     if (source.kind === 'rail-resource' || source.kind === 'rail-session') {
       if (source.kind === 'rail-resource' && !authorizedRemote(source.resource)) {
         toast.error('远程资源不存在或当前账户无权访问。')
@@ -312,6 +351,7 @@ export function useWorkspaceDnd(options: {
     resolveValidatedDrop,
     setWorkspace,
     toast,
+    previewSessions,
     workspaceRef,
   ])
 
@@ -321,8 +361,16 @@ export function useWorkspaceDnd(options: {
     if (!source) return
     if (!await api.confirmAccountActor()) return
     const current = workspaceRef.current
-    if ((source.kind === 'rail-session' || source.kind === 'rail-resource') && !canAddWorkspaceTab(current)) {
+    if ((source.kind === 'rail-session' || source.kind === 'rail-preview' || source.kind === 'rail-resource') && !canAddWorkspaceTab(current)) {
       toast.warning(WORKSPACE_TAB_LIMIT_MESSAGE)
+      return
+    }
+    if (source.kind === 'rail-preview') {
+      if (!previewSessions.some((item) => item.id === source.previewSessionId)) {
+        toast.error('无法打开该 Preview Session：已移除或当前账户无权访问。')
+        return
+      }
+      setWorkspace((state) => openResourceAtTabIndex(state, createPreviewSessionResource(source.previewSessionId), targetIndex))
       return
     }
     if (source.kind === 'rail-resource') {
@@ -363,7 +411,7 @@ export function useWorkspaceDnd(options: {
       return
     }
     setWorkspace((state) => detachPaneToTab(state, source.paneId, targetIndex))
-  }, [allSessions, api, authorizedRemote, endWorkspaceDrag, resolveValidatedDrop, setWorkspace, toast, workspaceRef])
+  }, [allSessions, api, authorizedRemote, endWorkspaceDrag, previewSessions, resolveValidatedDrop, setWorkspace, toast, workspaceRef])
 
   const handleSplitWithDuplicatePreserve = useCallback((paneId: string, direction: 'horizontal' | 'vertical') => {
     const current = workspaceRef.current
@@ -448,6 +496,7 @@ export function useWorkspaceDnd(options: {
     const canvasSource: WorkspaceDragSource | null = activeDrag ?? (movingPane && moveSourceTab ? { kind: 'pane', tabId: moveSourceTab.id, paneId: movingPane.paneId } : null)
     if (!canvasSource) return null
     if (canvasSource.kind === 'rail-session') return { kind: 'rail-session', sessionId: canvasSource.sessionId }
+    if (canvasSource.kind === 'rail-preview') return { kind: 'rail-preview', previewSessionId: canvasSource.previewSessionId }
     if (canvasSource.kind === 'rail-resource') return { kind: 'rail-resource' }
     if (canvasSource.kind === 'pane') return { kind: 'pane', sourceTabId: canvasSource.tabId, sourcePaneId: canvasSource.paneId }
     return {
@@ -475,6 +524,7 @@ export function useWorkspaceDnd(options: {
     startWorkspaceDrag,
     endWorkspaceDrag,
     resolveValidatedDrop,
+    resolveRailPaneDrop,
     resolveRailDropReference,
     handlePaneDrop,
     handleTabBarDrop,

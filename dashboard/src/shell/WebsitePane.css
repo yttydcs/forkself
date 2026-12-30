@@ -5,3 +5,32 @@
   display: flex;
 }
 .website-pane-live[inert] { visibility: hidden }
+
+.website-target-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.website-target-trigger .action-menu-trigger {
+  width: auto;
+  max-width: 180px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.website-target-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 132px;
+}
+
+@container preview (max-width: 560px) {
+  .website-target-label { max-width: 84px }
+  .website-split-chat-btn span { display: none }
+}

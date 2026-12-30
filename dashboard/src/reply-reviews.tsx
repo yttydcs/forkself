@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { MessageSquareText } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { ReplyReviewNote } from './reply-review-contract'
-import type { ReplyReviewCitation } from './review-citation'
+import { createDirectReplyQuoteCitation, type ReplyReviewCitation } from './review-citation'
 import { NoteBody, NoteButtons, NoteDialog, type NoteAction } from './review-notes'
 import { ReviewSelection } from './review-selection'
 import { Button, Modal, Notice } from './ui'
@@ -116,11 +116,20 @@ export function ReplyReviews({ api, sessionId, stage, actions, onJump }: Props) 
       void load('list')
     }}><MessageSquareText size={15} aria-hidden /><span>回复标注</span></Button>
     {!panel && createPortal(<div className="reply-selection-origin">
-      <ReviewSelection replyStage={stage} clearWeb={() => {}} annotate={(quote, _bounds, sequence) => {
-        if (!sequence) return
-        setNotes(undefined)
-        void load({ quote, sequence })
-      }} />
+      <ReviewSelection replyStage={stage} clearWeb={() => {}}
+        quote={(quoteText, sequence) => {
+          if (!sequence) return
+          actions.onDraft(createDirectReplyQuoteCitation(sequence, quoteText))
+          const composerInput = stage.current?.parentElement?.querySelector<HTMLTextAreaElement>('.composer-input')
+          if (composerInput && !composerInput.disabled) {
+            requestAnimationFrame(() => composerInput.focus({ preventScroll: true }))
+          }
+        }}
+        annotate={(quote, _bounds, sequence) => {
+          if (!sequence) return
+          setNotes(undefined)
+          void load({ quote, sequence })
+        }} />
     </div>, document.body)}
     {panel && createPortal(<Modal title={panel === 'list' ? '回复标注' : '标注 AI 回复'}
       close={close} preventClose={busy && !!notes} className="reply-reviews">

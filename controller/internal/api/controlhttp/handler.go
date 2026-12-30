@@ -105,6 +105,7 @@ func (h *Handler) Register(r api.Registrar) {
 	h.registerWorkspaces(r)
 	h.registerWorkspaceLayout(r)
 	h.registerPreviewPlugins(r)
+	h.registerPreviewSessions(r)
 	h.registerReleases(r)
 	h.registerRemote(r)
 	h.registerResident(r)
@@ -251,17 +252,24 @@ func (h *Handler) requireScope(ctx context.Context, tx pgx.Tx, req *http.Request
 			return problem(403, "BROWSER_HEADER_REQUIRED", "Send X-ForkSelf-Request: 1.")
 		}
 	}
-	if req.Pattern == "POST /api/v1/sessions" || req.Pattern == "POST /api/v1/workspaces" {
+	if req.Pattern == "POST /api/v1/sessions" || req.Pattern == "POST /api/v1/workspaces" || req.Pattern == "POST /api/v1/preview-sessions" {
 		var v struct {
 			ProjectID string `json:"projectId"`
 		}
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return invalid("Invalid JSON body.")
 		}
-		if v.ProjectID != "" {
-			_, err := ids.AuthorizeProjectWrite(ctx, tx, p, v.ProjectID, identity.Editor, now)
+		if projectID := strings.TrimSpace(v.ProjectID); projectID != "" {
+			_, err := ids.AuthorizeProjectWrite(ctx, tx, p, projectID, identity.Editor, now)
 			return err
 		}
+	}
+	if req.Pattern == "PATCH /api/v1/preview-sessions/{id}" || req.Pattern == "DELETE /api/v1/preview-sessions/{id}" {
+		return h.Control.AuthorizePreviewSessionWriteTx(ctx, tx, p, id, now)
+	}
+	if req.Pattern == "POST /api/v1/preview-sessions/{id}/sync" {
+		_, err := h.Control.AuthorizePreviewSessionRead(ctx, p.UserID, id)
+		return err
 	}
 	return nil
 }

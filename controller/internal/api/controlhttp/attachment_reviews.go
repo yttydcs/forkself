@@ -113,6 +113,11 @@ func (h *Handler) reviewFile(ctx context.Context, target sessions.ReviewTarget, 
 	if asset.Previewable && asset.OwnerID == target.OwnerID && asset.SessionID == target.SessionID {
 		return asset.Attachment, nil
 	}
+	if ok, err := h.Control.PreviewSessionUsesAsset(ctx, target.OwnerID, target.ProjectID, target.AssetID); err != nil {
+		return sessions.Attachment{}, err
+	} else if ok {
+		return asset.Attachment, nil
+	}
 	visible, err := h.Control.Sessions.AttachmentVisible(ctx, target.SessionID, target.AssetID, through)
 	if err != nil {
 		return sessions.Attachment{}, err

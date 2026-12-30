@@ -1,8 +1,10 @@
+import { isValidPreviewSessionId } from './preview-session-contract'
 import { parseRemoteResource } from './remote-navigation'
 export const WORKSPACE_DRAG_MIME = 'application/x-forkself-workspace-drag+json'
 
 export type WorkspaceDragSource =
   | { kind: 'rail-session'; sessionId: string }
+  | { kind: 'rail-preview'; previewSessionId: string }
   | { kind: 'rail-resource'; resource: import('./workspace-state').RemoteResource }
   | { kind: 'pane'; tabId: string; paneId: string }
   | { kind: 'tab'; tabId: string }
@@ -86,6 +88,9 @@ export function parseAndValidateWorkspaceDrag(
   }
   if (record.kind === 'rail-session' && isSafePlatformId(record.sessionId)) {
     return { ok: true, source: { kind: 'rail-session', sessionId: record.sessionId } }
+  }
+  if (record.kind === 'rail-preview' && isValidPreviewSessionId(record.previewSessionId)) {
+    return { ok: true, source: { kind: 'rail-preview', previewSessionId: record.previewSessionId } }
   }
   if (record.kind === 'pane' && isSafePlatformId(record.tabId) && isSafePlatformId(record.paneId)) {
     return { ok: true, source: { kind: 'pane', tabId: record.tabId, paneId: record.paneId } }

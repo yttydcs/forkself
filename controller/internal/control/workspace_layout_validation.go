@@ -335,6 +335,28 @@ func validLayoutResource(value any) bool {
 		session, _ := resource["sessionId"].(string)
 		return len(resource) == 3 && contract.EntityID(session).Valid() && layoutID(resource["pageId"]) != ""
 	}
+	if kind == "preview-session" {
+		id, _ := resource["previewSessionId"].(string)
+		if !validPreviewSessionID(id) || layoutID(resource["pageId"]) == "" {
+			return false
+		}
+		fields := 3
+		if session, present := resource["sessionId"]; present {
+			s, ok := session.(string)
+			if !ok || !contract.EntityID(s).Valid() {
+				return false
+			}
+			fields++
+		}
+		if view, present := resource["viewId"]; present {
+			v, ok := view.(string)
+			if !ok || v == "" || !validPreviewPluginChoice(v) {
+				return false
+			}
+			fields++
+		}
+		return len(resource) == fields
+	}
 	if kind == "attachment" {
 		// Only the scoped IDs and a built-in view can persist. Rebuild credentials at display time.
 		session, _ := resource["sessionId"].(string)

@@ -55,6 +55,12 @@
   opacity: 0.55;
 }
 
+.nav-tree-row.is-drop-target {
+  background: var(--accent-soft);
+  outline: 1.5px dashed var(--foreground);
+  outline-offset: -1.5px;
+}
+
 .nav-tree-twistie {
   position: relative;
   width: 20px;

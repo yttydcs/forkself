@@ -1,3 +1,4 @@
+import { isValidPreviewSessionId } from './preview-session-contract'
 import { remoteId, remoteText } from './remote-contract'
 import { parseRemoteResource } from './remote-navigation'
 import { isPlainObject } from './shared/contract-validators'
@@ -49,6 +50,10 @@ const optional = (check: Check): Check => value => { if (value !== undefined) ch
 const optionalId = optional(remoteId)
 const text = (max: number) => optional(value => remoteText(value, max))
 const contextFields = { projectId: optionalId, harnessId: text(128), cwd: text(4096), modelId: text(512) }
+const checkPreviewViewId: Check = value => requireLayout(typeof value === 'string' &&
+  (['web', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'source', 'image', 'pdf', 'docx', 'xlsx', 'pptx', 'audio', 'video', 'model', 'archive'].includes(value)
+    || value === 'choose' || /^personal:[a-f0-9]{64}$/.test(value)), '附件预览视图无效。')
+
 const resourceFields = {
   new: {
     ...contextFields, machineId: optionalId, workspaceId: optionalId, resumeSessionId: text(512), resumeTitle: text(512),
@@ -56,11 +61,15 @@ const resourceFields = {
   },
   session: { sessionId: remoteId },
   website: { sessionId: remoteId, pageId: layoutId },
+  'preview-session': {
+    previewSessionId: value => requireLayout(isValidPreviewSessionId(value), '预览会话 ID 无效。'),
+    pageId: layoutId,
+    sessionId: optionalId,
+    viewId: optional(checkPreviewViewId),
+  },
   attachment: {
     sessionId: remoteId, assetId: remoteId,
-    viewId: optional(value => requireLayout(typeof value === 'string' &&
-      (['web', 'graphic', 'markdown', 'table', 'tree', 'formatted', 'source', 'image', 'pdf', 'docx', 'xlsx', 'pptx', 'audio', 'video', 'model', 'archive'].includes(value)
-        || value === 'choose' || /^personal:[a-f0-9]{64}$/.test(value)), '附件预览视图无效。')),
+    viewId: optional(checkPreviewViewId),
   },
   'work-overview': {},
   'work-usage': {},

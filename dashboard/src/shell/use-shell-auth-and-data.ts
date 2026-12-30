@@ -15,6 +15,7 @@ import type {
 } from '@/types'
 import type { CloudSkillSummary } from '@/cloud-skill-contract'
 import type { ScriptSummary } from '@/script-contract'
+import type { CreatePreviewSessionInput, PreviewSession, UpdatePreviewSessionInput } from '@/preview-session-contract'
 import type { PrimarySection } from '@/primary-navigation'
 import { errorMessage } from '@/use-platform'
 import { EMPTY_CLOUD_SKILLS } from './types'
@@ -138,6 +139,10 @@ export function useShellProjectData({
 
   const [residentAgents, setResidentAgents] = useState<ResidentAgent[]>([])
   const lastResidentSyncSigRef = useRef('')
+
+  const [previewSessions, setPreviewSessions] = useState<PreviewSession[]>([])
+  const [previewSessionsLoaded, setPreviewSessionsLoaded] = useState(false)
+  const previewSessionRequestRef = useRef(0)
 
   const [projectScriptsByProject, setProjectScriptsByProject] = useState<Record<string, ScriptSummary[]>>({})
   const [projectScriptsLoading, setProjectScriptsLoading] = useState<Record<string, boolean>>({})
@@ -279,11 +284,64 @@ export function useShellProjectData({
     }
   }, [api, authPhase, identityAbortRef])
 
+  const refreshPreviewSessions = useCallback(async () => {
+    if (authPhase !== 'authenticated' || api.hasLegacyCredential || accountLocked) return
+    const expectedIdentity = api.identityKey
+    const signal = identityAbortRef.current.signal
+    const reqId = ++previewSessionRequestRef.current
+    try {
+      const items = await api.previewSessions(signal)
+      if (reqId !== previewSessionRequestRef.current || api.identityKey !== expectedIdentity || signal.aborted) return
+      setPreviewSessions(items)
+      setPreviewSessionsLoaded(true)
+    } catch (caught) {
+      if (reqId !== previewSessionRequestRef.current || api.identityKey !== expectedIdentity || signal.aborted) return
+      if (caught instanceof ApiError && caught.status === 404) {
+        setPreviewSessions([])
+        setPreviewSessionsLoaded(true)
+      }
+    }
+  }, [accountLocked, api, authPhase, identityAbortRef])
+
+  const createPreviewSessionAction = useCallback(async (input: CreatePreviewSessionInput): Promise<PreviewSession> => {
+    const created = await api.createPreviewSession(input)
+    setPreviewSessions((current) => (current.some((item) => item.id === created.id) ? current : [...current, created]))
+    setPreviewSessionsLoaded(true)
+    return created
+  }, [api])
+
+  const syncPreviewSessionAction = useCallback(async (id: string): Promise<PreviewSession> => {
+    const synced = await api.syncPreviewSession(id)
+    setPreviewSessions((current) => current.map((item) => (item.id === id ? synced : item)))
+    return synced
+  }, [api])
+
+  const updatePreviewSessionAction = useCallback(async (id: string, input: UpdatePreviewSessionInput): Promise<PreviewSession> => {
+    const updated = await api.updatePreviewSession(id, input)
+    setPreviewSessions((current) => current.map((item) => (item.id === id ? updated : item)))
+    return updated
+  }, [api])
+
+  const deletePreviewSessionAction = useCallback(async (id: string): Promise<void> => {
+    await api.deletePreviewSession(id)
+    setPreviewSessions((current) => current.filter((item) => item.id !== id))
+  }, [api])
+
   useEffect(() => {
     if (publicShareToken || authPhase !== 'authenticated' || api.hasLegacyCredential) return
     void refreshProjects()
     void refreshResidentAgents()
-  }, [publicShareToken, authPhase, api, identityKey, refreshProjects, refreshResidentAgents])
+    if (!accountLocked) void refreshPreviewSessions()
+  }, [publicShareToken, authPhase, accountLocked, api, identityKey, refreshProjects, refreshResidentAgents, refreshPreviewSessions])
+
+  useEffect(() => {
+    if (publicShareToken || authPhase !== 'authenticated' || api.hasLegacyCredential || accountLocked) return
+    return subscribeKernelHints(({ hints, reconnect }) => {
+      if (reconnect || hints.some(({ kind }) => kind === 'preview_session_personal' || kind === 'preview_session_project' || kind === 'work_project')) {
+        void refreshPreviewSessions()
+      }
+    })
+  }, [accountLocked, api, authPhase, identityKey, publicShareToken, refreshPreviewSessions])
 
   const loadProject = useCallback(
     (projectId: string, force = false): Promise<void> => {
@@ -350,6 +408,9 @@ export function useShellProjectData({
     setWorkspacesLoading(false)
     setResidentAgents([])
     lastResidentSyncSigRef.current = ''
+    previewSessionRequestRef.current++
+    setPreviewSessions([])
+    setPreviewSessionsLoaded(false)
     setProjectDetails({})
     setProjectDetailLoading({})
     setProjectDetailErrors({})
@@ -383,6 +444,13 @@ export function useShellProjectData({
     setResidentAgents,
     lastResidentSyncSigRef,
     refreshResidentAgents,
+    previewSessions,
+    previewSessionsLoaded,
+    refreshPreviewSessions,
+    createPreviewSessionAction,
+    syncPreviewSessionAction,
+    updatePreviewSessionAction,
+    deletePreviewSessionAction,
     projectScriptsByProject,
     setProjectScriptsByProject,
     projectScriptsLoading,

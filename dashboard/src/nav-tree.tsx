@@ -187,6 +187,10 @@ export type NavTreeItemProps = {
   draggable?: boolean
   onDragStart?: (event: DragEvent<HTMLElement>) => void
   onDragEnd?: () => void
+  dropActive?: boolean
+  onDragOver?: (event: DragEvent<HTMLDivElement>) => void
+  onDragLeave?: (event: DragEvent<HTMLDivElement>) => void
+  onDrop?: (event: DragEvent<HTMLDivElement>) => void
   disabled?: boolean
   muted?: boolean
   emphasis?: 'root' | 'default'
@@ -216,6 +220,10 @@ export function NavTreeItem({
   draggable = false,
   onDragStart,
   onDragEnd,
+  dropActive = false,
+  onDragOver,
+  onDragLeave,
+  onDrop,
   disabled = false,
   muted = false,
   emphasis = 'default',
@@ -367,10 +375,13 @@ export function NavTreeItem({
   return (
     <div className={`nav-tree-node${className ? ` ${className}` : ''}`} data-nav-tree-node="">
       <div
-        className={`nav-tree-row${selected ? ' is-selected' : ''}${emphasis === 'root' ? ' is-root' : ''}${muted ? ' is-muted' : ''}${isDisabled ? ' is-disabled' : ''}`}
+        className={`nav-tree-row${selected ? ' is-selected' : ''}${dropActive ? ' is-drop-target' : ''}${emphasis === 'root' ? ' is-root' : ''}${muted ? ' is-muted' : ''}${isDisabled ? ' is-disabled' : ''}`}
         data-nav-tree-row=""
         onKeyDown={handleRowKeyDown}
         onContextMenu={onContextMenu}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
       >
         {hasLeadingTwistie ? (
           <button

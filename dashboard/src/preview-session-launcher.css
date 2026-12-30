@@ -1,0 +1,338 @@
+.preview-launcher-dialog {
+  max-width: 640px;
+  width: min(640px, calc(100vw - 24px));
+}
+
+.preview-launcher-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 6px 2px 2px;
+  position: relative;
+}
+
+.preview-launcher-body.is-drag-over::after {
+  content: '松开鼠标即可直接创建 Preview Session';
+  position: absolute;
+  inset: -4px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--foreground);
+  background: color-mix(in oklch, var(--background) 84%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.preview-launcher-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.preview-launcher-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.preview-launcher-cwd-select {
+  max-width: 340px;
+  height: 28px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--foreground);
+  padding: 0 10px;
+}
+
+.preview-launcher-omnibox-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preview-launcher-omnibox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.preview-launcher-omnibox:focus-within {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.preview-launcher-omnibox-icon {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.preview-launcher-omnibox-input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0 !important;
+  font-size: 14px;
+  color: var(--foreground);
+}
+
+.preview-launcher-omnibox-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.preview-launcher-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.preview-launcher-title-input {
+  flex: 1;
+  height: 32px;
+  font-size: 13px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--foreground);
+  padding: 0 10px;
+}
+
+.preview-launcher-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  padding: 6px;
+}
+
+.preview-launcher-result-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  transition: background-color 100ms ease;
+}
+
+.preview-launcher-result-item:hover {
+  background: var(--accent-soft);
+}
+
+.preview-launcher-result-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+
+.preview-launcher-result-main:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.preview-launcher-result-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--foreground);
+}
+
+.preview-launcher-result-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.preview-launcher-result-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-launcher-result-sub {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-launcher-result-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.preview-launcher-plugin-badge {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.preview-launcher-empty {
+  padding: 12px 10px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+.preview-launcher-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.preview-launcher-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.preview-launcher-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.preview-launcher-section-hint {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.preview-launcher-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .preview-launcher-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.preview-launcher-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  min-height: 88px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.preview-launcher-card:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}
+
+.preview-launcher-card.is-active {
+  border-color: var(--foreground);
+  background: var(--surface);
+}
+
+.preview-launcher-card:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.preview-launcher-card-icon {
+  color: var(--muted-foreground);
+}
+
+.preview-launcher-card:hover:not(:disabled) .preview-launcher-card-icon,
+.preview-launcher-card.is-active .preview-launcher-card-icon {
+  color: var(--foreground);
+}
+
+.preview-launcher-card-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.preview-launcher-plugins-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.preview-launcher-plugin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.preview-launcher-plugin-chip:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}

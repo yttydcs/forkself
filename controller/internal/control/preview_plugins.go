@@ -9,7 +9,7 @@ import (
 	"github.com/yttydcs/forkself/controller/internal/pgutil"
 )
 
-const previewPluginColumns = `id,name,'preview',version,extensions,'index.html',sha256,enabled`
+const previewPluginColumns = `id,name,'preview',version,extensions,'index.html',coalesce(icon,''),sha256,enabled`
 const maxPersonalPreviewPlugins = 32
 
 func (s *Service) PreviewPlugins(ctx context.Context, user string) ([]PreviewPlugin, error) {
@@ -27,7 +27,7 @@ func readPreviewPlugin(ctx context.Context, db pgutil.DB, user, id string, withH
 	}
 	err := db.QueryRow(ctx, `SELECT `+previewPluginColumns+`,CASE WHEN $3 THEN html ELSE '' END
 		FROM aib_cp_preview_plugins WHERE user_id=$1 AND id=$2`, user, id, withHTML).
-		Scan(&p.ID, &p.Name, &p.Type, &p.Version, &p.Extensions, &p.Entry, &p.SHA256, &p.Enabled, &p.HTML)
+		Scan(&p.ID, &p.Name, &p.Type, &p.Version, &p.Extensions, &p.Entry, &p.Icon, &p.SHA256, &p.Enabled, &p.HTML)
 	return p, err
 }
 
@@ -81,11 +81,11 @@ func (s *Service) InstallPreviewPlugin(ctx context.Context, user string, p Previ
 	err := s.changePreviewPlugin(ctx, user, p.ID, expected, true, func(tx pgx.Tx, current PreviewPlugin) error {
 		// Replacing a disabled plugin must not silently reactivate it.
 		p.Enabled = current.SHA256 == "" || current.Enabled
-		_, err := tx.Exec(ctx, `INSERT INTO aib_cp_preview_plugins(user_id,id,name,version,extensions,sha256,enabled,html)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		_, err := tx.Exec(ctx, `INSERT INTO aib_cp_preview_plugins(user_id,id,name,version,extensions,icon,sha256,enabled,html)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 			ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,version=excluded.version,
-			extensions=excluded.extensions,sha256=excluded.sha256,html=excluded.html`,
-			user, p.ID, p.Name, p.Version, p.Extensions, p.SHA256, p.Enabled, p.HTML)
+			extensions=excluded.extensions,icon=excluded.icon,sha256=excluded.sha256,html=excluded.html`,
+			user, p.ID, p.Name, p.Version, p.Extensions, p.Icon, p.SHA256, p.Enabled, p.HTML)
 		return err
 	})
 	return p.PreviewPlugin, err

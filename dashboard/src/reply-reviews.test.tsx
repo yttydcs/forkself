@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ApiError, PlatformApi } from './api'
 import { ComposerReviewChips } from './composer-review-chips'
 import { Conversation } from './conversation'
-import { formatReviewMessage, reconcileReviewDrafts, type ReviewCitation } from './review-citation'
+import { formatReviewMessage, reconcileReviewDrafts, type ReplyReviewCitation, type ReviewCitation } from './review-citation'
 import { withReviewImages } from './review-message'
 import type { Session, SessionEvent } from './types'
 
@@ -149,5 +149,32 @@ describe('AI reply annotations', () => {
     expect(await withReviewImages(api, session.id, undefined, message, citations)).toBe(message)
     expect(read).not.toHaveBeenCalled()
     expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('waits until pointer drag finishes before showing the bubble and supports one-click direct quoting', () => {
+    const { load, create, actions } = setup()
+    const quoteEl = screen.getByText(note.quote)
+    fireEvent.pointerDown(quoteEl, { button: 0 })
+    select(quoteEl)
+    expect(screen.queryByRole('button', { name: '引用' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '标注' })).toBeNull()
+
+    fireEvent.pointerUp(window)
+    expect(screen.getByRole('button', { name: '引用' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '标注' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '引用' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(load).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+    expect(actions.onDraft).toHaveBeenCalledTimes(1)
+    const citation = actions.onDraft.mock.calls[0][0] as ReplyReviewCitation
+    expect(citation.directQuote).toBe(true)
+    expect(citation.note.sequence).toBe(5)
+    expect(citation.note.quote).toBe(note.quote)
+
+    const preserved = reconcileReviewDrafts({ session: [citation] }, session.id, null, [])
+    expect(preserved.session).toEqual([citation])
+    expect(formatReviewMessage('帮我解释一下', [citation])).toBe('帮我解释一下\n\n引用 AI 回复原文：\n> 年度数据')
   })
 })

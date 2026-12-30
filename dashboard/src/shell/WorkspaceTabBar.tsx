@@ -455,7 +455,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
       onDragOver={(event) => {
         if (activeDrag || hasWorkspaceDragType(event.dataTransfer)) {
           event.preventDefault()
-          event.dataTransfer.dropEffect = activeDrag?.kind === 'rail-session' ? 'copy' : 'move'
+          event.dataTransfer.dropEffect = activeDrag?.kind === 'rail-session' || activeDrag?.kind === 'rail-preview' ? 'copy' : 'move'
           if (draggingTab) {
             if (settling) clearSettling()
             reorder.hover(event.clientX)
@@ -494,7 +494,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar({
           <ScrollArea.Thumb className="workspace-tab-thumb" />
         </ScrollArea.Scrollbar>
       </ScrollArea.Root>
-      {activeDrag && (activeDrag.kind === 'rail-session' || activeDrag.kind === 'pane') ? (
+      {activeDrag && (activeDrag.kind === 'rail-session' || activeDrag.kind === 'rail-preview' || activeDrag.kind === 'pane') ? (
         <div
           data-tab-dropzone="new-tab"
           aria-label="拖放到此处作为新标签打开"

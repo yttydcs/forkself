@@ -2,8 +2,24 @@ import type { DocumentAnchor, ReviewElement, ReviewNote, ReviewRegion } from './
 import type { ReplyReviewNote } from './reply-review-contract'
 import type { MessageAttachment } from './types'
 
-export type ReplyReviewCitation = { file?: never; note: ReplyReviewNote; number: number; includeOriginal?: never }
-export type ReviewCitation = ReplyReviewCitation | { file: MessageAttachment; note: ReviewNote; number: number; includeOriginal?: boolean }
+export type ReplyReviewCitation = { file?: never; note: ReplyReviewNote; number: number; includeOriginal?: never; directQuote?: boolean }
+export type ReviewCitation = ReplyReviewCitation | { file: MessageAttachment; note: ReviewNote; number: number; includeOriginal?: boolean; directQuote?: boolean }
+
+export function createDirectReplyQuoteCitation(sequence: number, quote: string, author = '直接引用'): ReplyReviewCitation {
+  return {
+    directQuote: true,
+    number: 0,
+    note: {
+      id: `quote:${sequence}:${quote}`,
+      sequence,
+      text: '',
+      quote,
+      author,
+      createdAt: new Date().toISOString(),
+      resolved: false,
+    },
+  }
+}
 
 export type ComposerReview = {
   entries: readonly ReviewCitation[]
@@ -26,11 +42,11 @@ type ReviewDrafts = Record<string, ReviewCitation[]>
 
 export function reconcileReviewDrafts(current: ReviewDrafts, sessionId: string, assetId: string | null, notes: readonly ReviewNote[]) {
   const entries = current[sessionId]
-  if (!entries?.some(entry => (entry.file?.assetId ?? null) === assetId)) return current
+  if (!entries?.some(entry => !entry.directQuote && (entry.file?.assetId ?? null) === assetId)) return current
   const positions = new Map(notes.map((note, index) => [note.id, { note, number: index + 1 }]))
   const next: ReviewCitation[] = []
   for (const entry of entries) {
-    if ((entry.file?.assetId ?? null) !== assetId) {
+    if (entry.directQuote || (entry.file?.assetId ?? null) !== assetId) {
       next.push(entry)
       continue
     }
@@ -97,11 +113,20 @@ const singleLine = (value: string) => value.replace(/[\r\n]+/g, ' ')
 
 export function formatReviewMessage(text: string, entries: readonly ReviewCitation[]) {
   if (!entries.length) return text
-  const blocks = entries.map(({ file, note, number }) => [
-    (file ? '关于「' + singleLine(file.name || '文件') + '」' : '关于 AI 回复') + '的标注 #' + number + '（' + singleLine(note.author) + '，仅供参考）',
-    note.region && reviewLocation(note.region),
-    note.quote && '选中原文「' + singleLine(note.quote) + '」',
-    note.text.split(/\r\n?|\n/).map(line => '> ' + line).join('\n'),
-  ].filter(Boolean).join('\n'))
+  const blocks = entries.map(entry => {
+    const { file, note, number } = entry
+    if (entry.directQuote) {
+      return [
+        '引用 AI 回复原文：',
+        (note.quote ?? '').split(/\r\n?|\n/).map(line => '> ' + line).join('\n'),
+      ].join('\n')
+    }
+    return [
+      (file ? '关于「' + singleLine(file.name || '文件') + '」' : '关于 AI 回复') + '的标注 #' + number + '（' + singleLine(note.author) + '，仅供参考）',
+      note.region && reviewLocation(note.region),
+      note.quote && '选中原文「' + singleLine(note.quote) + '」',
+      note.text.split(/\r\n?|\n/).map(line => '> ' + line).join('\n'),
+    ].filter(Boolean).join('\n')
+  })
   return [text, ...blocks].filter(Boolean).join('\n\n')
 }

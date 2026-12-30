@@ -9,8 +9,9 @@ import type { DockPosition, LayoutNode, Pane, Resource, Split, WorkspaceTab } fr
 import { hasNonTextDropPayload, hasWorkspaceDragType } from './workspace-window-sync'
 
 export type ActiveCanvasDrag = {
-  kind: 'rail-session' | 'rail-resource' | 'pane' | 'tab'
+  kind: 'rail-session' | 'rail-preview' | 'rail-resource' | 'pane' | 'tab'
   sessionId?: string
+  previewSessionId?: string
   sourceTabId?: string
   sourcePaneId?: string
   multiPaneTab?: boolean
@@ -90,7 +91,7 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: CanvasProps)
               onChange={(next) => props.onFocus(next)}
             />
           </div>
-          {focusedPane && focusedPane.resource.kind !== 'attachment' && focusedPane.resource.kind !== 'website' ? <div className="workspace-pane-actions mobile-pane-actions">
+          {focusedPane && focusedPane.resource.kind !== 'attachment' && focusedPane.resource.kind !== 'website' && focusedPane.resource.kind !== 'preview-session' ? <div className="workspace-pane-actions mobile-pane-actions">
             {props.onMovePane ? <Button variant="quiet" className="icon-button" aria-label={`移动或组合当前面板 ${focusedTitle}`} title="移动或组合" onClick={() => props.onMovePane?.(focusedPane.id)}><GripVertical size={14} /></Button> : null}
             {props.onDetachPane ? (
               <Button variant="quiet" className="icon-button" aria-label={`当前面板：将 ${focusedTitle} 移为独立标签`} title="移为独立标签" onClick={() => props.onDetachPane?.(focusedPane.id)}>
@@ -138,13 +139,13 @@ function DockZones({
 }) {
   const [hovered, setHovered] = useState<DockPosition | null>(null)
   const isChatPane = pane.resource.kind === 'new' || pane.resource.kind === 'session'
-  const isRailSource = activeDrag.kind === 'rail-session' || activeDrag.kind === 'rail-resource'
+  const isRailSource = activeDrag.kind === 'rail-session' || activeDrag.kind === 'rail-preview' || activeDrag.kind === 'rail-resource'
   const isSameSession =
     activeDrag.kind === 'rail-session' &&
     pane.resource.kind === 'session' &&
     Boolean(activeDrag.sessionId) &&
     pane.resource.sessionId === activeDrag.sessionId
-  const isRefDrop = isRailSource && isChatPane
+  const isRefDrop = (activeDrag.kind === 'rail-session' || activeDrag.kind === 'rail-resource') && isChatPane
   const centerBlocked = (activeDrag.kind === 'tab' && Boolean(activeDrag.multiPaneTab)) || (isRefDrop && isSameSession)
   const centerText = isRefDrop
     ? (isSameSession ? '当前对话' : '@ 引用到当前对话')
@@ -295,7 +296,7 @@ const Layout = memo(function Layout(props: CanvasProps & { node: LayoutNode; isS
     }
   }
 
-  const integratedHeader = ['new', 'project', 'session', 'attachment', 'website', 'work-overview', 'work-usage', 'terminal', 'kubernetes', 'kubernetes-logs', 'script-run', 'table', 'memory'].includes(node.resource.kind)
+  const integratedHeader = ['new', 'project', 'session', 'attachment', 'website', 'preview-session', 'work-overview', 'work-usage', 'terminal', 'kubernetes', 'kubernetes-logs', 'script-run', 'table', 'memory'].includes(node.resource.kind)
   if (!isSplit || integratedHeader) {
     const singleItems: ActionMenuItem[] = [
       ...(onMovePane ? [{ id: 'move-pane', label: '移动或组合…', ariaLabel: `移动或组合面板 ${name}`, icon: <GripVertical size={14} />, onSelect: () => onMovePane(node.id) }] : []),

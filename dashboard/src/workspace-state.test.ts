@@ -7,11 +7,13 @@ import {
   closePane,
   closeTab,
   computeClosedWorkspace,
+  createPreviewSessionResource,
   createWebsiteResource,
   createWorkspaceState,
   detachPaneToTab,
   dockResourceAtPane,
   findCaseView,
+  findPreviewSessionView,
   findSessionView,
   focusPane,
   focusView,
@@ -200,6 +202,24 @@ describe('session website panes', () => {
     expect(JSON.stringify(opened)).not.toContain('sensitive')
     const removed = removeDeletedSessionViews(opened, new Set(['a-1']))
     expect(panesOf(activeWorkspace(removed).root).map(pane => pane.id)).toEqual(['a-0', 'a-2'])
+  })
+
+  it('keeps saved sidebar preview sessions open and clears only stale session bindings when a session is deleted', () => {
+    const savedId = 'psess_0123456789abcdef0123456789abcdef'
+    const resource = createPreviewSessionResource(savedId, 'a-1', 'image')
+    const base = { tabs: [workspaceTab('a', 2)], activeTabId: 'a' }
+    const withPreview = openResource(base, resource, 'right')
+    const found = findPreviewSessionView(withPreview, savedId)
+    expect(found?.tabId).toBe('a')
+    const afterDelete = removeDeletedSessionViews(withPreview, new Set(['a-1']))
+    const surviving = panesOf(activeWorkspace(afterDelete).root)
+    const previewPane = surviving.find(p => p.resource.kind === 'preview-session')
+    expect(previewPane?.resource).toEqual({
+      kind: 'preview-session',
+      pageId: resource.pageId,
+      previewSessionId: savedId,
+      viewId: 'image',
+    })
   })
 })
 

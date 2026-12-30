@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Dispatch, DragEvent as ReactDragEvent, MutableRefObject, SetStateAction } from 'react'
 import type { ResidentAgent, Session } from '@/types'
+import type { CreatePreviewSessionInput, PreviewSession, UpdatePreviewSessionInput } from '@/preview-session-contract'
 import { activeWorkspace, workspaceOpenLimit } from '@/workspace-state'
 import type { OpenPlacement, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
 import type { MemorySaveTarget, ShellOpenPlacement, WorkspaceDragSource } from './types'
@@ -30,6 +31,13 @@ export type UseShellViewPropsParams =
     | 'handoffTarget'
   > & {
     workspaceRef: MutableRefObject<WorkspaceState>
+    previewSessions: readonly PreviewSession[]
+    previewSessionsLoaded: boolean
+    createPreviewSessionAction: (input: CreatePreviewSessionInput) => Promise<PreviewSession>
+    syncPreviewSessionAction: (id: string) => Promise<PreviewSession>
+    updatePreviewSessionAction: (id: string, input: UpdatePreviewSessionInput) => Promise<PreviewSession>
+    deletePreviewSessionAction: (id: string) => Promise<void>
+    resolveRailPaneDrop?: (event: ReactDragEvent<HTMLElement>) => Resource | null
     sidebar?: RailSharedProps['sidebar']
     onSidebarChange?: RailSharedProps['onSidebarChange']
     handleSetResidentManagement: NonNullable<RailSharedProps['onSetResidentManagement']>
@@ -60,6 +68,8 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     projectDetails, projectDetailLoading, projectDetailErrors, projectScriptsByProject,
     setProjectScriptsByProject, projectScriptsLoading,
     residentAgents,
+    previewSessions, previewSessionsLoaded, createPreviewSessionAction, syncPreviewSessionAction, updatePreviewSessionAction, deletePreviewSessionAction,
+    resolveRailPaneDrop,
     memoryScopes, ownerCredentials, availableProjectDevices, ownerAccountPools,
     catalogCache, ensureCatalog, runInspect, eventsBySession, eventHistoryReady, earlierHistoryBySession,
     eventErrors, busyBySession, sessionErrors, platformError, unreadSessionIds,
@@ -114,12 +124,21 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     isLegacy: api.hasLegacyCredential,
     machines,
     sessions: allSessions,
+    previewSessions,
+    previewSessionsLoaded,
     residentAgents,
     unreadSessionIds,
     projects,
     selected,
     error: Boolean(platformError),
     onOpen: (resource, placement) => open(resource, placement ?? railPlacement(workspaceRef.current)),
+    onCreatePreviewSession: !api.hasLegacyCredential && !accountLocked ? createPreviewSessionAction : undefined,
+    onSyncPreviewSession: !api.hasLegacyCredential && !accountLocked ? syncPreviewSessionAction : undefined,
+    onUpdatePreviewSession: !api.hasLegacyCredential && !accountLocked ? updatePreviewSessionAction : undefined,
+    onDeletePreviewSession: !api.hasLegacyCredential && !accountLocked ? deletePreviewSessionAction : undefined,
+    onPreviewSessionDragStart: (event: ReactDragEvent<HTMLElement>, item: PreviewSession) => startWorkspaceDrag(event, { kind: 'rail-preview', previewSessionId: item.id }),
+    onPreviewSessionDragEnd: endWorkspaceDrag,
+    resolveDroppedPaneResource: resolveRailPaneDrop,
     onOpenResidentAgent: !api.hasLegacyCredential
       ? (agent: ResidentAgent, placement?: OpenPlacement) => void handleOpenResidentAgent(agent, placement ?? railPlacement(workspaceRef.current))
       : undefined,
@@ -143,7 +162,9 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     onConnect: () => requestAccountAction('connect'),
     onLogout: () => requestAccountAction('logout'),
   }), [
-    remote, sidebar, onSidebarChange, workspaceRef, startWorkspaceDrag, api, machines, allSessions, residentAgents,
+    remote, sidebar, onSidebarChange, workspaceRef, startWorkspaceDrag, api, accountLocked, machines, allSessions,
+    previewSessions, previewSessionsLoaded, createPreviewSessionAction, syncPreviewSessionAction, updatePreviewSessionAction, deletePreviewSessionAction,
+    resolveRailPaneDrop, residentAgents,
     unreadSessionIds, projects, selected, platformError, open,
     handleOpenResidentAgent, handleOpenCreateResidentAgent, handleOpenEditResidentAgent, handleSetResidentManagement,
     setRolloverAgentTarget, handleToggleResidentAgentEnabled, setDeleteAgentTarget,
@@ -200,7 +221,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     workspaceList, workspacesLoading, cloudSkills, projectDetails, projectDetailLoading,
     projectDetailErrors, projectScriptsByProject, setProjectScriptsByProject,
     projectScriptsLoading,
-    residentAgents, memoryScopes, ownerCredentials, availableProjectDevices,
+    residentAgents, previewSessions, previewSessionsLoaded, createPreviewSessionAction, syncPreviewSessionAction, updatePreviewSessionAction, memoryScopes, ownerCredentials, availableProjectDevices,
     ownerAccountPools, catalogCache, ensureCatalog, runInspect, scriptRunTitles,
     setScriptRunTitles, tablePaneTitles, setTablePaneTitles, memoryPaneTitles,
     setMemoryPaneTitles, newDrafts, setNewDrafts, newComposeByPane, setNewComposeByPane,
@@ -222,7 +243,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     remote, machines, allSessions, projects, workspaceList, workspacesLoading,
     cloudSkills, projectDetails, projectDetailLoading, projectDetailErrors,
     projectScriptsByProject, setProjectScriptsByProject, projectScriptsLoading,
-    residentAgents,
+    residentAgents, previewSessions, previewSessionsLoaded, createPreviewSessionAction, syncPreviewSessionAction, updatePreviewSessionAction,
     memoryScopes, ownerCredentials, availableProjectDevices, ownerAccountPools, catalogCache,
     ensureCatalog, runInspect, scriptRunTitles, setScriptRunTitles, tablePaneTitles,
     setTablePaneTitles, memoryPaneTitles, setMemoryPaneTitles, newDrafts,

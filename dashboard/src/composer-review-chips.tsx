@@ -15,30 +15,39 @@ export function ComposerReviewChips({ entries, ...actions }: Props) {
   </div>
 }
 
+function summarizeQuote(quote?: string) {
+  const clean = (quote ?? '').replace(/\s+/g, ' ').trim()
+  if (!clean) return 'AI 回复'
+  const chars = Array.from(clean)
+  return chars.length > 18 ? `「${chars.slice(0, 18).join('')}…」` : `「${clean}」`
+}
+
 function ReviewChip({ entry, disabled, onRemove, onOpen, onOpenReply }: Omit<Props, 'entries'> & { entry: ReviewCitation }) {
   const { number, file, note } = entry
   const [open, setOpen] = useState(false)
-  const name = file ? file.name || '文件' : 'AI 回复'
-  const label = `标注 #${number}，${name}`
+  const isDirectQuote = Boolean(entry.directQuote)
+  const name = isDirectQuote ? summarizeQuote(note.quote) : (file ? file.name || '文件' : 'AI 回复')
+  const badge = isDirectQuote ? '引用' : `标注 #${number}`
+  const label = `${badge}，${isDirectQuote ? 'AI 回复' : name}`
   return <div className="composer-review-chip">
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger type="button" className="composer-review-trigger" aria-label={'查看' + label} disabled={disabled}>
         <AtSign size={13} aria-hidden />
-        <span>标注 #{number}</span>
+        <span>{badge}</span>
         <bdi>{name}</bdi>
       </PopoverTrigger>
       <PopoverContent className="composer-review-detail" aria-label={label} side="top" collisionPadding={10}>
         <div className="composer-review-byline">
-          <strong>标注 #{number}</strong>
-          <bdi>{note.author}</bdi>
+          <strong>{badge}</strong>
+          <bdi>{isDirectQuote ? 'AI 回复原文' : note.author}</bdi>
         </div>
-        <bdi className="composer-review-file">{name}</bdi>
+        {!isDirectQuote && <bdi className="composer-review-file">{name}</bdi>}
         {file && deliveredPreview(file) === 'image' && <div className="composer-review-file">
           {note.region ? '发送时附上标记全图和局部图' : '发送时附上整张图片'}
         </div>}
         {note.quote && <blockquote>{note.quote}</blockquote>}
         {(note.region?.document || note.region?.element) && <blockquote>{reviewLocation(note.region)}</blockquote>}
-        <p>{note.text}</p>
+        {!isDirectQuote && note.text && <p>{note.text}</p>}
         {!entry.file && onOpenReply && <Button variant="quiet" size="sm" disabled={disabled} onClick={() => {
           setOpen(false)
           onOpenReply(entry.note.sequence)

@@ -76,10 +76,13 @@ var previewPlugins string
 //go:embed 022_attachment_quota.sql
 var attachmentQuota string
 
+//go:embed 023_preview_sessions.sql
+var previewSessions string
+
 //go:embed case_001_execution.sql
 var caseExecution string
 
-var migrations = [...]string{base, rows, fleet, sessions, catalogObservations, deviceApprovals, sessionMessageOutbox, accountFailover, clusterSessionQueue, sessionDeviceGrants, bootstrapSiteAdmin, sessionBudget, projectCaseRoute, logicalWorkspaces, workspaceFiles, sessionArchiveScope, sessionUsage, browserSessions, sessionCapabilities, attachmentReviews, previewPlugins, attachmentQuota}
+var migrations = [...]string{base, rows, fleet, sessions, catalogObservations, deviceApprovals, sessionMessageOutbox, accountFailover, clusterSessionQueue, sessionDeviceGrants, bootstrapSiteAdmin, sessionBudget, projectCaseRoute, logicalWorkspaces, workspaceFiles, sessionArchiveScope, sessionUsage, browserSessions, sessionCapabilities, attachmentReviews, previewPlugins, attachmentQuota, previewSessions}
 
 // Migrate runs before the new control plane starts, with the previous writer stopped.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, extensions ...func(context.Context, pgx.Tx) error) error {

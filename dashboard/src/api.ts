@@ -1,5 +1,7 @@
 import type { MessageAttachment, ProjectTimer, ProjectTimerAction } from './types'
 import { parsePreviewPlugin, parsePreviewPluginDetail, parsePreviewPlugins, PreviewPluginContractError } from './preview-plugin-contract'
+import { parsePreviewSessionList, parsePreviewSessionResult, PreviewSessionContractError } from './preview-session-contract'
+import type { CreatePreviewSessionInput, PreviewSession, UpdatePreviewSessionInput } from './preview-session-contract'
 import {
   machineUpdateStates,
   nodeSelfUpdateModes,
@@ -2044,7 +2046,7 @@ export class PlatformApi {
       if (fingerprint !== undefined) this.pending.delete(fingerprint)
       return result
     } catch (error) {
-      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError || error instanceof SessionGrantContractError || error instanceof ReviewContractError || error instanceof PreviewPluginContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
+      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError || error instanceof UsageContractError || error instanceof SessionGrantContractError || error instanceof ReviewContractError || error instanceof PreviewPluginContractError || error instanceof PreviewSessionContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError || signal?.aborted) throw error
       throw new ApiError('无法连接服务。请检查网络或稍后重试。')
     } finally {
@@ -2243,6 +2245,23 @@ export class PlatformApi {
       undefined, undefined, value => {
         if (object(value, '卸载插件').ok !== true) throw new PreviewPluginContractError()
       }, { method: 'DELETE' })
+  }
+  async previewSessions(signal?: AbortSignal): Promise<PreviewSession[]> {
+    return this.request('/preview-sessions', undefined, signal, parsePreviewSessionList)
+  }
+  async createPreviewSession(input: CreatePreviewSessionInput, signal?: AbortSignal): Promise<PreviewSession> {
+    return this.request('/preview-sessions', input, signal, parsePreviewSessionResult)
+  }
+  async syncPreviewSession(id: string, signal?: AbortSignal): Promise<PreviewSession> {
+    return this.request('/preview-sessions/' + encodeURIComponent(id) + '/sync', {}, signal, parsePreviewSessionResult, { timeoutMs: 65_000 })
+  }
+  async updatePreviewSession(id: string, input: UpdatePreviewSessionInput, signal?: AbortSignal): Promise<PreviewSession> {
+    return this.request('/preview-sessions/' + encodeURIComponent(id), input, signal, parsePreviewSessionResult, { method: 'PATCH' })
+  }
+  async deletePreviewSession(id: string, signal?: AbortSignal): Promise<void> {
+    return this.request('/preview-sessions/' + encodeURIComponent(id), undefined, signal, value => {
+      if (object(value, '删除预览会话').ok !== true) throw new ApiError('服务未确认删除预览会话。', 0, 'INVALID_RESPONSE')
+    }, { method: 'DELETE' })
   }
   async systemSettings(signal?: AbortSignal): Promise<{ settings: SystemSettings }> {
     return this.request('/system-settings', undefined, signal, value => ({ settings: parseSystemSettings(value) }))

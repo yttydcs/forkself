@@ -88,4 +88,29 @@ func TestPreviewPluginManifest(t *testing.T) {
 			t.Errorf("accepted invalid manifest %q", manifest)
 		}
 	}
+
+	for _, validIcon := range []string{
+		"palette",
+		"globe",
+		`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 12h8"/></svg>`,
+	} {
+		withIcon := strings.TrimSuffix(previewManifest, "}") + fmt.Sprintf(`,"icon":%q}`, validIcon)
+		p, err := InspectPreviewPlugin(previewArchive(t, withIcon, "<p/>", "manifest.json", "index.html"))
+		if err != nil || p.Icon != validIcon {
+			t.Fatalf("rejected valid plugin icon %q: err=%v got=%q", validIcon, err, p.Icon)
+		}
+	}
+	for _, badIcon := range []string{
+		"",
+		"unknown-icon",
+		`<svg onload="alert(1)"><circle cx="1" cy="1" r="1"/></svg>`,
+		`<svg><script>alert(1)</script></svg>`,
+		`<svg><foreignObject><div>x</div></foreignObject></svg>`,
+		`<svg><path fill="url(https://evil.test/x)"/></svg>`,
+	} {
+		withIcon := strings.TrimSuffix(previewManifest, "}") + fmt.Sprintf(`,"icon":%q}`, badIcon)
+		if _, err := InspectPreviewPlugin(previewArchive(t, withIcon, "<p/>", "manifest.json", "index.html")); err == nil {
+			t.Errorf("accepted unsafe plugin icon %q", badIcon)
+		}
+	}
 }

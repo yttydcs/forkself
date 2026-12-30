@@ -22,9 +22,11 @@ type DraftSlot = { drafts: Map<string, LocalDraft>; key: string }
 export const DraftSlotContext = createContext<DraftSlot | null>(null)
 
 export function previewDraftKey({ id, resource }: Pane) {
-  if (resource.kind === 'attachment' || resource.kind === 'website') {
-    return JSON.stringify([id, resource.kind, resource.sessionId,
-      resource.kind === 'attachment' ? resource.assetId : resource.pageId])
+  if (resource.kind === 'attachment' || resource.kind === 'website' || resource.kind === 'preview-session') {
+    return JSON.stringify([id, resource.kind, resource.sessionId ?? '',
+      resource.kind === 'attachment' ? resource.assetId
+        : resource.kind === 'preview-session' ? resource.previewSessionId
+        : resource.pageId])
   }
 }
 

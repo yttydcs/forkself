@@ -6,6 +6,7 @@ import { mediaTypeOf, readPreviewBytes } from './attachment-preview'
 import { usePersonalPlugins } from './personal-plugin-context'
 import { PersonalPluginFrame } from './personal-plugin-frame'
 import { maxPluginFileBytes, maxPluginZipBytes, pluginMatches } from './preview-plugin-contract'
+import { PersonalPluginIcon, resolvePersonalPluginVisual } from './preview-plugin-icon'
 import type { PreviewView } from './preview-views'
 import { PreviewPluginTrial } from './preview-plugin-trial'
 import { errorMessage } from './use-platform'
@@ -17,7 +18,7 @@ export function usePersonalPreviewViews(file: MessageAttachment): PreviewView[] 
   return state.plugins
     .filter(plugin => plugin.enabled && pluginMatches(plugin, file))
     .map(plugin => ({
-      id: `personal:${plugin.sha256}`, label: '个人 · ' + plugin.name, icon: Puzzle, layout: 'document',
+      id: `personal:${plugin.sha256}`, label: '个人 · ' + plugin.name, icon: resolvePersonalPluginVisual(plugin).Icon, layout: 'document',
     }))
 }
 
@@ -42,7 +43,7 @@ export function PersonalPreviewRenderer({ viewId, attachment, url }: PreviewProp
   if (!state || !plugin) return <div className="attachment-preview-state" role="alert">此插件已停用或版本已变更，请重新选择视图。</div>
   return <section className="personal-preview">
     <div className="personal-preview-caption">
-      <Puzzle size={13} aria-hidden="true" />
+      <PersonalPluginIcon plugin={plugin} size={13} />
       <span>个人插件</span>
       <bdi>{plugin.name}</bdi>
       <span>v{plugin.version}</span>

@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import { MessageSquarePlus } from 'lucide-react'
+import { CornerDownLeft, MessageSquarePlus } from 'lucide-react'
 import { useReviewCallout, type Bounds } from './review-callout'
 import type { PreviewSelection } from './web-preview'
 
@@ -20,13 +20,15 @@ function pageExcerpt(selection: PreviewSelection | null): Excerpt | undefined {
   return { text: text.trim(), bounds: { top: y, bottom: y, left: x, right: x } }
 }
 
-export function ReviewSelection({ web, clearWeb, annotate, replyStage }: {
+export function ReviewSelection({ web, clearWeb, annotate, quote, replyStage }: {
   replyStage?: RefObject<HTMLElement | null>
   web?: PreviewSelection | null
   clearWeb: () => void
   annotate: (text: string, bounds: Bounds, sequence?: number) => void
+  quote?: (text: string, sequence?: number) => void
 }) {
   const bubble = useRef<HTMLDivElement>(null)
+  const pointerSelecting = useRef(false)
   const [selection, setSelection] = useState<Excerpt>()
   const excerpt = web !== undefined ? pageExcerpt(web) : selection
   const tooLong = excerpt && (excerpt.text.length > 1000 || Array.from(excerpt.text).length > 500)
@@ -36,7 +38,8 @@ export function ReviewSelection({ web, clearWeb, annotate, replyStage }: {
     if (web !== undefined) return
     const stage = replyStage?.current ?? bubble.current?.closest('.review-host')?.querySelector('.attachment-preview-stage')
     if (!stage) return
-    function update() {
+    let rafId = 0
+    function readSelection() {
       const selected = window.getSelection()
       if (!selected?.rangeCount || selected.isCollapsed || !stage?.contains(selected.anchorNode) ||
         !stage.contains(selected.focusNode)) {
@@ -59,11 +62,40 @@ export function ReviewSelection({ web, clearWeb, annotate, replyStage }: {
       const text = selected.toString().trim()
       setSelection(text ? { text, bounds, sequence } : undefined)
     }
-    document.addEventListener('selectionchange', update)
-    stage.addEventListener('scroll', update, true)
+    function handleSelectionChange() {
+      if (pointerSelecting.current) return
+      readSelection()
+    }
+    function handlePointerDown(event: PointerEvent) {
+      if (event.button !== 0) return
+      if (event.target instanceof Node && bubble.current?.contains(event.target)) return
+      pointerSelecting.current = true
+      setSelection(undefined)
+    }
+    function finishPointerSelection() {
+      if (!pointerSelecting.current) return
+      pointerSelecting.current = false
+      readSelection()
+      window.cancelAnimationFrame(rafId)
+      rafId = window.requestAnimationFrame(() => {
+        if (!pointerSelecting.current) readSelection()
+      })
+    }
+    stage.addEventListener('pointerdown', handlePointerDown as EventListener, true)
+    window.addEventListener('pointerup', finishPointerSelection, true)
+    window.addEventListener('pointercancel', finishPointerSelection, true)
+    window.addEventListener('blur', finishPointerSelection)
+    document.addEventListener('selectionchange', handleSelectionChange)
+    stage.addEventListener('scroll', handleSelectionChange, true)
     return () => {
-      document.removeEventListener('selectionchange', update)
-      stage.removeEventListener('scroll', update, true)
+      window.cancelAnimationFrame(rafId)
+      pointerSelecting.current = false
+      stage.removeEventListener('pointerdown', handlePointerDown as EventListener, true)
+      window.removeEventListener('pointerup', finishPointerSelection, true)
+      window.removeEventListener('pointercancel', finishPointerSelection, true)
+      window.removeEventListener('blur', finishPointerSelection)
+      document.removeEventListener('selectionchange', handleSelectionChange)
+      stage.removeEventListener('scroll', handleSelectionChange, true)
     }
   }, [web, replyStage])
 
@@ -74,15 +106,26 @@ export function ReviewSelection({ web, clearWeb, annotate, replyStage }: {
   }
 
   return <div ref={bubble} className="review-selection" hidden={!excerpt}>
-    {tooLong ? <span role="status">请将选中的原文缩短到 500 字以内。</span> :
+    {tooLong ? <span role="status">请将选中的原文缩短到 500 字以内。</span> : <>
+      {quote && <button type="button" onPointerDown={e => e.preventDefault()}
+        onClick={() => {
+          if (!excerpt) return
+          const { text, sequence } = excerpt
+          clear()
+          quote(text, sequence)
+        }}>
+        <CornerDownLeft size={15} aria-hidden />引用
+      </button>}
       <button type="button" onPointerDown={e => e.preventDefault()}
         onClick={() => {
           if (!excerpt) return
+          const { text, bounds, sequence } = excerpt
           clear()
-          if (replyStage) annotate(excerpt.text, excerpt.bounds, excerpt.sequence)
-          else annotate(excerpt.text, excerpt.bounds)
+          if (replyStage) annotate(text, bounds, sequence)
+          else annotate(text, bounds)
         }}>
         <MessageSquarePlus size={15} aria-hidden />标注
-      </button>}
+      </button>
+    </>}
   </div>
 }

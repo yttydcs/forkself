@@ -8,6 +8,13 @@ export function resolveMachineSection(value: unknown): MachineSection {
 export type DockPosition = 'center' | 'left' | 'right' | 'top' | 'bottom'
 export type OpenPlacement = 'focused' | 'tab' | 'left' | 'right' | 'top' | 'bottom'
 export type WebsiteResource = { kind: 'website'; sessionId: string; pageId: string }
+export type PreviewSessionResource = {
+  kind: 'preview-session'
+  previewSessionId: string
+  pageId: string
+  sessionId?: string
+  viewId?: string
+}
 
 export type RemoteResource =
   | { kind: 'terminal'; sessionId: string }
@@ -28,6 +35,7 @@ export type Resource = RemoteResource
     }
   | { kind: 'session'; sessionId: string }
   | WebsiteResource
+  | PreviewSessionResource
   | { kind: 'attachment'; sessionId: string; assetId: string; viewId?: string }
   | { kind: 'work-overview' }
   | { kind: 'work-usage' }
@@ -103,9 +111,19 @@ export function createWebsiteResource(sessionId: string, identityKey: string, ur
   return resource
 }
 
+export function createPreviewSessionResource(previewSessionId: string, sessionId?: string, viewId?: string): PreviewSessionResource {
+  return {
+    kind: 'preview-session',
+    previewSessionId,
+    pageId: createId(),
+    ...(sessionId ? { sessionId } : {}),
+    ...(viewId ? { viewId } : {}),
+  }
+}
+
 export function websiteAddress(resource: WebsiteResource, identityKey: string): string {
   const entry = websiteEntries.get(resource)
-  return entry?.identityKey === identityKey && entry.sessionId === resource.sessionId ? entry.url : ''
+  return entry && entry.identityKey === identityKey && entry.sessionId === resource.sessionId ? entry.url : ''
 }
 
 function createPane(resource: Resource): Pane { return { type: 'pane', id: createId(), resource } }
@@ -328,12 +346,32 @@ function removePane(root: LayoutNode, paneId: string): LayoutNode | null {
 export function removeDeletedSessionViews(state: WorkspaceState, ids: ReadonlySet<string>): WorkspaceState {
   const matches = ({ resource }: Pane) =>
     (resource.kind === 'session' || resource.kind === 'website') && ids.has(resource.sessionId)
+  function stripDeletedPreviewSession(node: LayoutNode): LayoutNode {
+    if (node.type === 'pane') {
+      if (node.resource.kind === 'preview-session' && node.resource.sessionId && ids.has(node.resource.sessionId)) {
+        return {
+          ...node,
+          resource: {
+            kind: 'preview-session',
+            previewSessionId: node.resource.previewSessionId,
+            pageId: node.resource.pageId,
+            ...(node.resource.viewId ? { viewId: node.resource.viewId } : {}),
+          },
+        }
+      }
+      return node
+    }
+    const first = stripDeletedPreviewSession(node.first)
+    const second = stripDeletedPreviewSession(node.second)
+    return first === node.first && second === node.second ? node : { ...node, first, second }
+  }
   const tabs: WorkspaceTab[] = []
   let changed = false
   let nextIndex = 0
   for (const tab of state.tabs) {
     if (tab.id === state.activeTabId) nextIndex = tabs.length
-    const root = tab.root && removeMatchingPanes(tab.root, matches)
+    const pruned = tab.root && removeMatchingPanes(tab.root, matches)
+    const root = pruned && stripDeletedPreviewSession(pruned)
     if (root === tab.root) {
       tabs.push(tab)
       continue
@@ -402,6 +440,15 @@ export function findSessionView(state: WorkspaceState, sessionId: string): { tab
   if (!sessionId) return null
   for (const tab of orderedTabsFromActive(state)) {
     const pane = panesOf(tab.root).find((item) => item.resource.kind === 'session' && item.resource.sessionId === sessionId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
+export function findPreviewSessionView(state: WorkspaceState, previewSessionId: string): { tabId: string; paneId: string } | null {
+  if (!previewSessionId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'preview-session' && item.resource.previewSessionId === previewSessionId)
     if (pane) return { tabId: tab.id, paneId: pane.id }
   }
   return null
@@ -521,6 +568,7 @@ export function dockResourceAtPane(
   if (position === 'center') {
     if (
       (target.pane.resource.kind === 'session' && resource.kind === 'session' && target.pane.resource.sessionId === resource.sessionId) ||
+      (target.pane.resource.kind === 'preview-session' && resource.kind === 'preview-session' && target.pane.resource.previewSessionId === resource.previewSessionId) ||
       (isWorkView(resource) && target.pane.resource.kind === resource.kind) ||
       (target.pane.resource.kind === 'case' && resource.kind === 'case' && target.pane.resource.caseId === resource.caseId) ||
       (target.pane.resource.kind === 'project' && resource.kind === 'project' && target.pane.resource.projectId === resource.projectId) ||

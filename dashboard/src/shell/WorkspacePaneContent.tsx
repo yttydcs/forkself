@@ -19,6 +19,7 @@ import type {
 } from '@/types'
 import type { CloudSkillSummary } from '@/cloud-skill-contract'
 import type { ScriptRun, ScriptSummary } from '@/script-contract'
+import type { CreatePreviewSessionInput, PreviewSession, UpdatePreviewSessionInput } from '@/preview-session-contract'
 import type { Credential, DeviceProfile } from '@/device-resource-contract'
 import type { AccountPool } from '@/account-sync-contract'
 import type { CatalogEntry } from '@/use-catalog-cache'
@@ -37,7 +38,16 @@ import { NewConversationPage } from '@/new-conversation'
 import type { NewConversationSnapshot } from '@/new-conversation'
 import { KubernetesPane } from '@/kubernetes-workspace'
 import { Notice } from '@/ui'
-import { replacePaneResource, replacePaneResourceIfMatch } from '@/workspace-state'
+import { errorMessage } from '@/use-platform'
+import {
+  activeWorkspace,
+  canAddWorkspacePanes,
+  createPreviewSessionResource,
+  dockResourceAtPane,
+  replacePaneResource,
+  replacePaneResourceIfMatch,
+  WORKSPACE_PANE_LIMIT_MESSAGE,
+} from '@/workspace-state'
 import type { Pane, RemoteResource, Resource, WorkspaceState } from '@/workspace-state'
 import {
   MemorySplitPane,
@@ -59,11 +69,14 @@ import type {
 } from './types'
 import { SessionViewPane } from './SessionViewPane'
 import { SessionAttachmentPane } from './SessionAttachmentPane'
+import { PreviewSessionPane } from './PreviewSessionPane'
 import { WebsitePane } from './WebsitePane'
 import type { SessionViewPaneProps } from './SessionViewPane'
 
 type ToastLike = {
   success: (message: string) => void
+  warning?: (message: string) => void
+  error?: (message: string) => void
 }
 
 export type WorkspacePaneContextProps = {
@@ -89,6 +102,11 @@ export type WorkspacePaneContextProps = {
   setProjectScriptsByProject: Dispatch<SetStateAction<Record<string, ScriptSummary[]>>>
   projectScriptsLoading: Record<string, boolean>
   residentAgents: ResidentAgent[]
+  previewSessions?: readonly PreviewSession[]
+  previewSessionsLoaded?: boolean
+  createPreviewSessionAction?: (input: CreatePreviewSessionInput) => Promise<PreviewSession>
+  syncPreviewSessionAction?: (id: string) => Promise<PreviewSession>
+  updatePreviewSessionAction?: (id: string, input: UpdatePreviewSessionInput) => Promise<PreviewSession>
   memoryScopes: ComposerReferencesApi['memoryScopes']
   ownerCredentials: Credential[]
   availableProjectDevices: DeviceProfile[]
@@ -159,6 +177,7 @@ export type WorkspacePaneContextProps = {
 
 export type WorkspacePaneContentProps = {
   pane: Pane
+  tabPanes?: readonly Pane[]
   tabActive: boolean
   actions?: ReactNode
   isSplit?: boolean
@@ -168,6 +187,7 @@ export type WorkspacePaneContentProps = {
 
 export const WorkspacePaneContent = memo(function WorkspacePaneContent({
   pane,
+  tabPanes,
   tabActive,
   actions,
   isSplit = false,
@@ -181,6 +201,11 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     cloudSkills, projectDetails, projectDetailLoading, projectDetailErrors,
     projectScriptsByProject, setProjectScriptsByProject, projectScriptsLoading,
     residentAgents,
+    previewSessions = [],
+    previewSessionsLoaded = true,
+    createPreviewSessionAction,
+    syncPreviewSessionAction,
+    updatePreviewSessionAction,
     memoryScopes, ownerCredentials, availableProjectDevices, ownerAccountPools,
     catalogCache, ensureCatalog, runInspect, setScriptRunTitles, tablePaneTitles,
     setTablePaneTitles, memoryPaneTitles, setMemoryPaneTitles, newDrafts, setNewDrafts,
@@ -200,34 +225,189 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     sessionViewSharedProps, hasMemorySaveTarget, toast,
   } = ctx
 
-  if (resource.kind === 'attachment' || resource.kind === 'website') {
-    const session = allSessions.find((item) => item.id === resource.sessionId)
+  if (resource.kind === 'attachment' || resource.kind === 'website' || resource.kind === 'preview-session') {
     const active = tabActive && section === 'workspace' && !accountLocked
-    const readOnly = !!session?.projectId && !canCreateProjectSession(projects.find(project => project.id === session.projectId)?.myRole)
-    const canDraft = !readOnly && !session?.archivedAt
-    const review: ReviewActions | undefined = session?.ownerId && session.ownerId === activeUser?.id && !api.hasLegacyCredential &&
-      !session.sharedAccess && session.residentScope !== 'system' ? {
-        projectId: session.projectId || undefined,
-        readOnly,
-        onSnapshot: !canDraft ? undefined : file => {
-          open({ kind: 'attachment', sessionId: session.id, assetId: file.assetId }, 'right')
+    const isAnnotatableSession = (candidate: Session | undefined): candidate is Session => Boolean(
+      candidate &&
+      candidate.ownerId &&
+      candidate.ownerId === activeUser?.id &&
+      !api.hasLegacyCredential &&
+      !candidate.sharedAccess &&
+      candidate.residentScope !== 'system' &&
+      !candidate.archivedAt &&
+      (!candidate.projectId || canCreateProjectSession(projects.find(project => project.id === candidate.projectId)?.myRole)),
+    )
+    const buildReviewActions = (targetSession: Session | undefined, allowReadOnly: boolean, inSameSplit = false): ReviewActions | undefined => {
+      if (!targetSession?.ownerId || targetSession.ownerId !== activeUser?.id || api.hasLegacyCredential ||
+        targetSession.sharedAccess || targetSession.residentScope === 'system') return undefined
+      const targetReadOnly = !!targetSession.projectId && !canCreateProjectSession(projects.find(project => project.id === targetSession.projectId)?.myRole)
+      const targetCanDraft = !targetReadOnly && !targetSession.archivedAt
+      if (!allowReadOnly && !targetCanDraft) return undefined
+      return {
+        projectId: targetSession.projectId || undefined,
+        readOnly: targetReadOnly,
+        onSnapshot: !targetCanDraft ? undefined : file => {
+          open({ kind: 'attachment', sessionId: targetSession.id, assetId: file.assetId }, 'right')
         },
         onNotesChange: (assetId, notes) => sessionViewSharedProps.setReviewDrafts(prev =>
-          reconcileReviewDrafts(prev, session.id, assetId, notes)),
-        onDraft: !canDraft ? undefined : entries => {
-          const id = session.id
+          reconcileReviewDrafts(prev, targetSession.id, assetId, notes)),
+        onDraft: !targetCanDraft ? undefined : entries => {
+          const id = targetSession.id
           sessionViewSharedProps.setReviewDrafts(prev => {
             const merged = mergeCitations(prev[id] ?? [], entries)
             return merged === prev[id] ? prev : { ...prev, [id]: merged }
           })
-          toast.success('标注已引用到原会话，等待发送')
+          toast.success(inSameSplit ? '标注已引用到当前分屏对话，等待发送' : '标注已引用到原会话，等待发送')
         },
-      } : undefined
+      }
+    }
+
+    if (resource.kind === 'preview-session') {
+      const previewSession = previewSessions.find(item => item.id === resource.previewSessionId)
+      const isCompatiblePreviewSession = (candidate: Session | undefined): candidate is Session => {
+        if (!isAnnotatableSession(candidate)) return false
+        if (previewSession && previewSession.sourceKind !== 'url') {
+          return previewSession.projectId
+            ? candidate.projectId === previewSession.projectId
+            : !candidate.projectId
+        }
+        return true
+      }
+      const siblingIds = new Set<string>()
+      const siblingSessions: Session[] = []
+      for (const item of tabPanes ?? []) {
+        const itemRes = item.resource
+        if (item.id === pane.id || itemRes.kind !== 'session' || siblingIds.has(itemRes.sessionId)) continue
+        const found = allSessions.find(s => s.id === itemRes.sessionId)
+        if (isCompatiblePreviewSession(found)) {
+          siblingIds.add(found.id)
+          siblingSessions.push(found)
+        }
+      }
+      const explicitSession = resource.sessionId ? allSessions.find(s => s.id === resource.sessionId) : undefined
+      const boundSession = siblingSessions.length > 0
+        ? (siblingSessions.find(s => s.id === resource.sessionId) ?? siblingSessions[0])
+        : (isCompatiblePreviewSession(explicitSession) ? explicitSession : undefined)
+      const otherCandidates = allSessions
+        .filter(s => !siblingIds.has(s.id) && isCompatiblePreviewSession(s))
+        .sort((a, b) => {
+          if (previewSession?.projectId) {
+            const aMatch = Number(a.projectId === previewSession.projectId)
+            const bMatch = Number(b.projectId === previewSession.projectId)
+            if (aMatch !== bMatch) return bMatch - aMatch
+          } else if (previewSession?.machineId) {
+            const aMatch = Number(a.machineId === previewSession.machineId)
+            const bMatch = Number(b.machineId === previewSession.machineId)
+            if (aMatch !== bMatch) return bMatch - aMatch
+          }
+          return b.updatedAt.localeCompare(a.updatedAt)
+        })
+      const candidateSessions = [...siblingSessions, ...otherCandidates].slice(0, 12)
+      const inSameSplit = Boolean(boundSession && siblingIds.has(boundSession.id))
+      const review = buildReviewActions(boundSession, false, inSameSplit)
+      const canEdit = Boolean(
+        previewSession &&
+        updatePreviewSessionAction &&
+        !api.hasLegacyCredential &&
+        (previewSession.scope !== 'project'
+          ? (!activeUser?.id || previewSession.ownerId === activeUser.id)
+          : Boolean(previewSession.projectId && canCreateProjectSession(projects.find(p => p.id === previewSession.projectId)?.myRole))),
+      )
+      const buildNewSplitResource = (): Resource => ({
+        kind: 'new',
+        ...(previewSession?.projectId
+          ? { projectId: previewSession.projectId }
+          : previewSession?.machineId
+            ? { machineId: previewSession.machineId }
+            : {}),
+        ...(previewSession?.workspaceCwd ? { cwd: previewSession.workspaceCwd } : {}),
+      })
+      const splitBeside = (leftResource: Resource, bindSessionId?: string) => {
+        setWorkspace(current => {
+          if (!canAddWorkspacePanes(activeWorkspace(current))) {
+            toast.warning?.(WORKSPACE_PANE_LIMIT_MESSAGE)
+            return current
+          }
+          const withBinding = bindSessionId && bindSessionId !== resource.sessionId
+            ? replacePaneResourceIfMatch(current, pane.id, resource, { ...resource, sessionId: bindSessionId })
+            : current
+          return dockResourceAtPane(withBinding, leftResource, pane.id, 'left')
+        })
+      }
+      return (
+        <PreviewSessionPane
+          key={JSON.stringify([identityKey, resource.previewSessionId, resource.pageId])}
+          api={api}
+          resource={resource}
+          previewSession={previewSession}
+          previewSessionsLoaded={previewSessionsLoaded}
+          canEdit={canEdit}
+          active={active}
+          review={review}
+          viewId={resource.viewId as import('@/preview-views').PreviewViewId | undefined}
+          onViewChange={viewId => {
+            if (viewId !== resource.viewId) {
+              setWorkspace(current => replacePaneResourceIfMatch(current, pane.id, resource, { ...resource, viewId }))
+            }
+          }}
+          onOpenView={viewId => open({ ...resource, viewId }, 'right', pane.id)}
+          sessionBinding={{
+            boundSession,
+            siblingSessions,
+            candidateSessions,
+            onSelectSession: (targetSessionId) => {
+              if (targetSessionId !== resource.sessionId) {
+                setWorkspace(current => replacePaneResourceIfMatch(current, pane.id, resource, { ...resource, sessionId: targetSessionId }))
+              }
+            },
+            onSplitWithSession: (targetSessionId) => {
+              const sid = targetSessionId ?? boundSession?.id ?? candidateSessions[0]?.id
+              if (sid) splitBeside({ kind: 'session', sessionId: sid }, sid)
+              else splitBeside(buildNewSplitResource())
+            },
+            onSplitNewSession: () => {
+              splitBeside(buildNewSplitResource())
+            },
+          }}
+          onUpdateUrl={previewSession && updatePreviewSessionAction ? async (nextUrl) => {
+            try {
+              await updatePreviewSessionAction(previewSession.id, { url: nextUrl })
+              toast.success('已更新 Preview Session 地址')
+            } catch (caught) {
+              toast.error?.(errorMessage(caught))
+            }
+          } : undefined}
+          onSyncWorkspaceFile={previewSession?.sourceKind === 'workspace_file' && syncPreviewSessionAction
+            ? () => syncPreviewSessionAction(previewSession.id)
+            : undefined}
+          actions={actions}
+          leadingAction={dragHandle}
+        />
+      )
+    }
+
+    const session = resource.sessionId ? allSessions.find((item) => item.id === resource.sessionId) : undefined
+    const review = buildReviewActions(session, resource.kind === 'attachment')
     if (resource.kind === 'website') {
       return <WebsitePane key={JSON.stringify([identityKey, resource.sessionId, session?.projectId, resource.pageId])}
-        api={api} resource={resource} active={active} review={canDraft ? review : undefined}
+        api={api} resource={resource} active={active} review={review}
+        onSaveToSidebar={createPreviewSessionAction && review && session ? async (currentUrl) => {
+          try {
+            const created = await createPreviewSessionAction({
+              scope: session.projectId ? 'project' : (session.machineId ? 'machine' : 'personal'),
+              ...(session.projectId ? { projectId: session.projectId } : (session.machineId ? { machineId: session.machineId } : {})),
+              sourceKind: 'url',
+              url: currentUrl,
+            })
+            setWorkspace(current => replacePaneResourceIfMatch(current, pane.id, resource, createPreviewSessionResource(created.id, session.id)))
+            toast.success(`已保存「${created.title}」到左侧栏`)
+          } catch (caught) {
+            toast.error?.(errorMessage(caught))
+          }
+        } : undefined}
         actions={actions} leadingAction={dragHandle} />
     }
+    if (!resource.sessionId) return null
     const shared = !api.hasLegacyCredential && session?.ownerId && session.ownerId !== activeUser?.id
     const ready = !shared || sharedOpenState[resource.sessionId] === 'ready'
     const viewToken = shared && ready ? api.getShareViewToken(resource.sessionId) : undefined

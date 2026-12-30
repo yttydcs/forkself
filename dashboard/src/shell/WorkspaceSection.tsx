@@ -207,15 +207,15 @@ export const WorkspaceSection = memo(function WorkspaceSection({
   )
   const drafts = usePreviewDrafts(workspace.tabs, paneContext.identityKey)
   const renderPane = useMemo(() => {
-    const renderer = (tabActive: boolean): ComponentProps<typeof WorkspaceCanvas>['render'] =>
+    const renderer = (tabActive: boolean, tabPanes: readonly Pane[]): ComponentProps<typeof WorkspaceCanvas>['render'] =>
       (pane, actions, isSplit, dragHandle) => {
         const content = <WorkspacePaneContent
-          pane={pane} actions={actions} isSplit={isSplit} dragHandle={dragHandle}
+          pane={pane} tabPanes={tabPanes} actions={actions} isSplit={isSplit} dragHandle={dragHandle}
           tabActive={tabActive} ctx={paneContext} />
         const key = previewDraftKey(pane)
         return key ? <DraftSlotContext.Provider key={key} value={{ key, drafts }}>{content}</DraftSlotContext.Provider> : content
       }
-    return { active: renderer(true), hidden: renderer(false) }
+    return renderer
   }, [paneContext, drafts])
 
   return (
@@ -291,7 +291,7 @@ export const WorkspaceSection = memo(function WorkspaceSection({
               <WorkspaceCanvas
                 workspace={tab}
                 title={title}
-                render={tab.id === activeTabId ? renderPane.active : renderPane.hidden}
+                render={renderPane(tab.id === activeTabId, tabPanes)}
                 onFocus={handleFocusPane}
                 onSplit={onSplitWithDuplicatePreserve}
                 onClose={handleClosePane}

@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { PlatformApi } from '@/api'
 import type { Machine, MessageReference, Project, ResourceActivityData, Session } from '@/types'
+import type { PreviewSession } from '@/preview-session-contract'
 import type { DeviceProfile } from '@/device-resource-contract'
 import type { RemoteSession as ExternalSession } from '@/remote-contract'
 import type { PrimarySection } from '@/primary-navigation'
@@ -18,6 +19,7 @@ import {
   computeClosedWorkspace,
   findMemoryView,
   findCaseView,
+  findPreviewSessionView,
   findProjectHomeView,
   findProjectView,
   findRemoteView,
@@ -55,6 +57,7 @@ export type UseShellNavigationParams = {
   nodeTargetVersion: string
   machines: readonly Machine[]
   allSessions: readonly Session[]
+  previewSessions?: readonly PreviewSession[]
   projects: readonly Project[]
   remoteDevices: readonly DeviceProfile[]
   remoteSessions: readonly ExternalSession[]
@@ -100,6 +103,7 @@ export function useShellNavigation({
   nodeTargetVersion,
   machines,
   allSessions,
+  previewSessions = [],
   projects,
   remoteDevices,
   remoteSessions,
@@ -170,6 +174,7 @@ export function useShellNavigation({
   }, [api, nodeTargetVersion, refreshPlatform, toast])
 
   const sessionTitles = useMemo(() => new Map(allSessions.map(session => [session.id, session.title])), [allSessions])
+  const previewSessionTitles = useMemo(() => new Map(previewSessions.map(item => [item.id, item.title])), [previewSessions])
   const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects])
   const remoteTitles = useMemo(() => new Map(remoteSessions.map(session => [session.id, session.title])), [remoteSessions])
   const title = useCallback((resource: Resource): string => {
@@ -184,6 +189,7 @@ export function useShellNavigation({
     if (resource.kind === 'work-usage') return '运行统计'
     if (resource.kind === 'attachment') return '文件预览'
     if (resource.kind === 'website') return '网页预览'
+    if (resource.kind === 'preview-session') return previewSessionTitles.get(resource.previewSessionId) ?? '预览会话'
     if (resource.kind === 'session') return sessionTitles.get(resource.sessionId) ?? '对话'
     if (resource.kind === 'case') return resource.title || 'Case 看板'
     if (resource.kind === 'project') return projectNames.get(resource.projectId) ?? '项目'
@@ -195,7 +201,7 @@ export function useShellNavigation({
     if (resource.kind === 'memory') return memoryPaneTitles[resource.memoryId] ?? resource.title ?? `记忆 · ${resource.memoryId}`
     if (resource.kind === 'machines') return resource.machineId ? (machines.find((item) => item.id === resource.machineId)?.name ?? '机器概览') : '机器概览'
     return machines.find((item) => item.id === resource.machineId)?.name ?? '机器详情'
-  }, [machines, memoryPaneTitles, projectNames, remoteDevices, remoteTitles, scriptRunTitles, sessionTitles, tablePaneTitles])
+  }, [machines, memoryPaneTitles, previewSessionTitles, projectNames, remoteDevices, remoteTitles, scriptRunTitles, sessionTitles, tablePaneTitles])
 
   const popoutRemote = useCallback((resource: RemoteResource) => {
     if (!authorizedRemote(resource) || api.hasLegacyCredential) { toast.error('请使用对应账户重新打开这项资源。'); return }
@@ -529,6 +535,15 @@ export function useWorkspaceRouting({
             setMobileRail(false)
             return
           }
+          if (resource.kind === 'preview-session') {
+            const existing = findPreviewSessionView(workspaceRef.current, resource.previewSessionId)
+            if (existing) {
+              setWorkspace((current) => focusView(current, existing.tabId, existing.paneId))
+              selectSection('workspace')
+              setMobileRail(false)
+              return
+            }
+          }
           placement = 'tab'
         }
       }
@@ -579,6 +594,7 @@ export function useWorkspaceRouting({
       if (!placement) {
         const existing =
           resource.kind === 'session' ? findSessionView(currentWorkspace, resource.sessionId)
+            : resource.kind === 'preview-session' ? findPreviewSessionView(currentWorkspace, resource.previewSessionId)
             : resource.kind === 'case' ? findCaseView(currentWorkspace, resource.caseId)
             : resource.kind === 'project' ? findProjectView(currentWorkspace, resource.projectId)
               : resource.kind === 'script-run' ? findScriptRunView(currentWorkspace, resource.runId)

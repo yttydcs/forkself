@@ -179,6 +179,7 @@ func (s *Service) DeleteProjectTx(ctx context.Context, tx pgx.Tx, userID, projec
 		`DELETE FROM aib_cp_workspaces WHERE project_id=$1`,
 		`DELETE FROM aib_cp_logical_workspaces WHERE project_id=$1`,
 		`DELETE FROM aib_cp_locations WHERE project_id=$1`,
+		`DELETE FROM aib_cp_preview_sessions WHERE project_id=$1`,
 		`UPDATE aib_cp_pat_credentials SET record=jsonb_set(record,'{projectIds}',coalesce(record->'projectIds','[]'::jsonb)-$1) WHERE record->'projectIds' ? $1`,
 		`DELETE FROM aib_cp_projects WHERE id=$1`,
 	} {

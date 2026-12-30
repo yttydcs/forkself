@@ -1497,13 +1497,13 @@ describe('workspace resource rail accessibility, permanent search and navigation
     fireEvent.click(screen.getByRole('menuitem', { name: '永久删除' }))
     expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith(archivedSession)
 
-    // 2. Project right-click: 新建对话, 打开项目概览, 收起/展开项目列表
+    // 2. Project right-click: 新建 Agent Session, 打开项目概览, 收起/展开项目列表
     const projectRow = screen.getByRole('button', { name: project.name }).closest('.nav-tree-row')!
     fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
     const projectMenu = await screen.findByRole('menu', { name: `${project.name} 操作` })
     expect(within(projectMenu).getByRole('menuitem', { name: '打开项目概览' })).toBeTruthy()
     expect(within(projectMenu).getByRole('menuitem', { name: '收起项目列表' })).toBeTruthy()
-    fireEvent.click(within(projectMenu).getByRole('menuitem', { name: '新建对话' }))
+    fireEvent.click(within(projectMenu).getByRole('menuitem', { name: '新建 Agent Session' }))
     expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'new', projectId: project.id }, 'tab')
 
     fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
@@ -1525,15 +1525,15 @@ describe('workspace resource rail accessibility, permanent search and navigation
     fireEvent.click(within(agentMenu).getByRole('menuitem', { name: '暂停自动唤醒' }))
     expect(onToggleResidentAgentEnabled).toHaveBeenCalledExactlyOnceWith(agent, false)
 
-    // 4. Machine right-click: 查看机器详情 & 在此机器新建对话 (disabled when offline)
+    // 4. Machine right-click: 查看机器详情 & 新建 Agent Session (disabled when offline)
     const onlineMachineRow = screen.getByRole('button', { name: firstMachine.name }).closest('.nav-tree-row')!
     fireEvent.contextMenu(onlineMachineRow, { clientX: 90, clientY: 200 })
-    fireEvent.click(await screen.findByRole('menuitem', { name: '在此机器新建对话' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '新建 Agent Session' }))
     expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'new', machineId: firstMachine.id })
 
     const offlineMachineRow = screen.getByRole('button', { name: offlineMachine.name }).closest('.nav-tree-row')!
     fireEvent.contextMenu(offlineMachineRow, { clientX: 90, clientY: 260 })
-    const offlineNewBtn = (await screen.findByRole('menuitem', { name: '在此机器新建对话' })) as HTMLButtonElement
+    const offlineNewBtn = (await screen.findByRole('menuitem', { name: '新建 Agent Session' })) as HTMLButtonElement
     expect(offlineNewBtn.disabled).toBe(true)
 
     // Escape closes context menu

@@ -179,6 +179,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     workspacesById, setWorkspacesById, workspaceList, workspacesLoading,
     loadWorkspaces, ensurePersonalWorkspace, createWorkspaceAction, deleteWorkspaceAction,
     residentAgents, setResidentAgents, lastResidentSyncSigRef, refreshResidentAgents,
+    previewSessions, previewSessionsLoaded, createPreviewSessionAction, syncPreviewSessionAction, updatePreviewSessionAction, deletePreviewSessionAction,
     projectScriptsByProject, setProjectScriptsByProject, projectScriptsLoading,
     loadProjectScripts,
     resetProjectDataState,
@@ -438,6 +439,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     workspaceRef,
     setWorkspace,
     allSessions,
+    previewSessions,
     projects,
     remoteSessions,
     remoteDevices,
@@ -454,7 +456,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   })
   const {
     activeDrag, movingPane, tabDropIndex, setTabDropIndex, activeCanvasDrag,
-    cancelMoveMode, startWorkspaceDrag, endWorkspaceDrag,
+    cancelMoveMode, startWorkspaceDrag, endWorkspaceDrag, resolveRailPaneDrop,
     handlePaneDrop, handleTabBarDrop, handleSplitWithDuplicatePreserve,
     startMovePane, chooseDockPosition, clearMovingPaneIfRemoved, reset: resetDnd,
   } = dnd
@@ -564,6 +566,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     nodeTargetVersion,
     machines: platform.machines,
     allSessions,
+    previewSessions,
     projects,
     remoteDevices,
     remoteSessions,
@@ -646,7 +649,9 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     workspacesById, setWorkspacesById, cloudSkills, projectDetails, projectDetailLoading,
     projectDetailErrors, projectScriptsByProject, setProjectScriptsByProject,
     projectScriptsLoading,
-    residentAgents, memoryScopes, ownerCredentials,
+    residentAgents, previewSessions, previewSessionsLoaded, createPreviewSessionAction, syncPreviewSessionAction, updatePreviewSessionAction, deletePreviewSessionAction,
+    resolveRailPaneDrop,
+    memoryScopes, ownerCredentials,
     availableProjectDevices, ownerAccountPools, catalogCache, ensureCatalog, runInspect,
     eventsBySession: platform.eventsBySession, eventHistoryReady: platform.eventHistoryReady,
     earlierHistoryBySession: platform.earlierHistoryBySession,

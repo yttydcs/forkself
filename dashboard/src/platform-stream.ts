@@ -300,7 +300,7 @@ export class PlatformStreamClient {
             const kind = rawHint.kind
             const id = typeof rawHint.id === 'string' ? rawHint.id.trim() : ''
             const seq = rawHint.seq
-            if ((kind === 'case' || kind === 'draft' || kind === 'work_case' || kind === 'work_project' || kind === 'workspace_layout' || kind === 'question') && id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
+            if ((kind === 'case' || kind === 'draft' || kind === 'work_case' || kind === 'work_project' || kind === 'workspace_layout' || kind === 'question' || kind === 'preview_session_personal' || kind === 'preview_session_project') && id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
               hints.push({ kind, id, seq })
             }
           }

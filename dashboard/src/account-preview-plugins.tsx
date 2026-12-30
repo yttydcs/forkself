@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { Puzzle, Trash2, Upload } from 'lucide-react'
+import { Trash2, Upload } from 'lucide-react'
 import { Switch, UIButton } from '@/components/ui'
 import { usePersonalPlugins } from './personal-plugin-context'
+import { PersonalPluginIcon } from './preview-plugin-icon'
 import { PreviewPluginTrial } from './preview-plugin-trial'
 import type { PersonalPreviewPlugin } from './preview-plugin-contract'
 import { ConfirmDialog, Notice } from './ui'
@@ -59,7 +60,7 @@ export function AccountPreviewPlugins() {
       {state.error && <UIButton variant="ghost" size="sm" onClick={state.refresh}>重新加载</UIButton>}
     </div>}
     {state.plugins.map(plugin => <div className="account-group-row personal-plugin-row" key={plugin.id}>
-      <Puzzle size={16} aria-hidden="true" />
+      <PersonalPluginIcon plugin={plugin} size={16} />
       <div className="personal-plugin-info">
         <strong><bdi>{plugin.name}</bdi> · v{plugin.version}</strong>
         <span>{plugin.id} · {plugin.extensions.join('、')}</span>

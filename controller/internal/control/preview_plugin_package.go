@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -35,6 +37,7 @@ type PreviewPlugin struct {
 	Version    string   `json:"version"`
 	Extensions []string `json:"extensions"`
 	Entry      string   `json:"entry"`
+	Icon       string   `json:"icon,omitempty"`
 	SHA256     string   `json:"sha256"`
 	Enabled    bool     `json:"enabled"`
 }
@@ -104,8 +107,9 @@ func (p *PreviewPlugin) readManifest(body []byte) error {
 	fields := map[string]any{
 		"id": &p.ID, "name": &p.Name, "type": &p.Type,
 		"version": &p.Version, "extensions": &p.Extensions, "entry": &p.Entry,
+		"icon": &p.Icon,
 	}
-	badManifest := invalidPreviewPlugin("manifest.json must be one JSON object with exactly id, name, type, version, extensions and entry.")
+	badManifest := invalidPreviewPlugin("manifest.json must be one JSON object with id, name, type, version, extensions, entry and optional icon.")
 	d := json.NewDecoder(bytes.NewReader(body))
 	if start, err := d.Token(); err != nil || start != json.Delim('{') {
 		return badManifest
@@ -118,11 +122,20 @@ func (p *PreviewPlugin) readManifest(body []byte) error {
 		}
 		delete(fields, name)
 	}
+	_, iconOmitted := fields["icon"]
+	delete(fields, "icon")
 	if end, err := d.Token(); err != nil || end != json.Delim('}') || len(fields) != 0 {
 		return badManifest
 	}
 	if _, err := d.Token(); err != io.EOF {
 		return badManifest
+	}
+	if !iconOmitted {
+		normalizedIcon, ok := NormalizePreviewPluginIcon(p.Icon)
+		if !ok {
+			return invalidPreviewPlugin("Use a supported icon name or a safe inline <svg> of at most 4 KiB without scripts, external links or event handlers.")
+		}
+		p.Icon = normalizedIcon
 	}
 	if !validPreviewPluginID(p.ID) {
 		return invalidPreviewPlugin("Use an id of up to 64 lowercase letters or digits with optional dot or hyphen separators.")
@@ -148,4 +161,88 @@ func (p *PreviewPlugin) readManifest(body []byte) error {
 		seen[ext] = true
 	}
 	return nil
+}
+
+var (
+	presetPluginIcons = []string{
+		"globe", "image", "code", "file-text", "book", "table", "presentation",
+		"box", "audio", "video", "archive", "palette", "sparkles", "layers",
+		"cpu", "database", "chart", "terminal", "puzzle", "braces", "list-tree",
+	}
+	allowedSVGTags = []string{
+		"svg", "g", "path", "circle", "ellipse", "line", "polyline", "polygon",
+		"rect", "defs", "linearGradient", "radialGradient", "stop", "clipPath", "mask",
+	}
+	safeURLFragment = regexp.MustCompile(`^url\(#[A-Za-z0-9_-]{1,64}\)$`)
+)
+
+func NormalizePreviewPluginIcon(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 4096 || !utf8.ValidString(trimmed) {
+		return "", false
+	}
+	if slices.Contains(presetPluginIcons, trimmed) {
+		return trimmed, true
+	}
+	if !strings.HasPrefix(trimmed, "<svg") || !strings.HasSuffix(trimmed, "</svg>") {
+		return "", false
+	}
+	if strings.IndexFunc(trimmed, func(r rune) bool {
+		return (r < 32 && r != '\t' && r != '\n' && r != '\r') || r == 127 || r == '\u2028' || r == '\u2029'
+	}) >= 0 {
+		return "", false
+	}
+	dec := xml.NewDecoder(strings.NewReader(trimmed))
+	depth := 0
+	roots := 0
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", false
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				if t.Name.Local != "svg" || roots > 0 {
+					return "", false
+				}
+				roots++
+			}
+			depth++
+			if depth > 16 || !slices.Contains(allowedSVGTags, t.Name.Local) {
+				return "", false
+			}
+			for _, attr := range t.Attr {
+				name := strings.ToLower(attr.Name.Local)
+				space := strings.ToLower(attr.Name.Space)
+				val := strings.TrimSpace(attr.Value)
+				lowerVal := strings.ToLower(val)
+				if strings.HasPrefix(name, "on") || name == "href" || name == "src" || space == "xlink" || name == "style" {
+					return "", false
+				}
+				if strings.Contains(lowerVal, "javascript:") || strings.Contains(lowerVal, "data:") ||
+					strings.Contains(lowerVal, "http:") || strings.Contains(lowerVal, "https:") || strings.Contains(lowerVal, "<") {
+					return "", false
+				}
+				if strings.Contains(lowerVal, "url(") && !safeURLFragment.MatchString(val) {
+					return "", false
+				}
+			}
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if len(strings.TrimSpace(string(t))) > 0 {
+				return "", false
+			}
+		case xml.Directive, xml.ProcInst:
+			return "", false
+		}
+	}
+	if roots != 1 || depth != 0 {
+		return "", false
+	}
+	return trimmed, true
 }

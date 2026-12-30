@@ -36,7 +36,7 @@ forkself plugin dev docs/examples/palette
 | [manifest.json](examples/palette/manifest.json) | 8 KiB | 插件清单 |
 | [index.html](examples/palette/index.html) | 1 MiB | 包含内联脚本和样式的完整页面 |
 
-清单必须是单个 JSON 对象，只包含以下六个字段，每个字段出现一次。`type` 和 `entry` 固定为示例中的值。
+清单必须是单个 JSON 对象，包含以下六个必填字段和可选的 `icon` 字段，每个字段最多出现一次。`type` 和 `entry` 固定为示例中的值。
 
 ```json
 {
@@ -45,13 +45,15 @@ forkself plugin dev docs/examples/palette
   "name": "色板",
   "version": "1.0.0",
   "extensions": ["palette", "txt"],
-  "entry": "index.html"
+  "entry": "index.html",
+  "icon": "palette"
 }
 ```
 
 - `id` 最多 64 个字符，由小写英文字母和数字组成，可用单个点或连字符分隔各段。
 - `name` 为 1 至 64 个可打印字符，首尾不能有空白。`version` 为三段数字，用点分隔，总长不超过 32 个字符。
 - `extensions` 包含 1 至 16 个不重复的扩展名，每项由 1 至 16 个小写英文字母或数字组成，省略前导点。
+- `icon`（可选）用于提供左侧栏 Preview Session 条目前置图标：可填写内置图标名称（如 `palette`、`globe`、`image`、`code`、`book`、`table`、`box`、`sparkles`、`layers`、`puzzle` 等），或不超过 4 KiB 的安全内联 `<svg>...</svg>` 矢量图形（禁止包含脚本、事件属性或外部链接）。
 
 ### 在 iframe 中接收文件
 

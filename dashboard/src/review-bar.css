@@ -115,12 +115,15 @@
   white-space: normal;
 }
 .review-selection {
+  display: flex;
+  align-items: center;
   width: max-content;
   max-width: calc(100cqw - 24px);
   border-radius: var(--radius-md);
   overflow: hidden;
   font-size: var(--text-sm);
 }
+.review-selection[hidden] { display: none }
 .review-selection > span { display: block; padding: 5px 8px }
 .review-selection > button {
   background: none;
@@ -132,6 +135,10 @@
   font: inherit;
   cursor: pointer;
   padding: 6px 10px;
+  white-space: nowrap;
+}
+.review-selection > button + button {
+  border-left: 1px solid var(--border);
 }
 .review-selection > button:hover { color: var(--review-ink); background: var(--review-tint) }
 .review-selection > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
