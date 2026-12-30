@@ -702,7 +702,7 @@ describe('preview annotations', () => {
     fireEvent.click(button('刷新标注'))
     await screen.findByText(/链接已失效/)
     expect(screen.queryByAltText(file.name)).toBeNull()
-    expect(revoke).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(revoke).toHaveBeenCalledTimes(2))
   })
 
   it('verifies the project account before accessing the file and never falls back to anonymous', async () => {

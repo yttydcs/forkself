@@ -352,6 +352,31 @@ it('requires a visible still even for manual image fallback and sends no browser
   expect(upload).not.toHaveBeenCalled()
 })
 
+it('keeps the website in place when browsing images, including after a retry and iframe focus', async () => {
+  const { target, upload } = open()
+  const site = frame()
+  const file = { id: 'shot', name: '截图-1798599140478.png', mediaType: 'image/png', sessionId: 's1', projectId: 'p1',
+    size: 1280, version: 1, previewable: true, createdAt: '2026-12-08T11:00:00Z', updatedAt: '2026-12-08T11:00:00Z' }
+  vi.spyOn(target.api, 'assets').mockRejectedValueOnce(new Error('暂时不可用')).mockResolvedValue({
+    limits: { maxAssetBytes: 1024, maxConfigurationBytes: 1, maxAccountBytes: 1024, maxAssets: 10, maxConfigurations: 1 },
+    assets: [{ ...file, id: 'old', name: '原图.png', createdAt: '2026-12-01T00:00:00Z' }, file],
+  })
+  fireEvent.click(button('本会话图片'))
+  await screen.findByRole('alert')
+  fireEvent.click(button('重试'))
+  await screen.findByText('原图.png')
+  const row = screen.getByTitle(file.name)
+  expect(row.textContent).toContain('截图 ')
+  expect(row.textContent).not.toContain('1798599140478')
+  expect(row.textContent).toContain('1.3 KB')
+  expect(screen.getByRole('dialog').querySelector('time')?.dateTime).toBe(file.createdAt)
+  fireEvent.blur(window)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(frame()).toBe(site)
+  expect(getDisplayMedia).not.toHaveBeenCalled()
+  expect(upload).not.toHaveBeenCalled()
+})
+
 it('reopens an authorized session image without a new upload or a new webpage request', async () => {
   const { upload, target, onReady } = open('')
   const image = { id: 'local', name: '静态画面.png', mediaType: 'image/png', sessionId: 's1', projectId: 'p1',
@@ -361,8 +386,22 @@ it('reopens an authorized session image without a new upload or a new webpage re
     assets: [image, { ...image, name: 'other.png', id: 'other', sessionId: 's2' }],
   })
   expect(assets).not.toHaveBeenCalled()
-  fireEvent.click(button('本会话图片'))
-  fireEvent.click(await screen.findByText('静态画面.png'))
+  const trigger = button('本会话图片')
+  fireEvent.click(trigger)
+  const picker = await screen.findByRole('dialog', { name: '本会话图片' })
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(screen.queryByText('返回')).toBeNull()
+  expect(screen.queryByText('取消')).toBeNull()
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  await screen.findByText('静态画面.png')
+  const thumbs = picker.querySelectorAll('img')
+  expect(thumbs).toHaveLength(1)
+  expect(thumbs[0].src).toBe('https://controller.example.test/api/v1/sessions/s1/attachments/local/review/content?preview=1')
+  expect(thumbs[0].getAttribute('loading')).toBe('lazy')
+  fireEvent.error(thumbs[0])
+  expect(screen.getByLabelText('缩略图加载失败')).toBeTruthy()
+  fireEvent.click(screen.getByText('静态画面.png'))
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
   expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ assetId: 'local' }))
   expect(document.querySelector('iframe')).toBeNull()
   expect(upload).not.toHaveBeenCalled()

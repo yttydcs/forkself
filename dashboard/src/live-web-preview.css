@@ -61,13 +61,17 @@
   font-size: 12px;
   line-height: 1.5;
 }
-/* Keep the site's viewport stable while switching to and from a still. */
-.live-web-hint { position: relative; min-width: 104px }
-.live-web-hint:has(.button) span { visibility: hidden }
-.live-web-hint .button { position: absolute; top: 50%; left: 0; transform: translateY(-50%) }
-.live-web-capture { display: inline-flex; flex: none; align-items: center; gap: 2px }
-.live-web-capture .action-menu-trigger { width: 26px; min-height: 30px; height: 30px }
-@container preview (max-width: 320px) {
-  .live-web-bar { flex-wrap: wrap }
-  .live-web-bar .attachment-preview-tools { margin-left: auto }
+.live-web-hint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.live-web-capture { display: inline-flex; align-items: center; border-radius: 6px }
+.live-web-capture > .button { height: 28px; min-height: 28px; padding: 0 6px; gap: 5px }
+.live-web-capture .action-menu-trigger { width: 22px; height: 28px; min-height: 28px; padding: 0 }
+.live-web-capture:has(.action-menu):hover { background: var(--muted) }
+.live-web-tools .button[aria-expanded="true"] { color: var(--foreground); background: var(--muted) }
+.live-web-draft .live-web-bar > span { margin-right: auto }
+.live-web-draft .live-web-bar .button { flex: none }
+@container preview (max-width: 480px) {
+  .live-web-capture > .button span { display: none }
+  .live-web-draft .live-web-bar { flex-wrap: wrap; gap: 4px }
+  .live-web-draft .live-web-bar > span { flex-basis: 100% }
+  .live-web-draft .live-web-bar .button:last-child { margin-left: auto }
 }
