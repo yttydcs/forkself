@@ -182,6 +182,8 @@ func TestDelegatedSessionWatchAutoSteerPG(t *testing.T) {
 		t.Fatalf("expected empty inbox after fallback ACK, got %d", remaining)
 	}
 
+	// Release child1's slot on the 3-slot test Node before delegating child3.
+	post(child1, `{"eventId":"c1-close","type":"status","data":{"status":"closed"}}`)
 	// Non-steerable running parent stays untouched automatically (no forced interrupt), while allowing manual user steer.
 	post(parent, `{"eventId":"p-nosteer","type":"capabilities","data":{"prompt":true,"interrupt":true,"steer":false}},{"eventId":"p-run2","type":"status","data":{"status":"running"}}`)
 	_ = startChild(3)
