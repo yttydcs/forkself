@@ -55,6 +55,10 @@ func TestPreviewSessionsHTTP(t *testing.T) {
 	if len(list(viewer)) != 0 {
 		t.Fatal("stranger must not see private or project preview sessions")
 	}
+	// Stranger cannot forge ResolvedAsset or bypass asset ownership via whitespace-padded sourceKind.
+	mutate(viewer, "POST", previewURL, fmt.Sprintf(`{"sourceKind":"asset","assetId":%q,"resolvedAsset":{"AssetID":%q,"Name":"forged.png"}}`, assetID, assetID), 400)
+	mutate(viewer, "POST", previewURL, fmt.Sprintf(`{"sourceKind":" asset ","assetId":%q}`, assetID), 404)
+	viewer.request("GET", previewURL+"/"+imgSessionID+"/content?preview=1", "", "", "", 404)
 	inv := mutate(owner, "POST", "/api/v1/projects/"+projectID+"/invitations", `{"role":"viewer"}`, 201)
 	mutate(viewer, "POST", "/api/v1/invitations/accept", fmt.Sprintf(`{"token":%q}`, inv["token"].(string)), 200)
 	viewerItems := list(viewer)

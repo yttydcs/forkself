@@ -126,6 +126,14 @@ export function websiteAddress(resource: WebsiteResource, identityKey: string): 
   return entry && entry.identityKey === identityKey && entry.sessionId === resource.sessionId ? entry.url : ''
 }
 
+export function updateWebsiteAddress(resource: WebsiteResource, identityKey: string, url: string): void {
+  if (!url) {
+    websiteEntries.delete(resource)
+    return
+  }
+  websiteEntries.set(resource, { sessionId: resource.sessionId, identityKey, url })
+}
+
 function createPane(resource: Resource): Pane { return { type: 'pane', id: createId(), resource } }
 function createTab(resource: Resource): WorkspaceTab {
   const pane = createPane(resource)

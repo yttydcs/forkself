@@ -94,6 +94,22 @@ describe('Preview plugin icon resolution & manifest icon contract', () => {
     expect(svgResolved.pluginId).toBe('personal:org.figma.proto')
     expect(svgResolved.pluginLabel).toBe('原型画布')
     expect(svgResolved.svgDataUrl).toContain('data:image/svg+xml;utf8,')
+    expect(decodeURIComponent(svgResolved.svgDataUrl!)).toContain('xmlns="http://www.w3.org/2000/svg"')
+
+    const withStandardXmlns = parsePreviewPlugins({
+      plugins: [{
+        id: 'org.svg.xmlns',
+        name: 'SVG 标准命名空间',
+        version: '1.0.0',
+        type: 'preview',
+        entry: 'index.html',
+        extensions: ['svgx'],
+        icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 12h16"/></svg>',
+        sha256: 'd'.repeat(64),
+        enabled: true,
+      }],
+    })
+    expect(withStandardXmlns).toHaveLength(1)
 
     const presetResolved = resolvePreviewPluginMeta({ sourceKind: 'workspace_file', name: 'dark.tokens' }, plugins)
     expect(presetResolved.pluginId).toBe('personal:org.theme.tokens')
@@ -239,19 +255,23 @@ describe('WorkspaceRail Project & Machine + launcher and direct drag-and-drop cr
     fireEvent.click(screen.getByRole('button', { name: `在 ${project.name} 新建或引用` }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '添加 Preview Session…' }))
     const omnibox2 = await screen.findByLabelText('搜索文件或输入 URL')
-    fireEvent.change(omnibox2, { target: { value: 'banner' } })
+    // Pressing Enter immediately on a non-URL filename before debounced search resolves must NOT create a bogus URL session
+    fireEvent.change(omnibox2, { target: { value: 'banner.png' } })
+    fireEvent.submit(omnibox2.closest('form')!)
+    expect(onCreatePreviewSession).toHaveBeenCalledTimes(1)
+
     const fileMatch = await screen.findByText('banner.png')
     fireEvent.click(fileMatch.closest('button')!)
 
-    await waitFor(() => expect(onCreatePreviewSession).toHaveBeenCalledWith(expect.objectContaining({
+    await waitFor(() => expect(onCreatePreviewSession).toHaveBeenLastCalledWith({
       scope: 'project',
       projectId: project.id,
       machineId: machine.id,
       sourceKind: 'workspace_file',
       workspaceCwd: 'D:\\workspace\\demo',
       workspacePath: 'public/banner.png',
-      pluginId: 'builtin:image',
-    })))
+      title: 'banner.png',
+    }))
 
     // 3. Rendered Preview Sessions appear under the Project in the left sidebar
     view.rerender(

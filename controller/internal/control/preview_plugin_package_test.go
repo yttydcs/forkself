@@ -93,6 +93,7 @@ func TestPreviewPluginManifest(t *testing.T) {
 		"palette",
 		"globe",
 		`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 12h8"/></svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 12h16"/></svg>`,
 	} {
 		withIcon := strings.TrimSuffix(previewManifest, "}") + fmt.Sprintf(`,"icon":%q}`, validIcon)
 		p, err := InspectPreviewPlugin(previewArchive(t, withIcon, "<p/>", "manifest.json", "index.html"))
@@ -106,6 +107,8 @@ func TestPreviewPluginManifest(t *testing.T) {
 		`<svg onload="alert(1)"><circle cx="1" cy="1" r="1"/></svg>`,
 		`<svg><script>alert(1)</script></svg>`,
 		`<svg><foreignObject><div>x</div></foreignObject></svg>`,
+		`<svg xmlns="http://www.w3.org/1999/xhtml"><circle cx="1" cy="1" r="1"/></svg>`,
+		`<svg><g xmlns="http://www.w3.org/2000/svg"><circle cx="1" cy="1" r="1"/></g></svg>`,
 		`<svg><path fill="url(https://evil.test/x)"/></svg>`,
 	} {
 		withIcon := strings.TrimSuffix(previewManifest, "}") + fmt.Sprintf(`,"icon":%q}`, badIcon)

@@ -17,6 +17,7 @@ type Props = {
   headerExtra?: ReactNode
   onRequireSession?: () => void
   onSaveUrl?: (nextUrl: string) => Promise<void> | void
+  onEntryChange?: (currentUrl: string) => void
   onSaveToSidebar?: (currentUrl: string) => Promise<void> | void
   onCapture?: SaveWebStill
   leadingAction?: ReactNode
@@ -54,6 +55,7 @@ function WebPane({
   headerExtra,
   onRequireSession,
   onSaveUrl,
+  onEntryChange,
   onSaveToSidebar,
   actions,
   leadingAction,
@@ -164,6 +166,7 @@ function WebPane({
           setEntry(value)
           setRevision(current => current + 1)
           setEditing(false)
+          onEntryChange?.(value.href)
           if (persisted && onSaveUrl && value.href !== entry?.href) {
             void onSaveUrl(value.href)
           }

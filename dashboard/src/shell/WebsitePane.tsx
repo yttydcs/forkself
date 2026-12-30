@@ -3,7 +3,7 @@ import type { PlatformApi } from '@/api'
 import type { ReviewActions } from '@/attachment-review'
 import { AttachmentPane } from '@/conversation-attachments'
 import { LiveWebPreview } from '@/live-web-preview'
-import { websiteAddress, type WebsiteResource } from '@/workspace-state'
+import { updateWebsiteAddress, websiteAddress, type WebsiteResource } from '@/workspace-state'
 import { ScreenshotPane } from './SessionAttachmentPane'
 
 type Props = {
@@ -42,6 +42,7 @@ export function WebsitePane({
         <LiveWebPreview
           url={websiteAddress(resource, api.identityKey)}
           target={{ api, sessionId, projectId: review.projectId, onReady: open }}
+          onEntryChange={nextUrl => updateWebsiteAddress(resource, api.identityKey, nextUrl)}
           onSaveToSidebar={onSaveToSidebar}
           onCapture={capture}
           actions={!saved && actions}

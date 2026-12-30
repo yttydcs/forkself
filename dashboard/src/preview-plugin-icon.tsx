@@ -94,9 +94,12 @@ function resolveCustomIconVisual(icon: string | undefined, fallback: LucideIcon 
     return { Icon: PRESET_ICON_COMPONENTS[trimmed as PresetPluginIconName] }
   }
   if (trimmed.startsWith('<svg')) {
+    const withXmlns = /^<svg\b[^>]*\bxmlns\s*=/i.test(trimmed)
+      ? trimmed
+      : trimmed.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"')
     return {
       Icon: fallback,
-      svgDataUrl: `data:image/svg+xml;utf8,${encodeURIComponent(trimmed)}`,
+      svgDataUrl: `data:image/svg+xml;utf8,${encodeURIComponent(withXmlns)}`,
     }
   }
   return { Icon: fallback }

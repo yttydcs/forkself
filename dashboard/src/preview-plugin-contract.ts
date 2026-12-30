@@ -25,7 +25,8 @@ export type PersonalPreviewPlugin = {
 export type PreviewPluginDetail = PersonalPreviewPlugin & { html: string }
 
 const presetIconSet = new Set<string>(PRESET_PLUGIN_ICONS)
-const unsafeSvgPattern = /<\s*(?:script|foreignobject|iframe|object|embed|style|image|use)\b|\bon[a-z]+\s*=|(?:javascript|data|https?)\s*:|xlink\s*:/i
+const unsafeSvgPattern = /<\s*(?:script|foreignobject|iframe|object|embed|style|image|use)\b|\bon[a-z]+\s*=|(?:javascript|data|https?)\s*:|xlink\s*:|xmlns\s*:/i
+const standardSvgXmlnsPattern = /^<svg\b([^>]*?)\s+xmlns\s*=\s*(?:"http:\/\/www\.w3\.org\/2000\/svg"|'http:\/\/www\.w3\.org\/2000\/svg')([^>]*)>/i
 
 export function isValidPreviewPluginIcon(value: unknown): value is string {
   if (typeof value !== 'string') return false
@@ -39,7 +40,9 @@ export function isValidPreviewPluginIcon(value: unknown): value is string {
       return false
     }
   }
-  if (unsafeSvgPattern.test(trimmed)) return false
+  const withoutStandardXmlns = trimmed.replace(standardSvgXmlnsPattern, '<svg$1$2>')
+  if (/\bxmlns\s*=/i.test(withoutStandardXmlns)) return false
+  if (unsafeSvgPattern.test(withoutStandardXmlns)) return false
   return true
 }
 

@@ -249,23 +249,27 @@ export function PreviewSessionPane({
   }
 
   const effectiveViewId = (viewId ?? (previewSession.pluginId?.startsWith('personal:') ? previewSession.pluginId : undefined)) as AttachmentPreviewProps['viewId']
+  const syncErrorBanner = syncError ? <Notice tone="error">{syncError}</Notice> : null
 
   if (sessionId && review) {
     return (
-      <AuthorizedAttachment
-        key={`${sessionId}:${previewSession.assetId}`}
-        api={api}
-        sessionId={sessionId}
-        assetId={previewSession.assetId}
-        active
-        available
-        review={review}
-        viewId={effectiveViewId}
-        onViewChange={onViewChange}
-        onOpenView={onOpenView}
-        actions={combinedActions}
-        leadingAction={leadingAction}
-      />
+      <>
+        {syncErrorBanner}
+        <AuthorizedAttachment
+          key={`${sessionId}:${previewSession.assetId}`}
+          api={api}
+          sessionId={sessionId}
+          assetId={previewSession.assetId}
+          active
+          available
+          review={review}
+          viewId={effectiveViewId}
+          onViewChange={onViewChange}
+          onOpenView={onOpenView}
+          actions={combinedActions}
+          leadingAction={leadingAction}
+        />
+      </>
     )
   }
 
@@ -276,20 +280,25 @@ export function PreviewSessionPane({
     size: previewSession.assetSize ?? 0,
     previewable: Boolean(previewSession.assetPreviewable),
   }
+  const versionParam = `&v=${encodeURIComponent(previewSession.assetId)}`
   const resolveStandaloneUrl = (_id: string, inline: boolean) =>
-    `${api.origin}/api/v1/preview-sessions/${encodeURIComponent(previewSession.id)}/content${inline ? '?preview=1' : '?download=1'}`
+    `${api.origin}/api/v1/preview-sessions/${encodeURIComponent(previewSession.id)}/content${inline ? `?preview=1${versionParam}` : `?download=1${versionParam}`}`
 
   if (deliveredPreview(standaloneFile) || canPreviewPersonal(standaloneFile)) {
     return (
-      <AttachmentPreview
-        attachment={standaloneFile}
-        resolveUrl={resolveStandaloneUrl}
-        viewId={effectiveViewId}
-        onViewChange={onViewChange}
-        onOpenView={onOpenView}
-        actions={combinedActions}
-        leadingAction={leadingAction}
-      />
+      <>
+        {syncErrorBanner}
+        <AttachmentPreview
+          key={previewSession.assetId}
+          attachment={standaloneFile}
+          resolveUrl={resolveStandaloneUrl}
+          viewId={effectiveViewId}
+          onViewChange={onViewChange}
+          onOpenView={onOpenView}
+          actions={combinedActions}
+          leadingAction={leadingAction}
+        />
+      </>
     )
   }
 

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError, PlatformApi } from '@/api'
+import { DraftSlotContext, previewDraftKey } from '@/preview-drafts'
 import type { PreviewSession } from '@/preview-session-contract'
 import type { ReviewCitation } from '@/review-citation'
 import { createPreviewSessionResource, createWebsiteResource, createWorkspaceState, panesOf, type Pane, type WorkspaceState } from '@/workspace-state'
@@ -112,6 +113,16 @@ it('renders URL Preview Sessions immediately without an Agent Session, keeps the
   const setReviewDrafts = vi.fn()
   const sessionA = { ...session, id: 'session_a', title: '第一轮迭代', updatedAt: '2026-12-29T10:00:00Z' }
   const sessionB = { ...session, id: 'session_b', title: '第二轮迭代', updatedAt: '2026-12-30T10:00:00Z' }
+  const sessionC = { ...session, id: 'session_c', title: '跨屏第三轮对话', updatedAt: '2026-12-30T11:00:00Z' }
+  const drafts = new Map()
+  const renderWithDraftSlot = (paneArg: Pane, tabPanesArg: Pane[], ctxArg: WorkspacePaneContextProps) => {
+    const key = previewDraftKey(paneArg)!
+    return (
+      <DraftSlotContext.Provider key={key} value={{ key, drafts }}>
+        <WorkspacePaneContent ctx={ctxArg} pane={paneArg} tabPanes={tabPanesArg} tabActive />
+      </DraftSlotContext.Provider>
+    )
+  }
   const baseCtx = {
     api,
     identityKey: api.identityKey,
@@ -127,7 +138,7 @@ it('renders URL Preview Sessions immediately without an Agent Session, keeps the
   } as unknown as WorkspacePaneContextProps
 
   // 1. Standalone open with 0 sessions: webpage iframe renders right away + shows split-chat action.
-  const view = render(<WorkspacePaneContent ctx={baseCtx} pane={previewPane} tabPanes={[previewPane]} tabActive />)
+  const view = render(renderWithDraftSlot(previewPane, [previewPane], baseCtx))
   const liveFrame = screen.getByTitle('网页实时预览')
   expect(liveFrame.getAttribute('src')).toBe(urlSession.url)
   expect(screen.getByRole('heading').textContent).toBe('SIT 控制台')
@@ -138,12 +149,11 @@ it('renders URL Preview Sessions immediately without an Agent Session, keeps the
   // 2. Sibling session A in the same split tab automatically binds without reloading the iframe.
   const paneA: Pane = { type: 'pane', id: '11111111111111111111111111111111', resource: { kind: 'session', sessionId: sessionA.id } }
   view.rerender(
-    <WorkspacePaneContent
-      ctx={{ ...baseCtx, allSessions: [sessionA, sessionB] } as unknown as WorkspacePaneContextProps}
-      pane={previewPane}
-      tabPanes={[paneA, previewPane]}
-      tabActive
-    />,
+    renderWithDraftSlot(
+      previewPane,
+      [paneA, previewPane],
+      { ...baseCtx, allSessions: [sessionA, sessionB, sessionC] } as unknown as WorkspacePaneContextProps,
+    ),
   )
   expect(screen.getByTitle('网页实时预览')).toBe(liveFrame)
   expect(screen.queryByRole('button', { name: '分屏对话' })).toBeNull()
@@ -159,15 +169,38 @@ it('renders URL Preview Sessions immediately without an Agent Session, keeps the
 
   const paneB: Pane = { type: 'pane', id: '22222222222222222222222222222222', resource: { kind: 'session', sessionId: sessionB.id } }
   view.rerender(
-    <WorkspacePaneContent
-      ctx={{ ...baseCtx, allSessions: [sessionA, sessionB] } as unknown as WorkspacePaneContextProps}
-      pane={previewPane}
-      tabPanes={[paneB, previewPane]}
-      tabActive
-    />,
+    renderWithDraftSlot(
+      previewPane,
+      [paneB, previewPane],
+      { ...baseCtx, allSessions: [sessionA, sessionB, sessionC] } as unknown as WorkspacePaneContextProps,
+    ),
   )
   expect(screen.getByTitle('网页实时预览')).toBe(liveFrame)
   expect(screen.getByText('第二轮迭代')).toBeTruthy()
+
+  // 3b. Explicitly choosing non-sibling sessionC via target menu keeps the exact same iframe (even under DraftSlotContext.Provider!) and binds sessionC.
+  const pinnedPaneC: Pane = {
+    ...previewPane,
+    resource: { ...savedResource, sessionId: sessionC.id },
+  }
+  view.rerender(
+    renderWithDraftSlot(
+      pinnedPaneC,
+      [paneB, pinnedPaneC],
+      { ...baseCtx, allSessions: [sessionA, sessionB, sessionC] } as unknown as WorkspacePaneContextProps,
+    ),
+  )
+  expect(screen.getByTitle('网页实时预览')).toBe(liveFrame)
+  expect(screen.getByText('跨屏第三轮对话')).toBeTruthy()
+
+  // Switch back to unpinned previewPane beside paneB to verify annotation citation to sessionB
+  view.rerender(
+    renderWithDraftSlot(
+      previewPane,
+      [paneB, previewPane],
+      { ...baseCtx, allSessions: [sessionA, sessionB, sessionC] } as unknown as WorkspacePaneContextProps,
+    ),
+  )
 
   fireEvent.click(screen.getByRole('button', { name: '本会话图片' }))
   fireEvent.click(await screen.findByText(file.name))
@@ -216,7 +249,7 @@ it('renders Image and Workspace-File Preview Sessions standalone and upgrades to
   // 1. Standalone Image Session renders immediately via /api/v1/preview-sessions/{id}/content?preview=1
   const view = render(<WorkspacePaneContent ctx={baseCtx} pane={imgPane} tabPanes={[imgPane]} tabActive />)
   const standaloneImg = await screen.findByAltText(file.name)
-  expect(standaloneImg.getAttribute('src')).toBe(`https://controller.example.test/api/v1/preview-sessions/${imgSession.id}/content?preview=1`)
+  expect(standaloneImg.getAttribute('src')).toBe(`https://controller.example.test/api/v1/preview-sessions/${imgSession.id}/content?preview=1&v=${file.assetId}`)
   expect(screen.getByRole('button', { name: '分屏对话' })).toBeTruthy()
 
   // 2. When placed in split screen beside sessionA, upgrades to ReviewableAttachment with includeOriginal citation!

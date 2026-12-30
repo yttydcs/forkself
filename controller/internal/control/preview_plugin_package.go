@@ -220,7 +220,13 @@ func NormalizePreviewPluginIcon(raw string) (string, bool) {
 				space := strings.ToLower(attr.Name.Space)
 				val := strings.TrimSpace(attr.Value)
 				lowerVal := strings.ToLower(val)
-				if strings.HasPrefix(name, "on") || name == "href" || name == "src" || space == "xlink" || name == "style" {
+				if name == "xmlns" && space == "" {
+					if depth == 1 && t.Name.Local == "svg" && val == "http://www.w3.org/2000/svg" {
+						continue
+					}
+					return "", false
+				}
+				if strings.HasPrefix(name, "on") || name == "href" || name == "src" || space == "xlink" || space == "xmlns" || name == "style" {
 					return "", false
 				}
 				if strings.Contains(lowerVal, "javascript:") || strings.Contains(lowerVal, "data:") ||

@@ -285,9 +285,9 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
         }
       }
       const explicitSession = resource.sessionId ? allSessions.find(s => s.id === resource.sessionId) : undefined
-      const boundSession = siblingSessions.length > 0
-        ? (siblingSessions.find(s => s.id === resource.sessionId) ?? siblingSessions[0])
-        : (isCompatiblePreviewSession(explicitSession) ? explicitSession : undefined)
+      const boundSession = isCompatiblePreviewSession(explicitSession)
+        ? explicitSession
+        : siblingSessions[0]
       const otherCandidates = allSessions
         .filter(s => !siblingIds.has(s.id) && isCompatiblePreviewSession(s))
         .sort((a, b) => {
@@ -328,8 +328,20 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             toast.warning?.(WORKSPACE_PANE_LIMIT_MESSAGE)
             return current
           }
-          const withBinding = bindSessionId && bindSessionId !== resource.sessionId
-            ? replacePaneResourceIfMatch(current, pane.id, resource, { ...resource, sessionId: bindSessionId })
+          const nextSessionId = bindSessionId && siblingSessions.length > 0 ? bindSessionId : undefined
+          const withBinding = nextSessionId !== resource.sessionId
+            ? replacePaneResourceIfMatch(
+                current,
+                pane.id,
+                resource,
+                {
+                  kind: 'preview-session',
+                  previewSessionId: resource.previewSessionId,
+                  pageId: resource.pageId,
+                  ...(nextSessionId ? { sessionId: nextSessionId } : {}),
+                  ...(resource.viewId ? { viewId: resource.viewId } : {}),
+                },
+              )
             : current
           return dockResourceAtPane(withBinding, leftResource, pane.id, 'left')
         })
@@ -356,8 +368,20 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             siblingSessions,
             candidateSessions,
             onSelectSession: (targetSessionId) => {
-              if (targetSessionId !== resource.sessionId) {
-                setWorkspace(current => replacePaneResourceIfMatch(current, pane.id, resource, { ...resource, sessionId: targetSessionId }))
+              const nextSessionId = siblingSessions[0]?.id === targetSessionId ? undefined : targetSessionId
+              if (nextSessionId !== resource.sessionId) {
+                setWorkspace(current => replacePaneResourceIfMatch(
+                  current,
+                  pane.id,
+                  resource,
+                  {
+                    kind: 'preview-session',
+                    previewSessionId: resource.previewSessionId,
+                    pageId: resource.pageId,
+                    ...(nextSessionId ? { sessionId: nextSessionId } : {}),
+                    ...(resource.viewId ? { viewId: resource.viewId } : {}),
+                  },
+                ))
               }
             },
             onSplitWithSession: (targetSessionId) => {

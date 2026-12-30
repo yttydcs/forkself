@@ -77,8 +77,8 @@ type CreatePreviewSessionInput struct {
 	AssetID       string `json:"assetId"`
 	WorkspaceCwd  string `json:"workspaceCwd"`
 	WorkspacePath string `json:"workspacePath"`
-	PluginID      string `json:"pluginId"`
-	ResolvedAsset *AssetMetadata
+	PluginID      string         `json:"pluginId"`
+	ResolvedAsset *AssetMetadata `json:"-"`
 }
 
 type UpdatePreviewSessionInput struct {

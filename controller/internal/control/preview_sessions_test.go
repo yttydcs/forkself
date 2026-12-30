@@ -1,9 +1,21 @@
 package control
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestCreatePreviewSessionInputIgnoresResolvedAssetJSON(t *testing.T) {
+	var in CreatePreviewSessionInput
+	raw := []byte(`{"sourceKind":"asset","assetId":"asset_123","resolvedAsset":{"AssetID":"asset_other","Name":"secret.png"}}`)
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.ResolvedAsset != nil {
+		t.Fatalf("ResolvedAsset must not deserialize from client JSON: %+v", in.ResolvedAsset)
+	}
+}
 
 func TestPreviewSessionValidation(t *testing.T) {
 	url, host, err := NormalizePreviewURL("  HTTPS://app.example.test:8443/dashboard?tab=1#top  ")

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,7 +32,7 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 		items, err := h.Control.PreviewSessions(req.Context(), a.Principal.UserID)
 		return http.StatusOK, map[string]any{"previewSessions": items}, err
 	})
-	h.account(r, "POST "+base, Account, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
+	h.previewSessionWrite(r, "POST "+base, func(req *http.Request, a Actor, raw []byte, acquireAssetLock func()) (int, any, error) {
 		if a.PAT {
 			return 0, nil, problem(403, "BROWSER_SESSION_REQUIRED", "Preview sessions require an interactive account session.")
 		}
@@ -42,9 +43,19 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 		if err := decode(raw, &in); err != nil {
 			return 0, nil, err
 		}
+		in.ResolvedAsset = nil
+		in.Scope = strings.TrimSpace(in.Scope)
+		in.ProjectID = strings.TrimSpace(in.ProjectID)
+		in.MachineID = strings.TrimSpace(in.MachineID)
+		in.SourceKind = strings.TrimSpace(in.SourceKind)
+		in.AssetID = strings.TrimSpace(in.AssetID)
+		if in.Scope != "" && in.Scope != "project" && in.ProjectID != "" {
+			return 0, nil, invalid("Only project preview sessions can specify projectId.")
+		}
 		ctx := req.Context()
 		now := h.now()
 		switch in.SourceKind {
+		case "url":
 		case "asset":
 			if h.Assets == nil {
 				return 0, nil, problem(503, "STORAGE_DISABLED", "File storage is unavailable.")
@@ -75,20 +86,22 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 			if err != nil {
 				return 0, nil, err
 			}
-			endpoint, err := h.authorizePreviewWorkspaceEndpoint(ctx, a, in.ProjectID, in.MachineID, in.WorkspaceCwd, now)
+			endpoint, err := h.authorizePreviewWorkspaceEndpoint(ctx, a, in.ProjectID, in.MachineID, strings.TrimSpace(in.WorkspaceCwd), now)
 			if err != nil {
 				return 0, nil, err
 			}
 			if endpoint.Instance != "" && h.WorkspaceFiles != nil && h.FileAssets != nil {
-				if meta, syncErr := h.pullPreviewWorkspaceAsset(ctx, a.Principal.UserID, in.ProjectID, endpoint, cleanRel, "", "", now); syncErr == nil {
+				if meta, syncErr := h.pullPreviewWorkspaceAsset(ctx, a.Principal.UserID, in.ProjectID, endpoint, cleanRel, "", "", now, acquireAssetLock); syncErr == nil {
 					in.ResolvedAsset = &meta
 				}
 			}
+		default:
+			return 0, nil, invalid("sourceKind must be url, asset or workspace_file.")
 		}
 		item, err := h.Control.CreatePreviewSession(ctx, a.Principal, in, now)
 		return http.StatusCreated, map[string]any{"previewSession": item}, err
 	})
-	h.account(r, "POST "+base+"/{id}/sync", Account, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {
+	h.previewSessionWrite(r, "POST "+base+"/{id}/sync", func(req *http.Request, a Actor, raw []byte, acquireAssetLock func()) (int, any, error) {
 		if a.PAT {
 			return 0, nil, problem(403, "BROWSER_SESSION_REQUIRED", "Preview sessions require an interactive account session.")
 		}
@@ -117,7 +130,7 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 		if endpoint.Instance == "" {
 			return 0, nil, problem(409, "MACHINE_OFFLINE", "目标设备当前离线，上线后即可刷新同步文件。")
 		}
-		meta, err := h.pullPreviewWorkspaceAsset(ctx, a.Principal.UserID, current.ProjectID, endpoint, current.WorkspacePath, current.AssetID, current.AssetSHA256, now)
+		meta, err := h.pullPreviewWorkspaceAsset(ctx, a.Principal.UserID, current.ProjectID, endpoint, current.WorkspacePath, current.AssetID, current.AssetSHA256, now, acquireAssetLock)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -166,7 +179,7 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 			return
 		}
 		for k := range req.URL.Query() {
-			if k != "preview" && k != "download" {
+			if k != "preview" && k != "download" && k != "v" {
 				api.WriteError(w, invalid("Unsupported preview session content query parameter."))
 				return
 			}
@@ -181,6 +194,38 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 			return
 		}
 		h.downloadAttachment(w, req, current.AssetID)
+	})
+}
+
+func (h *Handler) previewSessionWrite(r api.Registrar, pattern string, endpoint func(*http.Request, Actor, []byte, func()) (int, any, error)) {
+	r.Handle(pattern, controlJSON, func(w http.ResponseWriter, req *http.Request, raw []byte) {
+		actor, err := h.Actor(req, "")
+		if err != nil {
+			api.WriteError(w, err)
+			return
+		}
+		locked := false
+		defer func() {
+			if locked {
+				h.FileAssets.Unlock()
+			}
+		}()
+		acquireAssetLock := func() {
+			if !locked && h.FileAssets != nil {
+				h.FileAssets.Lock()
+				locked = true
+			}
+		}
+		response, err := h.mutation.Execute(req.Context(), req, actor.Principal.UserID, raw, h.now(),
+			func(ctx context.Context, tx pgx.Tx) error { return h.requireScope(ctx, tx, req, actor, Account, raw) },
+			func(ctx context.Context) (int, any, error) {
+				return endpoint(req.WithContext(ctx), actor, raw, acquireAssetLock)
+			})
+		if locked {
+			h.FileAssets.Unlock()
+			locked = false
+		}
+		respond(w, response.Status, response.Body, err)
 	})
 }
 
@@ -280,6 +325,7 @@ func (h *Handler) pullPreviewWorkspaceAsset(
 	endpoint storage.WorkspaceEndpoint,
 	cleanRelPath, existingAssetID, existingSHA string,
 	now time.Time,
+	acquireAssetLock func(),
 ) (control.AssetMetadata, error) {
 	var meta control.AssetMetadata
 	syncCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -335,8 +381,12 @@ func (h *Handler) pullPreviewWorkspaceAsset(
 
 	assetID := newID("asset_")
 	err = pgutil.WithTransaction(syncCtx, h.mutation.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		h.FileAssets.Lock()
-		defer h.FileAssets.Unlock()
+		if acquireAssetLock != nil {
+			acquireAssetLock()
+		} else {
+			h.FileAssets.Lock()
+			defer h.FileAssets.Unlock()
+		}
 		saved, saveErr := h.FileAssets.SaveIncomingAssets(ctx, tx, ownerID, projectID, []resources.IncomingAsset{
 			{ID: assetID, Name: fileName, Content: data},
 		}, now)

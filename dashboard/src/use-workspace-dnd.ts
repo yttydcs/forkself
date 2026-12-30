@@ -142,7 +142,12 @@ export function useWorkspaceDnd(options: {
       source,
     })
     event.dataTransfer.setData(WORKSPACE_DRAG_MIME, payload)
-    event.dataTransfer.effectAllowed = source.kind === 'rail-session' || source.kind === 'rail-preview' || source.kind === 'rail-resource' ? 'copy' : 'move'
+    event.dataTransfer.effectAllowed =
+      source.kind === 'rail-session' || source.kind === 'rail-preview' || source.kind === 'rail-resource'
+        ? 'copy'
+        : source.kind === 'pane'
+          ? 'copyMove'
+          : 'move'
     setActiveDrag(source)
   }, [cancelMoveMode, dragAccountScope])
 

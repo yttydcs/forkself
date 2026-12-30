@@ -117,7 +117,11 @@ export function PreviewSessionLauncherModal({
   const [mode, setMode] = useState<'omnibox' | 'url' | 'workspace'>('omnibox')
   const [workspaceOptions, setWorkspaceOptions] = useState<WorkspaceRootOption[]>([])
   const [selectedWorkspaceKey, setSelectedWorkspaceKey] = useState('')
-  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([])
+  const [fileSearchResult, setFileSearchResult] = useState<{
+    workspaceKey: string
+    query: string
+    files: WorkspaceFileEntry[]
+  } | null>(null)
   const [filesLoading, setFilesLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [dragOver, setDragOver] = useState(false)
@@ -215,37 +219,50 @@ export function PreviewSessionLauncherModal({
     (mode === 'workspace' || (trimmedQuery.length > 0 && !/^https?:\/\//i.test(trimmedQuery))),
   )
 
+  const hasCurrentFileSearch = Boolean(
+    selectedWorkspace &&
+    fileSearchResult?.workspaceKey === selectedWorkspace.key &&
+    fileSearchResult.query === trimmedQuery,
+  )
+  const workspaceFiles = hasCurrentFileSearch && fileSearchResult ? fileSearchResult.files : []
+
   useEffect(() => {
     if (!shouldSearchWorkspace || !selectedWorkspace) {
-      setWorkspaceFiles([])
+      setFileSearchResult(null)
       setFilesLoading(false)
       return
     }
+    const workspaceKey = selectedWorkspace.key
+    const searchQuery = trimmedQuery
+    setFilesLoading(true)
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      setFilesLoading(true)
       api.workspaceFiles(
         selectedWorkspace.machineId,
         {
           cwd: selectedWorkspace.cwd,
           ...(projectId ? { projectId } : {}),
-          ...(trimmedQuery ? { query: trimmedQuery } : {}),
+          ...(searchQuery ? { query: searchQuery } : {}),
           limit: 30,
         },
         controller.signal,
       ).then(
         (res) => {
           if (controller.signal.aborted) return
-          setWorkspaceFiles(res.files.filter((entry) => !entry.isDir))
+          setFileSearchResult({
+            workspaceKey,
+            query: searchQuery,
+            files: res.files.filter((entry) => !entry.isDir),
+          })
           setFilesLoading(false)
         },
         () => {
           if (controller.signal.aborted) return
-          setWorkspaceFiles([])
+          setFileSearchResult({ workspaceKey, query: searchQuery, files: [] })
           setFilesLoading(false)
         },
       )
-    }, trimmedQuery ? 140 : 0)
+    }, searchQuery ? 140 : 0)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
@@ -287,7 +304,6 @@ export function PreviewSessionLauncherModal({
     const normalizedPath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '')
     const baseName = normalizedPath.split('/').pop() || normalizedPath
     const title = customTitle.trim() || baseName
-    const pluginMeta = resolvePreviewPluginMeta({ sourceKind: 'workspace_file', name: baseName }, personalPlugins)
     setBusy(true)
     try {
       const created = await onCreatePreviewSession({
@@ -298,7 +314,6 @@ export function PreviewSessionLauncherModal({
         workspaceCwd: selectedWorkspace.cwd,
         workspacePath: normalizedPath,
         title,
-        pluginId: pluginMeta.pluginId,
       })
       onCreated(created, placement)
     } catch (caught) {
@@ -340,12 +355,12 @@ export function PreviewSessionLauncherModal({
       void createUrlSession('focused')
       return
     }
-    if (workspaceFiles.length > 0) {
+    if (!filesLoading && hasCurrentFileSearch && workspaceFiles.length > 0) {
       void createWorkspaceFileSession(workspaceFiles[0], 'focused')
       return
     }
-    if (trimmedQuery) {
-      void createUrlSession('focused')
+    if (!shouldSearchWorkspace && trimmedQuery) {
+      setError('请输入有效的 http:// 或 https:// 网页地址，或连接在线工作区目录后搜索文件。')
     }
   }
 
