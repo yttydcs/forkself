@@ -405,6 +405,17 @@ func applyCommandOutcome(ctx context.Context, tx pgx.Tx, s *Session, c Command, 
 			}
 		}
 	}
+	if c.Type == "steer" {
+		if ack.OK {
+			if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_session_inbox WHERE session_id=$1 AND command_id=$2`, s.ID, c.ID); err != nil {
+				return nil, err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE aib_cp_session_inbox SET command_id=NULL WHERE session_id=$1 AND command_id=$2`, s.ID, c.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if terminal(s.Status) {
 		if _, err := tx.Exec(ctx, `DELETE FROM aib_cp_session_permissions WHERE session_id=$1`, s.ID); err != nil {
 			return nil, err

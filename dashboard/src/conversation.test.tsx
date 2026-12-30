@@ -704,6 +704,23 @@ describe('session inbox', () => {
     expect(screen.getAllByLabelText('撤回排队消息')).toHaveLength(1)
   })
 
+  it('allows manually steering or dismissing queued session_watch notifications without offering draft edit', async () => {
+    const watchItem = { ...items[0], source: 'session_watch', kind: 'session_watch', text: 'Session session_child: completed.' }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items: [watchItem] }))
+      .mockResolvedValueOnce(Response.json({ ok: true, mode: 'steer' }))
+    renderInbox(fetcher)
+    await screen.findByText('待发送 · 1 条')
+    const row = screen.getByText('Session session_child: completed.').parentElement!
+    expect(row.querySelector('[aria-label="引导"]')).toBeTruthy()
+    expect(row.querySelector('[aria-label="撤回排队消息"]')).toBeTruthy()
+    expect(row.querySelector('[aria-label="返回编辑"]')).toBeNull()
+    fireEvent.click(row.querySelector('[aria-label="引导"]')!)
+    await screen.findByText('已引导注入当前回合')
+    expect(fetcher.mock.calls[1][0]).toMatch(/inbox\/env_0\/steer$/)
+    expect(fetcher.mock.calls[1][1].method).toBe('POST')
+  })
+
   it('keeps a new envelope across a slow initial read and deduplicates it on refresh', async () => {
     let finishRead!: (value: typeof items) => void
     const load = vi.fn()

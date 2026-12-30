@@ -40,8 +40,12 @@ func (e InboxEntry) fromRuntimeSession() bool {
 // Scheduled messages require dispatch-time checks or platform attribution.
 // Neither automatic nor manual steering may short-circuit that path.
 func scheduledOnly(source, kind string, hasAttrs, expires bool) bool {
-	return expires || source == "work_case" || kind == "project_request" || kind == "session_watch" || kind == recoveryKind ||
+	return expires || source == "work_case" || kind == "project_request" || kind == recoveryKind ||
 		kind == "message" && (source == "resident" || source == "timer") || source == "messaging" && hasAttrs
+}
+
+func (e InboxEntry) autoSteerable() bool {
+	return e.Source == "session_watch" && e.Kind == "session_watch" && e.ExpiresAt == nil
 }
 
 func (e InboxEntry) plainMessage() PreparedMessage {
@@ -215,7 +219,7 @@ func (r *Repository) Inbox(ctx context.Context, id string, limit int) ([]InboxEn
 
 func (r *Repository) BindInboxTx(ctx context.Context, tx pgx.Tx, id, command string, ids []string) error {
 	tag, err := tx.Exec(ctx, `UPDATE aib_cp_session_inbox SET command_id=$2 WHERE session_id=$1 AND id=ANY($3)
-        AND command_id IS NULL AND EXISTS(SELECT 1 FROM aib_cp_commands WHERE id=$2 AND session_id=$1 AND kind='message'
+        AND command_id IS NULL AND EXISTS(SELECT 1 FROM aib_cp_commands WHERE id=$2 AND session_id=$1 AND kind IN ('message','steer')
           AND result IS NULL AND NOT retired)`, id, command, ids)
 	if err != nil {
 		return err

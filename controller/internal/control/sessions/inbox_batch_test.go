@@ -153,6 +153,77 @@ func TestInboxExternalSourceNames(t *testing.T) {
 	}
 }
 
+func TestSessionWatchAutoSteerEligibility(t *testing.T) {
+	if scheduledOnly("session_watch", "session_watch", true, false) {
+		t.Fatal("session_watch should allow steering")
+	}
+	if !scheduledOnly("session_watch", "session_watch", true, true) {
+		t.Fatal("expiring envelopes must remain scheduled-only")
+	}
+	watchEntry := InboxEntry{
+		ID:        "inbox_watch_1",
+		Source:    "session_watch",
+		Kind:      "session_watch",
+		Text:      "Session session_1: completed.",
+		CreatedAt: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
+	}
+	if !watchEntry.autoSteerable() {
+		t.Fatal("expected session_watch to be auto-steerable")
+	}
+	for _, other := range []InboxEntry{
+		{Source: "web", Kind: "message"},
+		{Source: "runtime", Kind: "message", SenderSessionID: "session_2"},
+		{Source: "work_case", Kind: "message"},
+		{Source: "timer", Kind: "message"},
+		{Source: "resident", Kind: "message"},
+		{Source: "session_watch", Kind: "session_watch", ExpiresAt: &watchEntry.CreatedAt},
+	} {
+		if other.autoSteerable() {
+			t.Fatalf("unexpected autoSteerable for %+v", other)
+		}
+	}
+
+	base := Session{
+		Status:      "running",
+		turnStarted: true,
+		Details: Details{
+			Capabilities: Capabilities{Prompt: true, Steer: true},
+		},
+	}
+	if !base.canAutoSteer() {
+		t.Fatal("expected active steerable session to allow auto-steer")
+	}
+	disallow := []func(*Session){
+		func(s *Session) { s.Status = "idle" },
+		func(s *Session) { s.turnStarted = false },
+		func(s *Session) { s.Capabilities.Steer = false },
+		func(s *Session) { s.Hibernated = true },
+		func(s *Session) { s.AccountFailureHold = true },
+		func(s *Session) { s.recoveryAttempt = true },
+		func(s *Session) { s.autoReply = true },
+		func(s *Session) { s.ActiveWorkCaseID = "case_1" },
+		func(s *Session) { s.CaseExecution = &CaseExecution{} },
+		func(s *Session) { s.pendingQuestion = &harnessQuestion{} },
+		func(s *Session) { s.openHarnessQuestion = "q_1" },
+		func(s *Session) { s.PortableThrough = 5 },
+	}
+	for i, mutate := range disallow {
+		candidate := base
+		mutate(&candidate)
+		if candidate.canAutoSteer() {
+			t.Fatalf("expected mutation %d to disable auto-steer", i)
+		}
+	}
+
+	batch, err := inboxEventsWithSteer(base, []InboxEntry{watchEntry}, true)
+	if err != nil || len(batch) != 1 {
+		t.Fatalf("inboxEventsWithSteer failed: %v", err)
+	}
+	if batch[0].value.Data["steered"] != true || batch[0].value.Data["source"] != "session_watch" || batch[0].value.Data["notification"] != true {
+		t.Fatalf("unexpected steered event data: %+v", batch[0].value.Data)
+	}
+}
+
 func TestInboxResidentIntroOrderAndCleanupPG(t *testing.T) {
 	ctx := t.Context()
 	r := budgetFixture(t)

@@ -32,30 +32,101 @@ func (r *Repository) ReadyInboxSessions(ctx context.Context, limit int, heartbea
 	return ids, nil
 }
 
+func (s Session) canAutoSteer() bool {
+	return s.Status == "running" &&
+		!s.Hibernated &&
+		s.ArchivedAt == nil &&
+		!s.AccountFailureHold &&
+		!s.recoveryAttempt &&
+		s.turnStarted &&
+		s.Capabilities.Steer &&
+		!s.autoReply &&
+		s.ActiveWorkCaseID == "" &&
+		s.CaseExecution == nil &&
+		s.pendingQuestion == nil &&
+		s.openHarnessQuestion == "" &&
+		s.PortableThrough == 0
+}
+
+func hasBlockingInboxControlTx(ctx context.Context, tx pgx.Tx, s Session, autoSteer bool) (bool, error) {
+	var blocked bool
+	if !autoSteer {
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM aib_cp_commands
+			WHERE session_id=$1 AND session_epoch=$2 AND NOT retired AND result IS NULL
+			AND kind IN ('steer','close','reclaim'))`, s.ID, s.ExecutionEpoch).Scan(&blocked)
+		return blocked, err
+	}
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM aib_cp_commands c
+		WHERE c.session_id=$1 AND c.session_epoch=$2 AND (
+			(NOT c.retired AND c.result IS NULL AND c.kind IN ('steer','interrupt','close','reclaim'))
+			OR (c.kind='steer' AND c.result->>'ok'='false' AND c.ord > coalesce((
+				SELECT max(m.ord) FROM aib_cp_commands m
+				WHERE m.session_id=$1 AND m.session_epoch=$2 AND m.kind IN ('open','message','resume')),0))
+		))`, s.ID, s.ExecutionEpoch).Scan(&blocked)
+	return blocked, err
+}
+
 // Filter wakes before LIMIT so a disconnected or full Node cannot own the
 // entire poll. Count occupancy once per target. At capacity, a session that
 // is itself counted may reuse its slot, just as in admitOpen. Cluster wakes
 // resolve their physical worker later and need no virtual heartbeat.
 func (r *Repository) ReadyInboxBatch(ctx context.Context, limit int, heartbeatFrom, heartbeatThrough time.Time) ([]InboxCandidate, error) {
-	rows, err := r.pool.Query(ctx, `WITH ready AS (
- SELECT DISTINCT ON (i.session_id) i.session_id,i.priority,i.ord,
-    i.scope_limited,i.work_id,i.case_free,
-    CASE WHEN (i.meta->>'hibernated')::boolean THEN i.machine_id END AS wake_id,
-    i.worker_machine_id
+	rows, err := r.pool.Query(ctx, `WITH heads AS (
+ SELECT DISTINCT ON (i.session_id) i.id,i.session_id,i.priority,i.ord,
+    i.scope_limited,i.work_id,i.case_free,i.reason,i.status,i.meta,
+    i.machine_id,i.worker_machine_id,i.instance_id,i.execution_epoch,
+    i.parent_session_id,i.work_case_id,i.resident_id,i.resident_epoch
  FROM `+batchInboxSchedule+` i
- WHERE i.archived_at IS NULL AND i.reason=''
- AND NOT EXISTS (SELECT FROM aib_cp_machines u WHERE u.id=coalesce(i.worker_machine_id,i.machine_id)
+ WHERE i.archived_at IS NULL AND i.status IN ('idle','running','opening')
+ ORDER BY i.session_id,(i.reason<>''),i.priority,i.ord
+ ), ready AS (
+ SELECT i.session_id,i.priority,i.ord,
+    i.scope_limited AND i.status<>'running' AS scope_limited,
+    CASE WHEN i.status='running' THEN '' ELSE i.work_id END AS work_id,
+    CASE WHEN i.status='running' THEN 0 ELSE i.case_free END AS case_free,
+    CASE WHEN i.status<>'running' AND (i.meta->>'hibernated')::boolean THEN i.machine_id END AS wake_id,
+    i.worker_machine_id
+ FROM heads i
+ WHERE NOT EXISTS (SELECT FROM aib_cp_machines u WHERE u.id=coalesce(i.worker_machine_id,i.machine_id)
   AND u.record#>>'{machine,updateStatus}' IN ('pending','downloading','restarting'))
  AND i.meta#>>'{session,accountFailureHold}' IS DISTINCT FROM 'true'
- AND (NOT (i.meta ? 'residentWake') OR (
-   (i.meta#>>'{residentWake,retryAt}')::timestamptz <= statement_timestamp()
-   AND i.meta#>>'{session,circuitBroken}' IS DISTINCT FROM 'true'
-   AND EXISTS (SELECT FROM aib_cp_resident_agents a WHERE a.id=i.resident_id AND a.active_session_id=i.session_id
-     AND a.epoch=i.resident_epoch AND a.record->>'enabled'='true' AND a.record->>'circuitBroken' IS DISTINCT FROM 'true')))
- AND (i.meta->>'recoveryAttempt' IS DISTINCT FROM 'true' OR EXISTS (
-   SELECT FROM aib_cp_session_inbox head WHERE head.session_id=i.session_id AND head.id=i.id AND head.record->>'kind'='node_recovery'))
- AND (i.status='idle' OR i.status='opening' AND (i.meta->>'hibernated')::boolean AND i.parent_session_id IS NOT NULL AND i.work_id=i.work_case_id)
- ORDER BY i.session_id,i.priority,i.ord
+ AND (
+   (
+     i.reason=''
+     AND (NOT (i.meta ? 'residentWake') OR (
+       (i.meta#>>'{residentWake,retryAt}')::timestamptz <= statement_timestamp()
+       AND i.meta#>>'{session,circuitBroken}' IS DISTINCT FROM 'true'
+       AND EXISTS (SELECT FROM aib_cp_resident_agents a WHERE a.id=i.resident_id AND a.active_session_id=i.session_id
+         AND a.epoch=i.resident_epoch AND a.record->>'enabled'='true' AND a.record->>'circuitBroken' IS DISTINCT FROM 'true')))
+     AND (i.meta->>'recoveryAttempt' IS DISTINCT FROM 'true' OR EXISTS (
+       SELECT FROM aib_cp_session_inbox head WHERE head.session_id=i.session_id AND head.id=i.id AND head.record->>'kind'='node_recovery'))
+     AND (i.status='idle' OR i.status='opening' AND (i.meta->>'hibernated')::boolean AND i.parent_session_id IS NOT NULL AND i.work_id=i.work_case_id)
+     AND NOT EXISTS (SELECT FROM aib_cp_commands c WHERE c.session_id=i.session_id AND c.session_epoch=i.execution_epoch
+       AND NOT c.retired AND c.result IS NULL AND c.kind IN ('steer','close','reclaim'))
+   )
+   OR (
+     i.status='running'
+     AND coalesce((i.meta->>'hibernated')::boolean,false)=false
+     AND coalesce((i.meta->>'recoveryAttempt')::boolean,false)=false
+     AND coalesce((i.meta->>'turnStarted')::boolean,false)=true
+     AND coalesce((i.meta#>>'{session,capabilities,steer}')::boolean,false)=true
+     AND coalesce((i.meta->>'autoReply')::boolean,false)=false
+     AND coalesce(i.work_case_id,'')=''
+     AND coalesce(i.meta#>'{session,caseExecution}','null'::jsonb)='null'::jsonb
+     AND coalesce(i.meta->'pendingHarnessQuestion','null'::jsonb)='null'::jsonb
+     AND coalesce(i.meta->>'openHarnessQuestion','')=''
+     AND coalesce((i.meta->>'portableThrough')::bigint,0)=0
+     AND EXISTS (SELECT FROM aib_cp_session_inbox head WHERE head.session_id=i.session_id AND head.id=i.id
+       AND head.record->>'source'='session_watch' AND head.record->>'kind'='session_watch' AND coalesce(head.record->>'expiresAt','')='')
+     AND EXISTS (SELECT FROM aib_cp_machines hm WHERE hm.id=coalesce(i.worker_machine_id,i.machine_id)
+       AND NOT hm.revoked AND hm.instance_id<>'' AND hm.instance_id=i.instance_id AND hm.last_seen BETWEEN $2 AND $3)
+     AND NOT EXISTS (SELECT FROM aib_cp_commands c WHERE c.session_id=i.session_id AND c.session_epoch=i.execution_epoch AND (
+       (NOT c.retired AND c.result IS NULL AND c.kind IN ('steer','interrupt','close','reclaim'))
+       OR (c.kind='steer' AND c.result->>'ok'='false' AND c.ord > coalesce((
+         SELECT max(m.ord) FROM aib_cp_commands m
+         WHERE m.session_id=i.session_id AND m.session_epoch=i.execution_epoch AND m.kind IN ('open','message','resume')),0))))
+   )
+ )
  ), targets AS MATERIALIZED (
  SELECT m.id,m.kind,m.active_sessions,
    CASE WHEN m.kind<>'kubernetes_cluster' AND m.instance_id<>'' AND m.last_seen BETWEEN $2 AND $3
@@ -283,7 +354,8 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		if err != nil {
 			return err
 		}
-		if initial.AccountFailureHold || initial.Status != "idle" || initial.Hibernated {
+		autoSteer := initial.canAutoSteer()
+		if initial.AccountFailureHold || initial.Hibernated || (initial.Status != "idle" && !autoSteer) {
 			return nil
 		}
 		if ok, err := inboxOwnerAllowed(ctx, tx, initial); err != nil || !ok {
@@ -306,10 +378,14 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		if err != nil {
 			return err
 		}
-		if s.AccountFailureHold || s.Status != "idle" || s.Hibernated || s.ArchivedAt != nil {
+		autoSteer = s.canAutoSteer()
+		if s.AccountFailureHold || s.Hibernated || s.ArchivedAt != nil || (s.Status != "idle" && !autoSteer) {
 			return nil
 		}
 		if err := checkExecution(s, target); err != nil {
+			return err
+		}
+		if blocked, err := hasBlockingInboxControlTx(ctx, tx, s, autoSteer); err != nil || blocked {
 			return err
 		}
 		if s.Capabilities.Fork {
@@ -331,13 +407,13 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 		if err != nil || len(entries) == 0 {
 			return err
 		}
-		if entries[0].ID != expected[0] {
+		if entries[0].ID != expected[0] || (autoSteer && !entries[0].autoSteerable()) {
 			return nil
 		}
 		var prepared PreparedMessage
 		posts := make([]InboxEntry, 0, len(entries))
 		for i, e := range entries {
-			if e.ID != expected[i] || i > 0 && !entries[0].canBatchWith(e) {
+			if e.ID != expected[i] || (autoSteer && !e.autoSteerable()) || i > 0 && !entries[0].canBatchWith(e) {
 				break
 			}
 			allowed, err := inboxSenderAllowed(ctx, tx, s, e, shared)
@@ -416,7 +492,12 @@ func (r *Repository) DeliverInbox(ctx context.Context, id string, expected []str
 				posts = posts[:n]
 			}
 		}
-		committed, err := r.dispatchInboxTx(ctx, tx, s, posts, prepared, now)
+		var committed contract.CommittedChanges
+		if autoSteer {
+			committed, err = r.dispatchAutoSteerInboxTx(ctx, tx, s, posts, prepared, now)
+		} else {
+			committed, err = r.dispatchInboxTx(ctx, tx, s, posts, prepared, now)
+		}
 		changes = append(changes, committed...)
 		return err
 	})
@@ -584,4 +665,28 @@ func (r *Repository) dispatchInboxTx(ctx context.Context, tx pgx.Tx, s Session, 
 		return nil, err
 	}
 	return append(committed, sessionChanges(s)...), nil
+}
+
+func (r *Repository) dispatchAutoSteerInboxTx(ctx context.Context, tx pgx.Tx, s Session, posts []InboxEntry, prepared PreparedMessage, now time.Time) (contract.CommittedChanges, error) {
+	ids := make([]string, len(posts))
+	for i, p := range posts {
+		ids[i] = p.ID
+	}
+	c, committed, err := r.QueueTx(ctx, tx, s.Target(), Command{SessionID: s.ID, Type: "steer", Payload: prepared.Payload, envelope: ids[0]}, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.BindInboxTx(ctx, tx, s.ID, c.ID, ids); err != nil {
+		return nil, err
+	}
+	batch, err := inboxEventsWithSteer(s, posts, true)
+	if err != nil {
+		return nil, err
+	}
+	result, err := appendTx(ctx, tx, &s, batch, nil, now)
+	if err != nil {
+		return nil, err
+	}
+	committed = append(committed, sessionChanges(s)...)
+	return append(committed, result.Changes...), nil
 }

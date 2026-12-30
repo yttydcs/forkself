@@ -181,11 +181,21 @@ func bufferedPrompt(entries []InboxEntry) (string, int, error) {
 // Keep one history event per envelope for attribution, revocation-aware
 // redaction and exact replay. The Node receives a single command.
 func inboxEvents(s Session, posts []InboxEntry) ([]proposedEvent, error) {
+	return inboxEventsWithSteer(s, posts, false)
+}
+
+func inboxEventsWithSteer(s Session, posts []InboxEntry, steered bool) ([]proposedEvent, error) {
 	events := make([]contract.IncomingEvent, 0, len(posts))
 	for _, p := range posts {
 		m, err := p.notification(s)
 		if err != nil {
 			return nil, err
+		}
+		if steered {
+			if m.EventData == nil {
+				m.EventData = map[string]any{}
+			}
+			m.EventData["steered"] = true
 		}
 		e := contract.IncomingEvent{EventID: newID("event_"), Type: "user_message", Text: p.Text, Data: m.EventData}
 		if !p.CreatedAt.IsZero() {

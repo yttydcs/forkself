@@ -298,6 +298,7 @@ type QueuedFollowup = {
   envelopeId?: string
   text: string
   attachments?: MessageAttachment[]
+  editable?: boolean
   scheduledOnly?: boolean
   submittedAtRevision?: number
 }
@@ -315,6 +316,7 @@ function mergeInbox(items: SessionInboxItem[], current: QueuedFollowup[], revisi
   return [
     ...items.map(({ id, text, source, kind, scheduledOnly, attachments }) => ({
       id, envelopeId: id, text, attachments: attachments ?? knownFiles.get(id),
+      editable: source !== 'session_watch' && kind !== 'session_watch',
       scheduledOnly: scheduledOnly === true || source === 'work_case' || kind === 'project_request'
         || (kind === 'message' && (source === 'resident' || source === 'timer')),
     })),
@@ -411,9 +413,11 @@ function QueueDock({ items, disabled, nativeSteer, onMove, onSteer, onCancel, re
                 )}
                 {onCancel && !item.scheduledOnly && (
                   <>
-                    <button type="button" disabled={disabled || (!item.text && !item.attachments?.length)} aria-label="返回编辑" title="返回编辑" onClick={() => onCancel(item, true)}>
-                      <Pencil size={13} />
-                    </button>
+                    {item.editable !== false && (
+                      <button type="button" disabled={disabled || (!item.text && !item.attachments?.length)} aria-label="返回编辑" title="返回编辑" onClick={() => onCancel(item, true)}>
+                        <Pencil size={13} />
+                      </button>
+                    )}
                     <button type="button" disabled={disabled} aria-label="撤回排队消息" title="撤回排队消息" onClick={() => onCancel(item, false)}>
                       <X size={14} />
                     </button>

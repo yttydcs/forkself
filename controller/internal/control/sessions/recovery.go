@@ -110,6 +110,10 @@ func (r *Repository) RetireInstance(ctx context.Context, old Instance, now time.
 			WHERE c.machine_id=$1 AND c.instance_id=$2 AND c.kind='message' AND c.session_id=i.session_id AND i.command_id=c.id`, old.MachineID, old.InstanceID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `UPDATE aib_cp_session_inbox i SET command_id=NULL FROM aib_cp_commands c
+			WHERE c.machine_id=$1 AND c.instance_id=$2 AND c.kind='steer' AND c.session_id=i.session_id AND i.command_id=c.id AND c.result IS NULL`, old.MachineID, old.InstanceID); err != nil {
+			return err
+		}
 		commands, err := tx.Query(ctx, `UPDATE aib_cp_commands SET retired=true,updated_at=$3 WHERE machine_id=$1 AND instance_id=$2
             AND workspace_id IS NULL AND NOT retired AND result IS NULL RETURNING id`, old.MachineID, old.InstanceID, now)
 		if err != nil {
