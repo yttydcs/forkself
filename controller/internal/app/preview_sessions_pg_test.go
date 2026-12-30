@@ -66,6 +66,7 @@ func TestPreviewSessionsHTTP(t *testing.T) {
 		t.Fatalf("viewer expected shared image preview session, got %#v", viewerItems)
 	}
 	mutate(viewer, "PATCH", previewURL+"/"+imgSessionID, `{"title":"只读不可改"}`, 403)
+	mutate(viewer, "POST", previewURL+"/"+imgSessionID+"/sync", `{}`, 403)
 	mutate(viewer, "DELETE", previewURL+"/"+imgSessionID, `{}`, 403)
 
 	var viewerID string

@@ -246,6 +246,27 @@ func (s *Service) AuthorizePreviewSessionWriteTx(ctx context.Context, tx pgx.Tx,
 	return err
 }
 
+func (s *Service) AuthorizePreviewSessionWrite(ctx context.Context, p identity.Principal, id string, now time.Time) (PreviewSession, error) {
+	var item PreviewSession
+	if !validPreviewSessionID(id) {
+		return item, previewSessionMissing()
+	}
+	err := pgutil.Transact(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.AuthorizePreviewSessionWriteTx(ctx, tx, p, id, now); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT `+previewSessionColumns+` FROM aib_cp_preview_sessions p WHERE p.id = $1`, id).
+			Scan(&item.ID, &item.Scope, &item.OwnerID, &item.ProjectID, &item.MachineID, &item.SourceKind,
+				&item.Title, &item.URL, &item.AssetID, &item.AssetName, &item.AssetMediaType, &item.AssetSize,
+				&item.AssetPreviewable, &item.AssetSHA256, &item.WorkspaceCwd, &item.WorkspacePath, &item.PluginID,
+				&item.CreatedAt, &item.UpdatedAt)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return item, previewSessionMissing()
+	}
+	return item, err
+}
+
 func (s *Service) AuthorizePreviewSessionRead(ctx context.Context, userID, id string) (PreviewSession, error) {
 	var item PreviewSession
 	if !validPreviewSessionID(id) {
@@ -435,38 +456,16 @@ func (s *Service) CreatePreviewSession(ctx context.Context, p identity.Principal
 	return out, err
 }
 
-func (s *Service) RecordPreviewSessionSyncedAsset(ctx context.Context, userID, id string, meta AssetMetadata, now time.Time) (PreviewSession, error) {
+func (s *Service) RecordPreviewSessionSyncedAsset(ctx context.Context, p identity.Principal, id string, meta AssetMetadata, now time.Time) (PreviewSession, error) {
 	var out PreviewSession
 	if !validPreviewSessionID(id) {
 		return out, previewSessionMissing()
 	}
 	err := pgutil.Transact(ctx, s.pool, func(tx pgx.Tx) error {
-		var current PreviewSession
-		err := tx.QueryRow(ctx, `SELECT `+previewSessionColumns+` FROM aib_cp_preview_sessions WHERE id=$1 FOR UPDATE`, id).
-			Scan(&current.ID, &current.Scope, &current.OwnerID, &current.ProjectID, &current.MachineID, &current.SourceKind,
-				&current.Title, &current.URL, &current.AssetID, &current.AssetName, &current.AssetMediaType, &current.AssetSize,
-				&current.AssetPreviewable, &current.AssetSHA256, &current.WorkspaceCwd, &current.WorkspacePath, &current.PluginID,
-				&current.CreatedAt, &current.UpdatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return previewSessionMissing()
-		}
-		if err != nil {
+		if err := s.AuthorizePreviewSessionWriteTx(ctx, tx, p, id, now); err != nil {
 			return err
 		}
-		if current.Scope != "project" {
-			if current.OwnerID != userID {
-				return previewSessionMissing()
-			}
-		} else {
-			var member bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM aib_cp_project_members WHERE project_id=$1 AND user_id=$2)`, current.ProjectID, userID).Scan(&member); err != nil {
-				return err
-			}
-			if !member {
-				return previewSessionMissing()
-			}
-		}
-		err = tx.QueryRow(ctx, `UPDATE aib_cp_preview_sessions
+		err := tx.QueryRow(ctx, `UPDATE aib_cp_preview_sessions
 			SET asset_id=$2, asset_name=$3, asset_media_type=$4, asset_size=$5, asset_previewable=$6, asset_sha256=$7, updated_at=$8
 			WHERE id=$1
 			RETURNING `+previewSessionColumns,
@@ -478,7 +477,7 @@ func (s *Service) RecordPreviewSessionSyncedAsset(ctx context.Context, userID, i
 		if err != nil {
 			return err
 		}
-		s.publishAfter(ctx, contract.CommittedChanges{previewSessionChange(out.Scope, userID, out.ProjectID, now)})
+		s.publishAfter(ctx, contract.CommittedChanges{previewSessionChange(out.Scope, p.UserID, out.ProjectID, now)})
 		return nil
 	})
 	return out, err

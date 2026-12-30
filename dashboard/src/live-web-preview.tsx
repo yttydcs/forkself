@@ -33,7 +33,7 @@ function entryUrl(value: string, controller: string) {
 export function LiveWebPreview(props: Props) {
   const { api, sessionId, projectId } = props.target
   const scopeKey = props.pageKey
-    ? JSON.stringify([api.origin, 'page', props.pageKey, props.url])
+    ? JSON.stringify([api.origin, 'page', props.pageKey, props.persisted ? props.url : 'ephemeral'])
     : JSON.stringify([api.origin, sessionId, projectId, props.url])
   return <WebEntry key={scopeKey} {...props} />
 }

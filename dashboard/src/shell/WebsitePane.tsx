@@ -41,6 +41,7 @@ export function WebsitePane({
       {(capture, saved, open) => (
         <LiveWebPreview
           url={websiteAddress(resource, api.identityKey)}
+          pageKey={resource.pageId}
           target={{ api, sessionId, projectId: review.projectId, onReady: open }}
           onEntryChange={nextUrl => updateWebsiteAddress(resource, api.identityKey, nextUrl)}
           onSaveToSidebar={onSaveToSidebar}

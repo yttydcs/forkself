@@ -293,6 +293,102 @@ describe('WorkspaceRail Project & Machine + launcher and direct drag-and-drop cr
     )
     expect(screen.getByText('localhost:5173/app')).toBeTruthy()
     expect(screen.getByText('banner.png')).toBeTruthy()
+
+    // 4. Viewer role cannot trigger workspace-file sync from the sidebar context menu
+    view.rerender(
+      <WorkspaceRail
+        api={api}
+        user={user}
+        machines={[machine]}
+        sessions={[]}
+        previewSessions={[createdFileSession]}
+        projects={[{ ...project, myRole: 'viewer' }]}
+        selected={{ kind: 'preview-session', previewSessionId: createdFileSession.id, pageId: '0'.repeat(32) }}
+        onOpen={onOpen}
+        onCreatePreviewSession={onCreatePreviewSession}
+        onSyncPreviewSession={vi.fn()}
+        onNewProject={vi.fn()}
+        onAcceptInvite={vi.fn()}
+        onConnect={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    )
+    fireEvent.contextMenu(screen.getByText('banner.png'))
+    expect(screen.queryByRole('menuitem', { name: '从设备同步最新文件' })).toBeNull()
+  })
+
+  it('treats go.mod and workspace filenames as workspace files rather than URLs and promotes personal workspace files to machine scope', async () => {
+    const api = new PlatformApi('https://controller.example.test')
+    expect(looksLikePreviewUrl('go.mod')).toBe(false)
+    expect(looksLikePreviewUrl('go.sum')).toBe(false)
+    expect(looksLikePreviewUrl('schema.prisma')).toBe(false)
+
+    vi.spyOn(api, 'workspaceFiles').mockResolvedValue({
+      cwd: 'D:\\workspace\\demo',
+      files: [{ path: 'go.mod', isDir: false }],
+    })
+    const createdGoMod: PreviewSession = {
+      id: 'psess_55555555555555555555555555555555',
+      scope: 'machine',
+      ownerId: user.id,
+      machineId: machine.id,
+      sourceKind: 'workspace_file',
+      title: 'go.mod',
+      workspaceCwd: 'D:\\workspace\\demo',
+      workspacePath: 'go.mod',
+      assetId: 'asset_gomod_1',
+      assetName: 'go.mod',
+      assetMediaType: 'text/plain',
+      assetSize: 256,
+      assetPreviewable: true,
+      createdAt: '2026-12-30T00:00:00Z',
+      updatedAt: '2026-12-30T00:00:00Z',
+    }
+    const existingPersonalUrl: PreviewSession = {
+      id: 'psess_66666666666666666666666666666666',
+      scope: 'personal',
+      ownerId: user.id,
+      sourceKind: 'url',
+      title: '个人看板',
+      url: 'https://board.example.test',
+      createdAt: '2026-12-30T00:00:00Z',
+      updatedAt: '2026-12-30T00:00:00Z',
+    }
+    const onCreatePreviewSession = vi.fn().mockResolvedValue(createdGoMod)
+
+    render(
+      <WorkspaceRail
+        api={api}
+        user={user}
+        machines={[machine]}
+        sessions={[]}
+        previewSessions={[existingPersonalUrl]}
+        projects={[project]}
+        selected={undefined}
+        onOpen={vi.fn()}
+        onCreatePreviewSession={onCreatePreviewSession}
+        onNewProject={vi.fn()}
+        onAcceptInvite={vi.fn()}
+        onConnect={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '添加个人 Preview Session' }))
+    fireEvent.click(await screen.findByText('工作区文件'))
+    const omnibox = await screen.findByLabelText('搜索文件或输入 URL')
+    fireEvent.change(omnibox, { target: { value: 'go.mod' } })
+    await screen.findAllByText('go.mod')
+    fireEvent.submit(omnibox.closest('form')!)
+
+    await waitFor(() => expect(onCreatePreviewSession).toHaveBeenCalledWith({
+      scope: 'machine',
+      machineId: machine.id,
+      sourceKind: 'workspace_file',
+      workspaceCwd: 'D:\\workspace\\demo',
+      workspacePath: 'go.mod',
+      title: 'go.mod',
+    }))
   })
 
   it('creates Preview Sessions by direct drag-and-drop of files onto Project rows and URLs onto Machine rows', async () => {

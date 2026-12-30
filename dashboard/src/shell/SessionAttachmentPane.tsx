@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { previewCandidates } from '@/preview-views'
 import { PreviewCaptureScope } from '@/preview-capture-scope'
@@ -21,6 +21,7 @@ type Props = Pick<AttachmentPreviewProps, 'viewId' | 'onViewChange' | 'onOpenVie
   active: boolean
   available: boolean
   viewToken?: string
+  sessionLastSequence?: number
   review?: ReviewActions
   actions?: ReactNode
   leadingAction?: ReactNode
@@ -71,20 +72,24 @@ export function ScreenshotPane({ api, sessionId, review, actions, leadingAction,
   </>
 }
 
-export function AuthorizedAttachment({ api, assetId, sessionId, viewToken, review, actions, leadingAction, viewId, onViewChange, onOpenView }: Props) {
+export function AuthorizedAttachment({ api, assetId, sessionId, viewToken, sessionLastSequence, review, actions, leadingAction, viewId, onViewChange, onOpenView }: Props) {
   const owner = !!review && !viewToken && !api.hasLegacyCredential
   const canPreview = useCanPreviewPersonal()
   const personal = usePersonalPlugins()
   const [result, setResult] = useState<{ file: MessageAttachment; snapshot?: ReviewData } | { error: string }>()
+  const [sharedInSession, setSharedInSession] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const initialSeqRef = useRef(sessionLastSequence)
   useEffect(() => {
+    initialSeqRef.current = sessionLastSequence
+    setSharedInSession(false)
     const controller = new AbortController()
     const { signal } = controller
     async function load() {
       try {
         return { file: await api.getSessionAttachment(sessionId, assetId, signal) }
       } catch (err) {
-        // A captured screenshot belongs to the session before it appears in chat.
+        // A captured screenshot or Preview Session belongs to the session before it appears in chat.
         if (signal.aborted || !owner || !(err instanceof ApiError) || err.status !== 404) throw err
         const snapshot = await api.getAttachmentReview({ sessionId, assetId }, signal)
         return { file: snapshot.file, snapshot }
@@ -97,9 +102,23 @@ export function AuthorizedAttachment({ api, assetId, sessionId, viewToken, revie
     return () => controller.abort()
   }, [api, sessionId, assetId, viewToken, owner, attempt])
 
+  const needsShareRecheck = Boolean(result && 'file' in result && result.snapshot && !sharedInSession && owner)
+  useEffect(() => {
+    if (!needsShareRecheck || sessionLastSequence === undefined) return
+    if (initialSeqRef.current !== undefined && sessionLastSequence <= initialSeqRef.current) return
+    initialSeqRef.current = sessionLastSequence
+    const controller = new AbortController()
+    api.getSessionAttachment(sessionId, assetId, controller.signal).then(
+      () => { if (!controller.signal.aborted) setSharedInSession(true) },
+      () => { /* Still unshared in this session; keep includeOriginal active. */ },
+    )
+    return () => controller.abort()
+  }, [api, assetId, needsShareRecheck, sessionId, sessionLastSequence])
+
   const resolveUrl = (id: string, preview: boolean) => sessionAttachmentUrl(api.origin, sessionId, id, preview, viewToken)
   if (result && 'file' in result) {
     const { file, snapshot } = result
+    const includeOriginal = Boolean(snapshot) && !sharedInSession
     const effectiveUrl = snapshot
       ? (id: string, inline: boolean) => resolveUrl(id, false) + '/review/content' + (inline ? '?preview=1' : '?download=1')
       : resolveUrl
@@ -117,14 +136,14 @@ export function AuthorizedAttachment({ api, assetId, sessionId, viewToken, revie
             <PreviewCaptureScope target={{ api, sessionId, projectId: review.projectId, onReady: open }}
               onCapture={capture} actions={actions} leadingAction={leadingAction}>
               <ReviewableAttachment {...preview} {...review} api={api} target={{ sessionId, assetId }}
-                snapshot={snapshot}
+                snapshot={snapshot} includeOriginal={includeOriginal}
                 actions={!saved && actions} leadingAction={!saved && leadingAction} />
             </PreviewCaptureScope>
           )}
         </ScreenshotPane>
       }
       return <ReviewableAttachment {...preview} {...review} api={api} target={{ sessionId, assetId }}
-        snapshot={snapshot} />
+        snapshot={snapshot} includeOriginal={includeOriginal} />
     }
     return (
       <AttachmentPane title={file.name || '文件预览'} actions={actions} leadingAction={leadingAction}>

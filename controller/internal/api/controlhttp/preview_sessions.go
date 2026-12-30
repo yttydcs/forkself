@@ -113,7 +113,7 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 		}
 		ctx := req.Context()
 		now := h.now()
-		current, err := h.Control.AuthorizePreviewSessionRead(ctx, a.Principal.UserID, req.PathValue("id"))
+		current, err := h.Control.AuthorizePreviewSessionWrite(ctx, a.Principal, req.PathValue("id"), now)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -137,7 +137,7 @@ func (h *Handler) registerPreviewSessions(r api.Registrar) {
 		if meta.AssetID == current.AssetID && meta.SHA256 == current.AssetSHA256 {
 			return http.StatusOK, map[string]any{"previewSession": current}, nil
 		}
-		updated, err := h.Control.RecordPreviewSessionSyncedAsset(ctx, a.Principal.UserID, current.ID, meta, now)
+		updated, err := h.Control.RecordPreviewSessionSyncedAsset(ctx, a.Principal, current.ID, meta, now)
 		return http.StatusOK, map[string]any{"previewSession": updated}, err
 	})
 	h.account(r, "PATCH "+base+"/{id}", Account, true, func(req *http.Request, a Actor, raw []byte) (int, any, error) {

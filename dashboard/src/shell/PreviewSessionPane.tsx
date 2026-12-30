@@ -260,6 +260,7 @@ export function PreviewSessionPane({
           api={api}
           sessionId={sessionId}
           assetId={previewSession.assetId}
+          sessionLastSequence={boundSession?.lastSequence}
           active
           available
           review={review}

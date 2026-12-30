@@ -1101,7 +1101,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             },
           }]
         : []),
-      ...(item.sourceKind === 'workspace_file' && onSyncPreviewSession
+      ...(editable && item.sourceKind === 'workspace_file' && onSyncPreviewSession
         ? [{
             id: 'sync-file',
             label: '从设备同步最新文件',

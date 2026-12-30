@@ -4,7 +4,7 @@ import {
   Columns2, Folder, FolderOpen, Globe, Image as ImageIcon, Laptop,
   MessageSquarePlus, Search, Upload,
 } from 'lucide-react'
-import type { PlatformApi } from './api'
+import { ApiError, type PlatformApi } from './api'
 import { encodeFileToBase64, MAX_MESSAGE_ATTACHMENT_BYTES } from './composer-helpers'
 import { usePersonalPlugins } from './personal-plugin-context'
 import { PersonalPluginIcon, PluginVisualIcon, resolvePreviewPluginMeta } from './preview-plugin-icon'
@@ -122,6 +122,7 @@ export function PreviewSessionLauncherModal({
     query: string
     files: WorkspaceFileEntry[]
   } | null>(null)
+  const [fileSearchError, setFileSearchError] = useState<string | null>(null)
   const [filesLoading, setFilesLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [dragOver, setDragOver] = useState(false)
@@ -129,6 +130,7 @@ export function PreviewSessionLauncherModal({
   const [fileAccept, setFileAccept] = useState<string>('')
   const omniboxRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const searchChainRef = useRef<Promise<void>>(Promise.resolve())
 
   const projectId = target.scope === 'project' ? target.project.id : undefined
   const targetMachineId = target.scope === 'machine' ? target.machine.id : undefined
@@ -204,7 +206,7 @@ export function PreviewSessionLauncherModal({
 
   const trimmedQuery = query.trim()
   const urlCandidate = useMemo(() => {
-    if (!trimmedQuery) return null
+    if (!trimmedQuery || mode === 'workspace') return null
     if (mode !== 'url' && !looksLikePreviewUrl(trimmedQuery)) return null
     try {
       return normalizeUserPreviewUrl(trimmedQuery)
@@ -224,44 +226,82 @@ export function PreviewSessionLauncherModal({
     fileSearchResult?.workspaceKey === selectedWorkspace.key &&
     fileSearchResult.query === trimmedQuery,
   )
-  const workspaceFiles = hasCurrentFileSearch && fileSearchResult ? fileSearchResult.files : []
+  const workspaceFiles = useMemo(
+    () => (hasCurrentFileSearch && fileSearchResult ? fileSearchResult.files : []),
+    [fileSearchResult, hasCurrentFileSearch],
+  )
+  const exactWorkspaceFileMatch = useMemo(() => {
+    if (!trimmedQuery || mode === 'url' || !hasCurrentFileSearch || /^https?:\/\//i.test(trimmedQuery)) {
+      return undefined
+    }
+    const lowered = trimmedQuery.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
+    return workspaceFiles.find((entry) => {
+      const normalizedPath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
+      const baseName = normalizedPath.split('/').pop() ?? ''
+      return normalizedPath === lowered || baseName === lowered
+    })
+  }, [hasCurrentFileSearch, mode, trimmedQuery, workspaceFiles])
 
   useEffect(() => {
     if (!shouldSearchWorkspace || !selectedWorkspace) {
       setFileSearchResult(null)
+      setFileSearchError(null)
       setFilesLoading(false)
       return
     }
     const workspaceKey = selectedWorkspace.key
     const searchQuery = trimmedQuery
+    const machineId = selectedWorkspace.machineId
+    const cwd = selectedWorkspace.cwd
     setFilesLoading(true)
+    setFileSearchError(null)
     const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      api.workspaceFiles(
-        selectedWorkspace.machineId,
-        {
-          cwd: selectedWorkspace.cwd,
-          ...(projectId ? { projectId } : {}),
-          ...(searchQuery ? { query: searchQuery } : {}),
-          limit: 30,
-        },
-        controller.signal,
-      ).then(
-        (res) => {
+    const runSearch = async () => {
+      for (let attempt = 0; ; attempt += 1) {
+        if (controller.signal.aborted) return
+        try {
+          const res = await api.workspaceFiles(
+            machineId,
+            {
+              cwd,
+              ...(projectId ? { projectId } : {}),
+              ...(searchQuery ? { query: searchQuery } : {}),
+              limit: 30,
+            },
+            controller.signal,
+          )
           if (controller.signal.aborted) return
           setFileSearchResult({
             workspaceKey,
             query: searchQuery,
             files: res.files.filter((entry) => !entry.isDir),
           })
+          setFileSearchError(null)
           setFilesLoading(false)
-        },
-        () => {
+          return
+        } catch (caught) {
           if (controller.signal.aborted) return
+          const retryable = caught instanceof ApiError && (caught.status === 409 || caught.status === 429)
+          if (retryable && attempt < 2) {
+            await new Promise<void>((resolve) => {
+              const retryTimer = window.setTimeout(resolve, 220 * (attempt + 1))
+              controller.signal.addEventListener('abort', () => {
+                window.clearTimeout(retryTimer)
+                resolve()
+              }, { once: true })
+            })
+            continue
+          }
           setFileSearchResult({ workspaceKey, query: searchQuery, files: [] })
+          setFileSearchError(errorMessage(caught))
           setFilesLoading(false)
-        },
-      )
+          return
+        }
+      }
+    }
+    const timer = window.setTimeout(() => {
+      const next = searchChainRef.current.then(runSearch, runSearch)
+      searchChainRef.current = next.then(() => undefined, () => undefined)
     }, searchQuery ? 140 : 0)
     return () => {
       window.clearTimeout(timer)
@@ -307,7 +347,7 @@ export function PreviewSessionLauncherModal({
     setBusy(true)
     try {
       const created = await onCreatePreviewSession({
-        scope: target.scope,
+        scope: target.scope === 'personal' ? 'machine' : target.scope,
         ...(projectId ? { projectId } : {}),
         machineId: selectedWorkspace.machineId,
         sourceKind: 'workspace_file',
@@ -351,6 +391,10 @@ export function PreviewSessionLauncherModal({
   function handleOmniboxSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
+    if (!filesLoading && exactWorkspaceFileMatch) {
+      void createWorkspaceFileSession(exactWorkspaceFileMatch, 'focused')
+      return
+    }
     if (urlCandidate || mode === 'url') {
       void createUrlSession('focused')
       return
@@ -577,9 +621,11 @@ export function PreviewSessionLauncherModal({
               <div className="preview-launcher-empty">
                 {filesLoading
                   ? '正在搜索工作区文件…'
-                  : selectedWorkspace?.online
-                    ? '未找到匹配的工作区文件，可直接输入完整 URL 或拖入本地文件。'
-                    : '当前未检测到在线工作区目录，可直接输入 URL 或上传本地图片/文件。'}
+                  : fileSearchError
+                    ? `搜索工作区文件失败：${fileSearchError}`
+                    : selectedWorkspace?.online
+                      ? '未找到匹配的工作区文件，可直接输入完整 URL 或拖入本地文件。'
+                      : '当前未检测到在线工作区目录，可直接输入 URL 或上传本地图片/文件。'}
               </div>
             ) : null}
           </div>

@@ -32,9 +32,10 @@ type OwnerPreview = AttachmentPreviewProps & ReviewActions & {
   api: PlatformApi
   target: ReviewOwner
   snapshot?: ReviewData
+  includeOriginal?: boolean
 }
 
-export function ReviewableAttachment({ api, target, snapshot, projectId, readOnly, initialAnnotation, onDraft, onNotesChange, onSnapshot, ...preview }: OwnerPreview) {
+export function ReviewableAttachment({ api, target, snapshot, includeOriginal, projectId, readOnly, initialAnnotation, onDraft, onNotesChange, onSnapshot, ...preview }: OwnerPreview) {
   const { sessionId, assetId } = target
   const owner = useMemo(() => ({ sessionId, assetId }), [sessionId, assetId])
   const [sharing, setSharing] = useState(false)
@@ -53,7 +54,7 @@ export function ReviewableAttachment({ api, target, snapshot, projectId, readOnl
   return <>
     <Surface api={api} target={owner} readOnly={readOnly} review={review} preview={{ ...preview, actions }}
       projectId={projectId} initialAnnotation={initialAnnotation} onSnapshot={onSnapshot}
-      onDraft={snapshot && onDraft ? entries => onDraft(entries.map(entry => entry.file
+      onDraft={(includeOriginal ?? Boolean(snapshot)) && onDraft ? entries => onDraft(entries.map(entry => entry.file
         ? { ...entry, includeOriginal: true } : entry)) : onDraft} />
     {!readOnly && sharing && <ReviewInvites api={api} target={owner} projectId={projectId} invites={review.data?.invites ?? []}
       loading={!review.data} error={review.error} refresh={review.refresh} close={closeShare} />}

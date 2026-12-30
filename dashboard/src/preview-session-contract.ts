@@ -56,6 +56,7 @@ const COMMON_FILE_EXTENSIONS = new Set([
   'json', 'jsonl', 'yaml', 'yml', 'toml', 'xml', 'csv', 'tsv', 'md', 'mdx', 'txt',
   'go', 'py', 'rs', 'java', 'kt', 'swift', 'rb', 'php', 'c', 'cc', 'cpp', 'h', 'hpp', 'cs',
   'sh', 'bash', 'zsh', 'ps1', 'sql', 'vue', 'svelte', 'astro',
+  'mod', 'sum', 'lock', 'env', 'ini', 'cfg', 'conf', 'proto', 'graphql', 'prisma', 'gradle',
   'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp', 'avif',
   'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
   'glb', 'gltf', 'stl', 'obj', 'zip', 'tar', 'gz',

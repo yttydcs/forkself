@@ -273,17 +273,27 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
         }
         return true
       }
+      const tabPaneList = tabPanes ?? []
+      const selfIndex = tabPaneList.findIndex(item => item.id === pane.id)
       const siblingIds = new Set<string>()
-      const siblingSessions: Session[] = []
-      for (const item of tabPanes ?? []) {
+      const siblingEntries: Array<{ session: Session; distance: number; isLeft: boolean; order: number }> = []
+      for (let idx = 0; idx < tabPaneList.length; idx += 1) {
+        const item = tabPaneList[idx]
         const itemRes = item.resource
         if (item.id === pane.id || itemRes.kind !== 'session' || siblingIds.has(itemRes.sessionId)) continue
         const found = allSessions.find(s => s.id === itemRes.sessionId)
         if (isCompatiblePreviewSession(found)) {
           siblingIds.add(found.id)
-          siblingSessions.push(found)
+          siblingEntries.push({
+            session: found,
+            distance: selfIndex < 0 ? idx : Math.abs(idx - selfIndex),
+            isLeft: selfIndex >= 0 && idx < selfIndex,
+            order: idx,
+          })
         }
       }
+      siblingEntries.sort((a, b) => a.distance - b.distance || Number(b.isLeft) - Number(a.isLeft) || a.order - b.order)
+      const siblingSessions = siblingEntries.map(entry => entry.session)
       const explicitSession = resource.sessionId ? allSessions.find(s => s.id === resource.sessionId) : undefined
       const boundSession = isCompatiblePreviewSession(explicitSession)
         ? explicitSession
@@ -393,7 +403,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
               splitBeside(buildNewSplitResource())
             },
           }}
-          onUpdateUrl={previewSession && updatePreviewSessionAction ? async (nextUrl) => {
+          onUpdateUrl={canEdit && previewSession && updatePreviewSessionAction ? async (nextUrl) => {
             try {
               await updatePreviewSessionAction(previewSession.id, { url: nextUrl })
               toast.success('已更新 Preview Session 地址')
@@ -401,7 +411,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
               toast.error?.(errorMessage(caught))
             }
           } : undefined}
-          onSyncWorkspaceFile={previewSession?.sourceKind === 'workspace_file' && syncPreviewSessionAction
+          onSyncWorkspaceFile={canEdit && previewSession?.sourceKind === 'workspace_file' && syncPreviewSessionAction
             ? () => syncPreviewSessionAction(previewSession.id)
             : undefined}
           actions={actions}

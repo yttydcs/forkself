@@ -178,7 +178,18 @@ it('renders URL Preview Sessions immediately without an Agent Session, keeps the
   expect(screen.getByTitle('网页实时预览')).toBe(liveFrame)
   expect(screen.getByText('第二轮迭代')).toBeTruthy()
 
-  // 3b. Explicitly choosing non-sibling sessionC via target menu keeps the exact same iframe (even under DraftSlotContext.Provider!) and binds sessionC.
+  // 3b. In a 3-pane split (A | B | Preview), Preview automatically binds the immediately adjacent sibling B rather than A.
+  view.rerender(
+    renderWithDraftSlot(
+      previewPane,
+      [paneA, paneB, previewPane],
+      { ...baseCtx, allSessions: [sessionA, sessionB, sessionC] } as unknown as WorkspacePaneContextProps,
+    ),
+  )
+  expect(screen.getByTitle('网页实时预览')).toBe(liveFrame)
+  expect(screen.getByText('第二轮迭代')).toBeTruthy()
+
+  // 3c. Explicitly choosing non-sibling sessionC via target menu keeps the exact same iframe (even under DraftSlotContext.Provider!) and binds sessionC.
   const pinnedPaneC: Pane = {
     ...previewPane,
     resource: { ...savedResource, sessionId: sessionC.id },
@@ -270,4 +281,21 @@ it('renders Image and Workspace-File Preview Sessions standalone and upgrades to
   fireEvent.click(screen.getByRole('button', { name: '引用到会话' }))
   const update = setReviewDrafts.mock.lastCall![0] as (state: Record<string, ReviewCitation[]>) => Record<string, ReviewCitation[]>
   expect(update({})).toEqual({ [sessionA.id]: [{ file, note, number: 1, includeOriginal: true }] })
+
+  // 3. Once the message has been sent in sessionA (lastSequence advances and getSessionAttachment succeeds),
+  // subsequent citations in the same open split pane omit includeOriginal so the original file is not re-uploaded!
+  vi.spyOn(api, 'getSessionAttachment').mockResolvedValue({ file, previewUrl: '/preview' } as never)
+  view.rerender(
+    <WorkspacePaneContent
+      ctx={{ ...baseCtx, allSessions: [{ ...sessionA, lastSequence: 2 }] } as unknown as WorkspacePaneContextProps}
+      pane={imgPane}
+      tabPanes={[chatPane, imgPane]}
+      tabActive
+    />,
+  )
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole('button', { name: '引用到会话' }))
+    const nextUpdate = setReviewDrafts.mock.lastCall![0] as (state: Record<string, ReviewCitation[]>) => Record<string, ReviewCitation[]>
+    expect(nextUpdate({})).toEqual({ [sessionA.id]: [{ file, note, number: 1 }] })
+  })
 })
