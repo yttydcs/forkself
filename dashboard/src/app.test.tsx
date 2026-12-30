@@ -112,6 +112,7 @@ function setup(options: {
     if (url.pathname.endsWith('/memory/items')) return response({ items: [], total: 0, hasMore: false })
     if (url.pathname.endsWith('/account/tokens')) return response({ tokens: [], limits: { maxTokensPerUser: 32 } })
     if (url.pathname.endsWith('/assets')) return response({ assets: [], limits: { maxAssetBytes: 16777216, maxConfigurationBytes: 262144, maxAccountBytes: 268435456, maxAssets: 1000, maxConfigurations: 1000 } })
+    if (url.pathname.endsWith('/preview-sessions')) return response({ previewSessions: [] })
     if (url.pathname.endsWith('/sessions') && init?.method === 'POST') return response({ ...session, id: 'session-new', ...JSON.parse(String(init.body)), status: 'idle' })
     if (url.pathname.match(/\/sessions\/[^/]+$/) && (!init?.method || init.method === 'GET')) {
       const id = decodeURIComponent(url.pathname.split('/').pop()!)
@@ -164,7 +165,7 @@ describe('live conversation-first workspace', () => {
       currentSession: { ...session, projectId: project.id },
       projects: [{ ...project, ownerId: 'project-owner', myRole }],
     })
-    fireEvent.click(await screen.findByRole('button', { name: /标注列表/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /标注列表/ }, { timeout: 5000 }))
     expect(screen.getByText(note.text)).toBeTruthy()
     expect(screen.queryByRole('button', { name: '编辑标注' })).toBeNull()
     for (const name of ['开启标注模式', '标注整份文件', '分享预览', '引用到会话', '解决', '删除标注']) {

@@ -39,7 +39,7 @@ func TestPreviewSessionsHTTP(t *testing.T) {
 	}
 
 	// 2. Project asset (Image Session) + RBAC across project members.
-	proj := mutate(owner, "POST", "/api/v1/projects", `{"name":"DesignSystem"}`, 201)["project"].(map[string]any)
+	proj := mutate(owner, "POST", "/api/v1/projects", `{"name":"DesignSystem"}`, 201)
 	projectID := proj["id"].(string)
 	asset := mutate(owner, "POST", "/api/v1/assets", fmt.Sprintf(`{"name":"hero.png","projectId":%q,"contentBase64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}`, projectID), 201)["asset"].(map[string]any)
 	assetID := asset["id"].(string)
@@ -50,8 +50,10 @@ func TestPreviewSessionsHTTP(t *testing.T) {
 		t.Fatalf("unexpected image preview session: %#v", imgSession)
 	}
 
+	otherProjectID := mutate(owner, "POST", "/api/v1/projects", `{"name":"StrangerProject"}`, 201)["id"].(string)
+	signup := mutate(owner, "POST", "/api/v1/projects/"+otherProjectID+"/invitations", `{"role":"viewer"}`, 201)
 	viewer := &client{testing: t, url: owner.url}
-	viewer.signIn("register", "preview-viewer@example.test", "")
+	viewer.signIn("register", "preview-viewer@example.test", signup["inviteToken"].(string))
 	if len(list(viewer)) != 0 {
 		t.Fatal("stranger must not see private or project preview sessions")
 	}
@@ -60,7 +62,7 @@ func TestPreviewSessionsHTTP(t *testing.T) {
 	mutate(viewer, "POST", previewURL, fmt.Sprintf(`{"sourceKind":" asset ","assetId":%q}`, assetID), 404)
 	viewer.request("GET", previewURL+"/"+imgSessionID+"/content?preview=1", "", "", "", 404)
 	inv := mutate(owner, "POST", "/api/v1/projects/"+projectID+"/invitations", `{"role":"viewer"}`, 201)
-	mutate(viewer, "POST", "/api/v1/invitations/accept", fmt.Sprintf(`{"token":%q}`, inv["token"].(string)), 200)
+	mutate(viewer, "POST", "/api/v1/invitations/accept", fmt.Sprintf(`{"inviteToken":%q}`, inv["inviteToken"].(string)), 200)
 	viewerItems := list(viewer)
 	if len(viewerItems) != 1 || viewerItems[0].(map[string]any)["id"] != imgSessionID {
 		t.Fatalf("viewer expected shared image preview session, got %#v", viewerItems)

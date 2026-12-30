@@ -75,10 +75,17 @@ func (r *Repository) ReadyInboxBatch(ctx context.Context, limit int, heartbeatFr
  SELECT DISTINCT ON (i.session_id) i.id,i.session_id,i.priority,i.ord,
     i.scope_limited,i.work_id,i.case_free,i.reason,i.status,i.meta,
     i.machine_id,i.worker_machine_id,i.instance_id,i.execution_epoch,
-    i.parent_session_id,i.work_case_id,i.resident_id,i.resident_epoch
+    i.parent_session_id,i.work_case_id,i.resident_id,i.resident_epoch,
+    e.record AS head_record
  FROM `+batchInboxSchedule+` i
+ JOIN aib_cp_session_inbox e USING (session_id,id)
  WHERE i.archived_at IS NULL AND i.status IN ('idle','running','opening')
- ORDER BY i.session_id,(i.reason<>''),i.priority,i.ord
+ ORDER BY i.session_id,
+    (e.record->>'resumeAfterAccountFailure' IS DISTINCT FROM 'true'),
+    (e.record->>'kind' IS DISTINCT FROM 'node_recovery'),
+    (i.reason<>''),
+    (e.record @> '{"kind":"message","source":"resident"}') DESC,
+    i.priority,i.ord
  ), ready AS (
  SELECT i.session_id,i.priority,i.ord,
     i.scope_limited AND i.status<>'running' AS scope_limited,
@@ -98,8 +105,7 @@ func (r *Repository) ReadyInboxBatch(ctx context.Context, limit int, heartbeatFr
        AND i.meta#>>'{session,circuitBroken}' IS DISTINCT FROM 'true'
        AND EXISTS (SELECT FROM aib_cp_resident_agents a WHERE a.id=i.resident_id AND a.active_session_id=i.session_id
          AND a.epoch=i.resident_epoch AND a.record->>'enabled'='true' AND a.record->>'circuitBroken' IS DISTINCT FROM 'true')))
-     AND (i.meta->>'recoveryAttempt' IS DISTINCT FROM 'true' OR EXISTS (
-       SELECT FROM aib_cp_session_inbox head WHERE head.session_id=i.session_id AND head.id=i.id AND head.record->>'kind'='node_recovery'))
+     AND (i.meta->>'recoveryAttempt' IS DISTINCT FROM 'true' OR i.head_record->>'kind'='node_recovery')
      AND (i.status='idle' OR i.status='opening' AND (i.meta->>'hibernated')::boolean AND i.parent_session_id IS NOT NULL AND i.work_id=i.work_case_id)
      AND NOT EXISTS (SELECT FROM aib_cp_commands c WHERE c.session_id=i.session_id AND c.session_epoch=i.execution_epoch
        AND NOT c.retired AND c.result IS NULL AND c.kind IN ('steer','close','reclaim'))
@@ -116,8 +122,9 @@ func (r *Repository) ReadyInboxBatch(ctx context.Context, limit int, heartbeatFr
      AND coalesce(i.meta->'pendingHarnessQuestion','null'::jsonb)='null'::jsonb
      AND coalesce(i.meta->>'openHarnessQuestion','')=''
      AND coalesce((i.meta->>'portableThrough')::bigint,0)=0
-     AND EXISTS (SELECT FROM aib_cp_session_inbox head WHERE head.session_id=i.session_id AND head.id=i.id
-       AND head.record->>'source'='session_watch' AND head.record->>'kind'='session_watch' AND coalesce(head.record->>'expiresAt','')='')
+     AND i.head_record->>'source'='session_watch'
+     AND i.head_record->>'kind'='session_watch'
+     AND coalesce(i.head_record->>'expiresAt','')=''
      AND EXISTS (SELECT FROM aib_cp_machines hm WHERE hm.id=coalesce(i.worker_machine_id,i.machine_id)
        AND NOT hm.revoked AND hm.instance_id<>'' AND hm.instance_id=i.instance_id AND hm.last_seen BETWEEN $2 AND $3)
      AND NOT EXISTS (SELECT FROM aib_cp_commands c WHERE c.session_id=i.session_id AND c.session_epoch=i.execution_epoch AND (
