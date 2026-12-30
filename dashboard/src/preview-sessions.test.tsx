@@ -232,9 +232,9 @@ describe('WorkspaceRail Project & Machine + launcher and direct drag-and-drop cr
     fireEvent.click(await screen.findByRole('menuitem', { name: '添加 Preview Session…' }))
     const omnibox = await screen.findByLabelText('搜索文件或输入 URL')
     expect(screen.getByText('网页 URL')).toBeTruthy()
-    expect(screen.getByText('图片 / 文件')).toBeTruthy()
     expect(screen.getByText('工作区文件')).toBeTruthy()
-    expect(screen.getByText('Agent 对话')).toBeTruthy()
+    expect(screen.getByText('上传本地图片 / 文件')).toBeTruthy()
+    expect(screen.getByText('新建 Agent 对话')).toBeTruthy()
 
     fireEvent.change(omnibox, { target: { value: 'localhost:5173/app' } })
     fireEvent.submit(omnibox.closest('form')!)

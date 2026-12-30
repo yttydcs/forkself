@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent, FormEvent } from 'react'
 import {
-  Columns2, Folder, FolderOpen, Globe, Image as ImageIcon, Laptop,
-  MessageSquarePlus, Search, Upload,
+  Columns2, CornerDownLeft, Folder, Globe, Laptop,
+  MessageSquarePlus, Search, Upload, X,
 } from 'lucide-react'
 import { ApiError, type PlatformApi } from './api'
 import { encodeFileToBase64, MAX_MESSAGE_ATTACHMENT_BYTES } from './composer-helpers'
@@ -12,8 +12,9 @@ import {
   defaultPreviewUrlTitle, looksLikePreviewUrl, normalizeUserPreviewUrl,
   type CreatePreviewSessionInput, type PreviewSession, type PreviewSessionScope, type UpdatePreviewSessionInput,
 } from './preview-session-contract'
+import { SelectControl, type ChoiceOption } from './select-control'
 import type { Machine, Project, WorkspaceFileEntry } from './types'
-import { Button, Modal, Notice } from './ui'
+import { Button, Modal, Notice, SegmentedControl } from './ui'
 import { errorMessage } from './use-platform'
 import './preview-session-launcher.css'
 
@@ -30,6 +31,13 @@ interface WorkspaceRootOption {
   machineName: string
   cwd: string
   online: boolean
+}
+
+function shortWorkspaceDir(cwd: string): string {
+  const clean = cwd.replace(/[\\/]+$/, '')
+  const parts = clean.split(/[\\/]/).filter(Boolean)
+  if (parts.length <= 2) return clean
+  return `…/${parts.slice(-2).join('/')}`
 }
 
 export function extractDroppedHttpUrl(dataTransfer: DataTransfer | null | undefined): string | null {
@@ -204,6 +212,16 @@ export function PreviewSessionLauncherModal({
     [selectedWorkspaceKey, workspaceOptions],
   )
 
+  const workspaceChoiceOptions = useMemo<ChoiceOption[]>(
+    () => workspaceOptions.map((opt) => ({
+      value: opt.key,
+      label: `${opt.machineName} · ${shortWorkspaceDir(opt.cwd)}${opt.online ? '' : '（离线）'}`,
+      description: opt.cwd,
+      icon: <Laptop size={13} aria-hidden />,
+    })),
+    [workspaceOptions],
+  )
+
   const trimmedQuery = query.trim()
   const urlCandidate = useMemo(() => {
     if (!trimmedQuery || mode === 'workspace') return null
@@ -218,7 +236,7 @@ export function PreviewSessionLauncherModal({
   const shouldSearchWorkspace = Boolean(
     selectedWorkspace?.online &&
     mode !== 'url' &&
-    (mode === 'workspace' || (trimmedQuery.length > 0 && !/^https?:\/\//i.test(trimmedQuery))),
+    (mode === 'workspace' || !/^https?:\/\//i.test(trimmedQuery)),
   )
 
   const hasCurrentFileSearch = Boolean(
@@ -441,19 +459,18 @@ export function PreviewSessionLauncherModal({
     queueMicrotask(() => fileInputRef.current?.click())
   }
 
-  const scopeTitle = target.scope === 'project'
-    ? `项目 · ${target.project.name}`
+  const modalTitle = target.scope === 'project'
+    ? `添加预览 · ${target.project.name}`
     : target.scope === 'machine'
-      ? `设备 · ${target.machine.name}`
-      : '个人空间'
+      ? `添加预览 · ${target.machine.name}`
+      : '添加个人预览'
 
-  const showResults = Boolean(urlCandidate || shouldSearchWorkspace)
+  const showResultsList = Boolean(urlCandidate || shouldSearchWorkspace || mode === 'url')
 
   return (
     <Modal
-      title="新建或引用 Session"
+      title={modalTitle}
       close={onClose}
-      wide
       dismissOnBackdrop
       preventClose={busy}
       className="preview-launcher-dialog"
@@ -474,31 +491,13 @@ export function PreviewSessionLauncherModal({
         }}
         onDrop={handleDrop}
       >
-        <div className="preview-launcher-context">
-          <span className="preview-launcher-scope-pill">
-            {target.scope === 'machine' ? <Laptop size={13} aria-hidden /> : <Folder size={13} aria-hidden />}
-            <bdi>{scopeTitle}</bdi>
-          </span>
-          {workspaceOptions.length > 0 ? (
-            <select
-              aria-label="选择工作区目录"
-              className="preview-launcher-cwd-select"
-              value={selectedWorkspace?.key ?? ''}
-              disabled={busy}
-              onChange={(event) => setSelectedWorkspaceKey(event.target.value)}
-            >
-              {workspaceOptions.map((opt) => (
-                <option key={opt.key} value={opt.key}>
-                  {opt.machineName} · {opt.cwd}{opt.online ? '' : '（离线）'}
-                </option>
-              ))}
-            </select>
-          ) : null}
-        </div>
-
         <form className="preview-launcher-omnibox-wrap" onSubmit={handleOmniboxSubmit}>
           <div className="preview-launcher-omnibox">
-            <Search size={16} aria-hidden className="preview-launcher-omnibox-icon" />
+            {urlCandidate || mode === 'url' ? (
+              <Globe size={15} aria-hidden className="preview-launcher-omnibox-icon is-accent" />
+            ) : (
+              <Search size={15} aria-hidden className="preview-launcher-omnibox-icon" />
+            )}
             <input
               ref={omniboxRef}
               autoFocus
@@ -507,10 +506,10 @@ export function PreviewSessionLauncherModal({
               className="preview-launcher-omnibox-input"
               placeholder={
                 mode === 'url'
-                  ? '输入 https:// 网址或 localhost:端口，回车创建 URL Session'
+                  ? '输入 https:// 网址或 localhost:端口，回车打开…'
                   : mode === 'workspace'
-                    ? '搜索当前工作区文件（如 index.html、banner.png、README.md）'
-                    : '搜索文件或输入 URL'
+                    ? '搜索工作区文件（如 index.html、README.md、go.mod）…'
+                    : '输入网址（如 localhost:5173）或搜索工作区文件…'
               }
               value={query}
               disabled={busy}
@@ -519,20 +518,36 @@ export function PreviewSessionLauncherModal({
                 if (error) setError(null)
               }}
             />
+            {query && !busy ? (
+              <button
+                type="button"
+                className="preview-launcher-clear"
+                aria-label="清空输入"
+                onClick={() => {
+                  setQuery('')
+                  if (error) setError(null)
+                  omniboxRef.current?.focus()
+                }}
+              >
+                <X size={13} aria-hidden />
+              </button>
+            ) : null}
             {(urlCandidate || mode === 'url') && trimmedQuery ? (
-              <Button type="submit" size="sm" variant="primary" disabled={busy}>
-                {busy ? '正在创建…' : '创建'}
+              <Button type="submit" size="sm" variant="primary" className="preview-launcher-submit" disabled={busy}>
+                {busy ? '添加中…' : '添加'}
+                <CornerDownLeft size={12} aria-hidden />
               </Button>
             ) : null}
           </div>
 
           {(urlCandidate || mode === 'url' || customTitle) ? (
             <div className="preview-launcher-title-row">
+              <span className="preview-launcher-title-label">显示名称</span>
               <input
                 type="text"
                 aria-label="显示名称（选填）"
                 className="preview-launcher-title-input"
-                placeholder="显示名称（选填，留空自动从网址或文件名提取）"
+                placeholder="选填，留空自动从网址或文件名提取"
                 value={customTitle}
                 maxLength={120}
                 disabled={busy}
@@ -542,20 +557,56 @@ export function PreviewSessionLauncherModal({
           ) : null}
         </form>
 
+        <div className="preview-launcher-toolbar">
+          <SegmentedControl
+            size="sm"
+            ariaLabel="预览来源筛选"
+            value={mode}
+            onChange={(next) => {
+              setMode(next)
+              omniboxRef.current?.focus()
+            }}
+            options={[
+              { value: 'omnibox', label: '全部' },
+              { value: 'url', label: '网页 URL' },
+              { value: 'workspace', label: '工作区文件', disabled: !selectedWorkspace?.online && workspaceOptions.length === 0 },
+            ]}
+          />
+
+          {workspaceOptions.length > 1 ? (
+            <div className="preview-launcher-cwd-picker">
+              <SelectControl
+                compact
+                label="工作区目录"
+                value={selectedWorkspace?.key ?? ''}
+                options={workspaceChoiceOptions}
+                disabled={busy}
+                onChange={(next) => setSelectedWorkspaceKey(next)}
+              />
+            </div>
+          ) : selectedWorkspace ? (
+            <span className="preview-launcher-cwd-static" title={`${selectedWorkspace.machineName} · ${selectedWorkspace.cwd}`}>
+              <Folder size={12} aria-hidden />
+              <bdi>{selectedWorkspace.machineName} · {shortWorkspaceDir(selectedWorkspace.cwd)}</bdi>
+              {!selectedWorkspace.online ? <em className="preview-launcher-offline">离线</em> : null}
+            </span>
+          ) : null}
+        </div>
+
         {error ? <Notice tone="error">{error}</Notice> : null}
 
-        {showResults ? (
+        {showResultsList ? (
           <div className="preview-launcher-results" role="listbox" aria-label="匹配结果">
             {urlCandidate ? (
-              <div className="preview-launcher-result-item">
+              <div className="preview-launcher-result-item is-url-match">
                 <button
                   type="button"
                   className="preview-launcher-result-main"
                   disabled={busy}
                   onClick={() => void createUrlSession('focused')}
                 >
-                  <span className="preview-launcher-result-icon">
-                    <Globe size={15} aria-hidden />
+                  <span className="preview-launcher-result-icon is-url">
+                    <Globe size={14} aria-hidden />
                   </span>
                   <span className="preview-launcher-result-text">
                     <span className="preview-launcher-result-title">
@@ -565,10 +616,11 @@ export function PreviewSessionLauncherModal({
                   </span>
                 </button>
                 <div className="preview-launcher-result-actions">
-                  <span className="preview-launcher-plugin-badge">网页预览</span>
+                  <span className="preview-launcher-plugin-badge">网页</span>
                   <Button
                     size="sm"
                     variant="quiet"
+                    className="preview-launcher-split-btn"
                     title="在当前标签右侧分屏打开"
                     aria-label="右侧分屏打开 URL"
                     disabled={busy}
@@ -583,6 +635,9 @@ export function PreviewSessionLauncherModal({
             {workspaceFiles.map((entry) => {
               const normalizedPath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '')
               const baseName = normalizedPath.split('/').pop() || normalizedPath
+              const dirPrefix = normalizedPath.includes('/')
+                ? normalizedPath.slice(0, normalizedPath.lastIndexOf('/'))
+                : ''
               const visual = resolvePreviewPluginMeta({ sourceKind: 'workspace_file', name: baseName }, personalPlugins)
               return (
                 <div key={normalizedPath} className="preview-launcher-result-item">
@@ -593,11 +648,13 @@ export function PreviewSessionLauncherModal({
                     onClick={() => void createWorkspaceFileSession(entry, 'focused')}
                   >
                     <span className="preview-launcher-result-icon">
-                      <PluginVisualIcon visual={visual} size={15} />
+                      <PluginVisualIcon visual={visual} size={14} />
                     </span>
                     <span className="preview-launcher-result-text">
                       <span className="preview-launcher-result-title"><bdi>{baseName}</bdi></span>
-                      <span className="preview-launcher-result-sub"><bdi>{normalizedPath}</bdi></span>
+                      {dirPrefix ? (
+                        <span className="preview-launcher-result-sub"><bdi>{dirPrefix}</bdi></span>
+                      ) : null}
                     </span>
                   </button>
                   <div className="preview-launcher-result-actions">
@@ -605,6 +662,7 @@ export function PreviewSessionLauncherModal({
                     <Button
                       size="sm"
                       variant="quiet"
+                      className="preview-launcher-split-btn"
                       title="在当前标签右侧分屏打开"
                       aria-label={`右侧分屏打开 ${baseName}`}
                       disabled={busy}
@@ -619,13 +677,17 @@ export function PreviewSessionLauncherModal({
 
             {!urlCandidate && !workspaceFiles.length ? (
               <div className="preview-launcher-empty">
-                {filesLoading
-                  ? '正在搜索工作区文件…'
-                  : fileSearchError
-                    ? `搜索工作区文件失败：${fileSearchError}`
-                    : selectedWorkspace?.online
-                      ? '未找到匹配的工作区文件，可直接输入完整 URL 或拖入本地文件。'
-                      : '当前未检测到在线工作区目录，可直接输入 URL 或上传本地图片/文件。'}
+                {mode === 'url'
+                  ? '输入本地端口（如 localhost:5173）或 https:// 网址，回车即可固定到左侧栏长期预览标注。'
+                  : filesLoading
+                    ? '正在读取工作区文件…'
+                    : fileSearchError
+                      ? `读取工作区文件失败：${fileSearchError}`
+                      : selectedWorkspace?.online
+                        ? (trimmedQuery
+                          ? '未找到匹配文件，可直接输入完整网址或上传本地文件。'
+                          : '当前工作区暂无可预览文件，可输入网址或拖入本地文件。')
+                        : '未连接在线工作区目录，可直接输入网址或上传本地图片与文件。'}
               </div>
             ) : null}
           </div>
@@ -645,103 +707,56 @@ export function PreviewSessionLauncherModal({
           }}
         />
 
-        <div className="preview-launcher-section">
-          <div className="preview-launcher-section-header">
-            <span className="preview-launcher-section-title">打开</span>
-            <span className="preview-launcher-section-hint">支持拖放文件或链接直接创建 · 图标由插件提供</span>
-          </div>
-          <div className="preview-launcher-cards">
-            <button
-              type="button"
-              className={`preview-launcher-card${mode === 'url' ? ' is-active' : ''}`}
-              disabled={busy}
-              onClick={() => {
-                setMode((current) => (current === 'url' ? 'omnibox' : 'url'))
-                omniboxRef.current?.focus()
-              }}
-            >
-              <Globe size={18} aria-hidden className="preview-launcher-card-icon" />
-              <span className="preview-launcher-card-label">网页 URL</span>
-            </button>
-
-            <button
-              type="button"
-              className="preview-launcher-card"
-              disabled={busy}
-              onClick={() => triggerFilePicker('')}
-            >
-              <ImageIcon size={18} aria-hidden className="preview-launcher-card-icon" />
-              <span className="preview-launcher-card-label">图片 / 文件</span>
-            </button>
-
-            <button
-              type="button"
-              className={`preview-launcher-card${mode === 'workspace' ? ' is-active' : ''}`}
-              disabled={busy || !selectedWorkspace?.online}
-              title={!selectedWorkspace?.online ? '需关联在线设备工作区目录后浏览工作区文件' : undefined}
-              onClick={() => {
-                setMode((current) => (current === 'workspace' ? 'omnibox' : 'workspace'))
-                omniboxRef.current?.focus()
-              }}
-            >
-              <FolderOpen size={18} aria-hidden className="preview-launcher-card-icon" />
-              <span className="preview-launcher-card-label">工作区文件</span>
-            </button>
-
-            {onOpenNewAgent ? (
-              <button
-                type="button"
-                className="preview-launcher-card"
-                disabled={busy}
-                onClick={() => {
-                  onClose()
-                  onOpenNewAgent({
-                    projectId,
-                    machineId: targetMachineId ?? selectedWorkspace?.machineId,
-                    cwd: selectedWorkspace?.cwd,
-                  })
-                }}
-              >
-                <MessageSquarePlus size={18} aria-hidden className="preview-launcher-card-icon" />
-                <span className="preview-launcher-card-label">Agent 对话</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="preview-launcher-card"
-                disabled={busy}
-                onClick={() => triggerFilePicker('image/*')}
-              >
-                <Upload size={18} aria-hidden className="preview-launcher-card-icon" />
-                <span className="preview-launcher-card-label">上传图片</span>
-              </button>
-            )}
-          </div>
-        </div>
-
         {personalPlugins.length > 0 ? (
-          <div className="preview-launcher-section">
-            <div className="preview-launcher-section-header">
-              <span className="preview-launcher-section-title">已启用个人插件</span>
-              <span className="preview-launcher-section-hint">点击按插件扩展名导入</span>
-            </div>
-            <div className="preview-launcher-plugins-bar">
-              {personalPlugins.map((plugin) => (
-                <button
-                  key={plugin.id}
-                  type="button"
-                  className="preview-launcher-plugin-chip"
-                  disabled={busy}
-                  onClick={() => triggerFilePicker(plugin.extensions.map((ext) => `.${ext}`).join(','))}
-                >
-                  <PersonalPluginIcon plugin={plugin} size={13} />
-                  <span><bdi>{plugin.name}</bdi></span>
-                  <span className="muted">({plugin.extensions.map((ext) => `.${ext}`).join(' ')})</span>
-                </button>
-              ))}
-            </div>
+          <div className="preview-launcher-plugins-bar" aria-label="已启用个人插件">
+            {personalPlugins.map((plugin) => (
+              <button
+                key={plugin.id}
+                type="button"
+                className="preview-launcher-plugin-chip"
+                disabled={busy}
+                onClick={() => triggerFilePicker(plugin.extensions.map((ext) => `.${ext}`).join(','))}
+              >
+                <PersonalPluginIcon plugin={plugin} size={13} />
+                <span><bdi>{plugin.name}</bdi></span>
+                <span className="preview-launcher-plugin-ext">{plugin.extensions.map((ext) => `.${ext}`).join(' ')}</span>
+              </button>
+            ))}
           </div>
         ) : null}
+
+        <div className="preview-launcher-footer">
+          <button
+            type="button"
+            className="preview-launcher-upload-trigger"
+            disabled={busy}
+            onClick={() => triggerFilePicker('')}
+          >
+            <Upload size={14} aria-hidden />
+            <span>上传本地图片 / 文件</span>
+            <small>或直接拖入窗口</small>
+          </button>
+
+          {onOpenNewAgent ? (
+            <Button
+              size="sm"
+              variant="quiet"
+              className="preview-launcher-agent-link"
+              disabled={busy}
+              onClick={() => {
+                onClose()
+                onOpenNewAgent({
+                  projectId,
+                  machineId: targetMachineId ?? selectedWorkspace?.machineId,
+                  cwd: selectedWorkspace?.cwd,
+                })
+              }}
+            >
+              <MessageSquarePlus size={13} aria-hidden />
+              <span>新建 Agent 对话</span>
+            </Button>
+          ) : null}
+        </div>
       </div>
     </Modal>
   )
@@ -791,40 +806,32 @@ export function EditPreviewSessionModal({
   }
 
   return (
-    <Modal title="编辑 Preview Session" close={onClose} preventClose={busy}>
-      <form className="stack" onSubmit={handleSubmit}>
-        <label className="field">
+    <Modal title="编辑 Preview Session" close={onClose} dismissOnBackdrop preventClose={busy}>
+      <form className="form" onSubmit={handleSubmit}>
+        <label className="field-block">
           <span>显示名称</span>
           <input
             type="text"
             autoFocus
-            required
-            maxLength={120}
             value={title}
+            maxLength={120}
             disabled={busy}
             onChange={(event) => setTitle(event.target.value)}
           />
         </label>
         {session.sourceKind === 'url' ? (
-          <label className="field">
-            <span>网页 URL</span>
+          <label className="field-block">
+            <span>网页地址</span>
             <input
-              type="text"
-              required
+              type="url"
               value={url}
               disabled={busy}
-              placeholder="https://example.com 或 http://localhost:3000"
               onChange={(event) => setUrl(event.target.value)}
             />
           </label>
         ) : null}
-        {session.sourceKind === 'workspace_file' && session.workspacePath ? (
-          <div className="muted" style={{ fontSize: 12 }}>
-            工作区路径：<bdi>{session.workspaceCwd}</bdi> / <bdi>{session.workspacePath}</bdi>
-          </div>
-        ) : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
-        <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+        <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
           <Button type="submit" variant="primary" disabled={busy}>
             {busy ? '正在保存…' : '保存'}
